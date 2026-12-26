@@ -80,6 +80,7 @@ import math
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
+from .bess_monthly_reconciliation import AnnualBessReconciliationPack
 from .cashflow_v14 import _prepare_cashflow_context, build_annual_rows
 from .cashflow_v14_fx import _hedged_usd
 from .cashflow_v14_production import (
@@ -580,6 +581,9 @@ def build_monthly_cascade(
     interest_paid_series: Optional[List[float]] = None,
     *,
     risk_haircut_rule: Optional[str] = None,
+    monthly_bess_reconciliation: Optional[
+        Mapping[int, AnnualBessReconciliationPack]
+    ] = None,
 ) -> MonthlyCascade:
     """Build the monthly CFADS cascade for a scenario that declares ``cashflow.monthly``.
 
@@ -610,6 +614,7 @@ def build_monthly_cascade(
         extra_depreciable_usd=extra_depreciable_usd,
         senior_fee_lkr_series=senior_fee_lkr_series,
         risk_haircut_rule=risk_haircut_rule,
+        monthly_bess_reconciliation=monthly_bess_reconciliation,
     )
 
 
@@ -623,6 +628,9 @@ def build_monthly_cascade_from_annual_rows(
     extra_depreciable_usd: Optional[float] = None,
     senior_fee_lkr_series: Optional[List[float]] = None,
     risk_haircut_rule: Optional[str] = None,
+    monthly_bess_reconciliation: Optional[
+        Mapping[int, AnnualBessReconciliationPack]
+    ] = None,
 ) -> MonthlyCascade:
     """Cascade pre-built ``annual_rows`` into operating months under ``cashflow.monthly``.
 
@@ -677,6 +685,29 @@ def build_monthly_cascade_from_annual_rows(
         )
     )
 
+    if monthly_bess_reconciliation is not None:
+        if not isinstance(monthly_bess_reconciliation, Mapping):
+            raise ValueError(
+                "monthly_bess_reconciliation must be a mapping from year_index "
+                "to AnnualBessReconciliationPack"
+            )
+        for yr_key, pack in monthly_bess_reconciliation.items():
+            if isinstance(yr_key, bool) or not isinstance(yr_key, int) or yr_key < 0:
+                raise ValueError(
+                    "monthly_bess_reconciliation keys must be non-negative integer "
+                    f"year indices; got {yr_key!r}"
+                )
+            if not isinstance(pack, AnnualBessReconciliationPack):
+                raise ValueError(
+                    f"monthly_bess_reconciliation[{yr_key}] must be an "
+                    f"AnnualBessReconciliationPack; got {type(pack).__name__}"
+                )
+            if pack.year_index != yr_key:
+                raise ValueError(
+                    f"monthly_bess_reconciliation[{yr_key}] has mismatched "
+                    f"pack.year_index={pack.year_index}"
+                )
+
     balances = receivables_balances(annual_list, spec)
     rows: List[Dict[str, Any]] = []
     excess_by_year: List[float] = []
@@ -693,6 +724,11 @@ def build_monthly_cascade_from_annual_rows(
         )
         _check_tariff(annual, tariff, year_index)
         forward = fx_hedge.forward_curve[year_index] if fx_hedge.forward_curve else 0.0
+        bess_pack = (
+            monthly_bess_reconciliation.get(year_index)
+            if monthly_bess_reconciliation is not None
+            else None
+        )
         months = _cascade_year(
             annual,
             tariff=tariff,
@@ -704,6 +740,9 @@ def build_monthly_cascade_from_annual_rows(
             forward=forward,
             receivables_change=receivables_change,
             risk_haircut_rule=effective_rule,
+            calendar=calendar,
+            bess_reconciliation=bess_pack,
+            year_index=year_index,
         )
         for k, line_values in enumerate(months):
             row: Dict[str, Any] = {
@@ -716,6 +755,11 @@ def build_monthly_cascade_from_annual_rows(
             }
             row.update(line_values)
             rows.append(row)
+        annual_bess_ld_lkr = (
+            math.fsum(rec.availability_ld_lkr for rec in bess_pack.commercial)
+            if bess_pack is not None
+            else 0.0
+        )
         excess_lkr = _check_reconciliation(
             annual,
             months,
@@ -724,6 +768,8 @@ def build_monthly_cascade_from_annual_rows(
             hedge_ratio=fx_hedge.hedge_ratio,
             spread=fx_hedge.spread,
             forward=forward,
+            annual_bess_ld_lkr=annual_bess_ld_lkr,
+            params=params,
         )
         excess_by_year.append(excess_lkr)
 
@@ -737,6 +783,15 @@ def build_monthly_cascade_from_annual_rows(
             "haircut in its own adverse direction (posttax - h * |posttax|), so a "
             "negative month inside a positive year is stressed downward rather than "
             "attenuated toward zero."
+        )
+    if monthly_bess_reconciliation:
+        years_list = sorted(monthly_bess_reconciliation)
+        extra_assumptions.append(
+            "bess_revenue_lkr (net of availability_ld_lkr), bess_standby_cost_lkr, "
+            f"and bess_augmentation_capex_lkr for operating year index(es) {years_list} "
+            "use caller-supplied finance.bess_monthly_reconciliation schedules; any "
+            "annual_bess_om_lkr is assumed included inside annual opex_lkr (validated "
+            "not to exceed it), and annual tax_lkr remains the allocated annual figure."
         )
 
     return MonthlyCascade(
@@ -762,6 +817,9 @@ def _cascade_year(
     forward: float,
     receivables_change: Sequence[float] = (0.0,) * MONTHS_PER_YEAR,
     risk_haircut_rule: str = HAIRCUT_RULE_YEAR_SIGN,
+    calendar: Optional[Sequence[Optional[int]]] = None,
+    bess_reconciliation: Optional[AnnualBessReconciliationPack] = None,
+    year_index: int = 0,
 ) -> List[Dict[str, float]]:
     """Run the cascade for the 12 months of one operating year."""
     if risk_haircut_rule not in VALID_HAIRCUT_RULES:
@@ -772,13 +830,56 @@ def _cascade_year(
     fx_rate = float(annual["fx_rate"])
     gross = _split(float(annual["gross_kwh"]), energy_w)
     net = _split(float(annual["net_kwh"]), energy_w)
-    bess = _split(float(annual["bess_revenue_lkr"]), time_w)
     opex_usd = _split(float(annual["opex_usd"]), time_w)
     opex_lkr = _split(float(annual["opex_lkr"]), time_w)
-    standby = _split(float(annual.get("bess_standby_cost_lkr", 0.0)), time_w)
     fee = _split(float(annual["senior_fee_lkr"]), time_w)
     tax = _split(float(annual["tax_lkr"]), time_w)
-    aug = _split(float(annual["bess_augmentation_capex_lkr"]), time_w)
+    if bess_reconciliation is not None:
+        if not isinstance(bess_reconciliation, AnnualBessReconciliationPack):
+            raise ValueError(
+                "bess_reconciliation must be an AnnualBessReconciliationPack; "
+                f"got {type(bess_reconciliation).__name__}"
+            )
+        if bess_reconciliation.year_index != year_index:
+            raise ValueError(
+                f"bess_reconciliation.year_index ({bess_reconciliation.year_index}) "
+                f"does not match operating year_index ({year_index})"
+            )
+        if len(bess_reconciliation.commercial) != MONTHS_PER_YEAR:
+            raise ValueError(
+                f"bess_reconciliation must carry exactly {MONTHS_PER_YEAR} "
+                f"commercial records; got {len(bess_reconciliation.commercial)}"
+            )
+        by_month = {rec.month: rec for rec in bess_reconciliation.commercial}
+        if set(by_month) != set(range(1, MONTHS_PER_YEAR + 1)):
+            raise ValueError(
+                "bess_reconciliation must carry 12 distinct calendar-month records "
+                f"(1..12); got {sorted(by_month)}"
+            )
+        if (
+            bess_reconciliation.annual_bess_om_lkr > 0.0
+            and float(annual["opex_lkr"]) < bess_reconciliation.annual_bess_om_lkr
+        ):
+            raise ValueError(
+                f"Operating year {year_index + 1}: bess_reconciliation carries "
+                f"annual_bess_om_lkr={bess_reconciliation.annual_bess_om_lkr:.2f} LKR "
+                f"exceeding annual opex_lkr={float(annual['opex_lkr']):.2f} LKR; "
+                "include BESS O&M inside annual opex_lkr so it cannot be silently dropped."
+            )
+        month_order: List[int] = []
+        for k in range(MONTHS_PER_YEAR):
+            cal_m = calendar[k] if calendar is not None else None
+            month_order.append(cal_m if cal_m is not None else k + 1)
+        bess = [
+            by_month[m].total_bess_revenue_lkr - by_month[m].availability_ld_lkr
+            for m in month_order
+        ]
+        standby = [by_month[m].standby_cost_lkr for m in month_order]
+        aug = [by_month[m].augmentation_capex_lkr for m in month_order]
+    else:
+        bess = _split(float(annual["bess_revenue_lkr"]), time_w)
+        standby = _split(float(annual.get("bess_standby_cost_lkr", 0.0)), time_w)
+        aug = _split(float(annual["bess_augmentation_capex_lkr"]), time_w)
     haircut_pct = float(annual["risk_haircut_pct"])
     # Under `year_sign` (dolphin 1 default), the year's adverse factor applies to every
     # month so mixed-sign months still sum back to the annual figure. Under
@@ -876,24 +977,73 @@ def _check_reconciliation(
     hedge_ratio: float = 0.0,
     spread: float = 0.0,
     forward: float = 0.0,
+    annual_bess_ld_lkr: float = 0.0,
+    params: Optional[Mapping[str, Any]] = None,
 ) -> float:
     """Refuse a year whose 12 months do not add back to the annual engine's figures.
 
     Under ``month_adverse``, every pre-haircut line adds back exactly, and
     ``risk_haircut_amount_lkr`` / ``cfads_final_lkr`` / ``cfads_usd`` reconcile against
     the exact triangle-inequality excess ``h * (sum(|p_k|) - |sum(p_k)|) >= 0``.
+    When ``annual_bess_ld_lkr`` is non-zero (from an opt-in
+    :class:`AnnualBessReconciliationPack`), expected revenue/statutory/EBITDA/CFADS
+    lines are adjusted explicitly by that LD deduction so LDs are never silently dropped.
     Returns that non-negative LKR excess (``0.0`` under ``year_sign`` or same-sign months).
     """
     tol = _tolerance(annual)
     fx_rate = float(annual["fx_rate"])
+    haircut_pct = float(annual["risk_haircut_pct"])
+    year_posttax = float(annual["posttax_cfads_lkr"])
+
+    ld_stat: Dict[str, float] = {
+        "success_fee": 0.0,
+        "environmental_surcharge": 0.0,
+        "social_services_levy": 0.0,
+        "total_statutory_deductions": 0.0,
+    }
+    ld_ebitda_delta = 0.0
+    ld_rev_usd = 0.0
+    cfads_ld_delta_lkr = 0.0
+    ld_cfads_usd = 0.0
+    want_haircut_ld: Optional[float] = None
+    adj_posttax = year_posttax
+    if annual_bess_ld_lkr != 0.0:
+        if params is None:
+            raise ValueError(
+                "params must be supplied to _check_reconciliation when "
+                "annual_bess_ld_lkr is non-zero"
+            )
+        ld_stat = _calculate_statutory_deductions(
+            annual_bess_ld_lkr,
+            float(params["success_fee_pct"]),
+            float(params["env_surcharge_pct"]),
+            float(params["social_levy_pct"]),
+        )
+        ld_ebitda_delta = annual_bess_ld_lkr - ld_stat["total_statutory_deductions"]
+        adj_posttax = year_posttax - ld_ebitda_delta
+        if risk_haircut_rule == HAIRCUT_RULE_YEAR_SIGN:
+            factor = (1.0 - haircut_pct) if year_posttax >= 0.0 else (1.0 + haircut_pct)
+            want_haircut_ld = adj_posttax * (1.0 - factor)
+        else:
+            want_haircut_ld = haircut_pct * abs(adj_posttax)
+        cfads_ld_delta_lkr = (
+            year_posttax - float(annual["risk_haircut_amount_lkr"])
+        ) - (adj_posttax - want_haircut_ld)
+        if fx_rate > 0.0:
+            ld_rev_usd = _hedged_usd(
+                annual_bess_ld_lkr, fx_rate, forward, hedge_ratio, spread
+            )
+            ld_cfads_usd = _hedged_usd(
+                cfads_ld_delta_lkr, fx_rate, forward, hedge_ratio, spread
+            )
+
     excess_lkr = 0.0
     excess_usd = 0.0
     if risk_haircut_rule == HAIRCUT_RULE_MONTH_ADVERSE:
-        haircut_pct = float(annual["risk_haircut_pct"])
         monthly_abs_posttax = math.fsum(
             abs(float(m["posttax_cfads_lkr"])) for m in months
         )
-        annual_abs_posttax = abs(float(annual["posttax_cfads_lkr"]))
+        annual_abs_posttax = abs(adj_posttax)
         raw_excess = haircut_pct * (monthly_abs_posttax - annual_abs_posttax)
         if abs(raw_excess) > tol:
             excess_lkr = max(0.0, raw_excess)
@@ -912,6 +1062,27 @@ def _check_reconciliation(
             continue
         total = math.fsum(float(m[line]) for m in months)
         want = float(annual[line])
+        if annual_bess_ld_lkr != 0.0:
+            if line in ("bess_revenue_lkr", "revenue_lkr"):
+                want -= annual_bess_ld_lkr
+            elif line == "success_fee_lkr":
+                want -= ld_stat["success_fee"]
+            elif line == "env_surcharge_lkr":
+                want -= ld_stat["environmental_surcharge"]
+            elif line == "social_levy_lkr":
+                want -= ld_stat["social_services_levy"]
+            elif line == "total_statutory_deductions_lkr":
+                want -= ld_stat["total_statutory_deductions"]
+            elif line in ("ebitda_lkr", "posttax_cfads_lkr"):
+                want -= ld_ebitda_delta
+            elif line == "risk_haircut_amount_lkr" and want_haircut_ld is not None:
+                want = want_haircut_ld
+            elif line == "cfads_final_lkr":
+                want -= cfads_ld_delta_lkr
+            elif line == "revenue_usd":
+                want -= ld_rev_usd
+            elif line == "cfads_usd":
+                want -= ld_cfads_usd
         if risk_haircut_rule == HAIRCUT_RULE_MONTH_ADVERSE:
             if line == "risk_haircut_amount_lkr":
                 want = want + excess_lkr
