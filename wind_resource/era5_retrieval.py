@@ -32,14 +32,15 @@ from __future__ import annotations
 
 import dataclasses
 import datetime as _dt
-import glob
 import json
 import logging
 import os
+import shutil
+import stat
 import zipfile
 from dataclasses import dataclass
-from pathlib import Path
-from typing import Any, Callable, Dict, Mapping, Optional, Tuple
+from pathlib import Path, PurePosixPath
+from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
 
 import numpy as np
 import pandas as pd
@@ -95,6 +96,263 @@ def load_shear_defaults(path: Path = ERA5_ANALYSIS_CONFIG_PATH) -> Dict[str, flo
 
 
 SHEAR_DEFAULTS = load_shear_defaults()
+
+
+def is_bool_like(value: Any) -> bool:
+    """Return True for Python ``bool`` or NumPy ``bool_``/``bool`` scalars."""
+    return isinstance(value, bool) or (
+        type(value).__name__ in ("bool", "bool_")
+        and type(value).__module__.startswith("numpy")
+    )
+
+
+def validate_lat_lon(
+    lat: Any,
+    lon: Any,
+    *,
+    where: str = "coordinates",
+) -> Tuple[float, float]:
+    """Validate geographic ``(latitude, longitude)`` as finite non-bool degrees."""
+    if is_bool_like(lat) or not isinstance(lat, (int, float, np.number)):
+        raise ValueError(f"{where}: latitude must be a finite number, got {lat!r}")
+    if is_bool_like(lon) or not isinstance(lon, (int, float, np.number)):
+        raise ValueError(f"{where}: longitude must be a finite number, got {lon!r}")
+    lat_f = float(lat)
+    lon_f = float(lon)
+    if not np.isfinite(lat_f) or not (-90.0 <= lat_f <= 90.0):
+        raise ValueError(
+            f"{where}: latitude must be finite and within [-90, 90], got {lat!r}"
+        )
+    if not np.isfinite(lon_f) or not (-180.0 <= lon_f <= 180.0):
+        raise ValueError(
+            f"{where}: longitude must be finite and within [-180, 180], got {lon!r}"
+        )
+    return lat_f, lon_f
+
+
+def sanitize_site_slug(raw_name: Any, *, field_name: str = "project_name") -> str:
+    """Validate a site/project identifier and return a traversal-free filename slug."""
+    if is_bool_like(raw_name) or not isinstance(raw_name, str):
+        raise ValueError(f"{field_name} must be a non-empty string, got {raw_name!r}")
+    if "\x00" in raw_name or any(ord(ch) < 32 for ch in raw_name):
+        raise ValueError(f"{field_name} contains disallowed control/null characters")
+    if "/" in raw_name or "\\" in raw_name or ":" in raw_name or ".." in raw_name:
+        raise ValueError(
+            f"{field_name} contains disallowed path traversal or separator characters: {raw_name!r}"
+        )
+    stripped = raw_name.strip()
+    if not stripped or stripped in {".", ".."}:
+        raise ValueError(
+            f"{field_name} must be a non-empty site name, got {raw_name!r}"
+        )
+    slug = "_".join(stripped.lower().split())
+    if not slug or slug in {".", ".."} or "/" in slug or "\\" in slug or ".." in slug:
+        raise ValueError(f"{field_name} resolved to an unsafe slug: {raw_name!r}")
+    return slug
+
+
+def ensure_confined_child(base_dir: Path, child_name: str) -> Path:
+    """Return ``base_dir / child_name`` after enforcing directory and symlink confinement."""
+    if base_dir.is_symlink():
+        raise ValueError(f"Refusing symlink output/cache directory: {base_dir}")
+    if (
+        not child_name
+        or "\x00" in child_name
+        or "/" in child_name
+        or "\\" in child_name
+        or child_name in {".", ".."}
+        or ".." in PurePosixPath(child_name).parts
+    ):
+        raise ValueError(f"Unsafe child filename {child_name!r} for {base_dir}")
+    candidate = base_dir / child_name
+    if candidate.is_symlink():
+        raise ValueError(f"Refusing symlink target path: {candidate}")
+    resolved_base = base_dir.resolve()
+    resolved_candidate = candidate.resolve()
+    if (
+        not resolved_candidate.is_relative_to(resolved_base)
+        or resolved_candidate == resolved_base
+    ):
+        raise ValueError(
+            f"Target path {candidate} escapes confined directory {base_dir}"
+        )
+    return candidate
+
+
+def _haversine_central_angle_rad(
+    lat1_deg: float,
+    lon1_deg: float,
+    lat2_deg: np.ndarray,
+    lon2_deg: np.ndarray,
+) -> np.ndarray:
+    """Great-circle central angle (radians) with wrapped longitude handling."""
+    phi1 = np.deg2rad(lat1_deg)
+    phi2 = np.deg2rad(lat2_deg)
+    dphi = phi2 - phi1
+    dlon_deg = ((lon2_deg - lon1_deg + 180.0) % 360.0) - 180.0
+    dlambda = np.deg2rad(dlon_deg)
+    a = (
+        np.sin(dphi * 0.5) ** 2
+        + np.cos(phi1) * np.cos(phi2) * np.sin(dlambda * 0.5) ** 2
+    )
+    return np.asarray(2.0 * np.arcsin(np.sqrt(np.clip(a, 0.0, 1.0))), dtype="float64")
+
+
+def select_nearest_era5_cell(ds: Any, target_lat: Any, target_lon: Any) -> Any:
+    """Select the single nearest ``(latitude, longitude)`` grid cell from an ERA5 dataset."""
+    lat_f, lon_f = validate_lat_lon(
+        target_lat, target_lon, where="ERA5 target location"
+    )
+    coords = getattr(ds, "coords", None)
+    if coords is None:
+        return ds
+
+    lat_name = next((n for n in ("latitude", "lat") if n in coords), None)
+    lon_name = next((n for n in ("longitude", "lon") if n in coords), None)
+    selected = ds
+
+    if lat_name is not None and lon_name is not None:
+        lat_da = selected[lat_name]
+        lon_da = selected[lon_name]
+        lat_dims = tuple(getattr(lat_da, "dims", ()))
+        lon_dims = tuple(getattr(lon_da, "dims", ()))
+        lat_vals = np.asarray(lat_da.values, dtype="float64")
+        lon_vals = np.asarray(lon_da.values, dtype="float64")
+        if lat_vals.size == 0 or lon_vals.size == 0:
+            raise ValueError("ERA5 dataset spatial coordinate arrays must be non-empty")
+        if not (np.all(np.isfinite(lat_vals)) and np.all(np.isfinite(lon_vals))):
+            raise ValueError(
+                "ERA5 dataset spatial coordinates contain non-finite values"
+            )
+        if np.any((lat_vals < -90.0) | (lat_vals > 90.0)):
+            raise ValueError("ERA5 dataset latitude coordinates fall outside [-90, 90]")
+
+        if len(lat_dims) == 1 and len(lon_dims) == 1 and lat_dims[0] != lon_dims[0]:
+            lat_2d, lon_2d = np.meshgrid(lat_vals, lon_vals, indexing="ij")
+            angles = _haversine_central_angle_rad(lat_f, lon_f, lat_2d, lon_2d)
+            i_lat, i_lon = np.unravel_index(int(np.argmin(angles)), angles.shape)
+            selected = selected.isel({lat_dims[0]: int(i_lat), lon_dims[0]: int(i_lon)})
+        elif (
+            len(lat_dims) >= 1
+            and lat_dims == lon_dims
+            and lat_vals.shape == lon_vals.shape
+        ):
+            angles = _haversine_central_angle_rad(lat_f, lon_f, lat_vals, lon_vals)
+            idx_tuple = np.unravel_index(int(np.argmin(angles)), angles.shape)
+            selected = selected.isel(
+                {dim: int(idx) for dim, idx in zip(lat_dims, idx_tuple, strict=True)}
+            )
+        elif len(lat_dims) != 0 or len(lon_dims) != 0:
+            raise ValueError(
+                f"Unsupported ERA5 spatial coordinate dimensions: "
+                f"{lat_name}={lat_dims}, {lon_name}={lon_dims}"
+            )
+
+    sizes = getattr(selected, "sizes", None)
+    if isinstance(sizes, Mapping):
+        extra_singleton: Dict[str, int] = {}
+        extra_multi: Dict[str, int] = {}
+        for dim_name, dim_size in sizes.items():
+            if dim_name in ("time", "valid_time"):
+                continue
+            size_i = int(dim_size)
+            if size_i == 1:
+                extra_singleton[str(dim_name)] = 0
+            elif size_i > 1:
+                extra_multi[str(dim_name)] = size_i
+        if extra_multi:
+            raise ValueError(
+                f"ERA5 dataset retains unresolved non-time dimensions {extra_multi}; "
+                "refusing ambiguous multi-dimensional flattening"
+            )
+        if extra_singleton and hasattr(selected, "isel"):
+            selected = selected.isel(extra_singleton)
+
+    return selected
+
+
+def assert_unique_timestamps(
+    timestamps: Any,
+    *,
+    where: str = "ERA5 dataset",
+) -> pd.DatetimeIndex:
+    """Validate that ``timestamps`` is non-empty, free of ``NaT``, and strictly unique."""
+    idx = pd.DatetimeIndex(pd.to_datetime(timestamps))
+    if len(idx) == 0:
+        raise ValueError(f"{where}: timestamp series is empty")
+    if idx.hasnans:
+        raise ValueError(f"{where}: timestamp series contains NaT/null entries")
+    if idx.has_duplicates:
+        dup_count = int(idx.duplicated().sum())
+        raise ValueError(
+            f"{where}: timestamp series contains {dup_count} duplicate timestamp(s)"
+        )
+    return idx
+
+
+def compute_bounded_wind_shear(
+    ws_low: Any,
+    ws_high: Any,
+    *,
+    h_low: float,
+    h_high: float,
+    alpha_min: float,
+    alpha_max: float,
+    alpha_default: float,
+) -> np.ndarray:
+    """Compute bounded power-law wind shear ``alpha``, replacing calm/non-finite ratios with ``alpha_default``."""
+    if (
+        is_bool_like(h_low)
+        or is_bool_like(h_high)
+        or not isinstance(h_low, (int, float, np.number))
+        or not isinstance(h_high, (int, float, np.number))
+    ):
+        raise ValueError("Reference heights h_low and h_high must be finite numbers")
+    h_lo_f = float(h_low)
+    h_hi_f = float(h_high)
+    if not (np.isfinite(h_lo_f) and np.isfinite(h_hi_f)) or not (0.0 < h_lo_f < h_hi_f):
+        raise ValueError(
+            f"Reference heights must satisfy 0 < h_low < h_high, got ({h_low!r}, {h_high!r})"
+        )
+    for label, val in (
+        ("alpha_min", alpha_min),
+        ("alpha_max", alpha_max),
+        ("alpha_default", alpha_default),
+    ):
+        if (
+            is_bool_like(val)
+            or not isinstance(val, (int, float, np.number))
+            or not np.isfinite(float(val))
+        ):
+            raise ValueError(f"{label} must be a finite number, got {val!r}")
+    a_min = float(alpha_min)
+    a_max = float(alpha_max)
+    a_def = float(alpha_default)
+    if not (a_min <= a_def <= a_max):
+        raise ValueError(
+            f"Shear bounds must satisfy alpha_min <= alpha_default <= alpha_max, "
+            f"got ({a_min}, {a_def}, {a_max})"
+        )
+
+    ws_lo_arr = np.asarray(ws_low, dtype="float64")
+    ws_hi_arr = np.asarray(ws_high, dtype="float64")
+    if ws_lo_arr.shape != ws_hi_arr.shape:
+        raise ValueError(
+            f"Wind speed arrays must have identical shape, got {ws_lo_arr.shape} vs {ws_hi_arr.shape}"
+        )
+    if not (np.all(np.isfinite(ws_lo_arr)) and np.all(np.isfinite(ws_hi_arr))):
+        raise ValueError("Wind speed arrays contain non-finite (NaN/inf) values")
+    if np.any(ws_lo_arr < 0.0) or np.any(ws_hi_arr < 0.0):
+        raise ValueError("Wind speed magnitudes must be non-negative")
+
+    denom = float(np.log(h_hi_f / h_lo_f))
+    with np.errstate(divide="ignore", invalid="ignore"):
+        raw_alpha = np.log(ws_hi_arr / ws_lo_arr) / denom
+    # Both 0/0 (NaN) AND calm single-level zeros (x/0 -> +inf, 0/x -> -inf) are
+    # boundary-layer calm singularities, NOT physical alpha_max / alpha_min extremes (#2912).
+    valid = (ws_lo_arr > 0.0) & (ws_hi_arr > 0.0) & np.isfinite(raw_alpha)
+    filled = np.where(valid, raw_alpha, a_def)
+    return np.asarray(np.clip(filled, a_min, a_max), dtype="float64")
 
 
 def _require_latest_window(ref: Dict[str, Any], where: str) -> Tuple[int, int]:
@@ -209,6 +467,14 @@ class ERA5RequestConfig:
     # provenance block and NEVER feeds the wake-loss / AEP path (that is the KPI-moving #853.3).
     wind_rose_sectors: int = 12
 
+    def __post_init__(self) -> None:
+        sanitize_site_slug(self.project_name, field_name="project_name")
+        lat_f, lon_f = validate_lat_lon(
+            self.latitude, self.longitude, where="ERA5RequestConfig"
+        )
+        object.__setattr__(self, "latitude", lat_f)
+        object.__setattr__(self, "longitude", lon_f)
+
     @classmethod
     def from_yaml(cls, path: str) -> "ERA5RequestConfig":
         """Load a request config from YAML (``project:``, ``download:``, ``turbine:``, ``losses:``)."""
@@ -218,10 +484,15 @@ class ERA5RequestConfig:
         dl = raw.get("download", {})
         turb = raw.get("turbine", {})
         start_year, end_year, mode = _resolve_reference(dl)
+        raw_name = proj["name"]
+        sanitize_site_slug(raw_name, field_name="project.name")
+        lat_f, lon_f = validate_lat_lon(
+            proj["latitude"], proj["longitude"], where="project"
+        )
         return cls(
-            project_name=str(proj["name"]),
-            latitude=float(proj["latitude"]),
-            longitude=float(proj["longitude"]),
+            project_name=raw_name,
+            latitude=lat_f,
+            longitude=lon_f,
             start_year=start_year,
             end_year=end_year,
             # Turbine identity is config-required (ARCH-01) — no EN-171/23/150 m
@@ -297,6 +568,113 @@ def ensure_cdsapirc(
     return rc
 
 
+def _extract_single_netcdf_from_zip(zip_path: Path, extract_dir: Path) -> Path:
+    """Validate archive members against ZipSlip/symlinks and extract the single ``.nc`` file."""
+    if zip_path.is_symlink():
+        raise ValueError(f"Refusing symlink archive path: {zip_path}")
+    if extract_dir.is_symlink():
+        raise ValueError(f"Refusing symlink extraction directory: {extract_dir}")
+    extract_dir.mkdir(parents=True, exist_ok=True)
+    resolved_extract_dir = extract_dir.resolve()
+
+    with zipfile.ZipFile(zip_path) as zf:
+        infos = zf.infolist()
+        regular_entries: List[Tuple[zipfile.ZipInfo, Path]] = []
+        nc_targets: List[Path] = []
+
+        for info in infos:
+            member = info.filename
+            if (
+                not member
+                or "\x00" in member
+                or "\\" in member
+                or ":" in member
+                or member.startswith("/")
+            ):
+                raise ValueError(f"Unsafe zip member path in {zip_path}: {member!r}")
+            raw_parts = (
+                member.rstrip("/").split("/") if info.is_dir() else member.split("/")
+            )
+            if not raw_parts or any(part in ("", ".", "..") for part in raw_parts):
+                raise ValueError(
+                    f"Unsafe relative/traversal zip member in {zip_path}: {member!r}"
+                )
+            posix_rel = PurePosixPath(member)
+            if posix_rel.is_absolute():
+                raise ValueError(
+                    f"Unsafe absolute zip member in {zip_path}: {member!r}"
+                )
+
+            unix_mode = (info.external_attr >> 16) & 0xFFFF
+            file_type = stat.S_IFMT(unix_mode)
+            if stat.S_ISLNK(unix_mode):
+                raise ValueError(
+                    f"Refusing symlink zip member in {zip_path}: {member!r}"
+                )
+            if (
+                file_type != 0
+                and not info.is_dir()
+                and not stat.S_ISREG(unix_mode)
+                and not stat.S_ISDIR(unix_mode)
+            ):
+                raise ValueError(
+                    f"Refusing non-regular zip member in {zip_path}: {member!r}"
+                )
+
+            target_path = extract_dir.joinpath(*posix_rel.parts)
+            # Check every prefix inside extract_dir so pre-existing symlinks cannot redirect writes.
+            cursor = extract_dir
+            for part in posix_rel.parts:
+                cursor = cursor / part
+                if cursor.is_symlink():
+                    raise ValueError(
+                        f"Refusing extraction through symlink {cursor} in {extract_dir}"
+                    )
+
+            resolved_target = target_path.resolve()
+            if not resolved_target.is_relative_to(resolved_extract_dir):
+                raise ValueError(
+                    f"Zip member {member!r} escapes extraction directory {extract_dir}"
+                )
+            if info.is_dir():
+                continue
+            if resolved_target == resolved_extract_dir:
+                raise ValueError(f"Invalid zip member target {member!r} in {zip_path}")
+            regular_entries.append((info, target_path))
+            if target_path.suffix.lower() == ".nc":
+                nc_targets.append(target_path)
+
+        if not nc_targets:
+            raise RuntimeError(f"No NetCDF found in CDS response {zip_path}")
+        if len(nc_targets) > 1:
+            names = [p.name for p in nc_targets]
+            raise ValueError(
+                f"Ambiguous CDS response {zip_path}: expected exactly 1 NetCDF (.nc) "
+                f"member, found {len(nc_targets)}: {names}"
+            )
+
+        for info, target_path in regular_entries:
+            target_path.parent.mkdir(parents=True, exist_ok=True)
+            with (
+                zf.open(info, "r") as src_stream,
+                open(target_path, "wb") as dst_stream,
+            ):
+                shutil.copyfileobj(src_stream, dst_stream)
+
+    extracted_nc = nc_targets[0]
+    all_dir_ncs = sorted(
+        p
+        for p in extract_dir.rglob("*")
+        if (p.is_file() or p.is_symlink()) and p.suffix.lower() == ".nc"
+    )
+    if len(all_dir_ncs) != 1 or all_dir_ncs[0].resolve() != extracted_nc.resolve():
+        raise ValueError(
+            f"Ambiguous NetCDF state in {extract_dir}: expected single {extracted_nc.name}, "
+            f"found {[p.name for p in all_dir_ncs]}"
+        )
+    return extracted_nc
+
+
 def retrieve_era5_timeseries(config: ERA5RequestConfig) -> Path:
     """Download the ERA5 point timeseries for the configured site; return the .nc path.
 
@@ -311,17 +689,24 @@ def retrieve_era5_timeseries(config: ERA5RequestConfig) -> Path:
             "ERA5 retrieval requires the [wind] extra: pip install cdsapi xarray netcdf4"
         ) from exc
 
+    safe = sanitize_site_slug(config.project_name, field_name="project_name")
+    lat_f, lon_f = validate_lat_lon(
+        config.latitude, config.longitude, where="ERA5RequestConfig"
+    )
     ensure_cdsapirc()
     out_dir = Path(config.output_dir)
+    if out_dir.is_symlink():
+        raise ValueError(f"Refusing symlink output_dir: {out_dir}")
     out_dir.mkdir(parents=True, exist_ok=True)
-    safe = config.project_name.lower().replace(" ", "_")
-    zip_path = out_dir / f"era5_{safe}_{config.start_year}_{config.end_year}.zip"
+    zip_path = ensure_confined_child(
+        out_dir, f"era5_{safe}_{config.start_year}_{config.end_year}.zip"
+    )
 
     logger.info(
         "Retrieving ERA5 timeseries for %s (%.4f, %.4f) %s",
         config.project_name,
-        config.latitude,
-        config.longitude,
+        lat_f,
+        lon_f,
         config.date_range,
     )
     client = cdsapi.Client()
@@ -329,22 +714,19 @@ def retrieve_era5_timeseries(config: ERA5RequestConfig) -> Path:
         ERA5_TIMESERIES_DATASET,
         {
             "variable": list(ERA5_WIND_VARIABLES),
-            "location": {"longitude": config.longitude, "latitude": config.latitude},
+            "location": {"longitude": lon_f, "latitude": lat_f},
             "date": [config.date_range],
             "data_format": "netcdf",
         },
         str(zip_path),
     )
 
-    extract_dir = out_dir / f"{safe}_{config.start_year}_{config.end_year}"
-    extract_dir.mkdir(parents=True, exist_ok=True)
-    with zipfile.ZipFile(zip_path) as zf:
-        zf.extractall(extract_dir)
-    ncs = sorted(glob.glob(str(extract_dir / "*.nc")))
-    if not ncs:
-        raise RuntimeError(f"No NetCDF found in CDS response {zip_path}")
-    logger.info("Extracted %s", ncs[0])
-    return Path(ncs[0])
+    extract_dir = ensure_confined_child(
+        out_dir, f"{safe}_{config.start_year}_{config.end_year}"
+    )
+    nc_path = _extract_single_netcdf_from_zip(zip_path, extract_dir)
+    logger.info("Extracted %s", nc_path)
+    return nc_path
 
 
 def _met_direction_deg(u: np.ndarray, v: np.ndarray) -> np.ndarray:
@@ -417,18 +799,47 @@ def build_hub_height_series(nc_path: Path, config: ERA5RequestConfig) -> pd.Data
     imp_rcpt, abi_rcpt = _ensure_netcdf_abi_qualified()
     import xarray as xr
 
-    ds = xr.open_dataset(nc_path)
-    tname = "valid_time" if "valid_time" in ds.coords else "time"
-    times = pd.to_datetime(ds[tname].values)
+    raw_ds = xr.open_dataset(nc_path)
+    try:
+        ds = select_nearest_era5_cell(raw_ds, config.latitude, config.longitude)
+        if "valid_time" in ds.coords:
+            tname = "valid_time"
+        elif "time" in ds.coords:
+            tname = "time"
+        else:
+            raise KeyError(
+                f"Neither 'valid_time' nor 'time' found in ERA5 dataset coords {list(ds.coords)}"
+            )
+        times = assert_unique_timestamps(
+            ds[tname].values, where=f"ERA5 NetCDF {nc_path}"
+        )
 
-    def comp(*names: str) -> np.ndarray:
-        for n in names:
-            if n in ds:
-                return np.asarray(ds[n].values, dtype="float64").ravel()
-        raise KeyError(f"None of {names} in ERA5 dataset {list(ds.data_vars)}")
+        def comp(*names: str) -> np.ndarray:
+            for n in names:
+                if n in ds:
+                    arr = np.asarray(ds[n].values, dtype="float64")
+                    if arr.ndim != 1 or len(arr) != len(times):
+                        raise ValueError(
+                            f"ERA5 variable {n!r} has shape {arr.shape}; expected 1-D ({len(times)},)"
+                        )
+                    if not np.all(np.isfinite(arr)):
+                        raise ValueError(
+                            f"ERA5 variable {n!r} contains non-finite (NaN/inf) values"
+                        )
+                    return arr
+            raise KeyError(f"None of {names} in ERA5 dataset {list(ds.data_vars)}")
 
-    u10, v10 = comp("u10"), comp("v10")
-    u100, v100 = comp("u100"), comp("v100")
+        u10, v10 = comp("u10", "10m_u_component_of_wind"), comp(
+            "v10", "10m_v_component_of_wind"
+        )
+        u100, v100 = comp("u100", "100m_u_component_of_wind"), comp(
+            "v100", "100m_v_component_of_wind"
+        )
+    finally:
+        close_fn = getattr(raw_ds, "close", None)
+        if callable(close_fn):
+            close_fn()
+
     ws10 = np.hypot(u10, v10)
     ws100 = np.hypot(u100, v100)
     # Met-convention direction (0 = North, clockwise) at both reference heights — the
@@ -438,14 +849,16 @@ def build_hub_height_series(nc_path: Path, config: ERA5RequestConfig) -> pd.Data
     h_lo = config.reference_height_low_m
     h_hi = config.reference_height_high_m
     h_t = config.hub_height_m
-    with np.errstate(divide="ignore", invalid="ignore"):
-        alpha = np.log(ws100 / ws10) / np.log(h_hi / h_lo)
-    # Fill an uncomputable alpha with the coastal/neutral default (not the clip floor),
-    # then bound to the physical shear range (audit D13, #580).
-    alpha = np.clip(
-        np.nan_to_num(alpha, nan=config.alpha_default),
-        config.alpha_min,
-        config.alpha_max,
+    # Fill any uncomputable/calm alpha (0/0 NaN OR single-level zero +/-inf) with the
+    # coastal/neutral default before bounding to [alpha_min, alpha_max] (#580, #2912).
+    alpha = compute_bounded_wind_shear(
+        ws10,
+        ws100,
+        h_low=h_lo,
+        h_high=h_hi,
+        alpha_min=config.alpha_min,
+        alpha_max=config.alpha_max,
+        alpha_default=config.alpha_default,
     )
     # #994: a caller-supplied constant shear REPLACES the data-derived per-hour alpha
     # for every hour (still physically clipped), so the requested shear actually moves

@@ -1,0 +1,23 @@
+title: nan_to_num leaves infinities as huge floats that clip to physical bounds
+theme: finance-and-energy
+status: active
+recorded: '2026-12-26'
+applies_when: Computing log ratios or quotients where either numerator or denominator can reach zero
+failure: Calm lower-level wind ws10 = 0 with ws100 > 0 yielded +inf shear; np.nan_to_num turned +inf into floatmax and np.clip pinned it to alpha_max = 0.40 instead of alpha_default = 0.143.
+practice: Mask strictly positive finite operands and use np.where(valid & np.isfinite(ratio), ratio, default) before physical range clipping rather than relying on np.nan_to_num or Series.fillna.
+rules:
+- FIN-02
+- TEST-01
+coverage: partial
+check:
+  kind: automated
+  path: tests/wind/test_d07_era5_nearest_containment_shear_abi_2912.py
+sources:
+- grok
+- agy
+evidence:
+- '#2912'
+- wind_resource/era5_retrieval.py
+- wind_resource/era5_fetcher.py
+- scripts/process_era5_wind_data.py
+- tests/wind/test_d07_era5_nearest_containment_shear_abi_2912.py

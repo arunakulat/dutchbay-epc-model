@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import importlib
 import re
+import warnings
 from dataclasses import dataclass
 from typing import Any, Callable, Final
 
@@ -50,6 +51,8 @@ def _parse_major(version: str) -> int | None:
 
 
 def _classify_import_exception(exc: BaseException) -> str:
+    if isinstance(exc, RuntimeWarning):
+        return "abi_mismatch"
     msg = str(exc).lower()
     if isinstance(exc, ValueError) and (
         "dtype size changed" in msg
@@ -65,6 +68,16 @@ def _classify_import_exception(exc: BaseException) -> str:
             return "abi_mismatch"
         return "native_load_error"
     return "native_load_error"
+
+
+def _import_with_warning_guard(
+    module_name: str,
+    importer: Callable[[str], Any],
+) -> Any:
+    """Import ``module_name`` with ``RuntimeWarning`` promoted to failure (#2912)."""
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", RuntimeWarning)
+        return importer(module_name)
 
 
 def _fail(
@@ -102,8 +115,8 @@ def qualify_numpy_netcdf4_imports(
 ) -> NativeImportQualificationReceipt:
     """Qualify ``numpy`` and ``netCDF4`` (and optionally ``xarray``) native imports."""
     try:
-        np_mod = importer("numpy")
-    except (ImportError, OSError, ValueError) as exc:
+        np_mod = _import_with_warning_guard("numpy", importer)
+    except (ImportError, OSError, ValueError, RuntimeWarning) as exc:
         return _fail(
             strict=strict,
             category=_classify_import_exception(exc),
@@ -127,8 +140,8 @@ def qualify_numpy_netcdf4_imports(
         )
 
     try:
-        nc_mod = importer("netCDF4")
-    except (ImportError, OSError, ValueError) as exc:
+        nc_mod = _import_with_warning_guard("netCDF4", importer)
+    except (ImportError, OSError, ValueError, RuntimeWarning) as exc:
         return _fail(
             strict=strict,
             category=_classify_import_exception(exc),
@@ -162,8 +175,8 @@ def qualify_numpy_netcdf4_imports(
     xr_version: str | None = None
     if require_xarray:
         try:
-            xr_mod = importer("xarray")
-        except (ImportError, OSError, ValueError) as exc:
+            xr_mod = _import_with_warning_guard("xarray", importer)
+        except (ImportError, OSError, ValueError, RuntimeWarning) as exc:
             return _fail(
                 strict=strict,
                 category=_classify_import_exception(exc),
