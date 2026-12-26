@@ -743,3 +743,36 @@ def test_render_fields_and_validation_edges(cat, lender, tmp_path):
         build_intake_record(bad_ann2, catalog=cat)
     with pytest.raises(RunIntakeError, match="unknown intake field"):
         cat.field("no.such")
+
+
+def test_run_intake_cli_refuses_omegaconf_interpolation_without_leaking_env_secret(
+    tmp_path: Path,
+) -> None:
+    """#2909: scripts/run_intake.py blocks ${...} interpolation and never leaks env secrets."""
+    import os
+
+    sentinel = "SENTINEL_RUN_INTAKE_JWT_SECRET_DO_NOT_LEAK_2909"
+    env = {**os.environ, "DUTCHBAY_JWT_SECRET": sentinel}
+    cmd = [sys.executable, str(ROOT / "scripts" / "run_intake.py")]
+
+    payloads = [
+        ["render", "--out", str(tmp_path / "${oc.env:DUTCHBAY_JWT_SECRET}.html")],
+        ["command=render", f"out={tmp_path}/${{oc.env:DUTCHBAY_JWT_SECRET}}.html"],
+        ["serve", "--port", "${oc.env:DUTCHBAY_JWT_SECRET}"],
+        ["command=${oc.env:DUTCHBAY_JWT_SECRET}"],
+    ]
+    for cli_args in payloads:
+        res = subprocess.run(
+            [*cmd, *cli_args],
+            cwd=tmp_path,
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert res.returncode != 0
+        assert sentinel not in res.stdout
+        assert sentinel not in res.stderr
+        assert "interpolation syntax" in res.stderr
+    for created in tmp_path.rglob("*"):
+        assert sentinel not in str(created)

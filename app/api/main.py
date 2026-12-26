@@ -58,7 +58,11 @@ from analytics.executive_workbook import emit_executive_workbook_from_pipeline
 from analytics.schema_guard import ConfigValidationError
 from api.pipeline_api import router as pipeline_router
 from api.sensitivity_api import SensitivityInput, SensitivityTornadoRow, run_tornado
-from app.api.auth import get_current_subject, login_for_access_token
+from app.api.auth import (
+    get_current_subject,
+    login_for_access_token,
+    security_posture_booleans,
+)
 from app.api.config import SYNC_ROUTE_MAX_CONCURRENCY, SYNC_ROUTE_TIMEOUT_SECONDS
 from app.api.jobs_router import router as jobs_router
 from app.api.responses import API_CONTRACT_VERSION, CaseResult
@@ -224,6 +228,9 @@ def readiness(deep: bool = False) -> dict[str, Any]:
         "extras_available": bool(extras)
         and all(st["available"] for st in extras.values()),
         "extras_error": extras_error,
+        "security_posture": security_posture_booleans(
+            app_docs_disabled=app.docs_url is None
+        ),
         "runtime": {
             "python": platform.python_version(),
             "platform": platform.platform(),

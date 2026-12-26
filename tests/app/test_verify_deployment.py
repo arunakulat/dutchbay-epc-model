@@ -27,6 +27,23 @@ _spec.loader.exec_module(verify)
 
 
 HEALTH = {"status": "ok", "contract_version": "1.2"}
+DEFAULT_HEADERS = {
+    "strict-transport-security": "max-age=63072000; includeSubDomains",
+}
+
+
+def _healthy_posture(**over: Any) -> dict[str, Any]:
+    posture: dict[str, Any] = {
+        "production_mode": True,
+        "jwt_issuer_configured": True,
+        "jwt_audience_configured": True,
+        "jwt_secret_meets_prod_floor": True,
+        "docs_disabled": True,
+        "secure_cookies_enabled": True,
+        "hsts_enabled": True,
+    }
+    posture.update(over)
+    return posture
 
 
 def _readiness(**over: Any) -> dict[str, Any]:
@@ -35,6 +52,7 @@ def _readiness(**over: Any) -> dict[str, Any]:
         "contract_version": "1.2",
         "ready": True,
         "checks": {"cdsapi_url": True, "cdsapi_key": True},
+        "security_posture": _healthy_posture(),
         "extras_error": None,
         "runtime": {
             "python": "3.12.13",
@@ -68,21 +86,26 @@ def _readiness(**over: Any) -> dict[str, Any]:
 
 @pytest.fixture()
 def stub(monkeypatch: pytest.MonkeyPatch):
-    """Route fetch() to canned bodies keyed by URL suffix."""
+    """Route _open_json_and_headers() to canned bodies and headers keyed by URL suffix."""
 
-    def install(health: Any = HEALTH, readiness: Any = None) -> None:
+    def install(
+        health: Any = HEALTH,
+        readiness: Any = None,
+        headers: dict[str, str] | None = None,
+    ) -> None:
         ready = _readiness() if readiness is None else readiness
+        hdrs = dict(DEFAULT_HEADERS) if headers is None else dict(headers)
 
-        def fake_fetch(url: str, timeout: float) -> Any:
+        def fake_open(url: str, timeout: float) -> tuple[Any, dict[str, str]]:
             if "readiness" in url:
                 if isinstance(ready, Exception):
                     raise ready
-                return ready
+                return ready, hdrs
             if isinstance(health, Exception):
                 raise health
-            return health
+            return health, hdrs
 
-        monkeypatch.setattr(verify, "fetch", fake_fetch)
+        monkeypatch.setattr(verify, "_open_json_and_headers", fake_open)
         monkeypatch.setattr(verify, "expected_contract_version", lambda: "1.2")
 
     return install
@@ -244,3 +267,95 @@ def test_all_checks_run_even_after_one_fails(
     assert _run("https://example.test") == verify.FAILED
     out = capsys.readouterr().out
     assert "cdsapi_url" in out and "cdsapi_key" in out and "extra: report" in out
+
+
+# ── Security posture & HSTS (#2909) ──────────────────────────────────────────
+
+
+@pytest.mark.parametrize(
+    "posture_key",
+    [
+        "production_mode",
+        "jwt_issuer_configured",
+        "jwt_audience_configured",
+        "jwt_secret_meets_prod_floor",
+        "docs_disabled",
+        "secure_cookies_enabled",
+        "hsts_enabled",
+    ],
+)
+def test_false_or_non_bool_security_posture_fails_closed(
+    stub, capsys: pytest.CaptureFixture[str], posture_key: str
+) -> None:
+    stub(
+        readiness=_readiness(security_posture=_healthy_posture(**{posture_key: False}))
+    )
+    assert _run("https://example.test") == verify.FAILED
+    assert f"posture: {posture_key}" in capsys.readouterr().out
+
+    # Truthy string ("true") must NOT spoof strict bool True.
+    stub(
+        readiness=_readiness(security_posture=_healthy_posture(**{posture_key: "true"}))
+    )
+    assert _run("https://example.test") == verify.FAILED
+
+
+def test_missing_security_posture_block_fails_closed(
+    stub, capsys: pytest.CaptureFixture[str]
+) -> None:
+    body = _readiness()
+    del body["security_posture"]
+    stub(readiness=body)
+    assert _run("https://example.test") == verify.FAILED
+    assert "security_posture" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    "bad_headers",
+    [
+        {},
+        {"strict-transport-security": ""},
+        {"strict-transport-security": "includeSubDomains"},
+        {"strict-transport-security": "max-age=0; includeSubDomains"},
+        {"strict-transport-security": "max-age=-10"},
+        {"strict-transport-security": "max-age=not-an-int"},
+        {"strict-transport-security": "max-age=\u00b2"},
+        {"strict-transport-security": "max-age=\u0661\u0662\u0663"},
+        {"strict-transport-security": "max-age=100; max-age=200"},
+    ],
+)
+def test_missing_or_invalid_hsts_on_https_fails_closed(
+    stub, bad_headers: dict[str, str]
+) -> None:
+    stub(headers=bad_headers)
+    assert _run("https://example.test") == verify.FAILED
+
+
+def test_cleartext_http_fails_unless_allow_dev_posture_opted_in(
+    stub, capsys: pytest.CaptureFixture[str]
+) -> None:
+    dev_readiness = _readiness(
+        security_posture={k: False for k in verify.REQUIRED_SECURITY_POSTURE_KEYS}
+    )
+    stub(readiness=dev_readiness, headers={})
+    assert _run("http://127.0.0.1:8000") == verify.FAILED
+
+    assert _run("http://127.0.0.1:8000", "--allow-dev-posture") == verify.OK
+    assert _run("http://127.0.0.1:8000", "allow_dev_posture=true") == verify.OK
+    assert _run("http://127.0.0.1:8000", "allow_dev_posture=maybe") == verify.FAILED
+    assert (
+        _run(
+            "http://127.0.0.1:8000",
+            "--allow-dev-posture=true",
+            "--allow-dev-posture=false",
+        )
+        == verify.FAILED
+    )
+    capsys.readouterr()
+
+
+def test_non_http_schemes_are_refused() -> None:
+    assert _run("file:///etc/passwd") == verify.FAILED
+    assert _run("ftp://example.test") == verify.FAILED
+    with pytest.raises(RuntimeError, match="scheme"):
+        verify._open_json_and_headers("file:///etc/passwd", 1.0)
