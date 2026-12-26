@@ -2,7 +2,7 @@
  "schema": "dutchbay.arch01.baseline.v1",
  "rule": "ARCH-01",
  "note": "Hardcoded numeric literals in production code that predate the ARCH-01 guard (17 Dec 2026) or its wider scan (24 Dec 2026, #2697). Each must move to YAML config or be marked '# arch01: <reason>' as a technical constant. Counts may only fall.",
- "total": 794,
+ "total": 732,
  "entries": {
   "analytics/aep_reconciliation.py": {
    "constant:_GWH_PER_MW_AT_CF1=8.76": 1
@@ -275,9 +275,6 @@
    "amount:3600000000": 1,
    "amount:86400000000": 1
   },
-  "analytics/grid/capabilities/solar.py": {
-   "constant:DEFAULT_FAULT_CURRENT_PU=1.1": 1
-  },
   "analytics/grid/capabilities/wind.py": {
    "constant:_DEFAULT_P_STEPS=5": 1,
    "rate:0.1": 1
@@ -288,19 +285,6 @@
   "analytics/grid/curtailment_qsts.py": {
    "argument:mw_to_value=1.0": 1,
    "argument:timestep_hours=1.0": 1
-  },
-  "analytics/grid/frequency_response.py": {
-   "constant:NOMINAL_FREQ_HZ=50.0": 1,
-   "rate:0.04": 1,
-   "rate:0.15": 1,
-   "rate:0.2": 1
-  },
-  "analytics/grid/harmonics.py": {
-   "constant:DEFAULT_FLICKER_COEFFICIENT=4.0": 1,
-   "rate:0.35": 1
-  },
-  "analytics/grid/hybrid/frequency_response.py": {
-   "constant:_DEFAULT_SUSTAIN_S=15.0": 1
   },
   "analytics/grid/hybrid/poc_aggregation.py": {
    "argument:p_fraction=1.0": 2
@@ -315,8 +299,7 @@
    "constant:_MAX_PAYLOAD_COUNT=512": 1
   },
   "analytics/grid/reactive_screen.py": {
-   "constant:_DEFAULT_P_STEPS=5": 1,
-   "rate:0.9": 1
+   "constant:_DEFAULT_P_STEPS=5": 1
   },
   "analytics/grid/ride_through.py": {
    "argument:fault_bus=4": 2,
@@ -324,7 +307,6 @@
    "argument:fault_start_s=1.0": 2,
    "argument:lvrt_fault_x_pu=0.05": 2,
    "argument:tf=2.0": 2,
-   "constant:_NOMINAL_FREQ_HZ=50.0": 1,
    "default:exit_code=1": 2,
    "rate:0.0001": 1,
    "rate:0.001": 1
@@ -488,12 +470,7 @@
    "constant:MONTHS_PER_ENGINE_PERIOD=12": 1
   },
   "analytics/wind/aep_tornado.py": {
-   "argument:density_factor=1.0": 1,
-   "field:hub_height_m=150.0": 1,
-   "field:losses_rel_pct=20.0": 1,
-   "field:reference_height_m=100.0": 1,
-   "field:shear_delta=0.04": 1,
-   "field:wind_bias_pct=5.0": 1
+   "argument:density_factor=1.0": 1
   },
   "analytics/wind/equipment_parity.py": {
    "constant:_DECIMAL_PREC=45": 1,
@@ -669,9 +646,6 @@
   "dutchbay_environment.py": {
    "argument:timeout_seconds=30": 1
   },
-  "finance/bess_project_economics.py": {
-   "rate:0.85": 1
-  },
   "finance/bess_revenue.py": {
    "constant:_MONTHS_PER_YEAR=12.0": 1
   },
@@ -728,7 +702,6 @@
    "constant:MAX_LOCKUP_CURE_PERIODS=10": 1,
    "constant:MAX_MMRA_FUNDING_YEARS=30": 1,
    "field:distribution_sweep_pct=100.0": 1,
-   "field:min_reserve_months=6.0": 1,
    "rate:0.01": 1,
    "rate:0.2": 1
   },
@@ -799,14 +772,6 @@
    "argument:minimum=6": 1,
    "argument:window=12000": 1,
    "rate:0.1": 1
-  },
-  "scripts/analysis/gen_scenario_yaml.py": {
-   "amount:1150000": 1,
-   "amount:128000000": 1,
-   "rate:0.005": 1,
-   "rate:0.08": 1,
-   "rate:0.36": 1,
-   "rate:0.75": 1
   },
   "scripts/ann_b_consumer_parity.py": {
    "constant:_MAX_COLS=256": 1
@@ -903,10 +868,6 @@
   "scripts/dfi_workbook_consumer.py": {
    "argument:start=1": 1
   },
-  "scripts/export_to_excel.py": {
-   "default:construction_years=2": 1,
-   "default:tenor_years=15": 1
-  },
   "scripts/github/gh_tools.py": {
    "default:or=1": 1
   },
@@ -944,12 +905,6 @@
   },
   "scripts/run_capex_solar_resource_v14.py": {
    "constant:DAYS_PER_YEAR=365.0": 1
-  },
-  "scripts/run_full_pipeline_sprint12.py": {
-   "amount:2500000.0": 1,
-   "amount:35100000.0": 1,
-   "amount:45200000.0": 1,
-   "amount:55800000.0": 1
   },
   "scripts/run_fx_calibration.py": {
    "rate:0.01": 1,
@@ -1081,16 +1036,6 @@
   "solar_resource/cashflow_adapter.py": {
    "constant:DEFAULT_TOLERANCE_PCT=0.5": 1
   },
-  "solar_resource/exceedance.py": {
-   "field:availability_pct=1.0": 1,
-   "field:ghi_dataset_pct=4.0": 1,
-   "field:interannual_ghi_variability_pct=3.0": 1,
-   "field:module_power_tolerance_pct=2.0": 1,
-   "field:pv_simulation_pct=4.0": 1,
-   "field:soiling_pct=2.0": 1,
-   "field:thermal_model_pct=1.5": 1,
-   "field:transposition_pct=2.5": 1
-  },
   "solar_resource/long_term_trend.py": {
    "constant:MIN_TREND_YEARS=10": 1,
    "rate:0.05": 1,
@@ -1114,14 +1059,6 @@
   },
   "solar_resource/pv_producer.py": {
    "argument:tolerance_pct=10.0": 1,
-   "field:ambient_temp_c=25.0": 1,
-   "field:azimuth_deg=180.0": 1,
-   "field:dc_ac_ratio=1.2": 1,
-   "field:gamma_pdc_per_c=-0.0035": 1,
-   "field:inverter_eff_nom=0.96": 1,
-   "field:system_loss_pct=14.0": 1,
-   "field:tilt_deg=10.0": 1,
-   "field:wind_speed_ms=2.0": 1,
    "year:2021": 1
   },
   "solar_resource/source_quality.py": {
@@ -1153,22 +1090,12 @@
    "constant:_ERA5_REF_HEIGHT_LOW_M=10.0": 1
   },
   "wind_resource/bankable_aep.py": {
-   "argument:cut_in_ms=3.0": 1,
-   "argument:cut_out_ms=25.0": 1,
    "argument:ti_grid=(0.06, 0.08, 0.1, 0.12, 0.14)": 1,
    "argument:tolerance_pct=1.5": 1,
    "constant:IEC_REFERENCE_AIR_DENSITY_KGM3=1.225": 1,
    "constant:RECOMMENDED_P50_HAIRCUT_PCT=5.0": 1,
-   "field:horizontal_flow_pct=2.5": 1,
-   "field:interannual_variability_pct=4.0": 1,
-   "field:long_term_pct=4.0": 1,
-   "field:power_curve_pct=5.0": 1,
-   "field:vertical_extrapolation_pct=3.0": 1,
-   "field:wake_model_pct=3.0": 1,
-   "field:wind_measurement_pct=4.5": 1,
    "rate:0.004": 1,
    "rate:0.01": 2,
-   "rate:0.1": 1,
    "rate:0.38": 1
   },
   "wind_resource/cashflow_adapter.py": {
@@ -1180,9 +1107,6 @@
   },
   "wind_resource/energy_calculator.py": {
    "default:or=1": 1
-  },
-  "wind_resource/era5_fetcher.py": {
-   "argument:hub_height=150.0": 1
   },
   "wind_resource/era5_grid.py": {
    "argument:deviation_tol_pct=8.0": 1,
@@ -1203,7 +1127,6 @@
    "argument:default_sectors=12": 1,
    "argument:max_iterations=200": 1,
    "argument:points_per_axis=20": 1,
-   "argument:turbulence_intensity=0.1": 1,
    "constant:_DEFAULT_CONSTRAINT_TOLERANCE_M=1.0": 1,
    "default:or=1": 2,
    "rate:0.02": 1,
@@ -1221,12 +1144,7 @@
   },
   "wind_resource/power_curve_sourcing.py": {
    "argument:air_density_kgm3=1.225": 1,
-   "argument:cut_in_ms=3.0": 1,
-   "argument:cut_out_ms=25.0": 1,
-   "argument:hub_height_m=100.0": 1,
    "argument:rated_tol_pct=5.0": 1,
-   "field:cut_in_ms=3.0": 1,
-   "field:cut_out_ms=25.0": 1,
    "rate:0.99": 1
   },
   "wind_resource/synthetic_mcp_measurement.py": {
