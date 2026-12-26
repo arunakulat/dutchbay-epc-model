@@ -140,6 +140,7 @@ SCRIPT_DIRS: Tuple[str, ...] = (
 #: config validation imports the interface schemas it enforces (#1615).
 IMPORT_TABLES: Mapping[str, Tuple[str, ...]] = {
     "analytics.schema_guard": ("_MODULE_IMPORTS",),
+    "analytics.grid.pandapower_screening": ("_SUBPROCESS_MODULES",),
 }
 
 _EXCLUDED_TOP: Tuple[str, ...] = (

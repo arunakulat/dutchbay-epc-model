@@ -1966,7 +1966,7 @@ def test_run_full_pipeline_v14_cli_wiring(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """CLI wiring keeps dbpl.evidence_readiness off under emit_all and fails closed when enabled."""
+    """CLI wiring keeps dbpl.evidence_readiness off under emit_all and defaults honestly when enabled."""
     scenario_path, _norm_cfg, cfg_sha = _write_synthetic_scenario(tmp_path)
     base_raw = yaml.safe_load(
         (_REPO_ROOT / "conf" / "run_full_pipeline_v14.yaml").read_text(encoding="utf-8")
@@ -1982,6 +1982,7 @@ def test_run_full_pipeline_v14_cli_wiring(
 
     # Case A: emit_all=True keeps dbpl.evidence_readiness.enabled=False when default/false.
     seen_settings: list[DbplEvidenceReadinessSettings] = []
+    seen_inputs: list[Optional[DbplEvidenceReadinessInput]] = []
 
     def _spy_emitter(
         result: Mapping[str, Any],
@@ -1993,6 +1994,7 @@ def test_run_full_pipeline_v14_cli_wiring(
 
         del result, scenario_config_path
         seen_settings.append(kwargs["dbpl_evidence_readiness"])
+        seen_inputs.append(kwargs.get("evidence_readiness_input"))
         out_html = Path(output_html_path)
         out_html.parent.mkdir(parents=True, exist_ok=True)
         out_html.write_text("<html><body>ok</body></html>", encoding="utf-8")
@@ -2028,24 +2030,43 @@ def test_run_full_pipeline_v14_cli_wiring(
     cfg_off["emit_lender_report"] = None
     run_full_pipeline_v14.cli.__wrapped__(OmegaConf.create(cfg_off))
     assert seen_settings == [DbplEvidenceReadinessSettings(enabled=False)]
+    assert seen_inputs == [None]
     capsys.readouterr()
 
-    # Case B: explicit enabled=True under emit_all fails closed instead of swallowing error.
-    monkeypatch.undo()
-    monkeypatch.setattr(
-        run_full_pipeline_v14,
-        "run_v14_pipeline",
-        lambda **_kwargs: _synthetic_result(cfg_sha),
-    )
+    # Case B: explicit enabled=True under emit_all succeeds cleanly by passing an
+    # honest NOT_REVIEWED / UNGRADED / HOLD default DbplEvidenceReadinessInput (#2871),
+    # while direct emit_lender_report_from_pipeline calls without input still fail closed.
+    seen_settings.clear()
+    seen_inputs.clear()
     cfg_on = copy.deepcopy(cfg_off)
     cfg_on["export_dir"] = str(tmp_path / "cli_on")
     cfg_on["lender_report"]["dbpl"]["evidence_readiness"]["enabled"] = True
-    with pytest.raises(SystemExit) as exc_info:
-        run_full_pipeline_v14.cli.__wrapped__(OmegaConf.create(cfg_on))
-    assert exc_info.value.code == 1
-    stdout = capsys.readouterr().out
-    payload = json.loads(stdout)
-    assert payload["error_type"] == "DbplEvidenceReadinessError"
+    run_full_pipeline_v14.cli.__wrapped__(OmegaConf.create(cfg_on))
+    assert seen_settings == [DbplEvidenceReadinessSettings(enabled=True)]
+    assert len(seen_inputs) == 1
+    er_input = seen_inputs[0]
+    assert isinstance(er_input, DbplEvidenceReadinessInput)
+    assert er_input.hold_state is not None
+    assert er_input.hold_state.hold_active is True
+    assert set(HOLD_UNION).issubset(set(er_input.hold_state.surviving_holds))
+    assert er_input.hold_state.achieved_grade is AchievedGrade.UNGRADED
+    assert er_input.hold_state.release_status is PackageReleaseStatus.HOLD
+    assert er_input.hold_state.approval_resolved is False
+    assert er_input.review_state is not None
+    assert er_input.review_state.overall_status is ReviewStatus.NOT_REVIEWED
+    capsys.readouterr()
+
+    monkeypatch.undo()
+    with pytest.raises(DbplEvidenceReadinessError):
+        emit_lender_report_from_pipeline(
+            _synthetic_result(cfg_sha),
+            scenario_path,
+            tmp_path / "direct_missing" / "lender_report.html",
+            require_pdf=False,
+            sensitivity_computer=_stub_sensitivity,
+            dbpl_evidence_readiness={"enabled": True},
+            evidence_readiness_input=None,
+        )
 
 
 def test_round2_package_override_and_surface_kpi_integrity(tmp_path: Path) -> None:

@@ -154,6 +154,7 @@ __all__ = [
     "DbplFurniture",
     "LenderReportOutput",
     "dbpl_furniture_for",
+    "build_default_evidence_readiness_input",
     "emit_lender_report_from_pipeline",
     "capital_structure_settings_from_config",
     "cost_storage_settings_from_config",
@@ -872,6 +873,140 @@ def _site_analyses_for(
         )
 
 
+def build_default_evidence_readiness_input(
+    result: Mapping[str, Any],
+    scenario_config_path: str | Path,
+    *,
+    scenario_variant: Optional[str] = None,
+) -> DbplEvidenceReadinessInput:
+    """Build a strictly honest default ``DbplEvidenceReadinessInput`` for a live run.
+
+    Uses only immutable run-manifest identity and the canonical feasibility-section
+    taxonomy. Never fabricates section artifacts, independent reviews, approvals, or
+    grade upgrades: every section is marked ``missing`` unless an upstream caller
+    supplies a validated package/bindings, review status is ``not_reviewed``,
+    distribution is non-distributable internal screening, and all active HOLDs
+    (``#1110``, ``v15.6.1``) remain in force.
+    """
+    from datetime import datetime, timezone
+
+    from analytics.feasibility_report_contract.vocabulary import (
+        AchievedGrade,
+        AssessmentGrade,
+        ConfidentialityClass,
+        PackageReleaseStatus,
+        ReviewStatus,
+    )
+    from analytics.feasibility_sections import (
+        SectionArtifactBinding,
+        load_feasibility_taxonomy,
+    )
+    from analytics.run_identity import F5_NON_RELIANCE_NOTICE, HOLD_UNION
+    from analytics.run_manifest import engine_version
+    from app.reports.assembly_provenance import AssemblyProvenance, RunIdentity
+    from app.reports.dbpl_evidence_readiness import (
+        DeclaredDistributionControl,
+        DeclaredHoldAndGradeState,
+        DeclaredReviewState,
+    )
+
+    raw_manifest = result.get("run_manifest")
+    if not isinstance(raw_manifest, Mapping):
+        raise DbplEvidenceReadinessError(
+            "run_manifest must be a mapping to construct evidence_readiness_input"
+        )
+    raw_sha = raw_manifest.get("config_sha256")
+    if not isinstance(raw_sha, str) or not raw_sha.strip():
+        raise DbplEvidenceReadinessError(
+            "run_manifest.config_sha256 is required to construct evidence_readiness_input"
+        )
+    cfg_sha = raw_sha.strip().lower()
+    raw_run_id = raw_manifest.get("run_id")
+    run_id = (
+        str(raw_run_id).strip()
+        if raw_run_id is not None and str(raw_run_id).strip()
+        else f"run-{cfg_sha[:16]}"
+    )
+    raw_ts = raw_manifest.get("generated_at") or raw_manifest.get("computed_at")
+    computed_at = (
+        str(raw_ts).strip()
+        if raw_ts is not None and str(raw_ts).strip()
+        else datetime.now(timezone.utc).isoformat(timespec="seconds")
+    )
+    raw_ver = raw_manifest.get("engine_version") or raw_manifest.get("model_version")
+    model_version = (
+        str(raw_ver).strip()
+        if raw_ver is not None and str(raw_ver).strip()
+        else engine_version()
+    )
+    active_variant = scenario_variant or Path(str(scenario_config_path)).stem
+    provenance = AssemblyProvenance(
+        assembly_id=f"assembly-{run_id}",
+        assembled_at=computed_at,
+        assembler_version=model_version,
+        assembly_method="canonical_cli",
+        is_replay=False,
+        input_artifact_digests={"scenario_config": cfg_sha},
+        original_run=RunIdentity(
+            run_id=run_id,
+            computed_at=computed_at,
+            config_sha256=cfg_sha,
+            scenario_variant=active_variant,
+            model_version=model_version,
+        ),
+    )
+    taxonomy = load_feasibility_taxonomy()
+    section_bindings = tuple(
+        SectionArtifactBinding(
+            section=section,
+            status="missing",
+            has_substantive_evidence=False,
+            reason=(
+                "No section artifact or independent review package was supplied "
+                "by the automated pipeline run."
+            ),
+        )
+        for section in taxonomy.section_names
+    )
+    return DbplEvidenceReadinessInput(
+        case_id=active_variant,
+        run_id=run_id,
+        config_sha256=cfg_sha,
+        assembly_provenance=provenance,
+        section_bindings=section_bindings,
+        review_state=DeclaredReviewState(
+            overall_status=ReviewStatus.NOT_REVIEWED,
+            declared_by="pipeline:run_full_pipeline_v14",
+            summary=(
+                "Automated pipeline run without supplied section artifacts or "
+                "independent reviews; active HOLDs (#1110, v15.6.1) remain in force."
+            ),
+            open_blocking_findings=0,
+            open_non_blocking_findings=0,
+            section_reviews=(),
+        ),
+        hold_state=DeclaredHoldAndGradeState(
+            hold_active=True,
+            surviving_holds=HOLD_UNION,
+            target_grade=AssessmentGrade.SCREENING,
+            achieved_grade=AchievedGrade.UNGRADED,
+            release_status=PackageReleaseStatus.HOLD,
+            approval_resolved=False,
+            non_reliance_notice=F5_NON_RELIANCE_NOTICE,
+        ),
+        distribution=DeclaredDistributionControl(
+            distribution_id=f"dist-{run_id}",
+            distributable=True,
+            distribution_class=ConfidentialityClass.INTERNAL,
+            intended_audience="Internal model reviewers and technical advisors",
+            permitted_reliance=(
+                "Non-reliance screening projection only; no lender reliance granted."
+            ),
+            redaction_policy="Restricted third-party source references excluded.",
+        ),
+    )
+
+
 def emit_lender_report_from_pipeline(
     result: Mapping[str, Any],
     scenario_config_path: str | Path,
@@ -1219,6 +1354,7 @@ def emit_lender_report_from_pipeline(
         else None
     )
     visual_explicit = False
+    visual_bundle: Any = None
     if visual_settings is not None:
         raw_enabled = visual_settings.get("enabled")
         if raw_enabled is not None and not isinstance(raw_enabled, bool):
@@ -1267,6 +1403,27 @@ def emit_lender_report_from_pipeline(
                 "status": "off",
                 "reason": "visual policy not enabled or not supplied",
             }
+    if visual_bundle is not None:
+        from app.reports.visual_provenance_verify import verify_visual_bundle
+
+        verified_visuals = verify_visual_bundle(
+            visual_bundle.manifest_path,
+            documents=visual_bundle.documents,
+        )
+        if visual_receipt is None:
+            visual_receipt = {}
+        visual_receipt["provenance_verification"] = {
+            "assembly_id": verified_visuals.assembly_id,
+            "manifest_sha256": verified_visuals.manifest_sha256,
+            "policy_id": verified_visuals.policy_id,
+            "audience": verified_visuals.audience,
+            "figure_count": verified_visuals.figure_count,
+            "decision_count": verified_visuals.decision_count,
+            "verified_assets": list(verified_visuals.verified_assets),
+            "documents_verified": verified_visuals.documents_verified,
+            "report_qa_required": verified_visuals.report_qa_required,
+            "lender_acceptance_granted": verified_visuals.lender_acceptance_granted,
+        }
     if evidence_annex is not None:
         evidence_annex = enrich_annex_with_report_context(
             evidence_annex,
