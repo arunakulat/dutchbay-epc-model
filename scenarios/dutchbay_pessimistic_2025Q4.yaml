@@ -221,27 +221,6 @@ constraints:
   fail_on_large_balloon: false
 
 # ──────────────────────────────────────────────────────────────────────────────
-# IRR Validation Bounds (Pessimistic Case)
-# ──────────────────────────────────────────────────────────────────────────────
-
-irr_validation:
-  irr_lower_bound: -0.9                    # Much lower bound for stress case
-  irr_upper_bound: 0.20                    # Lower upper bound
-  irr_lower_bound_rationale: "Pessimistic P90 wind resource with 30% grid curtailment"
-  irr_upper_bound_rationale: "Upper bound capped at 20% for stress scenario"
-
-  equity_irr_lower_bound: -0.7
-  equity_irr_upper_bound: 0.30
-  equity_bounds_rationale: "Lower equity returns expected with P90 wind resource"
-
-  debt_irr_lower_bound: -0.3
-  debt_irr_upper_bound: 0.10
-  debt_bounds_rationale: "Debt returns under stress conditions"
-
-  xirr_lower_bound: -0.9
-  xirr_upper_bound: 0.15
-
-# ──────────────────────────────────────────────────────────────────────────────
 # Monte Carlo Configuration (Pessimistic Parameters)
 # ──────────────────────────────────────────────────────────────────────────────
 

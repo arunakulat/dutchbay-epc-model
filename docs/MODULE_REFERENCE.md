@@ -461,7 +461,7 @@ Files read (repo-relative): `analytics/mc/{__init__,samplers,correlation,converg
 
 ## Finance engine (deterministic cashflow, debt, tax, returns)
 
-**Path(s):** `finance/` — `irr.py`, `irr_config.py`, `wacc_v14.py`, `cashflow_v14.py` and its split helpers (`cashflow_v14_production.py`, `_tax.py`, `_fx.py`, `_params.py`, `_contracts.py`, `_utils.py`), `debt_v14.py`, `equity_v14.py`, `equity_distribution_v14_hydra.py`, `tech_types.py`, `self_curtailment_v14.py`, `import_levies.py`, `epc_margin.py`, `epc_helper_v14.py`, `bess_revenue.py`, `bess_lcos.py`, `bess_project_economics.py`, `utils.py`, `finance/grid/grid_types.py`.
+**Path(s):** `finance/` — `irr.py`, `wacc_v14.py`, `cashflow_v14.py` and its split helpers (`cashflow_v14_production.py`, `_tax.py`, `_fx.py`, `_params.py`, `_contracts.py`, `_utils.py`), `debt_v14.py`, `equity_v14.py`, `equity_distribution_v14_hydra.py`, `tech_types.py`, `self_curtailment_v14.py`, `import_levies.py`, `epc_margin.py`, `epc_helper_v14.py`, `bess_revenue.py`, `bess_lcos.py`, `bess_project_economics.py`, `utils.py`, `finance/grid/grid_types.py`.
 
 **Purpose:** The deterministic core of the model: it converts a validated YAML scenario into the project's annual CFADS (revenue, opex, statutory deductions, tax), sizes and services debt against DSCR/LLCR/PLCR covenants, resolves the equity waterfall, and computes the headline project/equity IRR, NPV and WACC. Every committed KPI (projIRR, eqIRR, NPV, gearing, min_DSCR) originates here.
 
@@ -472,7 +472,6 @@ Files read (repo-relative): `analytics/mc/{__init__,samplers,correlation,converg
 | Module | Role |
 | --- | --- |
 | `irr.py` | ARCH-02 canonical NPV/IRR engine: periodic `npv`/`irr`, date-aware `xnpv`/`xirr`, and `approx_project_irr`/`project_npv_from_cfads`. Tries `numpy_financial` first, falls back to a guarded bisection; construction lag is modelled so first operating CFADS is discounted at t=(construction_years+1), not t=0. Bounds are numerical stability guards, not business rules. |
-| `irr_config.py` | Extracts project-specific IRR/XIRR validation bounds from the canonical YAML (`irr_validation` block), with explicit-None handling so a legitimate `0.0` role bound is not clobbered by `or`-defaulting. |
 | `wacc_v14.py` | Project WACC: CAPM cost of equity, asset-beta de-lever/re-lever to target capital structure, after-tax nominal WACC, real WACC via the Fisher relationship, and a prudential-spread bump. Emits the stable `WaccComponents` dict/dataclass contract for lender disclosure; supports fixed, CAPM and in-pipeline `build_up` modes. |
 | `cashflow_v14.py` | Canonical CFADS definition for the v14 stack: `build_annual_cfads`, `build_annual_rows(_efficient)`, `calculate_single_year_cfads`. Orchestrates the split helpers and threads the FX hedge; the row breakdown is the sole authorised CFADS view for debt and analytics. |
 | `cashflow_v14_production.py` | Annual energy: multi-tech generation (`capacity_mw × capacity_factor × tariff`), turbine degradation, grid loss/outage, the multiplicative `curtailment_pct` loss key, the default-off `first_year_grid_unavailable_months` cut to operating-year-1 energy (#1403), revenue, and statutory deductions (success fee, environmental surcharge, social levy). |

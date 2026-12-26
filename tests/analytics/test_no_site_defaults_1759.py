@@ -21,7 +21,6 @@ from app.models.inputs import (
     WindFarmInputs,
     variant_scenario_paths,
 )
-from finance.irr_config import load_config
 from wind_resource.resource_assurance import EVIDENCE_REQUEST_REGISTER
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -116,11 +115,6 @@ def test_a_successful_wind_assessment_reaches_the_main_command(
     assert export["scenario"] == "P90"
     assert export["annual_generation_mwh"] > 0
     assert rfp._read_wind_export_payload(written)["location"]["name"] == name
-
-
-def test_irr_config_needs_a_path() -> None:
-    with pytest.raises(ValueError, match="config_path"):
-        load_config(None)
 
 
 def test_gis_export_needs_its_config(monkeypatch: pytest.MonkeyPatch) -> None:
