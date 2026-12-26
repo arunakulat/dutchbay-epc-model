@@ -30,8 +30,9 @@ def test_engine_exports_resolve_to_backing_module() -> None:
 
 def test_engine_exports_via_getattr_each_name() -> None:
     # Exercise the dict-keyed return for BOTH names in the engine branch.
-    assert getattr(mc, "MonteCarloEngine") is mc.MonteCarloEngine
-    assert getattr(mc, "run_monte_carlo_analysis") is mc.run_monte_carlo_analysis
+    engine = importlib.import_module("analytics.mc.engine")
+    for name in ("MonteCarloEngine", "run_monte_carlo_analysis"):
+        assert getattr(mc, name) is getattr(engine, name)
 
 
 # --------------------------------------------------------------------------- #
@@ -46,13 +47,14 @@ def test_correlation_exports_resolve_to_backing_module() -> None:
 
 
 def test_correlation_exports_via_getattr_each_name() -> None:
+    corr = importlib.import_module("analytics.mc.correlation")
     for name in (
         "CorrelationSpec",
         "load_correlation_from_config",
         "apply_correlation_structure",
         "validate_correlation_matrix",
     ):
-        assert getattr(mc, name) is getattr(mc, name)
+        assert getattr(mc, name) is getattr(corr, name)
 
 
 # --------------------------------------------------------------------------- #
@@ -66,8 +68,9 @@ def test_export_helpers_resolve_to_backing_module() -> None:
 
 
 def test_export_helpers_via_getattr_each_name() -> None:
+    exports = importlib.import_module("analytics.mc.exports")
     for name in ("CovenantSpec", "build_lender_risk_table", "build_casper_risk_blocks"):
-        assert getattr(mc, name) is getattr(mc, name)
+        assert getattr(mc, name) is getattr(exports, name)
 
 
 # --------------------------------------------------------------------------- #
@@ -87,8 +90,9 @@ def test_unknown_attribute_raises_attribute_error() -> None:
 
 
 def test_unknown_attribute_via_getattr_raises() -> None:
+    missing = "NopeMissingSymbol"
     with pytest.raises(AttributeError):
-        getattr(mc, "NopeMissingSymbol")
+        getattr(mc, missing)
 
 
 # --------------------------------------------------------------------------- #

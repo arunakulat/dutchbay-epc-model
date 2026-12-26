@@ -9,6 +9,7 @@ zero debt, zero equity) and the ``from_run`` gating (additive / default-off).
 
 from __future__ import annotations
 
+from dataclasses import FrozenInstanceError
 from typing import Any, Dict, List
 
 import pytest
@@ -31,7 +32,7 @@ def _levered_case() -> Dict[str, Any]:
     tax = [0.3] * 10
     # Engine's authoritative equity vector: equity out at close, then cash net of debt service.
     debt_service = [i + 7.0 for i in interest]  # interest + principal (illustrative)
-    equity_cf = [-30.0] + [c - d for c, d in zip(cfads, debt_service)]
+    equity_cf = [-30.0] + [c - d for c, d in zip(cfads, debt_service, strict=True)]
     project_irr = _irr([-100.0] + cfads)
     equity_irr = _irr(equity_cf)
     return {
@@ -268,8 +269,8 @@ def test_from_run_returns_none_without_annual_rows() -> None:
 def test_component_and_bridge_are_frozen_contracts() -> None:
     """The result types are frozen dataclasses (CCCDIR immutability)."""
     comp = IrrBridgeComponent(name="x", contribution=0.1)
-    with pytest.raises(Exception):
+    with pytest.raises(FrozenInstanceError):
         comp.contribution = 0.2  # type: ignore[misc]
     bridge = build_project_equity_irr_bridge(**_levered_case())
-    with pytest.raises(Exception):
+    with pytest.raises(FrozenInstanceError):
         bridge.residual = 0.0  # type: ignore[misc]

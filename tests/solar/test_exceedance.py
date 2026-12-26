@@ -7,7 +7,7 @@ test exercises the compute_solar_aep emit_exceedance integration (needs the [sol
 from __future__ import annotations
 
 import math
-from dataclasses import replace
+from dataclasses import FrozenInstanceError, replace
 
 import pytest
 
@@ -168,7 +168,7 @@ class TestExceedanceLevels:
             100.0, SolarUncertaintyBudget.shared_defaults(), life_years=20
         )
         assert isinstance(r, SolarExceedanceResult)
-        with pytest.raises(Exception):
+        with pytest.raises(FrozenInstanceError):
             r.p50_gwh = 1.0  # frozen
 
 

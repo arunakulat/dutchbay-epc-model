@@ -142,7 +142,7 @@ def test_both_builders_agree_with_a_tax_holiday():
     rows = build_annual_rows(cfg)
     eff = build_annual_rows_efficient(cfg)
     assert len(rows) == len(eff)
-    for base_row, eff_row in zip(rows, eff):
+    for base_row, eff_row in zip(rows, eff, strict=True):
         assert set(base_row.keys()) == set(eff_row.keys())
         for key in base_row:
             assert math.isclose(

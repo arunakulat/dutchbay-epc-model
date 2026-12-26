@@ -45,7 +45,7 @@ def test_waterfall_ties_to_headline_cfads_and_dscr_debt_service() -> None:
             rel_tol=1e-9,
             abs_tol=1e-6,
         )
-        for w, r in zip(wf.rows, rows)
+        for w, r in zip(wf.rows, rows, strict=True)
     )
 
     # The lender case carries a real balloon, shown SEPARATELY (not folded into scheduled service).

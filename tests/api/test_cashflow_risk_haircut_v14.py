@@ -36,7 +36,7 @@ def test_cfads_risk_haircut_applied_to_posttax_cfads(
 
     assert len(rows) > 0, "Expected at least one cashflow row"
 
-    for i, row in enumerate(rows):
+    for _i, row in enumerate(rows):
         year = row["year"]
         posttax = row["posttax_cfads_lkr"]
         cfads_final = row["cfads_final_lkr"]

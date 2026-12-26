@@ -329,7 +329,8 @@ def test_build_straight_line_arithmetic_and_conservation() -> None:
     assert sched.book_value[-1] == pytest.approx(0.0)
     # monotone non-increasing book value
     assert all(
-        b2 <= b1 + 1e-9 for b1, b2 in zip(sched.book_value, sched.book_value[1:])
+        b2 <= b1 + 1e-9
+        for b1, b2 in zip(sched.book_value, sched.book_value[1:], strict=False)
     )
 
 

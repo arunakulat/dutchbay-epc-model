@@ -111,7 +111,7 @@ def test_approved_sources_structure():
     """Test that APPROVED_SOURCES has correct structure."""
     assert len(APPROVED_SOURCES) >= 3
 
-    for source_id, source_meta in APPROVED_SOURCES.items():
+    for _source_id, source_meta in APPROVED_SOURCES.items():
         assert "type" in source_meta
         assert "description" in source_meta
         assert "iec_standard" in source_meta

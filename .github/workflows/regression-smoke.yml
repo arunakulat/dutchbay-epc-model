@@ -46,6 +46,6 @@ jobs:
         run: |
           pytest tests/api/test_cashflow_v14_rows.py -m smoke -q --tb=short --override-ini=addopts=
 
-      - name: Full suite + coverage
+      - name: Cashflow v14 rows suite
         run: |
           pytest tests/api/test_cashflow_v14_rows.py -q --tb=short --override-ini=addopts=

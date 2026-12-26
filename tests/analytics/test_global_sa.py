@@ -341,7 +341,9 @@ def _ishigami_design(n: int, seed: int) -> tuple:
     from SALib.sample import latin as latin_sample
 
     X = latin_sample.sample(_PAWN_PROB.as_salib(), n, seed=seed)
-    Y = np.array([_ishigami(dict(zip(_PAWN_PROB.names, row)))["y"] for row in X])
+    Y = np.array(
+        [_ishigami(dict(zip(_PAWN_PROB.names, row, strict=True)))["y"] for row in X]
+    )
     return X, Y
 
 
@@ -578,7 +580,8 @@ def test_sobol_clean_data_indices_identical_to_direct_salib() -> None:
     )
     X = sobol_sample.sample(_PROB3.as_salib(), 128, calc_second_order=False, seed=3)
     Y = np.asarray(
-        [_ishigami(dict(zip(_PROB3.names, row)))["y"] for row in X], dtype=float
+        [_ishigami(dict(zip(_PROB3.names, row, strict=True)))["y"] for row in X],
+        dtype=float,
     )
     Si = sobol_analyze.analyze(
         _PROB3.as_salib(), Y, calc_second_order=False, seed=3, print_to_console=False

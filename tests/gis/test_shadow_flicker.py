@@ -318,7 +318,9 @@ def _min_distance(
     p: Tuple[float, float], lines: List[List[Tuple[float, float]]]
 ) -> float:
     return min(
-        _point_segment_distance(p, a, b) for ln in lines for a, b in zip(ln, ln[1:])
+        _point_segment_distance(p, a, b)
+        for ln in lines
+        for a, b in zip(ln, ln[1:], strict=False)
     )
 
 
@@ -459,7 +461,7 @@ def test_coast_aligned_lot_on_a_straight_coast() -> None:
         sum(
             x1 * y2 - x2 * y1
             for (x1, y1), (x2, y2) in zip(
-                lot.corners, lot.corners[1:] + lot.corners[:1]
+                lot.corners, lot.corners[1:] + lot.corners[:1], strict=True
             )
         )
     )
@@ -479,7 +481,7 @@ def test_committed_site_geojson_geodesic_area_and_flags() -> None:
     assert props["surveyed"] is False and props["placeholder"] is True
     assert props["every_result_depends_on_this_placeholder"] is True
     ring = lot["geometry"]["coordinates"][0]
-    lons, lats = zip(*ring)
+    lons, lats = zip(*ring, strict=True)
     area, _ = pyproj.Geod(ellps="WGS84").polygon_area_perimeter(lons, lats)
     assert abs(area) == pytest.approx(93077.0, abs=0.05)  # 9-decimal rounding: 0.1 mm
     # The turbine stands on DutchBay T2 (owner, 2026-11-07: it replaces T2 at the same

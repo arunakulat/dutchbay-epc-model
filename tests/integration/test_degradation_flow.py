@@ -17,9 +17,6 @@ Author: DutchBay Integration Team
 Date: December 2025
 """
 
-from typing import Any, Dict
-
-import numpy as np
 import pytest
 
 # Import modules to test. analyze_dscr_sensitivity is the only symbol the tests
@@ -98,6 +95,8 @@ class TestDegradationCashflowIntegration:
         assert (
             0.88 < degradation_factor_y20 < 0.90
         ), f"Year 20 factor should be ~89%, got {degradation_factor_y20:.1%}"
+        assert revenue_y20 == pytest.approx(revenue_y1 * degradation_factor_y20)
+        assert calculated_factor == pytest.approx(expected_factor, abs=1e-3)
 
     def test_revenue_decreases_monotonically(self, dutchbay_base_config):
         """Revenue should decrease every year with positive degradation."""

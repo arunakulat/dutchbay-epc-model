@@ -10,7 +10,7 @@ PYTEST ?= $(if $(VENV_PY),$(VENV_PY),$(PY)) -m pytest
 LOCK_EXTRAS := dev,test,api,dashboard,wind,gis,solar,grid,micrositing,ingestion,report,jobs
 
 # Engine/application surface scanned by the type + security gates (mirrors CI).
-SURFACE := finance analytics api app wind_resource solar_resource analysis_tools
+SURFACE := finance analytics api app wind_resource solar_resource hydro_resource analysis_tools
 ENTRYPOINTS := run_full_pipeline_v14.py run_scenario_analytics_v14.py \
 	dutchbay_bootstrap.py dutchbay_bootstrap_rules.py constants.py
 
@@ -48,10 +48,10 @@ ENTRYPOINTS := run_full_pipeline_v14.py run_scenario_analytics_v14.py \
 # ignore-vuln: CVE-2026-137940 | package: pillow==13.0.0 | cap: no-fix-published | lifted-by: unknown | reason: CWE-190 SIGFPE in PIL.ImageMath divide/modulo on untrusted mode-I TIFFs; zero ImageMath usage in repo and no fixed Pillow release exists on PyPI (latest 13.0.0)
 PIP_AUDIT_IGNORES := --ignore-vuln CVE-2026-137940
 
-# Coverage surface for the floor gate (#439, +solar_resource #456): the six engine
+# Coverage surface for the floor gate (#439, +solar_resource #456, +hydro_resource #2918): the seven engine
 # packages, mirroring the CI test step. The --cov-fail-under=95 floor is enforced in
 # `test` and CI — NOT in pyproject addopts — so a partial dev run does not spuriously trip it.
-COV := --cov=finance --cov=analytics --cov=wind_resource --cov=api --cov=app --cov=solar_resource
+COV := --cov=finance --cov=analytics --cov=wind_resource --cov=api --cov=app --cov=solar_resource --cov=hydro_resource
 
 # Resolve, create if absent, and validate the governed environment. The setup
 # script installs the pinned reproducibility lock without an editable checkout.

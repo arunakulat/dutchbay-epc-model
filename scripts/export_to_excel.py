@@ -22,7 +22,6 @@ from typing import Any
 try:
     import openpyxl
     from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
-    from openpyxl.utils import get_column_letter
 except ImportError:
     print("ERROR: openpyxl required. Install with: pip install openpyxl")
     sys.exit(1)
@@ -430,10 +429,10 @@ def export_to_excel(config_path: str, output_path: str) -> None:
 
     logger.info("✅ Excel export complete: %s", output_file)
     print(f"\n✅ Analysis exported to: {output_file}")
-    print(f"   - Annual Cashflow sheet with full P&L")
-    print(f"   - Debt Service Detail with interest breakdown")
-    print(f"   - Debt Covenants tracking")
-    print(f"   - KPI Summary")
+    print("   - Annual Cashflow sheet with full P&L")
+    print("   - Debt Service Detail with interest breakdown")
+    print("   - Debt Covenants tracking")
+    print("   - KPI Summary")
 
 
 if __name__ == "__main__":

@@ -18,7 +18,6 @@ Usage:
 
 import re
 from pathlib import Path
-from typing import Tuple
 
 
 def patch_param_range_config(content: str) -> str:
@@ -36,7 +35,7 @@ def patch_param_range_config(content: str) -> str:
     new_impl = '''@dataclass
 class ParameterRangeConfig:
     """CCCDIR: Configuration for a single sensitivity parameter.
-    
+
     Supports both explicit value ranges and percentage-based ranges.
     Includes validation and computed properties for low/high values.
     """
@@ -52,27 +51,27 @@ class ParameterRangeConfig:
     def __post_init__(self) -> None:
         """GWTF R15: Post-initialization validation."""
         import math
-        
+
         self.variable_name = self.variable_name.strip()
-        
+
         if not self.variable_name:
             raise ValueError("variable_name cannot be empty")
-        
+
         if self.base_value <= 0:
             raise ValueError(f"base_value must be > 0, got {self.base_value}")
-        
+
         if self.low_pct < -50.0 or self.low_pct > 0.0:
             raise ValueError(f"low_pct must be in range [-50, 0], got {self.low_pct}")
-        
+
         if self.high_pct < 0.0 or self.high_pct > 100.0:
             raise ValueError(f"high_pct must be in range [0, 100], got {self.high_pct}")
-        
+
         if self.high_pct < abs(self.low_pct):
             raise ValueError(
                 f"High bound ({self.high_pct}%) must be >= absolute value "
                 f"of low bound ({abs(self.low_pct)}%)"
             )
-        
+
         if self.steps < 3 or self.steps > 20:
             raise ValueError(f"steps must be in range [3, 20], got {self.steps}")
 
@@ -106,7 +105,7 @@ def add_tornado_result_single(content: str) -> str:
     new_class = '''\n\n@dataclass
 class TornadoResult:
     """CASPER: Single-parameter tornado analysis result.
-    
+
     Captures the sensitivity of a metric (typically IRR) to changes in
     a single input variable.
     """
@@ -120,23 +119,23 @@ class TornadoResult:
     def impact_abs(self) -> float:
         """Absolute impact: |high_irr - low_irr|."""
         import math
-        
+
         if math.isnan(self.low_irr) or math.isnan(self.high_irr):
             return float('nan')
-        
+
         return abs(self.high_irr - self.low_irr)
 
     @property
     def impact_pct(self) -> float:
         """Percentage impact: (high_irr - low_irr) / base_irr * 100."""
         import math
-        
+
         if math.isnan(self.low_irr) or math.isnan(self.high_irr) or math.isnan(self.base_irr):
             return float('nan')
-        
+
         if self.base_irr == 0.0:
             return 0.0
-        
+
         return ((self.high_irr - self.low_irr) / self.base_irr) * 100.0
 
 

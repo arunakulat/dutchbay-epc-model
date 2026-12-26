@@ -4,7 +4,7 @@
 # files. It cannot record branches or test contexts; coverage.py then warns and uses the
 # trace core instead.
 core = sysmon
-source = analytics,finance,wind_resource,api,app,solar_resource
+source = analytics,finance,wind_resource,api,app,solar_resource,hydro_resource
 omit =
     */tests/*
     */__pycache__/*
