@@ -17,6 +17,7 @@ variant with ``model_copy(update=...)`` instead of assignment.
 from __future__ import annotations
 
 import math
+import numbers
 import re
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Sequence
@@ -49,6 +50,7 @@ from analytics.three_statement import (
     ThreeStatementResult,
     build_cashflow_waterfall,
     build_three_statement_from_run,
+    verify_three_statement_waterfall_tieout,
 )
 from api.pipeline_api import FinanceReportBlocks, extract_finance_report_blocks
 from app.api.responses import CaseResult
@@ -105,8 +107,8 @@ _ABSENT = "—"
 
 
 def fmt_usd(value: Optional[float]) -> str:
-    """Whole-dollar display with an accounting-style sign (None -> em-dash)."""
-    if value is None:
+    """Whole-dollar display with an accounting-style sign (None or non-finite -> em-dash)."""
+    if value is None or not math.isfinite(value):
         return _ABSENT
     if value < 0:
         return f"-${abs(value):,.0f}"
@@ -1695,8 +1697,13 @@ class ReportContext(BaseModel):
     #: (section omitted) for legacy callers or when no generation technology is resolvable.
     per_tech_chapters: Optional[PerTechChaptersBlock] = None
     #: Three-statement output + tie-out status (#479). None when the caller supplies no
-    #: annual_rows / debt_result — the section is then omitted.
+    #: annual_rows / debt_result or when statement/waterfall tie-outs fail — the section is
+    #: then omitted and ``three_statement_tieout_warning`` records why (#2908).
     three_statement: Optional[ThreeStatementBlock] = None
+    #: Diagnostic note populated ONLY when three-statement or equity-waterfall tie-out fails
+    #: and ``three_statement`` / ``cashflow_waterfall`` were withheld (#2908). ``None`` on all
+    #: passing and legacy KPI-only runs so valid report outputs remain byte-identical.
+    three_statement_tieout_warning: Optional[str] = None
     #: Cash-flow waterfall by payment priority (#481, RPT-2). Sourced from the engine's published
     #: per-row figures (ties to the headline CFADS + DSCR section); None on the legacy KPI-only
     #: path, where the section is omitted.
@@ -3640,26 +3647,133 @@ def _build_per_tech_chapters(
     )
 
 
+def _is_bool_scalar(value: Any) -> bool:
+    return isinstance(value, bool) or (
+        type(value).__name__ in ("bool", "bool_")
+        and type(value).__module__.startswith("numpy")
+    )
+
+
+def _resolve_opening_cash_usd(debt_result: Mapping[str, Any]) -> float:
+    """Resolve COD opening cash (funded DSRA at close) as a finite non-boolean real scalar."""
+    funding = debt_result.get("funding")
+    if not isinstance(funding, Mapping) or not bool(funding.get("fund_at_close")):
+        return 0.0
+    raw_dsra = funding.get("initial_dsra_usd")
+    if raw_dsra is None:
+        return 0.0
+    if _is_bool_scalar(raw_dsra) or not isinstance(raw_dsra, numbers.Real):
+        raise TypeError(
+            "debt_result.funding.initial_dsra_usd must be a finite real scalar"
+        )
+    opening_cash = float(raw_dsra)
+    if not math.isfinite(opening_cash):
+        raise ValueError("debt_result.funding.initial_dsra_usd is non-finite")
+    return opening_cash
+
+
 def _build_three_statement_result(
     scenario_config: Optional[Mapping[str, Any]],
     debt_result: Optional[Mapping[str, Any]],
     annual_rows: Optional[Sequence[Mapping[str, Any]]],
-) -> Optional[ThreeStatementResult]:
-    """Assemble the three-statement result once, shared by the statements + waterfall blocks.
+    *,
+    equity_distribution: Optional[Any] = None,
+    equity_rows: Optional[Sequence[Mapping[str, Any]]] = None,
+) -> tuple[Optional[ThreeStatementResult], Optional[str]]:
+    """Assemble and tie-out-verify the three-statement result shared by statement & waterfall blocks.
 
-    Reuses ``analytics.three_statement.build_three_statement_from_run``. Returns ``None`` when
-    the caller supplies no ``annual_rows`` / ``debt_result`` / ``scenario_config`` (legacy
-    KPI-only path) or the statements do not tie out — the dependent sections are then omitted.
+    Reuses ``analytics.three_statement.build_three_statement_from_run`` and, whenever an active
+    ``equity_distribution`` schedule is supplied, invokes
+    ``verify_three_statement_waterfall_tieout``. Returns ``(None, None)`` when the caller supplies
+    no ``annual_rows`` / ``debt_result`` / ``scenario_config``, or ``(None, warning)`` when
+    ``not result.tie_outs.all_pass``, ``initial_dsra_usd`` is invalid/non-finite,
+    ``equity_distribution`` is failed/malformed, or waterfall reconciliation fails — withholding
+    both dependent sections rather than rendering unreconciled statements.
     """
     if scenario_config is None or debt_result is None or not annual_rows:
-        return None
-    result = build_three_statement_from_run(
-        {"annual_rows": list(annual_rows), "debt_result": dict(debt_result)},
-        scenario_config,
-    )
+        return None, None
+    run_payload: Dict[str, Any] = {
+        "annual_rows": list(annual_rows),
+        "debt_result": dict(debt_result),
+    }
+    if isinstance(equity_distribution, Mapping):
+        run_payload["equity_distribution"] = equity_distribution
+    if isinstance(equity_rows, Sequence) and not isinstance(equity_rows, (str, bytes)):
+        run_payload["equity_rows"] = list(equity_rows)
+    result = build_three_statement_from_run(run_payload, scenario_config)
     if result is None or result.tie_outs is None:
-        return None
-    return result
+        return None, None
+    try:
+        opening_cash = _resolve_opening_cash_usd(debt_result)
+    except (TypeError, ValueError) as exc:
+        return (
+            None,
+            (
+                "Financial statements and cash-flow waterfall withheld: "
+                f"invalid opening cash / initial_dsra_usd ({exc})."
+            ),
+        )
+    if equity_distribution is not None and not isinstance(equity_distribution, Mapping):
+        return (
+            None,
+            (
+                "Financial statements and cash-flow waterfall withheld: "
+                "equity_distribution payload is malformed."
+            ),
+        )
+    if isinstance(equity_distribution, Mapping):
+        raw_status = equity_distribution.get("status")
+        ed_status = raw_status if isinstance(raw_status, str) else ""
+        if ed_status != "disabled":
+            if ed_status not in ("computed", "defaulted"):
+                return (
+                    None,
+                    (
+                        "Financial statements and cash-flow waterfall withheld: "
+                        f"equity_distribution status is {raw_status!r} "
+                        "(expected 'computed' or 'defaulted')."
+                    ),
+                )
+            ed_sched = equity_distribution.get("annual_distributions")
+            if (
+                not isinstance(ed_sched, Sequence)
+                or isinstance(ed_sched, (str, bytes))
+                or any(not isinstance(row, Mapping) for row in ed_sched)
+            ):
+                return (
+                    None,
+                    (
+                        "Financial statements and cash-flow waterfall withheld: "
+                        "equity_distribution.annual_distributions is missing or invalid."
+                    ),
+                )
+    if not result.tie_outs.all_pass:
+        return (
+            None,
+            (
+                "Financial statements and cash-flow waterfall withheld: "
+                "three-statement articulation or waterfall tie-out check did not pass."
+            ),
+        )
+    if isinstance(equity_distribution, Mapping):
+        raw_status = equity_distribution.get("status")
+        ed_status = raw_status if isinstance(raw_status, str) else ""
+        if ed_status != "disabled":
+            try:
+                verify_three_statement_waterfall_tieout(
+                    result,
+                    equity_distribution,
+                    opening_cash=opening_cash,
+                )
+            except (TypeError, ValueError) as exc:
+                return (
+                    None,
+                    (
+                        "Financial statements and cash-flow waterfall withheld: "
+                        f"equity-waterfall tie-out verification failed ({exc})."
+                    ),
+                )
+    return result, None
 
 
 def _three_statement_block(
@@ -4325,7 +4439,23 @@ def build_report_context(
     verdict = _build_verdict(case_result.kpis, covenants)
     # Assemble the three-statement result once; both the statements and the payment-priority
     # waterfall blocks derive from it (one engine-output source, no second pass).
-    ts_result = _build_three_statement_result(scenario_config, debt_result, annual_rows)
+    eq_dist = (
+        run_result.get("equity_distribution")
+        if isinstance(run_result, Mapping)
+        else None
+    )
+    eq_rows = run_result.get("equity_rows") if isinstance(run_result, Mapping) else None
+    ts_result, ts_tieout_warning = _build_three_statement_result(
+        scenario_config,
+        debt_result,
+        annual_rows,
+        equity_distribution=eq_dist,
+        equity_rows=(
+            eq_rows
+            if isinstance(eq_rows, Sequence) and not isinstance(eq_rows, (str, bytes))
+            else None
+        ),
+    )
     # #2698 item 3: the general register fitted to this scenario, or the scenario's own.
     register = resolve_risk_register(
         cfg.risk_register,
@@ -4395,6 +4525,7 @@ def build_report_context(
         multi_tech=_build_multi_tech(case_result, scenario_config),
         per_tech_chapters=_build_per_tech_chapters(case_result, scenario_config),
         three_statement=_three_statement_block(ts_result),
+        three_statement_tieout_warning=ts_tieout_warning,
         cashflow_waterfall=_waterfall_block(ts_result, annual_rows, debt_result),
         resource_trend=_build_resource_trend(resource_trend),
         site_analyses=site_analyses,

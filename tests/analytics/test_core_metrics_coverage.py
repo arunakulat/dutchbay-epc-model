@@ -20,6 +20,8 @@ from __future__ import annotations
 import math
 from typing import Any, Dict
 
+import pytest
+
 from analytics.core import metrics
 from analytics.core.metrics import (
     _clean_dscr_series,
@@ -212,13 +214,17 @@ def test_derive_cfads_series_lkr_fallback_variants() -> None:
 
 
 def test_derive_cfads_series_missing_fx_or_lkr_yields_zero() -> None:
-    # No fx, or LKR present but fx zero, or neither -> 0.0 appended.
-    rows = [
-        {"cfads_lkr": 300.0},  # no fx
+    # Rows without LKR/USD CFADS yield 0.0; LKR CFADS without a valid positive FX fails closed (#2908).
+    rows_without_cfads = [
         {"fx_rate": 3.0},  # no lkr
         {},  # nothing
     ]
-    assert _derive_cfads_series(rows) == [0.0, 0.0, 0.0]
+    assert _derive_cfads_series(rows_without_cfads) == [0.0, 0.0]
+
+    with pytest.raises(ValueError, match="FX rate"):
+        _derive_cfads_series([{"cfads_lkr": 300.0}])
+    with pytest.raises(ValueError, match="FX rate"):
+        _derive_cfads_series([{"cfads_lkr": 300.0, "fx_rate": 0.0}])
 
 
 # ---------------------------------------------------------------------------

@@ -21,6 +21,8 @@ Version: 2.0.0 (Added degradation)
 
 from __future__ import annotations
 
+import math
+import numbers
 from typing import Any, Dict, List, Optional, Tuple
 
 from .tech_types import (
@@ -324,6 +326,27 @@ def _calculate_statutory_deductions(
     }
 
 
+def _is_bool_scalar(value: Any) -> bool:
+    return isinstance(value, bool) or (
+        type(value).__name__ in ("bool", "bool_")
+        and type(value).__module__.startswith("numpy")
+    )
+
+
+def _require_fx_scalar(
+    value: Any, *, context: str, require_positive: bool = True
+) -> float:
+    """Validate an FX rate as a finite, non-boolean real scalar (strictly > 0 in USD division)."""
+    if value is None or _is_bool_scalar(value) or not isinstance(value, numbers.Real):
+        raise ValueError(f"{context} must be a finite numeric FX rate, got {value!r}")
+    rate = float(value)
+    if not math.isfinite(rate):
+        raise ValueError(f"{context} must be finite, got {value!r}")
+    if require_positive and rate <= 0.0:
+        raise ValueError(f"{context} must be strictly positive (> 0), got {value!r}")
+    return rate
+
+
 def _calculate_opex_lkr(
     opex_usd_per_year: float, fx_rate: float, vat_pct: float = 0.0
 ) -> float:
@@ -337,7 +360,8 @@ def _calculate_opex_lkr(
     ad-valorem, order-independent. The row's ``opex_usd`` stays the PRE-VAT
     escalated USD figure; ``opex_lkr`` is VAT-inclusive.
     """
-    return opex_usd_per_year * (1.0 + vat_pct) * fx_rate
+    fx_val = _require_fx_scalar(fx_rate, context="fx_rate", require_positive=False)
+    return opex_usd_per_year * (1.0 + vat_pct) * fx_val
 
 
 def opex_for_year(
@@ -379,18 +403,33 @@ def opex_for_year(
     # not from COD. 0 when no price date is declared (byte-identical).
     steps = year_index + int(params.get("opex_pre_cod_years", 0) or 0)
     if share is None:
+        fx_val = _require_fx_scalar(fx_rate, context="fx_rate", require_positive=False)
         escalation = float(params.get("opex_escalation_pct", 0.0))
         opex_usd_year = total * (1.0 + escalation) ** steps
-        return opex_usd_year, _calculate_opex_lkr(opex_usd_year, fx_rate, vat)
+        return opex_usd_year, _calculate_opex_lkr(opex_usd_year, fx_val, vat)
 
+    fx_val = _require_fx_scalar(
+        fx_rate, context="opex_for_year fx_rate", require_positive=True
+    )
     lkr_base_fx = params.get("opex_lkr_base_fx")
     if lkr_base_fx is None:
         raise ValueError(
             "opex.currency_split needs the financial-close FX anchor "
             "(params['opex_lkr_base_fx']); build params through the cashflow context"
         )
+    base_fx_val = _require_fx_scalar(
+        lkr_base_fx, context="opex_lkr_base_fx", require_positive=True
+    )
     usd_path = params.get("opex_usd_fx_path")
-    usd_fx = float(usd_path[year_index]) if usd_path is not None else fx_rate
+    usd_fx = (
+        _require_fx_scalar(
+            usd_path[year_index],
+            context=f"opex_usd_fx_path[{year_index}]",
+            require_positive=True,
+        )
+        if usd_path is not None
+        else fx_val
+    )
     usd_share = float(share)
     usd_part_lkr = (
         total
@@ -401,11 +440,11 @@ def opex_for_year(
     lkr_part_lkr = (
         total
         * (1.0 - usd_share)
-        * float(lkr_base_fx)
+        * base_fx_val
         * (1.0 + float(params["opex_lkr_escalation_pct"])) ** steps
     )
     pre_vat_lkr = usd_part_lkr + lkr_part_lkr
-    opex_usd = pre_vat_lkr / fx_rate if fx_rate > 0.0 else 0.0
+    opex_usd = pre_vat_lkr / fx_val
     return opex_usd, pre_vat_lkr * (1.0 + vat)
 
 

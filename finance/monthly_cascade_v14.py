@@ -77,6 +77,7 @@ Configuration (``cashflow.monthly``)
 from __future__ import annotations
 
 import math
+import numbers
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
@@ -91,6 +92,28 @@ from .cashflow_v14_utils import get_nested
 from .period_grid_v14 import PeriodGrid, require_mapping_node
 from .subannual_rows_v14 import validate_profile_weights
 from .tariff_indexation import tariff_lkr_per_kwh_for_year
+
+
+def _is_bool_scalar(value: Any) -> bool:
+    return isinstance(value, bool) or (
+        type(value).__name__ in ("bool", "bool_")
+        and type(value).__module__.startswith("numpy")
+    )
+
+
+def _require_positive_fx_rate(value: Any, *, context: str) -> float:
+    """Refuse missing, boolean, non-finite, or non-positive FX rates in monthly cascade."""
+    if value is None or _is_bool_scalar(value) or not isinstance(value, numbers.Real):
+        raise ValueError(
+            f"{context} must be a finite positive FX rate (> 0), got {value!r}"
+        )
+    parsed = float(value)
+    if not math.isfinite(parsed) or parsed <= 0.0:
+        raise ValueError(
+            f"{context} must be a finite positive FX rate (> 0), got {value!r}"
+        )
+    return parsed
+
 
 __all__ = [
     "COVENANT_USE",
@@ -662,9 +685,17 @@ def build_monthly_cascade_from_annual_rows(
                 f"Annual row {idx} is missing required monthly-cascade field(s) "
                 f"{missing}; build rows via finance.cashflow_v14.build_annual_rows."
             )
+        _require_positive_fx_rate(
+            annual_row.get("fx_rate"),
+            context=f"Annual row {idx} fx_rate",
+        )
         annual_list.append(
             {
-                k: float(v) if isinstance(v, (int, float)) else v
+                k: (
+                    float(v)
+                    if isinstance(v, (int, float)) and not _is_bool_scalar(v)
+                    else v
+                )
                 for k, v in annual_row.items()
             }
         )
@@ -744,6 +775,10 @@ def build_monthly_cascade_from_annual_rows(
             bess_reconciliation=bess_pack,
             year_index=year_index,
         )
+        year_fx_rate = _require_positive_fx_rate(
+            annual.get("fx_rate"),
+            context=f"Operating year {year_index + 1} annual['fx_rate']",
+        )
         for k, line_values in enumerate(months):
             row: Dict[str, Any] = {
                 "year": float(annual.get("year", year_index + 1)),
@@ -751,7 +786,7 @@ def build_monthly_cascade_from_annual_rows(
                 "calendar_month": calendar[k],
                 "period_index": year_index * MONTHS_PER_YEAR + k,
                 "is_year_end": 1.0 if k == MONTHS_PER_YEAR - 1 else 0.0,
-                "fx_rate": float(annual["fx_rate"]),
+                "fx_rate": year_fx_rate,
             }
             row.update(line_values)
             rows.append(row)
@@ -827,7 +862,10 @@ def _cascade_year(
             f"Unknown risk_haircut_rule {risk_haircut_rule!r}; expected one of "
             f"{sorted(VALID_HAIRCUT_RULES)}."
         )
-    fx_rate = float(annual["fx_rate"])
+    fx_rate = _require_positive_fx_rate(
+        annual.get("fx_rate"),
+        context=f"Operating year {year_index + 1} annual['fx_rate']",
+    )
     gross = _split(float(annual["gross_kwh"]), energy_w)
     net = _split(float(annual["net_kwh"]), energy_w)
     opex_usd = _split(float(annual["opex_usd"]), time_w)
@@ -912,12 +950,8 @@ def _cascade_year(
         else:
             after_haircut = posttax * factor
         cfads_lkr = after_haircut - aug[k] - receivables_change[k]
-        if fx_rate > 0.0:
-            revenue_usd = _hedged_usd(revenue, fx_rate, forward, hedge_ratio, spread)
-            cfads_usd = _hedged_usd(cfads_lkr, fx_rate, forward, hedge_ratio, spread)
-        else:
-            revenue_usd = 0.0
-            cfads_usd = 0.0
+        revenue_usd = _hedged_usd(revenue, fx_rate, forward, hedge_ratio, spread)
+        cfads_usd = _hedged_usd(cfads_lkr, fx_rate, forward, hedge_ratio, spread)
         out.append(
             {
                 "gross_kwh": gross[k],
@@ -991,7 +1025,10 @@ def _check_reconciliation(
     Returns that non-negative LKR excess (``0.0`` under ``year_sign`` or same-sign months).
     """
     tol = _tolerance(annual)
-    fx_rate = float(annual["fx_rate"])
+    fx_rate = _require_positive_fx_rate(
+        annual.get("fx_rate"),
+        context=f"Operating year {year_index + 1} annual['fx_rate']",
+    )
     haircut_pct = float(annual["risk_haircut_pct"])
     year_posttax = float(annual["posttax_cfads_lkr"])
 
@@ -1029,13 +1066,12 @@ def _check_reconciliation(
         cfads_ld_delta_lkr = (
             year_posttax - float(annual["risk_haircut_amount_lkr"])
         ) - (adj_posttax - want_haircut_ld)
-        if fx_rate > 0.0:
-            ld_rev_usd = _hedged_usd(
-                annual_bess_ld_lkr, fx_rate, forward, hedge_ratio, spread
-            )
-            ld_cfads_usd = _hedged_usd(
-                cfads_ld_delta_lkr, fx_rate, forward, hedge_ratio, spread
-            )
+        ld_rev_usd = _hedged_usd(
+            annual_bess_ld_lkr, fx_rate, forward, hedge_ratio, spread
+        )
+        ld_cfads_usd = _hedged_usd(
+            cfads_ld_delta_lkr, fx_rate, forward, hedge_ratio, spread
+        )
 
     excess_lkr = 0.0
     excess_usd = 0.0
@@ -1047,7 +1083,7 @@ def _check_reconciliation(
         raw_excess = haircut_pct * (monthly_abs_posttax - annual_abs_posttax)
         if abs(raw_excess) > tol:
             excess_lkr = max(0.0, raw_excess)
-            if fx_rate > 0.0 and excess_lkr != 0.0:
+            if excess_lkr != 0.0:
                 excess_usd = _hedged_usd(
                     excess_lkr, fx_rate, forward, hedge_ratio, spread
                 )
@@ -1093,8 +1129,7 @@ def _check_reconciliation(
         if line in {"gross_kwh", "net_kwh", "grid_loss"}:
             line_tol = RECONCILIATION_REL_TOLERANCE * max(abs(want), 1.0)
         elif line in {"revenue_usd", "cfads_usd", "opex_usd"}:
-            fx = fx_rate or 1.0
-            line_tol = tol / fx
+            line_tol = tol / fx_rate
         else:
             line_tol = tol
         if abs(total - want) > line_tol:
@@ -1168,21 +1203,24 @@ def apply_receivables_lag(
     spec = resolve_monthly_spec(config)
     if spec is None or spec.receivable_days == 0 or not rows:
         return rows
+    fx_rates = [
+        _require_positive_fx_rate(
+            row.get("fx_rate"),
+            context=f"Operating year {year_index + 1} receivables_lag row['fx_rate']",
+        )
+        for year_index, row in enumerate(rows)
+    ]
     balances = receivables_balances(rows, spec)
     previous = 0.0
-    for year_index, row in enumerate(rows):
+    for year_index, (row, fx_rate) in enumerate(zip(rows, fx_rates, strict=True)):
         closing = balances[(year_index + 1) * MONTHS_PER_YEAR - 1]
         change = closing - previous
         previous = closing
         row[RECEIVABLES_KEY] = change
         row["cfads_final_lkr"] = row["cfads_final_lkr"] - change
         row["cfads_risk_adjusted_lkr"] = row["cfads_final_lkr"]
-        fx_rate = float(row["fx_rate"])
-        if fx_rate > 0.0:
-            forward = (
-                fx_hedge.forward_curve[year_index] if fx_hedge.forward_curve else 0.0
-            )
-            row["cfads_usd"] = row["cfads_usd"] - _hedged_usd(
-                change, fx_rate, forward, fx_hedge.hedge_ratio, fx_hedge.spread
-            )
+        forward = fx_hedge.forward_curve[year_index] if fx_hedge.forward_curve else 0.0
+        row["cfads_usd"] = row["cfads_usd"] - _hedged_usd(
+            change, fx_rate, forward, fx_hedge.hedge_ratio, fx_hedge.spread
+        )
     return rows

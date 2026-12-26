@@ -58,6 +58,8 @@ Two **independent** tie-outs verify consistency:
 
 from __future__ import annotations
 
+import math
+import numbers
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
@@ -72,6 +74,74 @@ def _f(row: Mapping[str, Any], key: str, default: float = 0.0) -> float:
         return float(value)
     except (TypeError, ValueError):
         return default
+
+
+def _is_bool_scalar(value: Any) -> bool:
+    return isinstance(value, bool) or (
+        type(value).__name__ in ("bool", "bool_")
+        and type(value).__module__.startswith("numpy")
+    )
+
+
+def _require_positive_fx_rate(value: Any, *, context: str) -> float:
+    """Validate and return a finite, strictly positive, non-boolean FX rate."""
+    if value is None or _is_bool_scalar(value) or not isinstance(value, numbers.Real):
+        raise ValueError(
+            f"{context} must be a finite positive FX rate (> 0), got {value!r}"
+        )
+    rate = float(value)
+    if not math.isfinite(rate) or rate <= 0.0:
+        raise ValueError(
+            f"{context} must be a finite positive FX rate (> 0), got {value!r}"
+        )
+    return rate
+
+
+def _all_finite(*values: float) -> bool:
+    """Return True iff every scalar argument is finite (not NaN or ±inf)."""
+    return all(math.isfinite(val) for val in values)
+
+
+def _nan_preserving_max(*values: float) -> float:
+    """Return max of values, propagating NaN if any argument is NaN."""
+    best = -math.inf
+    for val in values:
+        if math.isnan(val):
+            return math.nan
+        if val > best:
+            best = val
+    return best
+
+
+def _nan_preserving_min(*values: float) -> float:
+    """Return min of values, propagating NaN if any argument is NaN."""
+    best = math.inf
+    for val in values:
+        if math.isnan(val):
+            return math.nan
+        if val < best:
+            best = val
+    return best
+
+
+def _within_tolerance(value: float, tolerance: float) -> bool:
+    """Return True iff value and tolerance are finite and abs(value) <= tolerance."""
+    return math.isfinite(value) and math.isfinite(tolerance) and abs(value) <= tolerance
+
+
+def _wf_scalar(row: Mapping[str, Any], key: str, *, year: int) -> float:
+    """Extract an optional waterfall scalar, failing closed on booleans, non-numerics, or NaN/Inf."""
+    raw = row.get(key)
+    if raw is None:
+        return 0.0
+    if _is_bool_scalar(raw) or not isinstance(raw, numbers.Real):
+        raise ValueError(
+            f"Year {year}: waterfall {key} must be a finite real number, got {raw!r}"
+        )
+    val = float(raw)
+    if not math.isfinite(val):
+        raise ValueError(f"Year {year}: waterfall {key} is non-finite ({raw!r})")
+    return val
 
 
 @dataclass(frozen=True)
@@ -210,8 +280,10 @@ def build_three_statement(
         balloon_residual: Debt remaining at maturity (``currency``); the debt-retirement check
             target. 0 for a fully-amortising structure.
         gross_capitalised_cost: Capitalised asset base at COD (capex + IDC), in ``currency``.
-        fx_rates: Per-operating-year LKR/``currency`` rate for the LKR P&L lines. ``None`` (or a
-            1.0 entry) leaves a line unconverted.
+        fx_rates: Per-operating-year LKR/``currency`` rate for the LKR P&L lines. When ``None``
+            and ``currency == "LKR"``, LKR lines remain unconverted (1.0); when
+            ``currency != "LKR"``, each row's ``fx_rate`` is read and validated as a finite
+            positive rate (failing closed on missing or invalid values).
         currency: Presentation currency label (default ``"USD"``).
         opening_cash: Cash on the balance sheet at COD (e.g. a funded DSRA), in ``currency``.
         tolerance: Absolute (``currency``) tolerance for the tie-out checks.
@@ -268,18 +340,47 @@ def build_three_statement(
     total_translation = 0.0
     max_residual = 0.0
     max_wf_residual = 0.0
-    cf_reconciles = True
-    re_rolls = True
-    wf_reconciles = True
+    bs_all_finite = (
+        _all_finite(
+            debt_drawn,
+            balloon_residual,
+            gross_capitalised_cost,
+            opening_cash,
+            upfront_fee_paid_by_equity,
+            tolerance,
+        )
+        and tolerance >= 0.0
+    )
+    cf_reconciles = bs_all_finite
+    re_rolls = bs_all_finite
+    wf_reconciles = bs_all_finite
 
     n_rows = len(annual_rows)
+    is_lkr_currency = str(currency or "").strip().upper() == "LKR"
+    if fx_rates is not None:
+        if len(fx_rates) != n_rows:
+            raise ValueError(
+                f"fx_rates length ({len(fx_rates)}) != annual_rows length ({n_rows})"
+            )
+        resolved_fx_rates = [
+            _require_positive_fx_rate(fx_rates[idx], context=f"fx_rates[{idx}]")
+            for idx in range(n_rows)
+        ]
+    elif is_lkr_currency:
+        resolved_fx_rates = [1.0] * n_rows
+    else:
+        resolved_fx_rates = [
+            _require_positive_fx_rate(
+                annual_rows[idx].get("fx_rate"),
+                context=f"annual_rows[{idx}]['fx_rate'] (currency={currency!r})",
+            )
+            for idx in range(n_rows)
+        ]
+
     for t, row in enumerate(annual_rows):
         tax_row = equity_rows[t] if equity_rows is not None else row
         year = int(_f(row, "year", t + 1))
-        fx = 1.0
-        if fx_rates is not None and t < len(fx_rates):
-            rate = _f({"r": fx_rates[t]}, "r", 0.0)
-            fx = rate if rate > 0 else 1.0
+        fx = resolved_fx_rates[t]
 
         # ---- debt (per-row, engine-mapped; already in `currency`) ------------
         scheduled_interest = _f(row, "interest_usd")
@@ -376,8 +477,12 @@ def build_three_statement(
 
             reserve_mov = wf_reserve_balance - prev_reserve
             prior_retained_bal = retained_cash_bal
-            non_reserve = max(0.0, cash - wf_reserve_balance)
-            if t == n_rows - 1 and wf_reserve_balance == 0.0 and abs(cash) <= tolerance:
+            non_reserve = _nan_preserving_max(0.0, cash - wf_reserve_balance)
+            if (
+                t == n_rows - 1
+                and wf_reserve_balance == 0.0
+                and _within_tolerance(cash, tolerance)
+            ):
                 locked_cash_bal = 0.0
                 retained_cash_bal = 0.0
             elif covenant_locked or (
@@ -387,8 +492,10 @@ def build_three_statement(
             ):
                 # Locked cash is exhausted before retained cash, and retained cash never
                 # grows while covenant-locked or in a non-distributing shortfall branch.
-                retained_cash_bal = min(retained_cash_bal, non_reserve)
-                locked_cash_bal = max(0.0, non_reserve - retained_cash_bal)
+                retained_cash_bal = _nan_preserving_min(retained_cash_bal, non_reserve)
+                locked_cash_bal = _nan_preserving_max(
+                    0.0, non_reserve - retained_cash_bal
+                )
             else:
                 locked_cash_bal = 0.0
                 retained_cash_bal = non_reserve
@@ -407,18 +514,18 @@ def build_three_statement(
                 + lc_net_draw
             )
             partition_sum = wf_reserve_balance + locked_cash_bal + retained_cash_bal
-            period_wf_res = max(
+            period_wf_res = _nan_preserving_max(
                 abs((-distributions_cf) - eq_dist),
                 abs(reserve_mov - (wf_reserve_balance - prev_reserve)),
                 abs(cash - wf_spv_cash),
                 abs(partition_sum - cash),
                 abs(service - _f(er, "debt_service_usd")),
                 abs((balloon + refi_interest) - _f(er, "balloon_resolution_usd")),
-                max(0.0, -cash),
-                max(0.0, wf_reserve_balance - cash),
+                _nan_preserving_max(0.0, -cash),
+                _nan_preserving_max(0.0, wf_reserve_balance - cash),
             )
             if t == n_rows - 1:
-                period_wf_res = max(period_wf_res, abs(cash))
+                period_wf_res = _nan_preserving_max(period_wf_res, abs(cash))
             if (
                 not covenant_locked
                 and prior_retained_bal == 0.0
@@ -426,9 +533,14 @@ def build_three_statement(
                 and _f(er, "retained_cash_usd") == 0.0
                 and t < n_rows - 1
             ):
-                period_wf_res = max(period_wf_res, abs(cash - wf_reserve_balance))
-            max_wf_residual = max(max_wf_residual, period_wf_res)
-            if period_wf_res > tolerance:
+                period_wf_res = _nan_preserving_max(
+                    period_wf_res, abs(cash - wf_reserve_balance)
+                )
+            max_wf_residual = _nan_preserving_max(max_wf_residual, period_wf_res)
+            if not (
+                math.isfinite(wf_reserve_funded)
+                and _within_tolerance(period_wf_res, tolerance)
+            ):
                 wf_reconciles = False
             prev_reserve = wf_reserve_balance
             retained_delta = (
@@ -448,7 +560,7 @@ def build_three_statement(
             retained_cash_bal = 0.0
             cfo = net_income + dep + cf_basis_adj  # interest & tax in net income
             # Full sweep of free cash to equity after ALL debt repaid (amortisation + balloon).
-            distributions_out = max(0.0, cfo + cfi - total_debt_repaid)
+            distributions_out = _nan_preserving_max(0.0, cfo + cfi - total_debt_repaid)
             distributions_cf = -distributions_out
             cff = -total_debt_repaid + distributions_cf
             net_change = cfo + cfi + cff
@@ -511,29 +623,92 @@ def build_three_statement(
             )
         )
 
-        # ---- invariant guards (by construction) -----------------------------
-        max_residual = max(max_residual, abs(residual))
+        # ---- invariant guards (by construction; fail-closed on NaN/±inf) -----
+        is_row_finite = _all_finite(
+            revenue,
+            opex,
+            ebitda,
+            dep,
+            ebit,
+            interest,
+            pretax_income,
+            tax,
+            net_income,
+        )
+        cf_row_finite = _all_finite(
+            net_income,
+            dep,
+            cfo,
+            aug,
+            cfi,
+            principal,
+            balloon,
+            distributions_cf,
+            cff,
+            net_change,
+            cash,
+            cf_basis_adj,
+            div_wht_cf,
+            wf_reserve_funded,
+            reserve_mov,
+            wf_reserve_balance,
+            locked_cash_bal,
+            retained_cash_bal,
+        )
+        bs_row_finite = _all_finite(
+            ppe_net,
+            cash,
+            total_assets,
+            debt_balance,
+            lc_liability,
+            paid_in_equity,
+            retained,
+            total_equity,
+            total_le,
+            residual,
+        )
+        if not (is_row_finite and bs_row_finite):
+            bs_all_finite = False
+        max_residual = _nan_preserving_max(max_residual, abs(residual))
         prior_cash = cash_flow[t - 1].closing_cash if t > 0 else opening_cash
-        if abs((cash - prior_cash) - net_change) > tolerance:
+        if not (
+            cf_row_finite
+            and math.isfinite(prior_cash)
+            and _within_tolerance((cash - prior_cash) - net_change, tolerance)
+        ):
             cf_reconciles = False
         prior_re = balance_sheet[t - 1].retained_earnings if t > 0 else opening_retained
-        if abs(retained - (prior_re + retained_delta)) > tolerance:
+        if not (
+            is_row_finite
+            and bs_row_finite
+            and math.isfinite(prior_re)
+            and _within_tolerance(retained - (prior_re + retained_delta), tolerance)
+        ):
             re_rolls = False
 
     # ---- the INDEPENDENT tie-out: do the per-row repayments retire the debt? --
     debt_retirement_residual = abs(
         (debt_drawn - total_repaid - total_translation) - balloon_residual
     )
+    debt_tol = _nan_preserving_max(tolerance, 1.0)
 
     tie_outs = TieOutStatus(
-        balance_sheet_balances=(max_residual <= tolerance),
-        debt_retires_to_residual=(debt_retirement_residual <= max(tolerance, 1.0)),
+        balance_sheet_balances=(
+            bs_all_finite and _within_tolerance(max_residual, tolerance)
+        ),
+        debt_retires_to_residual=(
+            math.isfinite(tolerance)
+            and tolerance >= 0.0
+            and _within_tolerance(debt_retirement_residual, debt_tol)
+        ),
         cashflow_reconciles=cf_reconciles,
         retained_earnings_rolls=re_rolls,
         max_abs_balance_residual=max_residual,
         debt_retirement_residual=debt_retirement_residual,
         tolerance=tolerance,
-        waterfall_reconciles=wf_reconciles,
+        waterfall_reconciles=(
+            wf_reconciles and _within_tolerance(max_wf_residual, tolerance)
+        ),
         max_abs_waterfall_residual=max_wf_residual,
     )
     return ThreeStatementResult(
@@ -625,7 +800,11 @@ def _resolve_equity_rows_and_schedule(
         return None, None
 
     raw_eq_rows = pipeline_result.get("equity_rows")
-    if isinstance(raw_eq_rows, list) and len(raw_eq_rows) == len(annual_rows):
+    if (
+        isinstance(raw_eq_rows, Sequence)
+        and not isinstance(raw_eq_rows, (str, bytes))
+        and len(raw_eq_rows) == len(annual_rows)
+    ):
         equity_rows: List[Mapping[str, Any]] = list(raw_eq_rows)
     elif _has_cashflow_config(config):
         from analytics.pipeline_v14_enhanced import (
@@ -658,8 +837,10 @@ def _resolve_equity_rows_and_schedule(
         raw_sched = ed.get("annual_distributions")
         if (
             status in ("computed", "defaulted")
-            and isinstance(raw_sched, list)
+            and isinstance(raw_sched, Sequence)
+            and not isinstance(raw_sched, (str, bytes))
             and len(raw_sched) == len(annual_rows)
+            and all(isinstance(r, Mapping) for r in raw_sched)
         ):
             return equity_rows, [dict(r) for r in raw_sched]
 
@@ -722,7 +903,13 @@ def build_three_statement_from_run(
         pipeline_result, config, annual_rows, debt_result
     )
 
-    fx_rates = [_f(row, "fx_rate", 0.0) for row in annual_rows]
+    fx_rates = [
+        _require_positive_fx_rate(
+            row.get("fx_rate"),
+            context=f"annual_rows[{idx}]['fx_rate']",
+        )
+        for idx, row in enumerate(annual_rows)
+    ]
     return build_three_statement(
         annual_rows,
         debt_fx_translation=_debt_fx_translation_by_row(debt_result, len(annual_rows)),
@@ -1069,6 +1256,15 @@ def verify_three_statement_waterfall_tieout(
     year-1 payment that is wrong in both records together with an equally wrong opening
     cannot be seen here, because the opening is then taken from the statements.
     """
+    if (
+        _is_bool_scalar(tolerance)
+        or not isinstance(tolerance, numbers.Real)
+        or not math.isfinite(float(tolerance))
+        or float(tolerance) < 0.0
+    ):
+        raise ValueError(f"Invalid tie-out tolerance: {tolerance!r}")
+    tol = float(tolerance)
+
     if three_statement.tie_outs is None or not three_statement.tie_outs.all_pass:
         raise ValueError(f"Three-statement tie-outs failed: {three_statement.tie_outs}")
 
@@ -1087,19 +1283,44 @@ def verify_three_statement_waterfall_tieout(
             f"Balance-sheet row count ({len(three_statement.balance_sheet)}) != "
             f"waterfall schedule count ({len(schedule)})"
         )
+    for inc in three_statement.income_statement:
+        if not _all_finite(
+            inc.revenue,
+            inc.opex,
+            inc.ebitda,
+            inc.depreciation,
+            inc.ebit,
+            inc.interest,
+            inc.pretax_income,
+            inc.tax,
+            inc.net_income,
+        ):
+            raise ValueError(
+                f"Year {inc.year}: non-finite value in income_statement row {inc!r}"
+            )
 
     first = three_statement.cash_flow[0] if three_statement.cash_flow else None
     stated_opening = first.closing_cash - first.net_change_in_cash if first else 0.0
+    if not math.isfinite(stated_opening):
+        raise ValueError(f"Non-finite stated opening cash: {stated_opening!r}")
     if opening_cash is None:
-        opening_cash = stated_opening
-    elif abs(opening_cash - stated_opening) > tolerance:
-        raise ValueError(
-            f"opening_cash {opening_cash:.2f} != the statements' cash at the start of "
-            f"year 1 {stated_opening:.2f}"
-        )
+        resolved_opening_cash = stated_opening
+    else:
+        if _is_bool_scalar(opening_cash) or not isinstance(opening_cash, numbers.Real):
+            raise ValueError(
+                f"opening_cash must be a finite real number, got {opening_cash!r}"
+            )
+        resolved_opening_cash = float(opening_cash)
+        if not math.isfinite(resolved_opening_cash):
+            raise ValueError(f"opening_cash must be finite, got {opening_cash!r}")
+        if not _within_tolerance(resolved_opening_cash - stated_opening, tol):
+            raise ValueError(
+                f"opening_cash {resolved_opening_cash:.2f} != the statements' cash at the start of "
+                f"year 1 {stated_opening:.2f}"
+            )
 
-    prev_reserve = opening_cash
-    wf_cash = opening_cash
+    prev_reserve = resolved_opening_cash
+    wf_cash = resolved_opening_cash
     n_rows = len(schedule)
     for t, (cf, bs, er) in enumerate(
         zip(
@@ -1110,61 +1331,105 @@ def verify_three_statement_waterfall_tieout(
         )
     ):
         year = cf.year
-        wf_dist = _f(er, "equity_distribution_usd")
+        if not isinstance(er, Mapping):
+            raise ValueError(f"Year {year}: waterfall row {t} is not a mapping: {er!r}")
+        if not _all_finite(
+            cf.net_income,
+            cf.depreciation,
+            cf.cfo,
+            cf.capex,
+            cf.cfi,
+            cf.debt_principal,
+            cf.balloon_repaid,
+            cf.distributions,
+            cf.cff,
+            cf.net_change_in_cash,
+            cf.closing_cash,
+            cf.cf_basis_adjustment,
+            cf.dividend_wht,
+            cf.reserve_funded,
+            cf.reserve_movement,
+            cf.reserve_balance,
+            cf.locked_cash_balance,
+            cf.retained_cash_balance,
+        ):
+            raise ValueError(f"Year {year}: non-finite value in cash_flow row {cf!r}")
+        if not _all_finite(
+            bs.ppe_net,
+            bs.cash,
+            bs.total_assets,
+            bs.debt,
+            bs.paid_in_equity,
+            bs.retained_earnings,
+            bs.total_equity,
+            bs.total_liabilities_and_equity,
+            bs.balance_residual,
+        ):
+            raise ValueError(
+                f"Year {year}: non-finite value in balance_sheet row {bs!r}"
+            )
+
+        wf_dist = _wf_scalar(er, "equity_distribution_usd", year=year)
         stmt_dist = -cf.distributions
-        if abs(stmt_dist - wf_dist) > tolerance:
+        if not _within_tolerance(stmt_dist - wf_dist, tol):
             raise ValueError(
                 f"Year {year}: statement distribution {stmt_dist:.2f} != "
                 f"waterfall distribution {wf_dist:.2f}"
             )
 
         # #1400 slice 2b: a major-maintenance reserve's balance is reserve cash too.
-        wf_res_bal = _f(er, "reserve_balance_usd") + _f(er, "mmra_balance_usd")
-        if abs(cf.reserve_balance - wf_res_bal) > tolerance:
+        wf_res_bal = _wf_scalar(er, "reserve_balance_usd", year=year) + _wf_scalar(
+            er, "mmra_balance_usd", year=year
+        )
+        if not _within_tolerance(cf.reserve_balance - wf_res_bal, tol):
             raise ValueError(
                 f"Year {year}: statement reserve_balance {cf.reserve_balance:.2f} != "
                 f"waterfall reserve_balance_usd {wf_res_bal:.2f}"
             )
 
         expected_mov = wf_res_bal - prev_reserve
-        if abs(cf.reserve_movement - expected_mov) > tolerance:
+        if not _within_tolerance(cf.reserve_movement - expected_mov, tol):
             raise ValueError(
                 f"Year {year}: statement reserve_movement {cf.reserve_movement:.2f} != "
                 f"waterfall reserve movement {expected_mov:.2f}"
             )
         prev_reserve = wf_res_bal
 
-        if cf.closing_cash < -tolerance:
+        if not (math.isfinite(cf.closing_cash) and cf.closing_cash >= -tol):
             raise ValueError(
                 f"Year {year}: statement closing_cash is negative ({cf.closing_cash:.2f})"
             )
-        if abs(bs.cash - cf.closing_cash) > tolerance:
+        if not _within_tolerance(bs.cash - cf.closing_cash, tol):
             raise ValueError(
                 f"Year {year}: balance-sheet cash {bs.cash:.2f} != "
                 f"cash-flow closing_cash {cf.closing_cash:.2f}"
             )
 
         wf_cash += (
-            _f(er, "cf_pre_debt_usd")
-            - _f(er, "debt_service_usd")
-            - _f(er, "wht_on_interest_usd")
-            - _f(er, "balloon_resolution_usd")
-            - _f(er, "senior_fee_arrears_settled_usd")
-            - _f(er, "wht_on_dividends_usd")
+            _wf_scalar(er, "cf_pre_debt_usd", year=year)
+            - _wf_scalar(er, "debt_service_usd", year=year)
+            - _wf_scalar(er, "wht_on_interest_usd", year=year)
+            - _wf_scalar(er, "balloon_resolution_usd", year=year)
+            - _wf_scalar(er, "senior_fee_arrears_settled_usd", year=year)
+            - _wf_scalar(er, "wht_on_dividends_usd", year=year)
             - wf_dist
-            + _f(er, "terminal_value_usd")
-            - _f(er, "mmra_spend_usd")
+            + _wf_scalar(er, "terminal_value_usd", year=year)
+            - _wf_scalar(er, "mmra_spend_usd", year=year)
             # #1399 slice 1b: a letter-of-credit DSRA's fee, draws and reimbursements.
-            - _f(er, "dsra_lc_fee_usd")
-            + _f(er, "dsra_lc_draw_usd")
-            - _f(er, "dsra_lc_reimbursed_usd")
+            - _wf_scalar(er, "dsra_lc_fee_usd", year=year)
+            + _wf_scalar(er, "dsra_lc_draw_usd", year=year)
+            - _wf_scalar(er, "dsra_lc_reimbursed_usd", year=year)
         )
-        if abs(cf.closing_cash - wf_cash) > tolerance:
+        if not _within_tolerance(cf.closing_cash - wf_cash, tol):
             raise ValueError(
                 f"Year {year}: statement closing_cash {cf.closing_cash:.2f} != "
                 f"waterfall SPV cash {wf_cash:.2f}"
             )
-        if cf.closing_cash < wf_res_bal - tolerance:
+        if not (
+            math.isfinite(cf.closing_cash)
+            and math.isfinite(wf_res_bal)
+            and cf.closing_cash >= wf_res_bal - tol
+        ):
             raise ValueError(
                 f"Year {year}: statement closing_cash {cf.closing_cash:.2f} < "
                 f"DSRA reserve balance {wf_res_bal:.2f}"
@@ -1172,14 +1437,14 @@ def verify_three_statement_waterfall_tieout(
         partition_sum = (
             cf.reserve_balance + cf.locked_cash_balance + cf.retained_cash_balance
         )
-        if abs(partition_sum - cf.closing_cash) > tolerance:
+        if not _within_tolerance(partition_sum - cf.closing_cash, tol):
             raise ValueError(
                 f"Year {year}: SPV cash partition (reserve {cf.reserve_balance:.2f} + "
                 f"locked {cf.locked_cash_balance:.2f} + "
                 f"retained {cf.retained_cash_balance:.2f} = {partition_sum:.2f}) != "
                 f"closing_cash {cf.closing_cash:.2f}"
             )
-        if t == n_rows - 1 and abs(cf.closing_cash) > tolerance:
+        if t == n_rows - 1 and not _within_tolerance(cf.closing_cash, tol):
             raise ValueError(
                 f"Year {year}: horizon closing_cash {cf.closing_cash:.2f} != 0 after terminal release"
             )
