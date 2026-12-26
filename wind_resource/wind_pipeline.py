@@ -32,12 +32,14 @@ Version: tracks the repo ``VERSION`` file via ``analytics.run_manifest.engine_ve
 
 from __future__ import annotations
 
+import csv
 import json
 import logging
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Dict, Mapping, Optional
+from typing import Any, Dict, List, Mapping, Optional
 
+import numpy as np
 import pandas as pd
 import yaml
 
@@ -47,8 +49,13 @@ from wind_resource.bankable_aep import (
     budget_from_mapping,
     interannual_variability_drift,
 )
-from wind_resource.energy_calculator import EnergyCalculator
+from wind_resource.energy_calculator import (
+    EnergyCalculator,
+    _is_bool_like,
+    _validate_wind_speed_series,
+)
 from wind_resource.era5_fetcher import ERA5Fetcher
+from wind_resource.era5_fetcher import ERA5Fetcher as _RealERA5Fetcher
 from wind_resource.project_terms import WindProjectTerms
 from wind_resource.wind_analyzer import WindAnalyzer
 
@@ -194,6 +201,138 @@ class WindPipeline:
 
         logger.debug("Configuration loaded for pipeline")
 
+    def _read_and_validate_cached_wind_csv(self, data_file: Path) -> pd.DataFrame:
+        """Read ``data_file`` CSV and fail closed on missing/corrupt/non-finite schema (#2913)."""
+        csv_path = Path(data_file)
+        if not csv_path.is_file():
+            raise FileNotFoundError(f"Cached wind CSV not found: {csv_path}")
+
+        with csv_path.open("r", encoding="utf-8-sig", newline="") as handle:
+            reader = csv.reader(handle)
+            try:
+                raw_header = next(reader)
+            except StopIteration as exc:
+                raise ValueError(f"Cached wind CSV {csv_path} is empty") from exc
+            stripped_header = [col.strip() for col in raw_header]
+            if not stripped_header or any(not col for col in stripped_header):
+                raise ValueError(
+                    f"Cached wind CSV {csv_path} contains blank column header(s): {raw_header!r}"
+                )
+            if len(set(stripped_header)) != len(stripped_header):
+                raise ValueError(
+                    f"Cached wind CSV {csv_path} contains duplicate column headers: {stripped_header!r}"
+                )
+
+            rows: List[List[str]] = []
+            for line_no, row in enumerate(reader, start=2):
+                if not row or all(not cell.strip() for cell in row):
+                    continue
+                if len(row) != len(stripped_header):
+                    raise ValueError(
+                        f"Cached wind CSV {csv_path}:{line_no} has {len(row)} fields; "
+                        f"expected {len(stripped_header)}"
+                    )
+                rows.append(row)
+
+        if not rows:
+            raise ValueError(f"Cached wind CSV {csv_path} contains no data rows")
+
+        raw_df = pd.DataFrame(rows, columns=stripped_header)
+        if "timestamp" not in raw_df.columns:
+            raise ValueError(
+                f"Cached wind CSV {csv_path} is missing required 'timestamp' column; "
+                f"got {list(raw_df.columns)}"
+            )
+
+        if isinstance(self.fetcher, _RealERA5Fetcher):
+            required_era5_cols = {"timestamp", "ws_100m", "alpha"}
+            missing_era5 = sorted(required_era5_cols - set(raw_df.columns))
+            if missing_era5:
+                raise ValueError(
+                    f"Cached ERA5 wind CSV {csv_path} is missing required columns "
+                    f"{missing_era5}; got {list(raw_df.columns)}"
+                )
+        elif len(raw_df.columns) < 2:
+            raise ValueError(
+                f"Cached wind CSV {csv_path} has no wind measurement columns beside 'timestamp'"
+            )
+
+        ts_raw = [cell.strip() for cell in raw_df["timestamp"].tolist()]
+        if any(
+            not val or val.lower() in {"nan", "nat", "null", "none", "true", "false"}
+            for val in ts_raw
+        ):
+            raise ValueError(
+                f"Cached wind CSV {csv_path} contains blank or invalid timestamp cell"
+            )
+        try:
+            parsed_ts = pd.to_datetime(ts_raw, errors="raise")
+        except Exception as exc:
+            raise ValueError(
+                f"Cached wind CSV {csv_path} contains unparseable timestamp(s): {exc}"
+            ) from exc
+        ts_idx = pd.DatetimeIndex(parsed_ts)
+        if ts_idx.hasnans:
+            raise ValueError(f"Cached wind CSV {csv_path} contains NaT timestamp(s)")
+        if ts_idx.has_duplicates:
+            raise ValueError(
+                f"Cached wind CSV {csv_path} contains duplicate timestamp(s)"
+            )
+
+        validated_cols: Dict[str, Any] = {"timestamp": pd.Series(ts_idx)}
+        for col in stripped_header:
+            if col == "timestamp":
+                continue
+            parsed_vals: List[float] = []
+            for row_idx, cell in enumerate(raw_df[col].tolist(), start=2):
+                token = cell.strip()
+                if not token or token.lower() in {
+                    "true",
+                    "false",
+                    "nan",
+                    "+nan",
+                    "-nan",
+                    "inf",
+                    "+inf",
+                    "-inf",
+                    "infinity",
+                    "+infinity",
+                    "-infinity",
+                    "null",
+                    "none",
+                    "na",
+                    "n/a",
+                }:
+                    raise ValueError(
+                        f"Cached wind CSV {csv_path}:{row_idx} column '{col}' contains "
+                        f"invalid/non-finite token {cell!r}"
+                    )
+                try:
+                    val = float(token)
+                except ValueError as exc:
+                    raise ValueError(
+                        f"Cached wind CSV {csv_path}:{row_idx} column '{col}' contains "
+                        f"non-numeric cell {cell!r}"
+                    ) from exc
+                if not np.isfinite(val):
+                    raise ValueError(
+                        f"Cached wind CSV {csv_path}:{row_idx} column '{col}' is non-finite: {cell!r}"
+                    )
+                if col.startswith("ws_") and val < 0.0:
+                    raise ValueError(
+                        f"Cached wind CSV {csv_path}:{row_idx} wind speed column '{col}' "
+                        f"cannot be negative: {val}"
+                    )
+                if col in ("wd_10m", "wd_100m") and not (0.0 <= val <= 360.0):
+                    raise ValueError(
+                        f"Cached wind CSV {csv_path}:{row_idx} direction column '{col}' "
+                        f"outside [0, 360]: {val}"
+                    )
+                parsed_vals.append(val)
+            validated_cols[col] = np.asarray(parsed_vals, dtype="float64")
+
+        return pd.DataFrame(validated_cols)
+
     def run_complete_assessment(
         self,
         start_date: str = "2014-12-01",
@@ -201,6 +340,7 @@ class WindPipeline:
         force_download: bool = False,
         analyze_trend: bool = False,
         hub_height_series: Optional[pd.DataFrame] = None,
+        allow_partial_year: bool = False,
     ) -> Dict[str, Any]:
         """Run complete wind resource assessment pipeline.
 
@@ -259,6 +399,10 @@ class WindPipeline:
         logger.info("WIND RESOURCE ASSESSMENT PIPELINE")
         logger.info("=" * 70)
 
+        if type(allow_partial_year) is not bool:
+            raise ValueError(
+                f"allow_partial_year must be a strict bool (True or False), got {allow_partial_year!r}"
+            )
         ws_column = f"ws_{int(self.hub_height)}m"
 
         if hub_height_series is None:
@@ -271,27 +415,45 @@ class WindPipeline:
                 force_download=force_download,
             )
 
-            # Step 2: Load and extrapolate to hub height.
+            # Step 2: Validate cached CSV schema strictly, then extrapolate to hub height.
             logger.info(
                 f"\n[Step 2/5] Extrapolating to {self.hub_height}m hub height..."
             )
-            df = pd.read_csv(data_file)
-            df["timestamp"] = pd.to_datetime(df["timestamp"])
+            df = self._read_and_validate_cached_wind_csv(Path(data_file))
             df = self.fetcher.extrapolate_to_hub_height(df, hub_height=self.hub_height)
+            if ws_column not in df.columns:
+                raise ValueError(
+                    f"Extrapolated DataFrame is missing expected column '{ws_column}'; "
+                    f"got {list(df.columns)}"
+                )
+            _validate_wind_speed_series(df[ws_column], column_name=ws_column)
         else:
-            # Injected pre-fetched hub-height series (#965): skip Steps 1-2. The async
-            # web path fetches the CDS ARCO single-point TIMESERIES product upstream
-            # (era5_retrieval.build_hub_height_series), which already extrapolates to
-            # hub height, and passes the finished series here. Adapter: turn the
-            # timestamp-named index into a ``timestamp`` column so WindAnalyzer and
-            # EnergyCalculator (Steps 3-5) consume it unchanged. Screening-grade only.
+            # Injected pre-fetched hub-height series (#965): skip Steps 1-2.
             logger.info(
                 "\n[Steps 1-2/5] Using injected pre-fetched hub-height series "
                 "(ERA5 fetch + extrapolation skipped)..."
             )
+            if (
+                not isinstance(hub_height_series, pd.DataFrame)
+                or hub_height_series.empty
+            ):
+                raise ValueError(
+                    "Injected hub_height_series must be a non-empty DataFrame."
+                )
             df = hub_height_series.reset_index()
             if "timestamp" in df.columns:
-                df["timestamp"] = pd.to_datetime(df["timestamp"])
+                if pd.api.types.is_bool_dtype(df["timestamp"].dtype) or any(
+                    _is_bool_like(v) for v in df["timestamp"].tolist()
+                ):
+                    raise ValueError(
+                        "Injected hub_height_series 'timestamp' column contains boolean values."
+                    )
+                df["timestamp"] = pd.to_datetime(df["timestamp"], errors="raise")
+                ts_idx = pd.DatetimeIndex(df["timestamp"])
+                if ts_idx.hasnans or ts_idx.has_duplicates:
+                    raise ValueError(
+                        "Injected hub_height_series 'timestamp' contains NaT or duplicate entries."
+                    )
             if ws_column not in df.columns:
                 raise ValueError(
                     f"Injected hub_height_series is missing the expected hub-height "
@@ -299,6 +461,7 @@ class WindPipeline:
                     f"Got columns: {list(df.columns)}. The series' hub height must "
                     "match the pipeline's."
                 )
+            _validate_wind_speed_series(df[ws_column], column_name=ws_column)
 
         # Step 3: Statistical analysis
         logger.info("\n[Step 3/5] Running statistical analysis...")
@@ -307,6 +470,9 @@ class WindPipeline:
 
         # Step 4: Energy production calculations
         logger.info("\n[Step 4/5] Calculating energy production...")
+        calc_kwargs: Dict[str, Any] = {}
+        if allow_partial_year:
+            calc_kwargs["allow_partial_year"] = True
         calculator = EnergyCalculator(
             df=df,
             ws_column=ws_column,
@@ -316,6 +482,7 @@ class WindPipeline:
             uncertainty=self.uncertainty,
             air_density_site_kgm3=self.air_density_site_kgm3,
             air_density_ref_kgm3=self.air_density_ref_kgm3,
+            **calc_kwargs,
         )
         energy_assessment = calculator.generate_complete_assessment()
 
