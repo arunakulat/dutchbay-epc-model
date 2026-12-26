@@ -1,0 +1,24 @@
+title: Match BESS augmentation to the event year and enforce monthly SoH continuity
+theme: finance-and-energy
+status: active
+recorded: '2026-12-26'
+applies_when: Disaggregating annual BESS state-of-health (SoH) and augmentation capex into monthly schedules
+failure: Detecting an augmentation year via next-year SoH exceeding current-year SoH fires one
+  operating year early (with zero capex) and causes monthly SoH to step up then jump backward at
+  the subsequent month boundary.
+practice: Trigger augmentation strictly when an augmentation event index equals the current
+  0-based year index or annual augmentation capex is positive; interpolate non-augmentation years
+  monotonically to pre-augmentation SoH and assert month-to-month continuity across all boundaries.
+rules:
+- FIN-01
+- VAL-01
+- TEST-01
+coverage: partial
+check:
+  kind: review
+sources:
+- agy
+evidence:
+- '#2876'
+- '#2888'
+- finance/bess_monthly_reconciliation.py

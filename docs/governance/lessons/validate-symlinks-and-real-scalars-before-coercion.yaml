@@ -1,0 +1,26 @@
+title: Check symlinks before resolve or mkdir and validate real scalars before coercion
+theme: config-and-data
+status: active
+recorded: '2026-12-26'
+applies_when: Writing file-path boundary checks or parsing numeric inputs into strict typed models
+failure: Calling resolve() or mkdir() before is_symlink() defeats symlink checks on ancestor
+  directories, and calling float() before rejecting booleans, NumPy booleans or strings bypasses
+  strict type validation.
+practice: Walk path components checking is_symlink() before resolve() or mkdir() (allowing only
+  verified OS root firmlinks), and validate real non-boolean finite scalar types before any float
+  or integer conversion.
+rules:
+- VAL-01
+- TYPE-01
+- TEST-01
+coverage: partial
+check:
+  kind: review
+sources:
+- agy
+evidence:
+- '#2870'
+- '#2873'
+- '#2876'
+- '#2880'
+- finance/bess_revenue.py

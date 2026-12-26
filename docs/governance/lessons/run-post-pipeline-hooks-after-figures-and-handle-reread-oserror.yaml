@@ -1,0 +1,25 @@
+title: Run post-pipeline hooks after figure writes and degrade cleanly on re-read OSError
+theme: operations-and-continuity
+status: active
+recorded: '2026-12-26'
+applies_when: Adding an additive analysis or assurance hook inside run_full_pipeline_v14.py
+failure: Re-reading the scenario config before the figures-write block or allowing an OSError to
+  abort the CLI violates the figures-first invariant and breaks unreadable-re-read emitter
+  reporting.
+practice: Place post-run metadata hooks after the figures-write block and before summary.json,
+  catching OSError from config re-reads to record status="unavailable" and
+  lender_reliance_granted=False while keeping validation fail-closed on loaded configs.
+rules:
+- VAL-01
+- CLI-02
+- TEST-01
+coverage: partial
+check:
+  kind: review
+sources:
+- agy
+evidence:
+- '#1756'
+- '#2873'
+- '#2889'
+- run_full_pipeline_v14.py

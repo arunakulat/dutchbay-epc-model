@@ -1,0 +1,25 @@
+title: Guard delivery watchers against transient API errors, ANSI logs and branch deletion order
+theme: operations-and-continuity
+status: active
+recorded: '2026-12-26'
+applies_when: Operating automated PR polling, CI log inspection or post-merge worktree cleanup
+failure: Transient GitHub API 5xx or rate-limit responses, ANSI escape codes in raw job logs,
+  and branch deletion attempted while a git worktree still checks out the branch can stall or
+  break delivery automation.
+practice: Retry transient API errors cleanly (never treating an empty or errored response as
+  green or terminal failure), strip ANSI escape sequences before parsing Actions logs, and remove
+  git worktrees before deleting their local branches.
+rules:
+- CLEANUP-01
+- WORKTREE-01
+- MERGE-01
+coverage: partial
+check:
+  kind: review
+sources:
+- agy
+evidence:
+- '#2887'
+- '#2888'
+- '#2890'
+- docs/governance/lessons_learnt.md
