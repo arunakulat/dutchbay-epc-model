@@ -1,0 +1,11 @@
+schema_version: dutchbay_serving_security_and_compute_limits_v1
+physical_bounds:
+  max_num_turbines: 500
+  max_hub_height_m: 350.0
+jobs_quota:
+  max_active_jobs_per_subject: 4
+  quota_retry_after_seconds: 5
+login_rate_limit:
+  max_failed_attempts: 5
+  window_seconds: 60.0
+  max_tracked_keys: 4096

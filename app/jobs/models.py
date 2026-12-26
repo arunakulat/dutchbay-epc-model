@@ -9,6 +9,7 @@ finance side; the orchestration lives in :mod:`app.jobs.runner`.
 
 from __future__ import annotations
 
+import math
 from datetime import datetime, timezone
 from enum import Enum
 from typing import TYPE_CHECKING, Any, Dict, Literal, Mapping, Optional
@@ -22,6 +23,7 @@ from pydantic import (
     model_validator,
 )
 
+from app.api.config import load_serving_security_limits
 from app.models.inputs import WindFarmInputs, variants_with_parameter_ranges
 
 if TYPE_CHECKING:
@@ -117,6 +119,40 @@ class WindJobRequest(BaseModel):
     start_date: str = Field(default="2014-12-01", description="ERA5 window start.")
     end_date: str = Field(default="2025-12-31", description="ERA5 window end.")
     p_level: Literal["P50", "P75", "P90"] = "P75"
+
+    @field_validator("num_turbines", "hub_height_m", mode="before")
+    @classmethod
+    def _reject_boolean_job_physical_scalars(cls, value: Any) -> Any:
+        if isinstance(value, bool) or (
+            type(value).__name__ in ("bool", "bool_")
+            and type(value).__module__.startswith("numpy")
+        ):
+            raise ValueError("boolean value is not a valid physical quantity")
+        return value
+
+    @field_validator("num_turbines")
+    @classmethod
+    def _enforce_job_num_turbines_upper_bound(cls, value: int) -> int:
+        limits = load_serving_security_limits()
+        if value > limits.max_num_turbines:
+            raise ValueError(
+                f"num_turbines ({value}) exceeds configured maximum "
+                f"({limits.max_num_turbines})"
+            )
+        return value
+
+    @field_validator("hub_height_m")
+    @classmethod
+    def _enforce_job_hub_height_upper_bound(cls, value: float) -> float:
+        if not math.isfinite(value):
+            raise ValueError("hub_height_m must be finite")
+        limits = load_serving_security_limits()
+        if value > limits.max_hub_height_m:
+            raise ValueError(
+                f"hub_height_m ({value}) exceeds configured maximum "
+                f"({limits.max_hub_height_m})"
+            )
+        return value
 
     #: Wind-resource basis. ``era5`` fetches a live single-cell ERA5 timeseries;
     #: ``weibull`` builds a DETERMINISTIC screening assessment from a supplied
