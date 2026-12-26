@@ -77,6 +77,7 @@ _MODULE = Path(
     )
 ).resolve()
 _UTC = timezone.utc
+# 15.39.6 (#2876 BESS-3 monthly reconciliation & quarterly CFADS, DOC-02): repinned for the engine identity.
 # 15.39.5 (#2870 BESS tabular_curve SoH, held/combined models, standby load, BOL diagnostics, DOC-02): repinned for the engine identity.
 # 15.39.4 (#2697 stated equity rate, DOC-02): repinned for the engine identity.
 # 15.39.2 (#2698 wind assessment terms from the scenario, DOC-02): repinned for the engine identity.
@@ -145,7 +146,7 @@ _UTC = timezone.utc
 # #1510 (post-maturity balloon carry, 15.9.0: the engine identity moved) and by #1396
 # part B (refinance canon, 15.8.0).
 _KNOWN_D3B_SUCCESS_DIGEST = (
-    "743cc0ccf1abdb057ea724c7d6f9c9e916074a54c98e09bae63994e8ced90d1f"
+    "31ca101b9df61b166cf7eed43412fdb6663122c2e3b489248863fc2c21a9dedf"
 )
 _FX_RATE_INPUT_ID = (
     "input:project_case.currency_conversion.fx:lkr-to-usd:2026-08-29.rate"

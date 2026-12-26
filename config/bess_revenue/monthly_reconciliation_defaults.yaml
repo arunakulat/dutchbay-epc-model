@@ -1,0 +1,30 @@
+# Config-first defaults for finance/bess_monthly_reconciliation.py (#2876).
+schema_id: dutchbay.bess.monthly_reconciliation_defaults.v1
+
+months_per_year: 12
+quarters_per_year: 4
+months_per_quarter: 3
+days_per_year: 365
+days_in_calendar_month:
+  - 31
+  - 28
+  - 31
+  - 30
+  - 31
+  - 30
+  - 31
+  - 31
+  - 30
+  - 31
+  - 30
+  - 31
+
+default_augmentation_month: 12
+weight_sum_tolerance: 1.0e-9
+conservation_tolerance_lkr: 1.0e-6
+energy_balance_tolerance_mwh: 1.0e-6
+pct_scale: 100.0
+kw_per_mw: 1000.0
+kwh_per_mwh: 1000.0
+default_availability_guarantee_pct: 97.0
+default_ld_penalty_multiplier: 1.0

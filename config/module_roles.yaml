@@ -2057,6 +2057,11 @@ modules:
   role_description: Calculates annual BESS capacity-tolling revenue and augmentation
     CAPEX cashflows.
   excel_representation: formula
+- module_path: finance.bess_monthly_reconciliation
+  pipeline_stage: tech_hybrid_bess
+  role_description: Reconciles annual BESS contracts into 12 monthly physical/commercial
+    records and 4 quarterly CFADS rollups (#2876).
+  excel_representation: engine_table_plus_rollup
 - module_path: finance.capex_price_basis
   pipeline_stage: cost_levies_epc
   role_description: Escalates CAPEX from its declared price-basis date to construction
