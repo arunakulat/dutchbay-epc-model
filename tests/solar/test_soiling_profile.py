@@ -119,6 +119,8 @@ _BASE = dict(
     azimuth_deg=180.0,
     dc_ac_ratio=1.2,
     system_loss_pct=14.0,
+    ambient_temp_c=25.0,
+    wind_speed_ms=2.0,
 )
 
 

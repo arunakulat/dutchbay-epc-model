@@ -93,6 +93,12 @@ SOLAR = {
     "longitude": 79.75,
     "annual_ghi_kwh_m2": 2000.0,
     "dc_capacity_mw": 50.0,
+    "tilt_deg": 8.0,
+    "azimuth_deg": 180.0,
+    "dc_ac_ratio": 1.2,
+    "system_loss_pct": 14.0,
+    "ambient_temp_c": 25.0,
+    "wind_speed_ms": 2.0,
 }
 
 

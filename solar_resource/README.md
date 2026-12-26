@@ -68,10 +68,15 @@ v = validate_declared_solar_cf(cfg, declared_cf=0.20, tolerance_pct=15.0)
 assert v.within_tolerance
 ```
 
+The scenario states the site, the array (`tilt_deg`, `azimuth_deg`, `dc_ac_ratio`) and its
+losses, and without a `tmy_path` also `ambient_temp_c` and `wind_speed_ms`. A run that lacks one
+is refused. `gamma_pdc_per_c` and `inverter_eff_nom` have shared defaults in
+`config/defaults.yaml`; `result.figures_from_shared_defaults` names those a run used (#2697).
+
 `scenarios/dutchbay_hybrid_windsolar_2025Q4.yaml` carries an example `resource.solar`
 block with a frozen `tmy_path` (#529): on that PVGIS TMY the producer yields and the scenario
 declares CF ≈ 0.1685, specific yield ≈ 1476 kWh/kWp — realistic for Kalpitiya utility-scale
-fixed-tilt PV. (Without a TMY the clear-sky default on the same block yields ≈ 0.179 / 1568;
+fixed-tilt PV. (Without a TMY the clear-sky path, at 25 °C and 2 m/s, yields ≈ 0.179 / 1568 on the same block;
 the #529 re-baseline lowered the financed P50 from 0.179 to 0.1685 on the real-GHI TMY.)
 
 ## The OVERWRITE bridge — `cashflow_adapter` (finance never imports pvlib)

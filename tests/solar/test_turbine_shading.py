@@ -312,7 +312,13 @@ class TestConfigFromYaml:
 class TestRollUp:
     def test_plant_loss_is_turbines_times_footprint_over_land(self) -> None:
         solar = SolarResourceConfig(
-            latitude=0.0, longitude=0.0, annual_ghi_kwh_m2=1800.0, dc_capacity_mw=10.0
+            latitude=0.0,
+            longitude=0.0,
+            annual_ghi_kwh_m2=1800.0,
+            dc_capacity_mw=10.0,
+            tilt_deg=10.0,
+            azimuth_deg=180.0,
+            dc_ac_ratio=1.2,
         )
         cfg = TurbineShadingConfig(
             solar=solar,
@@ -357,7 +363,13 @@ class TestRollUp:
 
     def test_roll_up_is_not_run_without_the_array_block(self) -> None:
         solar = SolarResourceConfig(
-            latitude=0.0, longitude=0.0, annual_ghi_kwh_m2=1800.0, dc_capacity_mw=10.0
+            latitude=0.0,
+            longitude=0.0,
+            annual_ghi_kwh_m2=1800.0,
+            dc_capacity_mw=10.0,
+            tilt_deg=10.0,
+            azimuth_deg=180.0,
+            dc_ac_ratio=1.2,
         )
         cfg = TurbineShadingConfig(
             solar=solar,

@@ -290,6 +290,18 @@ defaults:
       availability_pct: uptime
       grid_availability_pct: uptime
 
+    # SHARED DEFAULTS, not a project's figures (#2697). Module and inverter figures for a
+    # scenario that does not state its own `resource.solar.gamma_pdc_per_c` or
+    # `inverter_eff_nom`. The scenario's own figure takes precedence, and a run names each
+    # shared one that it used. Replace them with the datasheet figures in the scenario.
+    #   gamma_pdc_per_c: power change per degC of cell temperature; the premium
+    #     crystalline module of PVWatts version 5 (NREL, Dobos 2014; its thin film has
+    #     -0.0020 and its standard module -0.0047).
+    #   inverter_eff_nom: the nominal inverter efficiency of PVWatts version 5 (NREL).
+    plant_figures:
+      gamma_pdc_per_c: -0.0035
+      inverter_eff_nom: 0.96
+
     # Method defaults for solar_resource.turbine_shading (#1518). A scenario overrides any of
     # them in resource.solar.turbine_shading. Values are generic, not site-specific:
     #   tower_diameter_to_rotor_radius: tower shadow width as a share of the rotor radius when
