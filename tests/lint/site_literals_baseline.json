@@ -1,0 +1,818 @@
+{
+ "schema": "dutchbay.site_literals_baseline.v1",
+ "note": "Ties to one project outside its scenario on 25 December 2026 (#2698). Counts may only fall: lower them by running tests/lint/test_no_site_literals_in_model_code.py as a script.",
+ "files": {
+  "analytics/grid/synthetic_feeder_placeholder.py": {
+   "removed_by": "#1075: frozen labelled placeholder",
+   "ties": {
+    "project-figure": {
+     "capacity=159.6": 3
+    }
+   }
+  },
+  "conf/aep_approved_sources.yaml": {
+   "removed_by": "#2698 item 21",
+   "ties": {
+    "site-name": {
+     "dutch bay": 1,
+     "kalpitiya": 1,
+     "mannar": 3,
+     "mullikulam": 2
+    }
+   }
+  },
+  "conf/bess_synthetic_assessment.yaml": {
+   "removed_by": "#2698 item 17",
+   "ties": {
+    "site-path": {
+     "scenarios/ceb_bess_10mw_capacity_charge.yaml": 1
+    }
+   }
+  },
+  "conf/blue_whale_capex_solar_resource.yaml": {
+   "removed_by": "#2698 fix 3 and item 12",
+   "ties": {
+    "site-file": {
+     "blue_whale_capex_solar_resource.yaml": 1
+    }
+   }
+  },
+  "conf/blue_whale_met_mast_transfer.yaml": {
+   "removed_by": "#2698 fix 3 and item 12",
+   "ties": {
+    "site-file": {
+     "blue_whale_met_mast_transfer.yaml": 1
+    }
+   }
+  },
+  "conf/blue_whale_pucsl_fit_2026.yaml": {
+   "removed_by": "#2698 fix 3 and item 12",
+   "ties": {
+    "site-file": {
+     "blue_whale_pucsl_fit_2026.yaml": 1
+    }
+   }
+  },
+  "conf/blue_whale_pv_bess_pricing.yaml": {
+   "removed_by": "#2698 fix 3 and item 12",
+   "ties": {
+    "site-file": {
+     "blue_whale_pv_bess_pricing.yaml": 1
+    }
+   }
+  },
+  "conf/blue_whale_pv_bess_sizing.yaml": {
+   "removed_by": "#2698 fix 3",
+   "ties": {
+    "site-file": {
+     "blue_whale_pv_bess_sizing.yaml": 1
+    },
+    "site-name": {
+     "blue_whale": 4
+    },
+    "site-path": {
+     "blue_whale_pv_bess_pricing.yaml": 1,
+     "blue_whale_solar_bess.yaml": 1,
+     "scenarios/blue_whale_hybrid_lot5b_2026.yaml": 1,
+     "scenarios/ceb_solar_bess_nightpeak_10mw.yaml": 1
+    }
+   }
+  },
+  "conf/blue_whale_solar_bess.yaml": {
+   "removed_by": "#2698 fix 3",
+   "ties": {
+    "project-figure": {
+     "tariff=20.72": 1,
+     "tariff=25.73": 1,
+     "tariff=50.1": 1
+    },
+    "site-file": {
+     "blue_whale_solar_bess.yaml": 1
+    },
+    "site-name": {
+     "blue_whale": 6,
+     "colombo": 3,
+     "kalpitiya": 1
+    },
+    "site-path": {
+     "blue_whale_wind_siting.yaml": 1,
+     "scenarios/blue_whale_hybrid_lot5b_2026.yaml": 1
+    }
+   }
+  },
+  "conf/blue_whale_wind_siting.yaml": {
+   "removed_by": "#2698 fix 3",
+   "ties": {
+    "coordinate": {
+     "79.7547": 1
+    },
+    "site-file": {
+     "blue_whale_wind_siting.yaml": 1
+    },
+    "site-name": {
+     "blue whale": 3,
+     "blue_whale": 4,
+     "colombo": 1,
+     "kalpitiya": 1
+    },
+    "site-path": {
+     "blue_whale_wind_siting.yaml": 1,
+     "scenarios/dutchbay_hybrid_bess_2025Q4.yaml": 1
+    }
+   }
+  },
+  "conf/capex_blend_solar_resource_2026.yaml": {
+   "removed_by": "#2698 fix 3 and item 12",
+   "ties": {
+    "coordinate": {
+     "79.753204": 4,
+     "8.291526,79.753204": 1
+    },
+    "project-figure": {
+     "capex=6.31e+07": 1
+    },
+    "site-name": {
+     "blue_whale": 3,
+     "colombo": 1,
+     "mullikulam": 5,
+     "mannar": 2
+    },
+    "site-path": {
+     "blue_whale_solar_bess.yaml": 1,
+     "blue_whale_wind_siting.yaml": 1,
+     "scenarios/dutchbay_lendercase_2025Q4.yaml": 2,
+     "scenarios/mullikulam_2x50mw_mannar.yaml": 1,
+     "scenarios/nso250_ltl_unit_base.yaml": 3,
+     "scenarios/nso250_ltl_unit_upside.yaml": 1,
+     "scenarios/overrides/import_levies_full_stack_paid.yaml": 2
+    }
+   }
+  },
+  "conf/dutchbay_wake_14_pads_150m.yaml": {
+   "removed_by": "#2698 item 15",
+   "ties": {
+    "site-file": {
+     "dutchbay_wake_14_pads_150m.yaml": 1
+    },
+    "site-path": {
+     "dutchbay_wake_14_turbines.yaml": 1
+    }
+   }
+  },
+  "conf/dutchbay_wake_14_turbines.yaml": {
+   "removed_by": "#2698 item 15",
+   "ties": {
+    "coordinate": {
+     "79.741500": 1,
+     "79.742588": 1,
+     "79.743361": 1,
+     "79.744700": 1,
+     "79.745500": 1,
+     "79.746097": 1,
+     "79.747152": 1,
+     "79.748162": 1,
+     "79.750837": 1,
+     "79.752069": 1,
+     "79.752885": 1,
+     "79.753385": 1,
+     "79.754207": 1,
+     "79.754700": 1,
+     "79.756695": 1
+    },
+    "site-file": {
+     "dutchbay_wake_14_turbines.yaml": 1
+    }
+   }
+  },
+  "conf/dutchbay_wake_gap_1589.yaml": {
+   "removed_by": "#2698 item 15",
+   "ties": {
+    "site-file": {
+     "dutchbay_wake_gap_1589.yaml": 1
+    },
+    "site-path": {
+     "dutchbay_wake_14_turbines.yaml": 1,
+     "dutchbay_wake_gap_1589.yaml": 1
+    }
+   }
+  },
+  "conf/dutchbay_wariyapola_grid_screen.yaml": {
+   "removed_by": "#2698 item 21",
+   "ties": {
+    "site-file": {
+     "dutchbay_wariyapola_grid_screen.yaml": 1
+    },
+    "site-name": {
+     "dutch bay": 1,
+     "kalpitiya": 2
+    },
+    "site-path": {
+     "scenarios/dutchbay_lendercase_2025Q4.yaml": 1
+    }
+   }
+  },
+  "conf/f5_exit_evidence_1893.yaml": {
+   "removed_by": "#2698 item 16",
+   "ties": {
+    "site-name": {
+     "blue_whale": 1
+    },
+    "site-path": {
+     "scenarios/blue_whale_wind_lot5b_2026.yaml": 1,
+     "scenarios/ceb_bess_10mw_capacity_charge.yaml": 1,
+     "scenarios/dutchbay_hybrid_bess_2025Q4.yaml": 1,
+     "scenarios/dutchbay_lendercase_2025Q4.yaml": 1
+    }
+   }
+  },
+  "conf/jurisdiction_packs/lk/1.0.0.yaml": {
+   "removed_by": "#2698 item 21: national rules that cite one scenario",
+   "ties": {
+    "site-path": {
+     "scenarios/dutchbay_lendercase_2025Q4.yaml": 13
+    }
+   }
+  },
+  "conf/jurisdiction_packs/lk/1.1.0.yaml": {
+   "removed_by": "#2698 item 21: national rules that cite one scenario",
+   "ties": {
+    "site-path": {
+     "scenarios/dutchbay_lendercase_2025Q4.yaml": 13
+    }
+   }
+  },
+  "conf/met_mast_617725_transfer.yaml": {
+   "removed_by": "#2698 fix 3 and item 12",
+   "ties": {
+    "coordinate": {
+     "79.70815": 2,
+     "79.7547": 1
+    },
+    "site-equipment": {
+     "617725": 3
+    },
+    "site-name": {
+     "blue_whale": 2
+    },
+    "site-path": {
+     "blue_whale_wind_siting.yaml": 1
+    }
+   }
+  },
+  "conf/pucsl_fit_2026.yaml": {
+   "removed_by": "#2698 fix 3 and item 12",
+   "ties": {
+    "project-figure": {
+     "tariff=20.72": 1,
+     "tariff=50.1": 1
+    },
+    "site-name": {
+     "blue_whale": 1,
+     "colombo": 2
+    }
+   }
+  },
+  "conf/pysam_energy_crosscheck_1888.yaml": {
+   "removed_by": "#2698 item 16",
+   "ties": {
+    "site-path": {
+     "scenarios/dutchbay_lendercase_2025Q4.yaml": 1
+    }
+   }
+  },
+  "conf/synthetic_feeder_placeholder.yaml": {
+   "removed_by": "#1075: frozen labelled placeholder",
+   "ties": {
+    "site-name": {
+     "kalpitiya": 1
+    },
+    "site-path": {
+     "dutchbay_lendercase_2025Q4_15_turbines.yaml": 1,
+     "kalpitiya.yaml": 1
+    }
+   }
+  },
+  "conf/tariff_legal_status.yaml": {
+   "removed_by": "#2698 fix 3 and item 12",
+   "ties": {
+    "project-figure": {
+     "capacity factor=0.164771": 1,
+     "capacity factor=0.48756": 1,
+     "capacity=14.5": 1,
+     "capacity=148.9": 1,
+     "tariff=20.3": 2,
+     "tariff=20.72": 2,
+     "tariff=24.9734": 1,
+     "tariff=25.73": 3,
+     "tariff=29.38": 1
+    },
+    "site-name": {
+     "blue_whale": 3
+    },
+    "site-path": {
+     "blue_whale_pucsl_fit_2026.yaml": 3
+    }
+   }
+  },
+  "conf/tier_a_qualification_pack.yaml": {
+   "removed_by": "#2698 item 21",
+   "ties": {
+    "site-name": {
+     "kalpitiya": 1
+    },
+    "site-path": {
+     "dutchbay_kalpitiya.yaml": 1
+    }
+   }
+  },
+  "conf/wind_solar_bess_pricing_2026.yaml": {
+   "removed_by": "#2698 fix 3 and item 12",
+   "ties": {
+    "site-name": {
+     "blue whale": 1,
+     "blue_whale": 4
+    },
+    "site-path": {
+     "blue_whale_capex_solar_resource.yaml": 1,
+     "scenarios/nso250_ltl_unit_base.yaml": 1,
+     "scenarios/nso250_ltl_unit_bidimplied.yaml": 1,
+     "scenarios/nso250_ltl_unit_stress.yaml": 1,
+     "scenarios/nso250_ltl_unit_upside.yaml": 1
+    }
+   }
+  },
+  "config/defaults.yaml": {
+   "removed_by": "#2698 item 8: the shared reference exchange rate",
+   "ties": {
+    "project-figure": {
+     "fx=333.79": 1
+    }
+   }
+  },
+  "config/feasibility_volume_plan.yaml": {
+   "removed_by": "#2698 item 5",
+   "ties": {
+    "project-figure": {
+     "fx=334.34": 1
+    },
+    "site-name": {
+     "blue whale": 5,
+     "kalpitiya": 7
+    }
+   }
+  },
+  "config/qualification/governance_default.yaml": {
+   "removed_by": "#2698 item 1",
+   "ties": {
+    "site-name": {
+     "kalpitiya": 1
+    }
+   }
+  },
+  "config/qualification/project_gates/dutchbay_kalpitiya.yaml": {
+   "removed_by": "#2698 item 1",
+   "ties": {
+    "site-file": {
+     "dutchbay_kalpitiya.yaml": 1
+    },
+    "site-name": {
+     "kalpitiya": 1,
+     "dutch bay": 1
+    }
+   }
+  },
+  "config/run_intake/bundles/dutchbay_blue_whale_integrated_wind_bess_2026.yaml": {
+   "removed_by": "#2698 item 18",
+   "ties": {
+    "site-file": {
+     "dutchbay_blue_whale_integrated_wind_bess_2026.yaml": 1
+    },
+    "site-name": {
+     "blue whale": 5,
+     "blue_whale": 2,
+     "dutch bay": 1,
+     "kalpitiya": 1,
+     "puttalam": 1
+    },
+    "site-path": {
+     "blue_whale_solar_bess_lot5b_2026.yaml": 1,
+     "blue_whale_wind_lot5b_2026.yaml": 1,
+     "dutchbay_lendercase_2025Q4.yaml": 1
+    }
+   }
+  },
+  "config/run_intake/catalog.yaml": {
+   "removed_by": "#2698 item 18",
+   "ties": {
+    "site-name": {
+     "blue_whale": 1
+    }
+   }
+  },
+  "config/sensitivity_parameters.yaml": {
+   "removed_by": "#2698 item 7",
+   "ties": {
+    "project-figure": {
+     "tariff=20.3": 1
+    }
+   }
+  },
+  "config/spv/land_ownership_lease_waterfall.yaml": {
+   "removed_by": "#2698 item 10",
+   "ties": {
+    "project-figure": {
+     "fx=334.34": 2
+    },
+    "site-name": {
+     "blue whale": 2
+    }
+   }
+  },
+  "config/sri_lanka_grid_poi_catalog.yaml": {
+   "removed_by": "#2698 item 21",
+   "ties": {
+    "site-name": {
+     "kalpitiya": 1,
+     "puttalam": 2
+    },
+    "site-path": {
+     "dutchbay_wariyapola_grid_screen.yaml": 2
+    }
+   }
+  },
+  "examples/monte_carlo_lender_pack_example.py": {
+   "removed_by": "#2698 item 21",
+   "ties": {
+    "site-path": {
+     "scenarios/dutchbay_lendercase_2025Q4.yaml": 3
+    }
+   }
+  },
+  "feasibility_reproduce/cache/era5_arco_result.json": {
+   "removed_by": "#2698 item 19",
+   "ties": {
+    "coordinate": {
+     "8.2700, 79.7500": 1
+    },
+    "project-figure": {
+     "capacity=159.6": 5
+    },
+    "site-name": {
+     "kalpitiya": 6
+    }
+   }
+  },
+  "feasibility_reproduce/cache/expected/era5_result.json": {
+   "removed_by": "#2698 item 19",
+   "ties": {
+    "site-name": {
+     "kalpitiya": 1
+    }
+   }
+  },
+  "feasibility_reproduce/cache/expected/global_sa_combined.json": {
+   "removed_by": "#2698 item 19",
+   "ties": {
+    "site-path": {
+     "scenarios/dutchbay_lendercase_2025Q4.yaml": 1
+    }
+   }
+  },
+  "feasibility_reproduce/cache/expected/grid_screen_model_fixed.json": {
+   "removed_by": "#2698 item 19",
+   "ties": {
+    "site-name": {
+     "puttalam": 2
+    }
+   }
+  },
+  "feasibility_reproduce/cache/gis/dutchbay_coarse_aep_per_turbine.tif": {
+   "removed_by": "#2698 item 19",
+   "ties": {
+    "site-file": {
+     "dutchbay_coarse_aep_per_turbine.tif": 1
+    }
+   }
+  },
+  "feasibility_reproduce/cache/gis/dutchbay_coarse_capacity_factor.tif": {
+   "removed_by": "#2698 item 19",
+   "ties": {
+    "site-file": {
+     "dutchbay_coarse_capacity_factor.tif": 1
+    }
+   }
+  },
+  "feasibility_reproduce/cache/gis/dutchbay_coarse_ws150_mean.tif": {
+   "removed_by": "#2698 item 19",
+   "ties": {
+    "site-file": {
+     "dutchbay_coarse_ws150_mean.tif": 1
+    }
+   }
+  },
+  "feasibility_reproduce/cache/gis/dutchbay_fine_aep_per_turbine.tif": {
+   "removed_by": "#2698 item 19",
+   "ties": {
+    "site-file": {
+     "dutchbay_fine_aep_per_turbine.tif": 1
+    }
+   }
+  },
+  "feasibility_reproduce/cache/gis/dutchbay_fine_capacity_factor.tif": {
+   "removed_by": "#2698 item 19",
+   "ties": {
+    "site-file": {
+     "dutchbay_fine_capacity_factor.tif": 1
+    }
+   }
+  },
+  "feasibility_reproduce/cache/gis/dutchbay_fine_ws150_mean.tif": {
+   "removed_by": "#2698 item 19",
+   "ties": {
+    "site-file": {
+     "dutchbay_fine_ws150_mean.tif": 1
+    }
+   }
+  },
+  "feasibility_reproduce/cache/lender_gridon.yaml": {
+   "removed_by": "#2698 item 19",
+   "ties": {
+    "project-figure": {
+     "capacity factor=0.332": 4,
+     "capacity=159.6": 4,
+     "capex=1.596e+08": 1,
+     "fx=333.79": 4,
+     "tariff=20.3": 2
+    },
+    "scenario-name": {
+     "dutchbay_lendercase_2025Q4": 1
+    },
+    "site-name": {
+     "dutch bay": 2,
+     "kalpitiya": 1,
+     "mannar": 1,
+     "puttalam": 3
+    }
+   }
+  },
+  "feasibility_reproduce/cache/micrositing_synthetic_site.yaml": {
+   "removed_by": "#2698 item 19",
+   "ties": {
+    "site-path": {
+     "scenarios/dutchbay_lendercase_2025Q4.yaml": 1
+    }
+   }
+  },
+  "feasibility_reproduce/cache/scenario_with_interaction_grid.yaml": {
+   "removed_by": "#2698 item 19",
+   "ties": {
+    "project-figure": {
+     "capacity factor=0.332": 5,
+     "capacity=159.6": 4,
+     "capex=1.596e+08": 1,
+     "fx=333.79": 4,
+     "tariff=20.3": 3
+    },
+    "scenario-name": {
+     "dutchbay_lendercase_2025Q4": 1
+    },
+    "site-name": {
+     "dutch bay": 2,
+     "kalpitiya": 1,
+     "mannar": 1,
+     "puttalam": 3
+    }
+   }
+  },
+  "feasibility_reproduce/report/DutchBay_Complete_Feasibility_Study.pdf": {
+   "removed_by": "#2698 item 19",
+   "ties": {
+    "site-file": {
+     "DutchBay_Complete_Feasibility_Study.pdf": 1
+    }
+   }
+  },
+  "feasibility_reproduce/report/DutchBay_Feasibility_Module_Coverage.pdf": {
+   "removed_by": "#2698 item 19",
+   "ties": {
+    "site-file": {
+     "DutchBay_Feasibility_Module_Coverage.pdf": 1
+    }
+   }
+  },
+  "feasibility_reproduce/report/DutchBay_Module_Catalog.pdf": {
+   "removed_by": "#2698 item 19",
+   "ties": {
+    "site-file": {
+     "DutchBay_Module_Catalog.pdf": 1
+    }
+   }
+  },
+  "feasibility_reproduce/run_all.sh": {
+   "removed_by": "#2698 item 19",
+   "ties": {
+    "site-path": {
+     "dutchbay_hybrid_windsolar_2025Q4.yaml": 1,
+     "dutchbay_lendercase_2025Q4.yaml": 1,
+     "dutchbay_solar_only_2025Q4.yaml": 1,
+     "scenarios/dutchbay_lendercase_2025Q4.yaml": 1
+    }
+   }
+  },
+  "feasibility_reproduce/run_all_NOV26.sh": {
+   "removed_by": "#2698 item 19",
+   "ties": {
+    "site-equipment": {
+     "617725": 5
+    },
+    "site-name": {
+     "blue whale": 4,
+     "blue-whale": 16,
+     "blue_whale": 20
+    },
+    "site-path": {
+     "dutchbay_wake_14_turbines.yaml": 1
+    }
+   }
+  },
+  "inputs/solar_tmy/kalpitiya_pvgis_tmy_8.27N_79.75E.csv": {
+   "removed_by": "#2698 item 21",
+   "ties": {
+    "site-file": {
+     "kalpitiya_pvgis_tmy_8.27N_79.75E.csv": 1
+    }
+   }
+  },
+  "monte_carlo/default.yaml": {
+   "removed_by": "#2698 item 21",
+   "ties": {
+    "project-figure": {
+     "tariff=20.3": 1
+    }
+   }
+  },
+  "monte_carlo/dutchbay_all_scenarios_mc_2025Q4.yaml": {
+   "removed_by": "#2698 item 21",
+   "ties": {
+    "scenario-name": {
+     "dutchbay_lendercase_2025Q4": 1,
+     "dutchbay_optimistic_2025Q4": 1,
+     "dutchbay_pessimistic_2025Q4": 1
+    },
+    "site-file": {
+     "dutchbay_all_scenarios_mc_2025Q4.yaml": 1
+    },
+    "site-name": {
+     "dutch bay": 3
+    }
+   }
+  },
+  "monte_carlo/dutchbay_lendercase_2025Q4.yaml": {
+   "removed_by": "#2698 item 21",
+   "ties": {
+    "project-figure": {
+     "tariff=20.3": 1
+    },
+    "scenario-name": {
+     "dutchbay_lendercase_2025Q4": 1
+    },
+    "site-file": {
+     "dutchbay_lendercase_2025Q4.yaml": 1
+    }
+   }
+  },
+  "monte_carlo/dutchbay_lendercase_mc_2025Q4.yaml": {
+   "removed_by": "#2698 item 21",
+   "ties": {
+    "scenario-name": {
+     "dutchbay_lendercase_2025Q4": 1
+    },
+    "site-file": {
+     "dutchbay_lendercase_mc_2025Q4.yaml": 1
+    },
+    "site-name": {
+     "dutch bay": 1
+    }
+   }
+  },
+  "monte_carlo/dutchbay_optimistic_mc_2025Q4.yaml": {
+   "removed_by": "#2698 item 21",
+   "ties": {
+    "scenario-name": {
+     "dutchbay_optimistic_2025Q4": 1
+    },
+    "site-file": {
+     "dutchbay_optimistic_mc_2025Q4.yaml": 1
+    }
+   }
+  },
+  "monte_carlo/dutchbay_pessimistic_mc_2025Q4.yaml": {
+   "removed_by": "#2698 item 21",
+   "ties": {
+    "scenario-name": {
+     "dutchbay_pessimistic_2025Q4": 1
+    },
+    "site-file": {
+     "dutchbay_pessimistic_mc_2025Q4.yaml": 1
+    }
+   }
+  },
+  "scenarios/aep_summary_dutchbay_iea_10mw.json": {
+   "removed_by": "#2698 item 21",
+   "ties": {
+    "other-scenario": {
+     "scenarios/dutchbay_lendercase_2025Q4.yaml": 1
+    }
+   }
+  },
+  "scenarios/dutchbay_spv_blue_whale_basis_2026.yaml": {
+   "removed_by": "#2698 item 12",
+   "ties": {
+    "other-scenario": {
+     "scenarios/blue_whale_wind_lot5b_2026.yaml": 1
+    }
+   }
+  },
+  "scenarios/what_if/developer_funded_connection.yaml": {
+   "removed_by": "#2698 item 6",
+   "ties": {
+    "other-scenario": {
+     "scenarios/dutchbay_lendercase_2025Q4.yaml": 1
+    }
+   }
+  },
+  "scenarios/what_if/grid_connection_delay.yaml": {
+   "removed_by": "#2698 item 6",
+   "ties": {
+    "other-scenario": {
+     "scenarios/dutchbay_lendercase_2025Q4.yaml": 1
+    }
+   }
+  },
+  "scenarios/what_if/tariff_reference.yaml": {
+   "removed_by": "#2698 item 6",
+   "ties": {
+    "other-scenario": {
+     "scenarios/dutchbay_lendercase_2025Q4.yaml": 1
+    }
+   }
+  },
+  "scripts/dutchbay_thread_migration_package.txt": {
+   "removed_by": "#2698 item 21",
+   "ties": {
+    "site-file": {
+     "dutchbay_thread_migration_package.txt": 1
+    }
+   }
+  },
+  "scripts/github/create_sprint10_issues.sh": {
+   "removed_by": "#2698 item 21",
+   "ties": {
+    "site-name": {
+     "dutch bay": 3
+    },
+    "site-path": {
+     "dutchbay_lendercase_2025Q4.yaml": 1
+    }
+   }
+  },
+  "wind_resource/config/DutchBay_ProjectArea.geojson": {
+   "removed_by": "#2698 item 21",
+   "ties": {
+    "site-file": {
+     "DutchBay_ProjectArea.geojson": 1
+    },
+    "site-name": {
+     "kalpitiya": 1
+    }
+   }
+  },
+  "wind_resource/config/era5_request_kalpitiya.yaml": {
+   "removed_by": "#2698 item 21",
+   "ties": {
+    "site-file": {
+     "era5_request_kalpitiya.yaml": 1
+    },
+    "site-name": {
+     "kalpitiya": 1
+    }
+   }
+  },
+  "wind_resource/config/gis_export_dutchbay.yaml": {
+   "removed_by": "#2698 item 21",
+   "ties": {
+    "site-file": {
+     "gis_export_dutchbay.yaml": 1
+    }
+   }
+  },
+  "wind_resource/config/power_curves.yaml": {
+   "removed_by": "#2698 item 9",
+   "ties": {
+    "site-name": {
+     "kalpitiya": 1
+    }
+   }
+  }
+ }
+}
