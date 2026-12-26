@@ -111,7 +111,7 @@ def _assert_same_model_values(actual: Any, expected: Any) -> None:
             _assert_same_model_values(actual[key], expected[key])
     elif isinstance(expected, list):
         assert len(actual) == len(expected)
-        for a, e in zip(actual, expected):
+        for a, e in zip(actual, expected, strict=True):
             _assert_same_model_values(a, e)
     elif isinstance(expected, float):
         assert math.isfinite(actual) and math.isfinite(expected)

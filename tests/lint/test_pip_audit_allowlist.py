@@ -603,6 +603,7 @@ BANDIT_COMMAND = [
     "app",
     "wind_resource",
     "solar_resource",
+    "hydro_resource",
     "analysis_tools",
     "--severity-level",
     "medium",

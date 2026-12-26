@@ -1,17 +1,15 @@
 line-length = 88
 target-version = "py312"
 
-# Excluded from the lint gate: frozen legacy trees, one-time utility scripts, and the
-# test suite (guarded by pytest itself). Exclusion-drift cleanup (2026-07-07): the
-# phantom entries (analytics/sensitivity_visualization.py + three long-deleted root
+# Excluded from the lint gate: frozen legacy trees. Exclusion-drift cleanup (2026-07-07):
+# the phantom entries (analytics/sensitivity_visualization.py + three long-deleted root
 # files) were dropped, and `analytics/fx`, `api` and `constants.py` were UN-excluded —
 # they now pass the gate, closing the blind spot that let B905 findings sit unseen in
-# analytics/fx after the repo-wide #752 fix. dashboard_demo.py is a non-runnable doc
+# analytics/fx after the repo-wide #752 fix. #2918 (D-13): `scripts` and `tests` are now
+# ruff-clean and un-excluded from the lint gate. dashboard_demo.py is a non-runnable doc
 # snippet pending relocation out of the package tree.
 extend-exclude = [
   "legacy",
-  "scripts",
-  "tests",
   "analytics/sensitivity/dashboard_demo.py",
 ]
 

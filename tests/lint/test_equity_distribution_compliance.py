@@ -18,8 +18,6 @@ import ast
 import re
 from pathlib import Path
 
-import pytest
-
 MODULE_PATH = Path("finance/equity_distribution_v14_hydra.py")
 
 
@@ -156,7 +154,7 @@ class TestGWTFCompliance:
                 continue
 
             if re.search(r"\bprint\s*\(", line) and not line.strip().startswith("#"):
-                assert False, (
+                raise AssertionError(
                     f"Found print() outside __main__ block (CST-01): {line.strip()}. "
                     "Use logger.info/debug instead."
                 )
@@ -294,7 +292,7 @@ class TestGWTFCompliance:
                             continue
 
                         if isinstance(node.value, (ast.List, ast.Dict, ast.Set)):
-                            assert False, (
+                            raise AssertionError(
                                 f"Global mutable state found: {target.id} (ARCH-01). "
                                 "Use class attributes or config instead."
                             )

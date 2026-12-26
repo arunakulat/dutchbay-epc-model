@@ -14,6 +14,7 @@ they restore the global registry afterwards so no state leaks into sibling tests
 
 from __future__ import annotations
 
+from dataclasses import FrozenInstanceError
 from typing import Dict, Iterator, List
 
 import pandas as pd
@@ -82,7 +83,7 @@ def test_required_field_spec_defaults() -> None:
 
 def test_required_field_spec_is_frozen() -> None:
     spec = _make_spec("m", "n")
-    with pytest.raises(Exception):  # dataclass(frozen=True) -> FrozenInstanceError
+    with pytest.raises(FrozenInstanceError):
         spec.name = "other"  # type: ignore[misc]
 
 

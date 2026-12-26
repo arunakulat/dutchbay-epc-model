@@ -28,7 +28,6 @@ from finance.bess_project_economics import (
     bess_economics_result,
     capacity_charge_effective_cost_curve,
     compute_bess_project_economics,
-    resolve_charging_cost_spec,
     validate_bess_economics_block,
 )
 from finance.cashflow_v14_params import with_project_life
@@ -201,7 +200,7 @@ _GUARDED_TOKEN_DIGESTS = frozenset(
 
 def _token_digests(text: str) -> set[str]:
     tokens = re.findall(r"[a-z0-9]+", text.lower())
-    pairs = [f"{a} {b}" for a, b in zip(tokens, tokens[1:])]
+    pairs = [f"{a} {b}" for a, b in zip(tokens, tokens[1:], strict=False)]
     return {hashlib.sha256(t.encode()).hexdigest() for t in [*tokens, *pairs]}
 
 

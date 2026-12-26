@@ -17,6 +17,7 @@ from __future__ import annotations
 import copy
 
 import pytest
+from pydantic import ValidationError
 
 from solar_resource.cashflow_adapter import (
     DEFAULT_TOLERANCE_PCT,
@@ -125,19 +126,19 @@ class TestAdapterContract:
     def test_missing_field_rejected(self, p50_export):
         bad = dict(p50_export)
         del bad["capacity_factor"]
-        with pytest.raises(Exception):  # pydantic.ValidationError
+        with pytest.raises(ValidationError):
             solar_export_to_scenario_patch(bad, {}, adapter_mode="overwrite")
 
     def test_cf_as_percent_rejected(self, p50_export):
         # The producer emits CF as a DECIMAL. A value > 1.0 indicates a percent slipped
         # in — must refuse to avoid booking ~18x the real solar generation.
         bad = dict(p50_export, capacity_factor=17.9)
-        with pytest.raises(Exception):
+        with pytest.raises(ValidationError):
             solar_export_to_scenario_patch(bad, {}, adapter_mode="overwrite")
 
     def test_negative_capacity_rejected(self, p50_export):
         bad = dict(p50_export, dc_capacity_mw=-1.0)
-        with pytest.raises(Exception):
+        with pytest.raises(ValidationError):
             solar_export_to_scenario_patch(bad, {}, adapter_mode="overwrite")
 
     # -- P-level selector --------------------------------------------------

@@ -53,7 +53,7 @@ def test_npv_is_additive_in_cashflows(rate: float, data: st.DataObject) -> None:
     n = data.draw(st.integers(min_value=1, max_value=25))
     a = data.draw(st.lists(_money, min_size=n, max_size=n))
     b = data.draw(st.lists(_money, min_size=n, max_size=n))
-    combined = [x + y for x, y in zip(a, b)]
+    combined = [x + y for x, y in zip(a, b, strict=True)]
     scale = sum(abs(x) for x in a + b) + 1.0
     assert math.isclose(
         npv(rate, a) + npv(rate, b),

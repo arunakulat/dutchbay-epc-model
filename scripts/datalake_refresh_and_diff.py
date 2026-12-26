@@ -31,14 +31,13 @@ from __future__ import annotations
 
 import csv
 import json
-import os
 import re
 import subprocess
 import sys
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import Dict, Iterable, List, Optional, Sequence, Set, Tuple
+from typing import Dict, List, Optional, Sequence, Set, Tuple
 
 RE_ARTIFACT_JSON = re.compile(r"^DutchBay_EPC_.*\\.json$", re.IGNORECASE)
 RE_ARTIFACT_TXT = re.compile(r"^DutchBay_EPC_.*\\.txt$", re.IGNORECASE)

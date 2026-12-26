@@ -506,7 +506,7 @@ def test_summarise_and_rate_share_one_priority_term_rule(
             * 1000.0
             * tariff.rate(None, year)
         )
-        for k, w in enumerate(dcfg.windows):
+        for _k, w in enumerate(dcfg.windows):
             mwh = summary.discharge_mwh_by_window[w.name]
             mwh += summary.pv_export_mwh_by_window[w.name]
             expected[tariff.rate_name(w.rate, year)] += mwh
@@ -675,7 +675,8 @@ def test_engine_mapping_reproduces_the_dispatcher(cli_out: Dict[str, Any]) -> No
         path[15]["priority_export_mwh"] == 0.0
     )  # year 16: the priority term has ended
     assert all(
-        a["unit_export_mwh"] > b["unit_export_mwh"] for a, b in zip(path, path[1:])
+        a["unit_export_mwh"] > b["unit_export_mwh"]
+        for a, b in zip(path, path[1:], strict=False)
     )
 
 

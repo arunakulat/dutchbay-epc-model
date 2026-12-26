@@ -105,7 +105,8 @@ def test_project_life_5_vs_20_years_shapes_and_magnitude():
     assert any(x != 0.0 for x in cf5)
     assert any(x != 0.0 for x in cf20[:5])
     assert all(
-        (x >= 0 and y >= 0) or (x <= 0 and y <= 0) for x, y in zip(cf5, cf20[:5])
+        (x >= 0 and y >= 0) or (x <= 0 and y <= 0)
+        for x, y in zip(cf5, cf20[:5], strict=True)
     )
 
 
@@ -129,8 +130,8 @@ def test_tax_holiday_increases_early_cfads():
     early_hol = cf_hol[:3]
 
     # CFADS with holiday should not be worse; at least one year strictly better
-    assert all(h >= n for h, n in zip(early_hol, early_no))
-    assert any(h > n for h, n in zip(early_hol, early_no))
+    assert all(h >= n for h, n in zip(early_hol, early_no, strict=True))
+    assert any(h > n for h, n in zip(early_hol, early_no, strict=True))
 
 
 def test_enhanced_allowance_does_not_hurt_early_cfads():
@@ -155,7 +156,7 @@ def test_enhanced_allowance_does_not_hurt_early_cfads():
     early_enh = cf_enh[:5]
 
     # Enhanced allowance must not make CFADS worse in early years.
-    assert all(e >= b for e, b in zip(early_enh, early_base))
+    assert all(e >= b for e, b in zip(early_enh, early_base, strict=True))
 
 
 def test_high_opex_stress_reduces_cfads():

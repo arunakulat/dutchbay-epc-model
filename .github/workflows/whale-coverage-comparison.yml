@@ -82,7 +82,7 @@ jobs:
             --durations-path .test_durations --hosted-timing-profile .hosted_test_timing.json \
             -n auto --tb=short --junit-xml="comparison-$PROFILE-$SHARD.xml" \
             --cov=finance --cov=analytics --cov=wind_resource --cov=api --cov=app \
-            --cov=solar_resource --cov-context=test --cov-report=
+            --cov=solar_resource --cov=hydro_resource --cov-context=test --cov-report=
       - uses: actions/upload-artifact@v7
         if: always()
         with:

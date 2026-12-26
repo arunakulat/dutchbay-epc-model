@@ -332,6 +332,7 @@ jobs:
           --cov=api \
           --cov=app \
           --cov=solar_resource \
+          --cov=hydro_resource \
           --cov-report=
 
     - name: Upload shard artifacts (coverage data + junit)
@@ -555,7 +556,7 @@ jobs:
       # silently swallowed. (monte_carlo/ is a YAML config dir with no .py; scripts/ has its
       # own relaxed real-error gate below.)
       run: >-
-        mypy finance/ analytics/ wind_resource/ solar_resource/ api/ app/ analysis_tools/
+        mypy finance/ analytics/ wind_resource/ solar_resource/ hydro_resource/ api/ app/ analysis_tools/
         run_full_pipeline_v14.py run_scenario_analytics_v14.py
         dutchbay_bootstrap.py dutchbay_bootstrap_rules.py dutchbay_environment.py constants.py
 

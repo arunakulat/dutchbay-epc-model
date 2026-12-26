@@ -83,7 +83,7 @@ def test_boundary_is_a_closed_circle_containing_every_turbine() -> None:
     radii = [math.hypot(p[0] - cx, p[1] - cy) for p in site.boundary_m]
     assert max(radii) - min(radii) < 1.0  # equidistant vertices => a circle
     radius = radii[0]
-    for x, y in zip(site.baseline_x_m, site.baseline_y_m):
+    for x, y in zip(site.baseline_x_m, site.baseline_y_m, strict=True):
         assert math.hypot(x - cx, y - cy) < radius
 
 

@@ -560,7 +560,7 @@ def test_a_wrong_or_conflicting_plcr_covenant_is_refused(tmp_path) -> None:
             _risk_config_from_scenario(
                 _write_with(
                     tmp_path,
-                    lambda c: c["monte_carlo"].update(min_plcr_covenant=bad),
+                    lambda c, val=bad: c["monte_carlo"].update(min_plcr_covenant=val),
                 )
             )
 

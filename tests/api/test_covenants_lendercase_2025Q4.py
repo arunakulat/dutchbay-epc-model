@@ -13,7 +13,6 @@ Goals:
       outcomes in the test itself.
 """
 
-import math
 from pathlib import Path
 
 from analytics.scenario_loader import load_scenario_config

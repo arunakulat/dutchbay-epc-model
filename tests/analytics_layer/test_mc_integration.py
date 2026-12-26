@@ -1,5 +1,3 @@
-from __future__ import annotations
-
 """
 Integration tests for Monte Carlo → Lender Analytics pipeline.
 
@@ -10,8 +8,19 @@ Sprint 18: Validates that all components work together correctly
 and produce lender-grade risk analytics.
 """
 
+from __future__ import annotations
+
 import numpy as np
 import pytest
+
+from analytics.contracts_v14 import MonteCarloResult
+from analytics.mc.aggregate import aggregate_trials
+from analytics.mc.engine import run_monte_carlo_analysis
+from analytics.mc.exports import (
+    CovenantSpec,
+    build_casper_risk_blocks,
+    build_lender_risk_table,
+)
 
 try:
     import pandas as pd
@@ -19,16 +28,6 @@ try:
     HAS_PANDAS = True
 except ImportError:
     HAS_PANDAS = False
-
-from analytics.contracts_v14 import MonteCarloResult
-from analytics.mc.aggregate import aggregate_trials
-from analytics.mc.correlation import CorrelationSpec
-from analytics.mc.engine import MonteCarloEngine, run_monte_carlo_analysis
-from analytics.mc.exports import (
-    CovenantSpec,
-    build_casper_risk_blocks,
-    build_lender_risk_table,
-)
 
 
 # Test configuration fixture
