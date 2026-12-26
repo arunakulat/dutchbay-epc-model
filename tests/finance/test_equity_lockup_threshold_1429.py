@@ -155,7 +155,13 @@ def test_explicit_null_equity_threshold_shadows_constraints_and_fails_loud() -> 
 def test_direct_equity_distribution_config_requires_min_dscr_threshold() -> None:
     """EQD-01: direct EquityDistributionConfig() must not silently default to 1.25."""
     with pytest.raises(ValidationError, match="min_dscr_threshold"):
-        EquityDistributionConfig()  # type: ignore[call-arg]
+        EquityDistributionConfig(min_reserve_months=6.0)  # type: ignore[call-arg]
+
+
+def test_direct_equity_distribution_config_requires_reserve_months() -> None:
+    """#2697: the reserve months are the project's own; six months is nobody's default."""
+    with pytest.raises(ValidationError, match="min_reserve_months"):
+        EquityDistributionConfig(min_dscr_threshold=1.2)  # type: ignore[call-arg]
 
 
 def test_constraints_covenant_drives_waterfall_lockup_responsiveness() -> None:

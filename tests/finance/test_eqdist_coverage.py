@@ -43,7 +43,7 @@ def test_the_project_life_is_not_a_term_of_the_equity_waterfall() -> None:
 def test_validate_dscr_threshold_rejects_above_five() -> None:
     """min_dscr_threshold above 5.0 must be rejected."""
     with pytest.raises(ValidationError) as exc:
-        EquityDistributionConfig(min_dscr_threshold=9.0)
+        EquityDistributionConfig(min_dscr_threshold=9.0, min_reserve_months=6.0)
     assert "dscr" in str(exc.value).lower()
     assert EquityDistributionConfig.validate_dscr_threshold(1.25) == 1.25
     with pytest.raises(ValueError, match="DSCR threshold"):
@@ -53,7 +53,9 @@ def test_validate_dscr_threshold_rejects_above_five() -> None:
 def test_validate_discount_rate_rejects_above_one() -> None:
     """discount_rate above 1.0 (a decimal) must be rejected."""
     with pytest.raises(ValidationError) as exc:
-        EquityDistributionConfig(discount_rate=2.0, min_dscr_threshold=1.25)
+        EquityDistributionConfig(
+            discount_rate=2.0, min_dscr_threshold=1.25, min_reserve_months=6.0
+        )
     assert "discount_rate" in str(exc.value)
     assert EquityDistributionConfig.validate_discount_rate(0.10) == 0.10
     with pytest.raises(ValueError, match="discount_rate must be"):
@@ -147,7 +149,7 @@ def test_extract_dscr_prefers_row_value() -> None:
 def test_derive_equity_investment_explicit() -> None:
     """An explicit equity_investment_usd is returned with 'explicit' source."""
     cfg = EquityDistributionConfig(
-        equity_investment_usd=42.0e6, min_dscr_threshold=1.25
+        equity_investment_usd=42.0e6, min_dscr_threshold=1.25, min_reserve_months=6.0
     )
     amount, source = mod._derive_equity_investment_usd(
         config={}, debt_result={}, distribution_config=cfg
@@ -162,6 +164,7 @@ def test_derive_equity_investment_defaulted() -> None:
         allow_default_equity_investment=True,
         default_equity_investment_usd=7.0e6,
         min_dscr_threshold=1.25,
+        min_reserve_months=6.0,
     )
     amount, source = mod._derive_equity_investment_usd(
         config={}, debt_result={}, distribution_config=cfg
@@ -172,7 +175,7 @@ def test_derive_equity_investment_defaulted() -> None:
 
 def test_derive_equity_investment_failed() -> None:
     """No explicit value, no CAPEX/debt, defaults off -> (None, 'failed')."""
-    cfg = EquityDistributionConfig(min_dscr_threshold=1.25)
+    cfg = EquityDistributionConfig(min_dscr_threshold=1.25, min_reserve_months=6.0)
     amount, source = mod._derive_equity_investment_usd(
         config={}, debt_result={}, distribution_config=cfg
     )
@@ -182,7 +185,7 @@ def test_derive_equity_investment_failed() -> None:
 
 def test_derive_equity_investment_capex_less_debt() -> None:
     """CAPEX minus debt gives the residual equity; conservation holds."""
-    cfg = EquityDistributionConfig(min_dscr_threshold=1.25)
+    cfg = EquityDistributionConfig(min_dscr_threshold=1.25, min_reserve_months=6.0)
     capex, debt = 200.0e6, 120.0e6
     amount, source = mod._derive_equity_investment_usd(
         config={"capex": {"usd_total": capex}},
@@ -195,7 +198,7 @@ def test_derive_equity_investment_capex_less_debt() -> None:
 
 def test_derive_equity_investment_plus_dsra_at_close() -> None:
     """fund_at_close adds the initial DSRA as an extra equity use at t0."""
-    cfg = EquityDistributionConfig(min_dscr_threshold=1.25)
+    cfg = EquityDistributionConfig(min_dscr_threshold=1.25, min_reserve_months=6.0)
     capex, debt, dsra = 200.0e6, 120.0e6, 4.0e6
     amount, source = mod._derive_equity_investment_usd(
         config={"capex": {"usd_total": capex}},

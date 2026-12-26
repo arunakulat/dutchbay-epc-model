@@ -33,7 +33,9 @@ def test_equity_schedule_debt_outstanding_reads_mapped_period() -> None:
         ],
     }
     cfg = EquityDistributionConfig(
-        min_dscr_threshold=1.25, initial_equity_investment_usd=100.0
+        min_dscr_threshold=1.25,
+        min_reserve_months=6.0,
+        initial_equity_investment_usd=100.0,
     )
     sched = build_equity_distribution_schedule(
         annual_rows=annual_rows,

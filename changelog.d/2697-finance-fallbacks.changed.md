@@ -1,0 +1,1 @@
+- **Two finance figures leave the code** (#2697): the equity distribution settings have no default reserve of six months any more, and refuse to run without the project's own. The battery project economics read an unstated round-trip efficiency from `config/bess_revenue/defaults.yaml` instead of a second copy, and the result says so. No committed result changes.

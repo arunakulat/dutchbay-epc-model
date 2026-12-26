@@ -103,7 +103,8 @@ class EquityDistributionConfig(BaseModel):
     enabled: bool = Field(default=True)
 
     min_dscr_threshold: float = Field(..., ge=0.0, le=5.0)
-    min_reserve_months: float = Field(default=6.0, ge=0.0, le=24.0)
+    # The project's own: the pipeline reads it from the scenario, and there is no default.
+    min_reserve_months: float = Field(..., ge=0.0, le=24.0)
     # #920 DOM-1 / #1862: the scenario key that set min_reserve_months (either
     # <equity_section>.min_reserve_months or the declared DSRA months key it fell back to).
     # None when the config object is built directly rather than from a scenario.
