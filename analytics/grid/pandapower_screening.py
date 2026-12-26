@@ -90,12 +90,15 @@ def _policy() -> tuple[float, list[str]]:
     return float(timeout), versions
 
 
+_SUBPROCESS_MODULES = ("analytics.grid._pandapower_worker",)
+
+
 def _worker_command() -> list[str]:
     """Use the caller's governed interpreter and an explicit private entrypoint."""
     return [
         sys.executable,
         "-c",
-        "from analytics.grid._pandapower_worker import main; main()",
+        f"from {_SUBPROCESS_MODULES[0]} import main; main()",
     ]
 
 
