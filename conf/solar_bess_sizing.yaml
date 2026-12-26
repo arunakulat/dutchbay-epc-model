@@ -22,6 +22,9 @@ schema_version: solar_bess_sizing_method_v1
 # Required on the command line: the scenario whose block is sized.
 scenario: null
 
+# Default worker count for solar + BESS sizing grid evaluation (1 = serial).
+n_workers: 1
+
 method:
   monte_carlo:
     seed: 20261101            # MRM-01: PR 3's seed, recorded in the output

@@ -16,8 +16,34 @@ Config (``capex.contingency``):
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Mapping, Optional
+
+_DEFAULTS_PATH = Path(__file__).resolve().parents[2] / "config" / "defaults.yaml"
+
+
+def default_qra_confidence_level(path: Path = _DEFAULTS_PATH) -> float:
+    """Load the default QRA one-sided confidence level from ``config/defaults.yaml``."""
+    import yaml
+
+    raw = yaml.safe_load(path.read_text(encoding="utf-8"))
+    defaults = raw.get("defaults") if isinstance(raw, Mapping) else None
+    cost_ref = defaults.get("cost_reference") if isinstance(defaults, Mapping) else None
+    val = (
+        cost_ref.get("qra_confidence_level") if isinstance(cost_ref, Mapping) else None
+    )
+    if (
+        isinstance(val, bool)
+        or not isinstance(val, (int, float))
+        or not math.isfinite(float(val))
+        or not (0.5 <= float(val) < 1.0)
+    ):
+        raise ValueError(
+            f"{path}: defaults.cost_reference.qra_confidence_level must be in [0.5, 1.0); got {val!r}"
+        )
+    return float(val)
 
 
 @dataclass(frozen=True)
@@ -77,7 +103,10 @@ def resolve_contingency(
     sigma_pct = float(cont["base_cost_uncertainty_pct"])
     if sigma_pct < 0:
         raise ValueError("capex.contingency.base_cost_uncertainty_pct must be >= 0")
-    conf = float(cont.get("confidence_level", 0.80))
+    raw_conf = cont.get("confidence_level")
+    if isinstance(raw_conf, bool):
+        raise ValueError("capex.contingency.confidence_level must be in [0.5, 1.0)")
+    conf = default_qra_confidence_level() if raw_conf is None else float(raw_conf)
     if not 0.5 <= conf < 1.0:
         raise ValueError("capex.contingency.confidence_level must be in [0.5, 1.0)")
 
@@ -94,4 +123,9 @@ def resolve_contingency(
     )
 
 
-__all__ = ["ContingencyResult", "resolve_contingency", "contingency_is_qra"]
+__all__ = [
+    "ContingencyResult",
+    "resolve_contingency",
+    "contingency_is_qra",
+    "default_qra_confidence_level",
+]

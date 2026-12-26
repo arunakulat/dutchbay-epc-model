@@ -52,6 +52,31 @@ if str(REPO_ROOT) not in sys.path:
 
 from analytics.sensitivity.global_sa import DEFAULT_METRICS  # noqa: E402
 
+_DEFAULTS_PATH = REPO_ROOT / "config" / "defaults.yaml"
+
+
+def _default_global_sa_counts(path: Path = _DEFAULTS_PATH) -> dict[str, int]:
+    """Load default Morris/Sobol/PAWN sample counts from ``config/defaults.yaml``."""
+    import yaml
+
+    raw = yaml.safe_load(path.read_text(encoding="utf-8"))
+    defaults = raw.get("defaults") if isinstance(raw, Mapping) else None
+    block = (
+        defaults.get("global_sensitivity") if isinstance(defaults, Mapping) else None
+    )
+    if not isinstance(block, Mapping):
+        raise ValueError(f"{path}: missing defaults.global_sensitivity block")
+    keys = ("morris_trajectories", "sobol_n", "pawn_n", "pawn_slices")
+    out: dict[str, int] = {}
+    for key in keys:
+        val = block.get(key)
+        if isinstance(val, bool) or not isinstance(val, int) or val < 1:
+            raise ValueError(
+                f"{path}: defaults.global_sensitivity.{key} must be a positive integer; got {val!r}"
+            )
+        out[key] = int(val)
+    return out
+
 
 def _parse_args(argv: List[str] | None = None) -> argparse.Namespace:
     p = argparse.ArgumentParser(
@@ -231,21 +256,35 @@ def main(argv: List[str] | None = None) -> int:
             run_sobol,
         )
 
+        defaults = (
+            _default_global_sa_counts()
+            if (args.n is None or (args.method == "pawn" and args.s is None))
+            else {}
+        )
         if args.method == "morris":
             result = run_morris(
                 args.config,
                 metrics=metrics,
-                n_trajectories=args.n or 16,
+                n_trajectories=(
+                    args.n if args.n is not None else defaults["morris_trajectories"]
+                ),
                 optimal_trajectories=args.optimal_trajectories,
             )
         elif args.method == "pawn":
             # run_pawn takes n= (LHS sample) and s= (conditioning slices) — NOT
             # n_trajectories=. See analytics.sensitivity.global_sa.run_pawn.
             result = run_pawn(
-                args.config, metrics=metrics, n=args.n or 256, s=args.s or 10
+                args.config,
+                metrics=metrics,
+                n=args.n if args.n is not None else defaults["pawn_n"],
+                s=args.s if args.s is not None else defaults["pawn_slices"],
             )
         else:
-            result = run_sobol(args.config, metrics=metrics, n=args.n or 256)
+            result = run_sobol(
+                args.config,
+                metrics=metrics,
+                n=args.n if args.n is not None else defaults["sobol_n"],
+            )
     except ImportError as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 2

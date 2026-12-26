@@ -34,7 +34,7 @@ from __future__ import annotations
 
 import logging
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple, cast
+from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple, cast
 
 import numpy as np
 import pandas as pd
@@ -173,13 +173,21 @@ def _entry_air_density_ref(entry: Mapping[str, Any]) -> float:
 def _build_specs(entry: Dict[str, Any], key: str) -> Dict[str, Any]:
     """Build the turbine specs mapping from a store entry."""
     rated_kw = float(entry["rated_capacity_kw"])
-    hub_heights = entry.get("hub_heights") or [150.0]
+    hub_heights = entry.get("hub_heights")
+    hub_height_m: Optional[float] = None
+    if isinstance(hub_heights, Sequence) and not isinstance(hub_heights, (str, bytes)):
+        if len(hub_heights) > 0:
+            hub_height_m = float(hub_heights[len(hub_heights) // 2])
+    elif hub_heights is not None:
+        raise ValueError(
+            f"Power-curve {key!r} hub_heights must be a sequence, got {hub_heights!r}"
+        )
     return {
         "model": entry.get("model", key),
         "manufacturer": entry.get("manufacturer", "unknown"),
         "rated_power_kw": rated_kw,
         "rated_power_mw": rated_kw / 1000.0,
-        "hub_height_m": float(hub_heights[len(hub_heights) // 2]),
+        "hub_height_m": hub_height_m,
         "cut_in_ms": float(entry["cut_in"]),
         "rated_wind_speed_ms": float(entry["rated"]),
         "cut_out_ms": float(entry["cut_out"]),

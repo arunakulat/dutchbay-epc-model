@@ -276,6 +276,13 @@ checkpoint qualification without its independent evidence.
   `tests/lint/test_cloud_audit_review_sandbox.py` are local to cloud containers and
   pre-existing; `CLAUDE.md` "Known local-only failures" says which and how many. Declare the
   count you observed in your receipts; never skip a test.
+- **Local pre-push preflight (macOS).** Prepend `/opt/homebrew/opt/make/libexec/gnubin:/opt/homebrew/bin`
+  so GNU Make handles `tests/lint/` (`test_pip_audit_allowlist.py`), run `COVERAGE_CORE=sysmon`
+  with `pytest -n auto` for fast local coverage and preflight (widening to `tests/finance/
+  tests/api/ tests/contracts/` for `R3`), and if dotted `--cov=app...` under `pytest-cov`
+  triggers `ImportError: numpy: cannot load module more than once per process`, fall back to
+  `COVERAGE_CORE=sysmon "$DUTCHBAY_VENV/bin/coverage" run -m pytest` with
+  `"$DUTCHBAY_VENV/bin/coverage" report --include="<paths>" -m` and remove `.coverage`.
 - **Size.** Keep each fix minimal. One validated push beats several speculative ones
   (`DELIVERY-01`).
 
