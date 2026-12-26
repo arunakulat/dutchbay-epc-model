@@ -40,7 +40,7 @@ absl-py==2.5.1
 affine==3.0.1
 altair==6.2.2
 andes==2.0.0
-annotated-doc==0.0.5
+annotated-doc==0.0.7
 annotated-types==0.8.0
 antlr4-python3-runtime==4.9.3
 anyio==4.14.2
@@ -86,7 +86,7 @@ coverage==7.15.4
 cryptography==50.0.2
 cssselect2==0.9.0
 cycler==0.12.1
-cyclonedx-python-lib==11.12.0
+cyclonedx-python-lib==11.14.0
 darkdetect==0.8.0
 debugpy==1.8.22
 deepdiff==9.1.0
@@ -106,7 +106,7 @@ filelock==4.3.0
 flatbuffers==25.12.19
 fonttools==4.68.0
 fqdn==1.6.0
-fsspec==2026.7.0
+fsspec==2026.9.0
 geographiclib==2.1
 geojson==3.3.0
 geopandas==1.1.4
@@ -142,7 +142,7 @@ jedi==0.20.0
 Jinja2==3.1.6
 joblib==1.6.0
 json5==0.17.3
-jsonpointer==3.1.1
+jsonpointer==3.12
 jsonschema-specifications==2025.9.1
 jsonschema==4.26.0
 jupyter-events==0.12.1
@@ -166,7 +166,7 @@ llvmlite==0.50.0
 magika==0.6.3
 makefun==1.16.0
 markdown-it-py==4.2.0
-markdownify==1.2.3
+markdownify==1.2.4
 markitdown==0.1.10
 MarkupSafe==3.0.4
 matplotlib-inline==0.2.2
