@@ -2995,6 +2995,7 @@ def cli(cfg: DictConfig) -> None:
             def _emit_lender_report() -> dict[str, Any]:
                 from app.reports.lender_report_emit import (
                     LENDER_REPORT_HTML_NAME,
+                    build_default_evidence_readiness_input,
                     capital_structure_settings_from_config,
                     cost_storage_settings_from_config,
                     dbpl_settings_from_config,
@@ -3025,6 +3026,16 @@ def cli(cfg: DictConfig) -> None:
                         cr_not_run = f"not run: {cr_entry.get('reason')}"
                 cr_seed_raw = capital_risk_report_cfg.get("seed", None)
                 cr_trials_raw = capital_risk_report_cfg.get("n_trials", None)
+                dbpl_er_settings = dbpl_settings_from_config(
+                    lender_report_cfg.get("dbpl", None)
+                    if isinstance(lender_report_cfg, Mapping)
+                    else None
+                )
+                er_input = (
+                    build_default_evidence_readiness_input(result, effective_config)
+                    if dbpl_er_settings.enabled
+                    else None
+                )
                 written = emit_lender_report_from_pipeline(
                     result,
                     effective_config,
@@ -3058,11 +3069,8 @@ def cli(cfg: DictConfig) -> None:
                         else None
                     ),
                     visual_emit_all=emit_all,
-                    dbpl_evidence_readiness=dbpl_settings_from_config(
-                        lender_report_cfg.get("dbpl", None)
-                        if isinstance(lender_report_cfg, Mapping)
-                        else None
-                    ),
+                    dbpl_evidence_readiness=dbpl_er_settings,
+                    evidence_readiness_input=er_input,
                 )
                 result["lender_report"] = written.as_dict()
                 logger.info("Wrote lender report to %s", written.html_path)

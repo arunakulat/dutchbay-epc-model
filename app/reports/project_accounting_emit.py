@@ -330,4 +330,18 @@ def emit_project_accounting_from_pipeline(
             "files": files,
         },
     )
+    from app.reports.project_accounting_verify import verify_project_accounting_annexure
+
+    verification = verify_project_accounting_annexure(output_dir)
+    # Omit manifest_sha256 from summary because PDF metadata timestamps vary per run,
+    # while verify_project_accounting_annexure still checks manifest.json and every hash.
+    summary["verification"] = {
+        "schema": verification.schema,
+        "receipt_sha256": verification.receipt_sha256,
+        "scenario_sha256": verification.scenario_sha256,
+        "verified_files": list(verification.verified_files),
+        "assessment_years": verification.assessment_years,
+        "lender_reliance_granted": verification.lender_reliance_granted,
+        "independent_r3_approved": verification.independent_r3_approved,
+    }
     return summary
