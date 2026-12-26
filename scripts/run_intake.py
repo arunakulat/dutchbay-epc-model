@@ -18,7 +18,7 @@ import subprocess
 import sys
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 import yaml
 from omegaconf import OmegaConf
@@ -190,16 +190,44 @@ def _propose(record_path: Path, out_dir: Path, scenario_dir: Path) -> List[Path]
     return [path for path, _ in ready]
 
 
+def _reject_interpolation_values(value: Any) -> None:
+    """Refuse OmegaConf ``${...}`` interpolation tokens across raw/unmerged containers (#2909)."""
+    if isinstance(value, str):
+        if "${" in value:
+            raise RunIntakeError("interpolation syntax is not allowed in CLI arguments")
+    elif isinstance(value, Mapping):
+        for k, v in value.items():
+            _reject_interpolation_values(k)
+            _reject_interpolation_values(v)
+    elif isinstance(value, (list, tuple)):
+        for item in value:
+            _reject_interpolation_values(item)
+
+
+def _parse_cli_config(raw_args: Sequence[str]) -> RunIntakeCliConfig:
+    """Parse CLI args into :class:`RunIntakeCliConfig` with ``resolve=False`` (#2909)."""
+    for token in raw_args:
+        if "${" in token:
+            raise RunIntakeError("interpolation syntax is not allowed in CLI arguments")
+    overrides = _normalize_argv(raw_args)
+    for override in overrides:
+        if "${" in override:
+            raise RunIntakeError("interpolation syntax is not allowed in CLI arguments")
+    cli_conf = OmegaConf.from_dotlist(overrides)
+    _reject_interpolation_values(OmegaConf.to_container(cli_conf, resolve=False))
+    merged = OmegaConf.merge(OmegaConf.structured(RunIntakeCliConfig), cli_conf)
+    raw_container = OmegaConf.to_container(merged, resolve=False)
+    if not isinstance(raw_container, dict):
+        raise RunIntakeError("CLI arguments must form a configuration mapping")
+    _reject_interpolation_values(raw_container)
+    return RunIntakeCliConfig(**{str(k): v for k, v in raw_container.items()})
+
+
 def main(argv: Optional[Sequence[str]] = None) -> int:
     """Execute ``render``, ``serve``, ``build`` or ``propose`` using OmegaConf configuration."""
     raw = list(sys.argv[1:] if argv is None else argv)
     try:
-        overrides = _normalize_argv(raw)
-        base = OmegaConf.structured(RunIntakeCliConfig)
-        cfg = OmegaConf.to_object(
-            OmegaConf.merge(base, OmegaConf.from_dotlist(overrides))
-        )
-        assert isinstance(cfg, RunIntakeCliConfig)
+        cfg = _parse_cli_config(raw)
         scenario_dir = Path(cfg.scenario_dir)
 
         if cfg.command == "render":
@@ -326,9 +354,14 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         raise RunIntakeError(
             f"command must be one of render, serve, build, propose (got {cfg.command!r})"
         )
+    except OmegaConfBaseException as exc:
+        print(
+            f"error: invalid CLI arguments ({type(exc).__name__})",
+            file=sys.stderr,
+        )
+        return 2
     except (
         RunIntakeError,
-        OmegaConfBaseException,
         json.JSONDecodeError,
         OSError,
         ValueError,

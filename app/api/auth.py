@@ -334,6 +334,38 @@ def _is_production() -> bool:
     return os.environ.get("DUTCHBAY_ENV", "").strip().lower() in _PRODUCTION_ENV_VALUES
 
 
+def jwt_secret_meets_prod_floor() -> bool:
+    """Return ``True`` iff ``DUTCHBAY_JWT_SECRET`` satisfies the production floor (#2909)."""
+    stripped = os.environ.get("DUTCHBAY_JWT_SECRET", "").strip()
+    if not stripped:
+        return False
+    if stripped.lower() in _INSECURE_SECRET_VALUES:
+        return False
+    return len(stripped) >= _MIN_PROD_SECRET_LEN
+
+
+def security_posture_booleans(*, app_docs_disabled: bool = False) -> Dict[str, bool]:
+    """Return strictly boolean-only security posture indicators (#2909).
+
+    Safe for ``/health/readiness``: reports boolean posture facts only and never
+    echoes secrets, issuer/audience strings, or raw environment variable values.
+    """
+    production = _is_production()
+    return {
+        "production_mode": bool(production),
+        "jwt_issuer_configured": bool(
+            os.environ.get("DUTCHBAY_JWT_ISSUER", "").strip()
+        ),
+        "jwt_audience_configured": bool(
+            os.environ.get("DUTCHBAY_JWT_AUDIENCE", "").strip()
+        ),
+        "jwt_secret_meets_prod_floor": bool(jwt_secret_meets_prod_floor()),
+        "docs_disabled": bool(production or app_docs_disabled),
+        "secure_cookies_enabled": bool(production),
+        "hsts_enabled": bool(production),
+    }
+
+
 def _misconfigured(detail: str) -> HTTPException:
     """Build the canonical 500 for a server-side auth misconfiguration (fail-closed)."""
     return HTTPException(
@@ -360,12 +392,13 @@ def _jwt_secret() -> str:
             "authentication is not configured (DUTCHBAY_JWT_SECRET unset)"
         )
     if _is_production():
-        if secret.strip().lower() in _INSECURE_SECRET_VALUES:
+        stripped = secret.strip()
+        if stripped.lower() in _INSECURE_SECRET_VALUES:
             raise _misconfigured(
                 "DUTCHBAY_JWT_SECRET is a known insecure default; "
                 "set a strong random secret in production"
             )
-        if len(secret) < _MIN_PROD_SECRET_LEN:
+        if len(stripped) < _MIN_PROD_SECRET_LEN:
             raise _misconfigured(
                 "DUTCHBAY_JWT_SECRET is too short for production "
                 f"(need >= {_MIN_PROD_SECRET_LEN} chars)"

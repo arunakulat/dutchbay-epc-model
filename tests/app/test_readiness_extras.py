@@ -143,3 +143,56 @@ def test_route_stays_up_when_the_probe_itself_fails(
     assert body["extras"] == {}
     assert body["extras_available"] is False
     assert "metadata store unreadable" in body["extras_error"]
+
+
+def test_security_posture_is_strictly_boolean_and_never_echoes_env_values(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """#2909: /health/readiness exposes boolean-only security_posture without leaking values."""
+    expected_keys = {
+        "production_mode",
+        "jwt_issuer_configured",
+        "jwt_audience_configured",
+        "jwt_secret_meets_prod_floor",
+        "docs_disabled",
+        "secure_cookies_enabled",
+        "hsts_enabled",
+    }
+
+    # Dev/unconfigured posture: all booleans False, HTTP 200 preserved.
+    monkeypatch.delenv("DUTCHBAY_ENV", raising=False)
+    monkeypatch.delenv("DUTCHBAY_JWT_ISSUER", raising=False)
+    monkeypatch.delenv("DUTCHBAY_JWT_AUDIENCE", raising=False)
+    monkeypatch.setenv("DUTCHBAY_JWT_SECRET", "changeme")
+    dev_body = _body()
+    dev_posture = dev_body["security_posture"]
+    assert set(dev_posture) == expected_keys
+    assert all(type(v) is bool for v in dev_posture.values())
+    assert all(v is False for v in dev_posture.values())
+
+    # Production posture with strong secret + iss + aud: all booleans True, zero value echo.
+    sentinel_secret = "SENTINEL_PROD_JWT_SECRET_32_CHARS_MINIMUM_VALUE"
+    sentinel_issuer = "https://issuer.sentinel.internal"
+    sentinel_audience = "aud://sentinel.internal"
+    monkeypatch.setenv("DUTCHBAY_ENV", "production")
+    monkeypatch.setenv("DUTCHBAY_JWT_SECRET", sentinel_secret)
+    monkeypatch.setenv("DUTCHBAY_JWT_ISSUER", sentinel_issuer)
+    monkeypatch.setenv("DUTCHBAY_JWT_AUDIENCE", sentinel_audience)
+    resp = client.get("/health/readiness")
+    assert resp.status_code == 200
+    raw_text = resp.text
+    for sentinel in (sentinel_secret, sentinel_issuer, sentinel_audience):
+        assert sentinel not in raw_text
+    prod_posture = resp.json()["security_posture"]
+    assert set(prod_posture) == expected_keys
+    assert all(type(v) is bool and v is True for v in prod_posture.values())
+
+    # Known placeholder, <32-char, or whitespace-padded/only secret flips floor to False.
+    monkeypatch.setenv("DUTCHBAY_JWT_SECRET", "short-secret-under-32")
+    assert _body()["security_posture"]["jwt_secret_meets_prod_floor"] is False
+    monkeypatch.setenv("DUTCHBAY_JWT_SECRET", "changeme")
+    assert _body()["security_posture"]["jwt_secret_meets_prod_floor"] is False
+    monkeypatch.setenv("DUTCHBAY_JWT_SECRET", " " * 32)
+    assert _body()["security_posture"]["jwt_secret_meets_prod_floor"] is False
+    monkeypatch.setenv("DUTCHBAY_JWT_SECRET", "   short   " + " " * 25)
+    assert _body()["security_posture"]["jwt_secret_meets_prod_floor"] is False
