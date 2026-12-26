@@ -303,6 +303,12 @@ feasibility_annexures:
 # explicitly.
 emit_bankability_pack: null
 bankability_pack: null
+# #2897: opt-in DBPL-02 geospatial visual plate emitter (zero finance changes,
+# default-off). Runs under emit_all only when gis_visual_emitter.enabled is true
+# (in run config or scenario config), or when emit_gis_visual_plates=true is set
+# explicitly.
+emit_gis_visual_plates: null
+gis_visual_emitter: null
 
 # ---------------------------------------------------------------------------
 # #656 (slice 3): single-scenario Executive Workbook emission (follows emit_all,

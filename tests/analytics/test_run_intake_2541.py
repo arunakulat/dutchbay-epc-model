@@ -445,6 +445,7 @@ def test_emitter_gate_fields_cover_every_input_gated_emitter(cat):
         "_needs_fx_report_opt_in",
         "_needs_feasibility_annexures_opt_in",
         "_needs_bankability_pack_opt_in",
+        "_needs_gis_visual_plates_opt_in",
     )
     gated = {
         flag for flag in EMIT_FLAGS if APPLICABILITY[flag].__name__ not in not_gates

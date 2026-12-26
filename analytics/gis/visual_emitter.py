@@ -1213,8 +1213,6 @@ def emit_gis_visual_plates(
     if not _IDENTIFIER_RE.fullmatch(source_id):
         raise ValueError(f"Invalid VIS-01 source_id: {source_id!r}")
     clean_version = _validate_non_empty_text(source_version, "source_version")
-    resolved_out = _validate_output_dir(Path(output_dir))
-
     plate_specs = _plate_specs_for(spec)
     catalogue_filename = _DEFAULTS.catalogue_filename
     manifest_filename = _DEFAULTS.manifest_filename
@@ -1222,16 +1220,7 @@ def emit_gis_visual_plates(
         catalogue_filename,
         manifest_filename,
     )
-    for fname in all_filenames:
-        candidate = resolved_out / fname
-        if candidate.is_symlink():
-            raise ValueError(
-                f"Refusing to overwrite symlinked output file: {candidate}"
-            )
-        if candidate.is_dir():
-            raise ValueError(
-                f"Refusing to overwrite directory output path: {candidate}"
-            )
+    resolved_out = _preflight_output_dir(output_dir, all_filenames)
 
     deps = _load_plotting_deps()
     try:
@@ -1247,6 +1236,18 @@ def emit_gis_visual_plates(
             "analytics.gis.visual_emitter requires "
             "app.reports.visual_provenance_verify.verify_gis_visual_bundle"
         ) from exc
+
+    resolved_out = _validate_output_dir(Path(output_dir))
+    for fname in all_filenames:
+        candidate = resolved_out / fname
+        if candidate.is_symlink():
+            raise ValueError(
+                f"Refusing to overwrite symlinked output file: {candidate}"
+            )
+        if candidate.is_dir():
+            raise ValueError(
+                f"Refusing to overwrite directory output path: {candidate}"
+            )
 
     drawers = {
         "pad_layout": _draw_pad_layout_plate,
@@ -1347,10 +1348,293 @@ def emit_gis_visual_plates(
     )
 
 
+DEFAULT_GIS_VISUAL_DIR_NAME = "gis_visual_plates"
+DEFAULT_GIS_VISUAL_FILENAMES: tuple[str, ...] = tuple(
+    dict.fromkeys(
+        tuple(filename for _, filename, _, _ in _PLATE_SPECS_INLAND)
+        + tuple(filename for _, filename, _, _ in _PLATE_SPECS_WITH_JETTY)
+        + (_DEFAULTS.catalogue_filename, _DEFAULTS.manifest_filename)
+    )
+)
+_CONTROL_KEYS = frozenset({"enabled", "path"})
+_SPEC_KEYS = frozenset(GisVisualEmitSpec.model_fields)
+
+
+def _preflight_output_dir(output_dir: Path | str, all_filenames: Sequence[str]) -> Path:
+    """Validate output directory and existing targets read-only before mkdir/imports."""
+    raw = os.fspath(output_dir)
+    if isinstance(raw, bytes) or not str(raw).strip():
+        raise ValueError(f"output_dir must be a non-empty path; got {output_dir!r}")
+    target = Path(raw)
+    _assert_no_symlink_ancestors(target)
+    if target.exists() and not target.is_dir():
+        raise ValueError(f"output_dir must be a regular directory: {target}")
+    resolved_candidate = target.resolve(strict=False)
+    if target.exists():
+        for fname in all_filenames:
+            candidate = resolved_candidate / fname
+            if candidate.is_symlink():
+                raise ValueError(
+                    f"Refusing to overwrite symlinked output file: {candidate}"
+                )
+            if candidate.is_dir():
+                raise ValueError(
+                    f"Refusing to overwrite directory output path: {candidate}"
+                )
+    return resolved_candidate
+
+
+def _is_allowed_host_mount_symlink(ancestor: Path) -> bool:
+    """Allow macOS /private firmlinks and direct /Users/<user>/<mount> -> /Volumes/... symlinks."""
+    try:
+        resolved = ancestor.resolve()
+    except (OSError, RuntimeError):
+        return False
+    if ancestor.parent == Path("/") and resolved == Path("/private") / ancestor.name:
+        return True
+    return (
+        ancestor.parent.parent == Path("/Users")
+        and ancestor.is_dir()
+        and resolved.parts[:2] == ("/", "Volumes")
+        and resolved != Path("/Volumes")
+    )
+
+
+def _assert_no_symlink_ancestors(output_dir: Path) -> None:
+    """Reject symlinked target or ancestor paths without creating directories."""
+    target = Path(output_dir)
+    if target.is_symlink():
+        raise ValueError(f"Refusing symlinked output_dir: {target}")
+    for ancestor in target.parents:
+        if ancestor.is_symlink() and not _is_allowed_host_mount_symlink(ancestor):
+            raise ValueError(f"output_dir ancestor must not be a symlink: {ancestor}")
+
+
+def _extract_gis_block(raw: Any, source_name: str) -> dict[str, Any]:
+    if raw is None:
+        return {}
+    if not isinstance(raw, Mapping):
+        raise ValueError(
+            f"{source_name}.gis_visual_emitter must be a mapping; got {type(raw).__name__}"
+        )
+    out: dict[str, Any] = {}
+    for key, val in raw.items():
+        if type(key) is not str:
+            raise ValueError(
+                f"{source_name}.gis_visual_emitter keys must be strings; got {key!r}"
+            )
+        out[key] = val
+    if source_name == "scenario" and "path" in out:
+        raise ValueError(
+            "gis_visual_emitter.path must be set in run config, not in scenario YAML"
+        )
+    if "enabled" in out and out["enabled"] is not None:
+        if type(out["enabled"]) is not bool:
+            raise ValueError(
+                f"gis_visual_emitter.enabled must be a boolean; got {out['enabled']!r}"
+            )
+    return out
+
+
+def build_gis_visual_spec_from_configs(
+    scenario_cfg: Mapping[str, Any],
+    *,
+    run_config: Mapping[str, Any] | None = None,
+    config_sha256: str | None = None,
+) -> GisVisualEmitSpec:
+    """Build a strictly validated :class:`GisVisualEmitSpec` from scenario and run configs.
+
+    Merges ``scenario_cfg["gis_visual_emitter"]`` (base) with ``run_config`` (overlay),
+    injecting ``scenario_name`` from ``project.name`` or ``scenario_name`` when omitted
+    from the emitter block. Never embeds site defaults or swallows validation errors.
+    """
+    if not isinstance(scenario_cfg, Mapping):
+        raise TypeError(
+            f"scenario_cfg must be a mapping; got {type(scenario_cfg).__name__}"
+        )
+    if run_config is not None and not isinstance(run_config, Mapping):
+        raise TypeError(
+            f"run_config must be a mapping or None; got {type(run_config).__name__}"
+        )
+    base = _extract_gis_block(scenario_cfg.get("gis_visual_emitter"), "scenario")
+    overlay = (
+        _extract_gis_block(run_config, "run_config") if run_config is not None else {}
+    )
+    merged = {**base, **overlay}
+    unknown = sorted(set(merged) - _CONTROL_KEYS - _SPEC_KEYS)
+    if unknown:
+        raise ValueError(f"Unknown gis_visual_emitter field(s): {', '.join(unknown)}")
+
+    spec_kwargs: dict[str, Any] = {
+        k: v for k, v in merged.items() if k not in _CONTROL_KEYS
+    }
+    if "scenario_name" not in spec_kwargs or spec_kwargs["scenario_name"] is None:
+        project_block = scenario_cfg.get("project")
+        project_name = (
+            project_block.get("name") if isinstance(project_block, Mapping) else None
+        )
+        fallback_name = (
+            project_name
+            if isinstance(project_name, str) and project_name.strip()
+            else scenario_cfg.get("scenario_name")
+        )
+        if isinstance(fallback_name, str) and fallback_name.strip():
+            spec_kwargs["scenario_name"] = fallback_name.strip()
+        else:
+            raise ValueError(
+                "gis_visual_emitter requires scenario_name (or project.name / scenario_name)"
+            )
+
+    raw_pads = spec_kwargs.get("pads")
+    if isinstance(raw_pads, (str, bytes, bytearray, Mapping)) or not isinstance(
+        raw_pads, Sequence
+    ):
+        raise ValueError("gis_visual_emitter.pads must be a sequence of pad mappings")
+    parsed_pads: list[GisPadPoint] = []
+    for idx, entry in enumerate(raw_pads):
+        if isinstance(entry, GisPadPoint):
+            parsed_pads.append(entry)
+        elif isinstance(entry, Mapping):
+            parsed_pads.append(GisPadPoint.model_validate(dict(entry)))
+        else:
+            raise ValueError(
+                f"gis_visual_emitter.pads[{idx}] must be a mapping; got {type(entry).__name__}"
+            )
+    spec_kwargs["pads"] = tuple(parsed_pads)
+
+    if "corridor_waypoints" in spec_kwargs:
+        raw_wps = spec_kwargs["corridor_waypoints"]
+        if raw_wps is None:
+            spec_kwargs["corridor_waypoints"] = ()
+        elif isinstance(raw_wps, (str, bytes, bytearray, Mapping)) or not isinstance(
+            raw_wps, Sequence
+        ):
+            raise ValueError(
+                "gis_visual_emitter.corridor_waypoints must be a sequence of waypoint mappings"
+            )
+        else:
+            parsed_wps: list[GisCorridorWaypoint] = []
+            for idx, entry in enumerate(raw_wps):
+                if isinstance(entry, GisCorridorWaypoint):
+                    parsed_wps.append(entry)
+                elif isinstance(entry, Mapping):
+                    parsed_wps.append(GisCorridorWaypoint.model_validate(dict(entry)))
+                else:
+                    raise ValueError(
+                        f"gis_visual_emitter.corridor_waypoints[{idx}] must be a mapping; "
+                        f"got {type(entry).__name__}"
+                    )
+            spec_kwargs["corridor_waypoints"] = tuple(parsed_wps)
+
+    if config_sha256 is not None:
+        spec_kwargs["config_sha256"] = config_sha256
+
+    return GisVisualEmitSpec.model_validate(spec_kwargs)
+
+
+def emit_gis_visual_plates_from_pipeline(
+    pipeline_result: Mapping[str, Any],
+    scenario_cfg: Mapping[str, Any],
+    output_dir: Path,
+    *,
+    emitter_config: Mapping[str, Any] | None = None,
+    config_sha256: str | None = None,
+) -> tuple[GisVisualBundleReceipt | None, dict[str, Any]]:
+    """Emit DBPL-02 GIS visual plates from pipeline outputs and scenario config.
+
+    Validates the :class:`GisVisualEmitSpec` and rejects symlinked output paths before
+    attempting optional plotting imports, so malformed specs always fail loudly while
+    missing optional plotting dependencies return an honest ``unavailable`` receipt.
+    """
+    if not isinstance(pipeline_result, Mapping):
+        raise TypeError(
+            f"pipeline_result must be a mapping; got {type(pipeline_result).__name__}"
+        )
+    if not isinstance(scenario_cfg, Mapping):
+        raise TypeError(
+            f"scenario_cfg must be a mapping; got {type(scenario_cfg).__name__}"
+        )
+    manifest_sha: str | None = None
+    manifest = pipeline_result.get("run_manifest")
+    if isinstance(manifest, Mapping) and "config_sha256" in manifest:
+        candidate = manifest["config_sha256"]
+        if candidate is not None:
+            if type(candidate) is not str or not _SHA256_HEX_RE.fullmatch(candidate):
+                raise ValueError(
+                    "run_manifest.config_sha256 must be a 64-character lowercase hex "
+                    f"digest; got {candidate!r}"
+                )
+            manifest_sha = candidate
+
+    resolved_sha = config_sha256 if config_sha256 is not None else manifest_sha
+    if (
+        config_sha256 is not None
+        and manifest_sha is not None
+        and config_sha256 != manifest_sha
+    ):
+        raise ValueError("config_sha256 disagrees with run_manifest.config_sha256")
+
+    pre_spec = build_gis_visual_spec_from_configs(
+        scenario_cfg, run_config=emitter_config, config_sha256=None
+    )
+    if (
+        pre_spec.config_sha256 is not None
+        and resolved_sha is not None
+        and pre_spec.config_sha256 != resolved_sha
+    ):
+        raise ValueError(
+            "gis_visual_emitter.config_sha256 disagrees with run_manifest.config_sha256"
+        )
+    spec = (
+        build_gis_visual_spec_from_configs(
+            scenario_cfg, run_config=emitter_config, config_sha256=resolved_sha
+        )
+        if resolved_sha is not None
+        else pre_spec
+    )
+    target = Path(output_dir)
+    _assert_no_symlink_ancestors(target)
+
+    try:
+        receipt = emit_gis_visual_plates(spec, target)
+    except ImportError as exc:
+        return None, {
+            "status": "unavailable",
+            "reason": f"{type(exc).__name__}: {exc}",
+            "admission": "candidate",
+            "visual_review": "unreviewed",
+            "hold_union": list(HOLD_UNION),
+            "non_reliance_notice": F5_NON_RELIANCE_NOTICE,
+            "release_authorized": False,
+        }
+
+    return receipt, {
+        "status": "ok",
+        "catalogue_path": receipt.catalogue_path,
+        "catalogue_sha256": receipt.catalogue_sha256,
+        "manifest_path": receipt.manifest_path,
+        "manifest_sha256": receipt.manifest_sha256,
+        "plate_paths": dict(receipt.plate_paths),
+        "plate_sha256": dict(receipt.plate_sha256),
+        "plate_dimensions_px": {
+            k: list(v) for k, v in receipt.plate_dimensions_px.items()
+        },
+        "admission": "candidate",
+        "visual_review": "unreviewed",
+        "hold_union": list(receipt.hold_union),
+        "non_reliance_notice": receipt.non_reliance_notice,
+        "release_authorized": False,
+    }
+
+
 __all__ = [
+    "DEFAULT_GIS_VISUAL_DIR_NAME",
+    "DEFAULT_GIS_VISUAL_FILENAMES",
     "GisCorridorWaypoint",
     "GisPadPoint",
     "GisVisualBundleReceipt",
     "GisVisualEmitSpec",
+    "build_gis_visual_spec_from_configs",
     "emit_gis_visual_plates",
+    "emit_gis_visual_plates_from_pipeline",
 ]

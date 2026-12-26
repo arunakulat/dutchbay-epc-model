@@ -58,6 +58,7 @@ _ALL_INPUTS_CFG: Dict[str, Any] = {
     "fx_report": {"enabled": True},
     "feasibility_annexures": {"enabled": True},
     "bankability_pack": {"enabled": True},
+    "gis_visual_emitter": {"enabled": True},
     "tech_comparison": {"scenarios": [{"label": "a", "config": _EXISTING_CONFIG}]},
 }
 
@@ -471,6 +472,28 @@ def _install_recording_emitters(
         )
 
     monkeypatch.setattr(bpe, "emit_bankability_pack_from_pipeline", bankability_pack)
+
+    from analytics.gis import visual_emitter as gve
+
+    def gis_visual_plates(
+        result: Any, scenario_cfg: Any, output_dir: Any, **kwargs: Any
+    ) -> Any:
+        calls.append("emit_gis_visual_plates")
+        if fail == "emit_gis_visual_plates":
+            raise RuntimeError("emit_gis_visual_plates failed")
+        out_dir = Path(str(output_dir))
+        receipt = gve.GisVisualBundleReceipt(
+            catalogue_path=str(out_dir / "admitted-gis-catalogue.json"),
+            catalogue_sha256="a" * 64,
+            manifest_path=str(out_dir / "MANIFEST.sha256"),
+            manifest_sha256="b" * 64,
+            plate_paths={"pad_layout": str(out_dir / "pad_layout.png")},
+            plate_sha256={"pad_layout": "c" * 64},
+            plate_dimensions_px={"pad_layout": (640, 360)},
+        )
+        return receipt, {"status": "ok", "release_authorized": False}
+
+    monkeypatch.setattr(gve, "emit_gis_visual_plates_from_pipeline", gis_visual_plates)
     monkeypatch.setattr(joint_spv_emit, "run_internal_joint_spv", joint)
     monkeypatch.setattr(risk_debt_emit, "run_model_risk_debt", risk)
 
@@ -596,6 +619,7 @@ def test_cli_emit_all_with_every_input_runs_all_in_order(
         fx_report={"enabled": True},
         feasibility_annexures={"enabled": True},
         bankability_pack={"enabled": True},
+        gis_visual_emitter={"enabled": True},
     )
     capsys.readouterr()
     assert calls == list(EMIT_FLAGS)

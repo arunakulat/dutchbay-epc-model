@@ -2011,6 +2011,7 @@ def cli(cfg: DictConfig) -> None:
     fx_report_cfg = cfg.get("fx_report", None) or {}
     feasibility_annexures_cfg = cfg.get("feasibility_annexures", None) or {}
     bankability_pack_cfg = cfg.get("bankability_pack", None) or {}
+    gis_visual_emitter_cfg = cfg.get("gis_visual_emitter", None) or {}
 
     # #683 (a): optional CLI-overridable wind-resource knobs. A ``resource_overrides``
     # mapping (uncertainty budget / P50 haircut, air-density corrections, ...) is
@@ -2541,6 +2542,12 @@ def cli(cfg: DictConfig) -> None:
                 None,
                 "bankability_pack",
             ),
+            "emit_gis_visual_plates": _read_optional(
+                gis_visual_emitter_cfg,
+                "path",
+                None,
+                "gis_visual_emitter",
+            ),
         }
         config_block_of = {
             "emit_capital_risk_report": "capital_risk_report",
@@ -2553,9 +2560,14 @@ def cli(cfg: DictConfig) -> None:
             "emit_fx_report": "fx_report",
             "emit_feasibility_annexures": "feasibility_annexures",
             "emit_bankability_pack": "bankability_pack",
+            "emit_gis_visual_plates": "gis_visual_emitter",
         }
         npv_metric = _read_optional(
             capital_risk_report_cfg, "npv_metric", "equity_npv", "capital_risk_report"
+        )
+        from analytics.gis.visual_emitter import (
+            DEFAULT_GIS_VISUAL_DIR_NAME,
+            DEFAULT_GIS_VISUAL_FILENAMES,
         )
         from app.reports.feasibility_annexures_emit import (
             DEFAULT_FEASIBILITY_ANNEXURES_NAME,
@@ -2601,16 +2613,31 @@ def cli(cfg: DictConfig) -> None:
             "emit_bankability_pack": [
                 export_dir_scoped / "bankability_pack.json",
             ],
+            "emit_gis_visual_plates": [
+                export_dir_scoped / DEFAULT_GIS_VISUAL_DIR_NAME / fname
+                for fname in DEFAULT_GIS_VISUAL_FILENAMES
+            ],
         }
 
         def _clear_default_outputs(flag: str) -> list[Path]:
             configured = configured_paths.get(flag)
-            kept = Path(str(configured)).resolve() if configured else None
+            kept = (
+                Path(configured.strip()).resolve()
+                if isinstance(configured, str) and configured.strip()
+                else None
+            )
             removed: list[Path] = []
             for stale in default_outputs.get(flag, []):
                 # Only the configured file itself is the caller's (#1760 domain D-1 at
-                # 7c595118): a default-path file beside it is still cleared.
-                if kept is not None and stale.resolve() == kept:
+                # 7c595118); for the directory-valued GIS bundle, keep files directly
+                # inside the explicitly targeted directory.
+                if kept is not None and (
+                    stale.resolve() == kept
+                    or (
+                        flag == "emit_gis_visual_plates"
+                        and stale.parent.resolve() == kept
+                    )
+                ):
                     continue
                 if stale.is_file():
                     stale.unlink()
@@ -3693,6 +3720,60 @@ def cli(cfg: DictConfig) -> None:
                 return {"artifact_paths": [str(pack_path)]}
 
             _run_emitter("emit_bankability_pack", _emit_bankability_pack)
+
+        if emit_plan["emit_gis_visual_plates"].run and isinstance(result, dict):
+
+            def _emit_gis_visual_plates() -> dict[str, Any]:
+                from analytics.gis.visual_emitter import (
+                    DEFAULT_GIS_VISUAL_DIR_NAME,
+                    emit_gis_visual_plates_from_pipeline,
+                )
+
+                gv_block = cfg.get("gis_visual_emitter", None)
+                if gv_block is not None and not isinstance(gv_block, Mapping):
+                    raise ValueError(
+                        "gis_visual_emitter must be a mapping; "
+                        f"got {type(gv_block).__name__}"
+                    )
+                gv_map: Mapping[str, Any] = (
+                    gv_block if isinstance(gv_block, Mapping) else {}
+                )
+                gv_path_raw = gv_map.get("path", None)
+                if gv_path_raw is None:
+                    target = export_dir_scoped / DEFAULT_GIS_VISUAL_DIR_NAME
+                elif type(gv_path_raw) is str and gv_path_raw.strip():
+                    target = Path(gv_path_raw.strip())
+                else:
+                    raise ValueError(
+                        "gis_visual_emitter.path must be a non-empty string; "
+                        f"got {gv_path_raw!r}"
+                    )
+                scen_res = result.get("scenario_result")
+                eval_cfg: Mapping[str, Any]
+                if isinstance(scen_res, Mapping) and isinstance(
+                    scen_res.get("config"), Mapping
+                ):
+                    eval_cfg = scen_res["config"]
+                else:
+                    eval_cfg = load_scenario_config(str(effective_config))
+                gv_receipt, gv_status = emit_gis_visual_plates_from_pipeline(
+                    result,
+                    eval_cfg,
+                    target,
+                    emitter_config=gv_map if gv_map else None,
+                )
+                result["gis_visual_plates"] = gv_status
+                if gv_receipt is None:
+                    raise ImportError(str(gv_status["reason"]))
+                return {
+                    "artifact_paths": [
+                        *gv_receipt.plate_paths.values(),
+                        gv_receipt.catalogue_path,
+                        gv_receipt.manifest_path,
+                    ]
+                }
+
+            _run_emitter("emit_gis_visual_plates", _emit_gis_visual_plates)
 
         # #1756 / #1760: record, on each emitter that did not write to its default path, the
         # earlier outputs this run cleared there (the rule above).

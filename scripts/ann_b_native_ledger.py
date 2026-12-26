@@ -73,6 +73,7 @@ EMITTER_MODULES = MappingProxyType(
         "emit_fx_report": "app.reports.fx_report_emit",
         "emit_feasibility_annexures": "app.reports.feasibility_annexures_emit",
         "emit_bankability_pack": "app.reports.bankability_pack_emit",
+        "emit_gis_visual_plates": "analytics.gis.visual_emitter",
     }
 )
 

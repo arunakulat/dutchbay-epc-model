@@ -56,6 +56,7 @@ EMIT_FLAGS: Tuple[str, ...] = (
     "emit_fx_report",
     "emit_feasibility_annexures",
     "emit_bankability_pack",
+    "emit_gis_visual_plates",
 )
 
 #: Plan statuses. ``failed`` is set by the CLI, not the plan: an emitter that ran under
@@ -349,6 +350,46 @@ def _needs_bankability_pack_opt_in(
     )
 
 
+def _needs_gis_visual_plates_opt_in(
+    scenario: Mapping[str, Any], cfg: Any
+) -> Optional[str]:
+    cfg_block = _get(cfg, "gis_visual_emitter")
+    if cfg_block is not None and not isinstance(cfg_block, Mapping):
+        raise ValueError(
+            f"gis_visual_emitter must be a mapping; got {type(cfg_block).__name__}"
+        )
+    if isinstance(cfg_block, Mapping):
+        cfg_enabled = cfg_block.get("enabled", None)
+        if cfg_enabled is not None and type(cfg_enabled) is not bool:
+            raise ValueError(
+                f"gis_visual_emitter.enabled must be a boolean; got {cfg_enabled!r}"
+            )
+        if cfg_enabled is False:
+            return (
+                "gis_visual_emitter.enabled is false in run config "
+                "(opt-in DBPL-02 GIS visual plates emitter)"
+            )
+        if cfg_enabled is True:
+            return None
+    scen_block = _get(scenario, "gis_visual_emitter")
+    if scen_block is not None and not isinstance(scen_block, Mapping):
+        raise ValueError(
+            f"gis_visual_emitter must be a mapping; got {type(scen_block).__name__}"
+        )
+    if isinstance(scen_block, Mapping):
+        scen_enabled = scen_block.get("enabled", False)
+        if type(scen_enabled) is not bool:
+            raise ValueError(
+                f"gis_visual_emitter.enabled must be a boolean; got {scen_enabled!r}"
+            )
+        if scen_enabled is True:
+            return None
+    return (
+        "gis_visual_emitter.enabled is not true "
+        "(opt-in DBPL-02 GIS visual plates emitter)"
+    )
+
+
 def _always(scenario: Mapping[str, Any], cfg: Any) -> Optional[str]:
     return None
 
@@ -386,6 +427,7 @@ APPLICABILITY: Dict[str, Callable[[Mapping[str, Any], Any], Optional[str]]] = {
     "emit_fx_report": _needs_fx_report_opt_in,
     "emit_feasibility_annexures": _needs_feasibility_annexures_opt_in,
     "emit_bankability_pack": _needs_bankability_pack_opt_in,
+    "emit_gis_visual_plates": _needs_gis_visual_plates_opt_in,
 }
 
 
