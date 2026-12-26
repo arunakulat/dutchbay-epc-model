@@ -394,6 +394,10 @@ RUN_LISTS: Dict[str, str] = {
         "the register of what each scenario's tariff legally rests on: naming every "
         "scenario is its job"
     ),
+    "conf/tech_comparison/wind_vs_bess_2032.yaml": (
+        "run-level multi-technology comparison preset listing committed scenarios "
+        "across projects (#2881)"
+    ),
     "conf/web_base_scenarios.yaml": "the list of scenarios the web form offers",
     "config/scenario_runs.yaml": "the list of scenarios the build workflows run",
 }
