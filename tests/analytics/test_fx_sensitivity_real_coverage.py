@@ -469,7 +469,7 @@ def test_extract_metrics_defaults_when_empty() -> None:
     analyzer = FXSensitivityAnalyzer(str(LENDER))
     pirr, pnpv, eirr, enpv, dscr = analyzer._extract_metrics({})
     assert pirr is None
-    assert pnpv == 0.0
+    assert pnpv is None  # #2914: absent, never a 0.0 stand-in
     assert eirr is None
     assert enpv is None  # #2697: absent, never a 0.0 stand-in
     assert dscr == 0.0

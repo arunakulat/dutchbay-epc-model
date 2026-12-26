@@ -84,6 +84,12 @@ PROJECT_IRR_COMPUTED = "computed"
 PROJECT_IRR_UNDEFINED = "undefined"
 PROJECT_IRR_NOT_COMPUTED = "not_computed"
 
+#: Status vocabulary for ``kpi_statuses`` entries attached only when a KPI
+#: cannot be computed or is undefined (#2914). Omitted when all KPIs compute so
+#: the canonical 43-KPI lender vector stays unchanged.
+KPI_UNDEFINED = "undefined"
+KPI_NOT_COMPUTED = "not_computed"
+
 
 def _summary_stats(values: Iterable[float]) -> Dict[str, float]:
     """Return robust statistics for a numeric series."""
@@ -276,6 +282,17 @@ def _is_bool_scalar(value: Any) -> bool:
         type(value).__name__ in ("bool", "bool_")
         and type(value).__module__.startswith("numpy")
     )
+
+
+def _coerce_optional_finite_float(value: Any) -> Optional[float]:
+    """Return a finite float, or ``None`` for ``None``/bool/non-numeric/non-finite."""
+    if value is None or _is_bool_scalar(value):
+        return None
+    try:
+        parsed = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return parsed if math.isfinite(parsed) else None
 
 
 def _require_finite_non_bool(value: Any, *, context: str) -> float:
@@ -472,14 +489,16 @@ def calculate_scenario_kpis(
         result["total_idc_usd"] = total_idc_usd
 
     project_npv: Optional[float] = None
+    project_npv_invalid = False
     project_irr: Optional[float] = None
+    kpi_statuses: Dict[str, str] = {}
 
     if valuation is not None:
         if "npv" in valuation:
-            try:
-                project_npv = float(valuation["npv"])
-            except (TypeError, ValueError):
-                project_npv = None
+            raw_npv = valuation["npv"]
+            project_npv = _coerce_optional_finite_float(raw_npv)
+            if raw_npv is not None and project_npv is None:
+                project_npv_invalid = True
         if "irr" in valuation:
             try:
                 project_irr = float(valuation["irr"])
@@ -507,14 +526,19 @@ def calculate_scenario_kpis(
         except (TypeError, ValueError):
             construction_years = 0
 
+    project_npv_failed = False
     if project_npv is None and cfads and capex_total > 0.0:
         try:
-            project_npv = project_npv_from_cfads(
+            computed_npv = project_npv_from_cfads(
                 drate, cfads, capex_total, construction_years=construction_years
             )
+            project_npv = _coerce_optional_finite_float(computed_npv)
+            if project_npv is None:
+                project_npv_failed = True
         except Exception as exc:  # pragma: no cover - defensive
             logger.error("Project NPV calculation failed: %s", exc)
-            project_npv = 0.0
+            project_npv = None
+            project_npv_failed = True
 
     # Prudential-basis project NPV: discount the SAME time-aligned CFADS at the prudential
     # (haircut) rate when one is supplied. prudential_rate was previously accepted by the
@@ -560,6 +584,20 @@ def calculate_scenario_kpis(
     if project_npv is not None:
         result["project_npv"] = project_npv
         result["npv"] = project_npv
+    else:
+        # #2914: never substitute 0.0 for an uncomputed or failed project NPV; a 0.0
+        # reads as break-even rather than missing CAPEX/CFADS or calculation failure.
+        result["project_npv"] = None
+        result["npv"] = None
+        kpi_statuses["project_npv"] = (
+            KPI_UNDEFINED
+            if (project_npv_failed or project_npv_invalid)
+            else KPI_NOT_COMPUTED
+        )
+        logger.warning(
+            "project_npv not computed (missing CFADS/capex or invalid calculation); "
+            "reporting project_npv=None and npv=None rather than 0.0."
+        )
 
     result["project_irr_status"] = project_irr_status
     if project_irr_status == PROJECT_IRR_UNDEFINED:
@@ -590,25 +628,36 @@ def calculate_scenario_kpis(
     if "equity_irr" not in result:
         # Do NOT substitute the (unlevered) project IRR for the (levered) equity IRR — that
         # silently presents one metric as another. When no real equity IRR is available
-        # (no equity-distribution waterfall ran), default to the neutral 0.0 sentinel like
-        # the other KPIs and warn. The live pipeline overwrites this with the real waterfall
-        # equity IRR, so the canonical run is unaffected.
+        # (no equity-distribution waterfall ran), emit None rather than 0.0 so consumers
+        # never confuse an uncomputed metric with a break-even 0% (#2914). The live
+        # pipeline overwrites this with the real waterfall equity IRR (and clears
+        # kpi_statuses["equity_irr"]), so canonical runs are unaffected.
         logger.warning(
-            "equity_irr not computed (no equity-distribution result); defaulting to 0.0 "
-            "rather than substituting the unlevered project_irr."
+            "equity_irr not computed (no equity-distribution result); reporting None "
+            "rather than 0.0 or substituting the unlevered project_irr."
         )
-        result["equity_irr"] = 0.0
+        result["equity_irr"] = None
+        kpi_statuses["equity_irr"] = KPI_NOT_COMPUTED
 
     if debt_result and isinstance(debt_result, Mapping):
         for metric_name in ("llcr", "plcr"):
-            value = debt_result.get(metric_name)
-            if value is not None:
-                try:
-                    result[metric_name] = float(value)
-                    continue
-                except (TypeError, ValueError):
-                    pass
-            result[metric_name] = result["dscr_mean"]
+            raw_cov = debt_result.get(metric_name)
+            parsed_cov = _coerce_optional_finite_float(raw_cov)
+            if parsed_cov is not None:
+                result[metric_name] = parsed_cov
+                continue
+            # #2914: never substitute undiscounted dscr_mean for missing/invalid LLCR/PLCR.
+            result[metric_name] = None
+            kpi_statuses[metric_name] = (
+                KPI_NOT_COMPUTED if raw_cov is None else KPI_UNDEFINED
+            )
+            logger.warning(
+                "%s not populated by debt_result (got %r); reporting %s=None "
+                "rather than substituting dscr_mean.",
+                metric_name,
+                raw_cov,
+                metric_name,
+            )
         # Balloon covenant surface (numeric, so it survives KPI normalisation and
         # can be used as an optimisation constraint key, e.g. balloon_pct <= 0.10).
         result["balloon_pct"] = float(debt_result.get("balloon_pct") or 0.0)
@@ -625,25 +674,33 @@ def calculate_scenario_kpis(
             1.0 if bool(debt_result.get("balloon_covenant_breach")) else 0.0
         )
     else:
-        result["llcr"] = result["dscr_mean"]
-        result["plcr"] = result["dscr_mean"]
+        # #2914: unlevered / absent debt_result has no LLCR or PLCR.
+        result["llcr"] = None
+        result["plcr"] = None
+        kpi_statuses["llcr"] = KPI_NOT_COMPUTED
+        kpi_statuses["plcr"] = KPI_NOT_COMPUTED
+        logger.warning(
+            "llcr and plcr not computed (no debt_result); reporting None rather "
+            "than substituting dscr_mean."
+        )
 
     # Stable lender KPI surface. Keep keys present even when a metric cannot be
-    # computed from a minimal/hand-authored scenario. This is API stability, not
-    # economic substitution: callers can still inspect the zero default, and
-    # ``project_irr_status == "not_computed"`` marks the project IRR's 0.0 as one.
-    # An undefined project IRR is already present as None, so these defaults leave it
-    # alone (#1494).
-    result.setdefault("project_npv", 0.0)
-    result.setdefault("npv", float(result.get("project_npv", 0.0)))
+    # computed from a minimal/hand-authored scenario. Missing/uncomputed project_npv,
+    # npv, equity_irr, llcr and plcr are emitted as None (never 0.0 or dscr_mean)
+    # and disclosed in ``kpi_statuses`` (#2914); when all are computed, ``kpi_statuses``
+    # is omitted so canonical lender vectors retain their exact 43-key contract.
+    # ``project_irr`` keeps #1494's contract (None when undefined, 0.0 placeholder when
+    # ``project_irr_status == "not_computed"``).
+    result.setdefault("project_npv", None)
+    result.setdefault("npv", result.get("project_npv"))
     result.setdefault("project_irr", 0.0)
     result.setdefault("irr", result.get("project_irr", 0.0))
-    result.setdefault(
-        "equity_irr", 0.0
-    )  # neutral sentinel, NOT the unlevered project_irr
+    result.setdefault("equity_irr", None)
     result.setdefault("avg_dscr", float(result.get("dscr_mean", 0.0)))
-    result.setdefault("llcr", float(result.get("llcr", 0.0)))
-    result.setdefault("plcr", float(result.get("plcr", 0.0)))
+    result.setdefault("llcr", None)
+    result.setdefault("plcr", None)
+    if kpi_statuses:
+        result["kpi_statuses"] = kpi_statuses
 
     return result
 

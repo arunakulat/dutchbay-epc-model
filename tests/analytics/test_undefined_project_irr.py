@@ -118,11 +118,12 @@ def test_non_finite_valuation_irr_falls_back_to_the_solver() -> None:
     assert result["project_irr_status"] == PROJECT_IRR_UNDEFINED
 
 
-def test_equity_irr_no_waterfall_sentinel_is_unchanged() -> None:
-    # #1494 disposition: the not-run equity-waterfall 0.0 sentinel is out of scope and
-    # stays as it is, even when the project IRR is undefined.
+def test_equity_irr_no_waterfall_emits_none_not_zero() -> None:
+    # #2914: absent equity-distribution waterfall emits None (never 0.0 break-even),
+    # disclosed in kpi_statuses["equity_irr"] == "not_computed".
     result = _kpis(_ALL_NEGATIVE)
-    assert result["equity_irr"] == 0.0
+    assert result["equity_irr"] is None
+    assert result["kpi_statuses"]["equity_irr"] == "not_computed"
 
 
 # ---------------------------------------------------------------------------

@@ -80,7 +80,7 @@ class FXSensitivityPoint:
     hedge_ratio: float
     spread_bps: float
     project_irr: Optional[float] = None
-    project_npv: float = 0.0
+    project_npv: Optional[float] = None
     equity_irr: Optional[float] = None
     equity_npv: Optional[float] = None
     min_dscr: float = 0.0
@@ -96,7 +96,7 @@ class RealFXSensitivityResult:
     base_hedge_ratio: float
     base_spread_bps: float
     base_project_irr: Optional[float] = None
-    base_project_npv: float = 0.0
+    base_project_npv: Optional[float] = None
     base_equity_irr: Optional[float] = None
     base_min_dscr: float = 0.0
     fx_rate_points: list[FXSensitivityPoint] = field(default_factory=list)
@@ -385,12 +385,13 @@ class FXSensitivityAnalyzer:
 
     def _extract_metrics(
         self, pipeline_result: dict[str, Any]
-    ) -> tuple[Optional[float], float, Optional[float], Optional[float], float]:
+    ) -> tuple[
+        Optional[float], Optional[float], Optional[float], Optional[float], float
+    ]:
         kpis = pipeline_result.get("kpis", {})
         project_irr = kpis.get("project_irr", pipeline_result.get("project_irr"))
-        project_npv = float(
-            kpis.get("project_npv", pipeline_result.get("project_npv", 0.0))
-        )
+        raw_npv = kpis.get("project_npv", pipeline_result.get("project_npv"))
+        project_npv = None if raw_npv is None else float(raw_npv)
         equity_irr = kpis.get("equity_irr", pipeline_result.get("equity_irr"))
         # #2697: absent when the scenario states no equity rate; never a 0.0 stand-in.
         equity_npv = kpis.get("equity_npv", pipeline_result.get("equity_npv"))

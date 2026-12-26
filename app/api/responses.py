@@ -168,13 +168,21 @@ class CaseResult(BaseModel):
         wind-job runner) has one; it defaults to ``None`` for plain finance cases.
         """
         raw_kpis = result.get("kpis") or {}
+        raw_statuses = raw_kpis.get("kpi_statuses")
+        statuses = raw_statuses if isinstance(raw_statuses, Mapping) else {}
+        status_aliases = {"npv": "project_npv"}
         # Numeric KPIs, plus any the engine reports as undefined (``None``) carried as
-        # null so they stay distinguishable from "not computed" (absent) (#1436).
-        kpis: Dict[str, Optional[float]] = {
-            str(k): (None if v is None else float(v))
-            for k, v in raw_kpis.items()
-            if v is None or (isinstance(v, (int, float)) and not isinstance(v, bool))
-        }
+        # null so they stay distinguishable from "not computed" (absent) (#1436, #2914).
+        kpis: Dict[str, Optional[float]] = {}
+        for k, v in raw_kpis.items():
+            key = str(k)
+            status = statuses.get(key)
+            if status is None and key in status_aliases:
+                status = statuses.get(status_aliases[key])
+            if status == "not_computed":
+                continue
+            if v is None or (isinstance(v, (int, float)) and not isinstance(v, bool)):
+                kpis[key] = None if v is None else float(v)
         manifest = result.get("run_manifest")
         return cls(
             status=str(result.get("status", "unknown")),

@@ -44,7 +44,12 @@ def ke_band_npv(
             {
                 "ke": float(ke),
                 "wacc": float(kpis.get("discount_rate_used", 0.0)),
-                "project_npv": float(kpis.get("project_npv", 0.0)),
+                # #2914: None when uncomputed, never a 0.0 stand-in.
+                "project_npv": (
+                    None
+                    if kpis.get("project_npv") is None
+                    else float(kpis["project_npv"])
+                ),
                 "equity_npv": float(kpis.get("equity_npv", 0.0)),
                 # #1494: the numeric KPI surface drops an undefined project IRR, so
                 # absent means undefined here; report None, never a 0.0 stand-in.
@@ -53,11 +58,11 @@ def ke_band_npv(
                     if kpis.get("project_irr") is None
                     else float(kpis["project_irr"])
                 ),
-                # #1436: None when the equity IRR is undefined, never a 0.0 stand-in.
+                # #1436/#2914: None when absent or undefined, never a 0.0 stand-in.
                 "equity_irr": (
                     None
-                    if kpis.get("equity_irr", 0.0) is None
-                    else float(kpis.get("equity_irr", 0.0))
+                    if kpis.get("equity_irr") is None
+                    else float(kpis["equity_irr"])
                 ),
             }
         )

@@ -347,7 +347,8 @@ class DebtCovenantSnapshot(ContractMixin):
 class ScenarioResult(ContractMixin):
     scenario_name: str
     config_path: str
-    project_npv: float
+    # #2914: None when project NPV was not computed (missing CAPEX/CFADS or failure).
+    project_npv: float | None
     # #1494: None when the IRR solver resolves no rate for the project cashflows
     # (``kpis["project_irr_status"] == "undefined"``), never a 0.0 stand-in.
     project_irr: float | None
