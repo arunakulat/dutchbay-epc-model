@@ -352,11 +352,10 @@ def add_kpi_summary_sheet(wb: openpyxl.Workbook, results: dict[str, Any]) -> Non
 
     row = 4
     total_interest = sum(debt["interest"] or 0.0 for debt in debt_by_year(results))
-    # The engine leaves an IRR that no rate solves out of its KPIs and names the status.
+    # Without a solved rate the engine gives none or a 0.0 stand-in; its status says why.
+    irr_status = str(kpis["project_irr_status"]).replace("_", " ")
     irr = (
-        "undefined"
-        if kpis["project_irr_status"] == "undefined"
-        else _figure(kpis, "project_irr", "kpis")
+        _figure(kpis, "project_irr", "kpis") if irr_status == "computed" else irr_status
     )
 
     metrics = [

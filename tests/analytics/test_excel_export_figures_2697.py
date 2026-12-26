@@ -106,14 +106,14 @@ def test_a_missing_figure_stops_the_export(
     assert not out.exists()
 
 
-def test_an_undefined_irr_is_named(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("status", ["undefined", "not_computed"])
+def test_an_irr_that_was_not_solved_is_named(
+    status: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     results = _results(PROJECTS[0])
-    del results["kpis"]["project_irr"]
-    results["kpis"]["project_irr_status"] = "undefined"
+    results["kpis"] |= {"project_irr": 0.0, "project_irr_status": status}
     sheet = _workbook(results, tmp_path / "a.xlsx", monkeypatch)["KPI Summary"]
-    assert sheet["B5"].value == "undefined"
+    assert sheet["B5"].value == status.replace("_", " ")
 
 
 def test_the_generator_proposes_no_project_figure(
