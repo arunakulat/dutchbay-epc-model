@@ -84,6 +84,10 @@ from analytics.yield_consistency import (
     load_strict_json_object,
     write_regular_file_bytes,
 )
+from app.reports.feasibility_contract_emit import (
+    FeasibilityContractEmitError,
+    evaluate_feasibility_contract_surfaces,
+)
 from finance.debt_v14 import (
     SeasonalSculptingError,
     SeasonalSculptingSpec,
@@ -113,6 +117,7 @@ _ALLOWED_SECTIONS: frozenset[str] = frozenset(
         "bankability_readiness",
         "benchmark_qualification",
         "facility_inputs",
+        "feasibility_contract_surfaces",
         "fx_hedging_schedule",
         "mrm_pma_register",
         "pillar_two_globe",
@@ -1012,6 +1017,17 @@ def build_bankability_pack(
     if subperiod_out is not None:
         sections["subperiod_coverage"] = subperiod_out
 
+    raw_fc = _lookup_block(pack, scenario, "feasibility_contract_surfaces")
+    if raw_fc is not None:
+        try:
+            fc_out = evaluate_feasibility_contract_surfaces(raw_fc)
+        except (FeasibilityContractEmitError, ValueError, TypeError) as exc:
+            raise BankabilityPackError(
+                f"feasibility_contract_surfaces failed: {exc}"
+            ) from exc
+        if fc_out is not None:
+            sections["feasibility_contract_surfaces"] = fc_out
+
     included = tuple(sorted(sections.keys()))
     unsigned: dict[str, Any] = {
         "schema_id": PACK_SCHEMA_ID,
@@ -1197,6 +1213,56 @@ def _verify_nested_sections(sections: Mapping[str, dict[str, Any]]) -> None:
             raise BankabilityPackError(
                 "facility_inputs must keep authenticated_lender_commitment=False, "
                 "finance_eligible=False and used_by_model=False"
+            )
+    if "feasibility_contract_surfaces" in sections:
+        fc = sections["feasibility_contract_surfaces"]
+        expected_holds = list(HOLD_UNION)
+        if (
+            fc.get("report_go") is not False
+            or fc.get("board_release_ready") is not False
+            or fc.get("release_authorized") is not False
+            or fc.get("allow_production_index_write") is not False
+            or fc.get("ocria_commercial_licence_gated") is not True
+            or fc.get("hold_union") != expected_holds
+        ):
+            raise BankabilityPackError(
+                "feasibility_contract_surfaces must preserve report_go=False, "
+                "board_release_ready=False, release_authorized=False, "
+                "allow_production_index_write=False, ocria_commercial_licence_gated=True, "
+                "and canonical hold_union"
+            )
+        for sub_name in ("dolphin_3c3d", "editorial_knowledge", "liteparse_shadow"):
+            sub_fc = fc.get(sub_name)
+            if not isinstance(sub_fc, Mapping):
+                raise BankabilityPackError(
+                    f"feasibility_contract_surfaces.{sub_name} must be a mapping"
+                )
+            if (
+                sub_fc.get("report_go") is not False
+                or sub_fc.get("board_release_ready") is not False
+                or sub_fc.get("release_authorized") is not False
+                or sub_fc.get("hold_union") != expected_holds
+            ):
+                raise BankabilityPackError(
+                    f"feasibility_contract_surfaces.{sub_name} must preserve "
+                    "report_go=False, board_release_ready=False, "
+                    "release_authorized=False, and canonical hold_union"
+                )
+        ek_fc = fc["editorial_knowledge"]
+        if ek_fc.get("report_writer_go") is not False:
+            raise BankabilityPackError(
+                "feasibility_contract_surfaces.editorial_knowledge must preserve "
+                "report_writer_go=False"
+            )
+        lp_fc = fc["liteparse_shadow"]
+        if (
+            lp_fc.get("allow_production_index_write") is not False
+            or lp_fc.get("ocria_commercial_licence_gated") is not True
+        ):
+            raise BankabilityPackError(
+                "feasibility_contract_surfaces.liteparse_shadow must preserve "
+                "allow_production_index_write=False and "
+                "ocria_commercial_licence_gated=True"
             )
     if "subperiod_coverage" in sections:
         sub = sections["subperiod_coverage"]
