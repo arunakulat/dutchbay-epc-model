@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import logging
 import math
+import numbers
 from statistics import median
 from typing import Any, Dict, Iterable, Mapping, Optional, Sequence
 
@@ -270,17 +271,46 @@ def _derive_capex_usd(config: Optional[Mapping[str, Any]]) -> float:
     return 0.0
 
 
+def _is_bool_scalar(value: Any) -> bool:
+    return isinstance(value, bool) or (
+        type(value).__name__ in ("bool", "bool_")
+        and type(value).__module__.startswith("numpy")
+    )
+
+
+def _require_finite_non_bool(value: Any, *, context: str) -> float:
+    if value is None or _is_bool_scalar(value) or not isinstance(value, numbers.Real):
+        raise ValueError(f"{context} must be a finite numeric value, got {value!r}")
+    parsed = float(value)
+    if not math.isfinite(parsed):
+        raise ValueError(f"{context} must be finite, got {value!r}")
+    return parsed
+
+
+def _require_positive_fx_rate(value: Any, *, context: str) -> float:
+    rate = _require_finite_non_bool(value, context=context)
+    if rate <= 0.0:
+        raise ValueError(
+            f"{context} must be a finite positive FX rate (> 0), got {value!r}"
+        )
+    return rate
+
+
 def _derive_cfads_series(
     annual_rows: Optional[Sequence[Mapping[str, Any]]],
 ) -> list[float]:
-    """Extract CFADS series in USD, with LKR fallback conversion."""
+    """Extract CFADS series in USD, failing closed on missing/invalid FX during LKR->USD conversion."""
     if not annual_rows:
         return []
 
     out: list[float] = []
-    for row in annual_rows:
+    for idx, row in enumerate(annual_rows):
         if "cfads_usd" in row and row["cfads_usd"] is not None:
-            out.append(float(row.get("cfads_usd", 0.0)))
+            out.append(
+                _require_finite_non_bool(
+                    row["cfads_usd"], context=f"annual_rows[{idx}]['cfads_usd']"
+                )
+            )
             continue
 
         cfads_lkr = row.get("cfads_final_lkr")
@@ -289,11 +319,27 @@ def _derive_cfads_series(
         if cfads_lkr is None:
             cfads_lkr = row.get("cfads")
 
-        fx = row.get("fx_rate") or row.get("start_lkr_per_usd") or 0.0
-        if fx and cfads_lkr is not None:
-            out.append(float(cfads_lkr) / float(fx))
-        else:
+        has_fx_key = "fx_rate" in row or "start_lkr_per_usd" in row
+        raw_fx = (
+            row["fx_rate"]
+            if "fx_rate" in row and row["fx_rate"] is not None
+            else row.get("start_lkr_per_usd")
+        )
+
+        if cfads_lkr is None:
+            if has_fx_key:
+                _require_positive_fx_rate(raw_fx, context=f"annual_rows[{idx}] FX rate")
             out.append(0.0)
+            continue
+
+        lkr_val = _require_finite_non_bool(
+            cfads_lkr, context=f"annual_rows[{idx}] LKR CFADS"
+        )
+        fx_val = _require_positive_fx_rate(
+            raw_fx,
+            context=f"annual_rows[{idx}] FX rate for LKR->USD CFADS conversion",
+        )
+        out.append(lkr_val / fx_val)
     return out
 
 

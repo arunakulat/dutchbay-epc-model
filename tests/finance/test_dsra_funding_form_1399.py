@@ -466,7 +466,11 @@ def _lc_statements(
     ]
     n = 100.0 * len(cfads)
     statements = build_three_statement(
-        rows, debt_drawn=n, gross_capitalised_cost=n, equity_schedule=schedule
+        rows,
+        debt_drawn=n,
+        gross_capitalised_cost=n,
+        fx_rates=[1.0] * len(rows),
+        equity_schedule=schedule,
     )
     return statements, schedule
 

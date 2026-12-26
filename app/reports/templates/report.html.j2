@@ -1638,6 +1638,11 @@
        Uses equity natively. The #738 pre-levy reconciliation footnote is therefore
        removed — the statements reconcile in the numbers, not in prose. #}
   </section>
+  {% elif ctx.three_statement_tieout_warning %}
+  <section class="page">
+    <h2>Financial Statements</h2>
+    <p class="fx-warning">{{ ctx.three_statement_tieout_warning }}</p>
+  </section>
   {% endif %}
 
   {# 8a-quater. Cash-flow waterfall by payment priority — #481 / RPT-2 #}
