@@ -1,0 +1,82 @@
+# SYNTHETIC PLACEHOLDER — NOT A PROJECT WARRANTY, TENDER COMPLIANCE CERTIFICATE,
+# OR LENDER-GRADE CERTIFICATION (DATA-01).
+# Derived from publication-authorized Envision Sri Lanka 11 MW / 44 MWh Design
+# Calculation V1.0 (5 Aug 2026) transcribed in:
+#   docs/source_materials/nso_bess_250mw_2026/reviews/Envision_11MW_44MWh_and_Functional_Checklist_Ingress_Evaluation_2026-08-06.md
+# Authorization: docs/source_materials/nso_bess_250mw_2026/PUBLICATION_AUTHORIZATION.md (16 Aug 2026).
+# Source PDF governs in the event of any discrepancy.
+schema: dutchbay.bess_profile.v1
+profile_id: envision_11mw_44mwh_synthetic_placeholder
+status: synthetic_placeholder
+disclaimer: >-
+  SYNTHETIC PLACEHOLDER derived from published OEM design calculations under
+  docs/source_materials/nso_bess_250mw_2026/PUBLICATION_AUTHORIZATION.md
+  (16 Aug 2026). NOT a project warranty, tender compliance certificate, or
+  lender-grade certification; source PDF governs.
+source_document: docs/source_materials/nso_bess_250mw_2026/oem/envision/Envision_Sri_Lanka_11MW_44MWh_Design_Calculation_V1.0_2026-08-05.pdf
+source_sha256: 0cf77ec5d7615c611e0a5cbbf7ab8c3f8a6a722e5b31e42a25fad27f88841e86
+rated_power_mw: 11.0
+installed_energy_mwh: 48.2
+bol_usable_energy_mwh: 43.9
+bol_usable_ratio: 0.91078838
+cycles_per_day: 1.1
+ambient_temp_c: 35.0
+auxiliary_load_kw: 170.0
+auxiliary_active_hours_per_cycle: 4.0
+pcs_efficiency: 0.985
+lv_mv_transformer_efficiency: 0.992
+mv_cable_efficiency: 0.996
+# Year 0 (BoL) through Year 15 (16 values), incl. auxiliaries.
+soh_curve:
+  - 1.000
+  - 0.982
+  - 0.957
+  - 0.937
+  - 0.918
+  - 0.900
+  - 0.884
+  - 0.869
+  - 0.854
+  - 0.840
+  - 0.827
+  - 0.814
+  - 0.802
+  - 0.790
+  - 0.778
+  - 0.767
+# AC-AC RTE including auxiliaries, BoL through Year 15 (16 values).
+rte_ac_incl_aux_curve:
+  - 0.869
+  - 0.866
+  - 0.864
+  - 0.862
+  - 0.861
+  - 0.860
+  - 0.858
+  - 0.857
+  - 0.856
+  - 0.855
+  - 0.854
+  - 0.853
+  - 0.852
+  - 0.851
+  - 0.850
+  - 0.850
+# DC-DC RTE, BoL through Year 15 (16 values).
+rte_dc_dc_curve:
+  - 0.948
+  - 0.947
+  - 0.946
+  - 0.945
+  - 0.944
+  - 0.943
+  - 0.942
+  - 0.941
+  - 0.941
+  - 0.940
+  - 0.939
+  - 0.939
+  - 0.938
+  - 0.938
+  - 0.937
+  - 0.936

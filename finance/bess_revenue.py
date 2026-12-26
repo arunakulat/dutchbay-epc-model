@@ -113,17 +113,32 @@ BESS_TYPE = "bess"
 #: * ``energy_tariff`` — a BESS charged by an existing solar PV plant, paid a flat tariff
 #:   for night-peak energy exported: ``energy_mwh × 1000 × cycles_per_year × RTE ×
 #:   tariff_lkr_per_kwh`` (the CEB Solar+BESS night-peak scheme, 45.80 LKR/kWh).
-SUPPORTED_BESS_REVENUE_MODELS = ("capacity_charge", "energy_tariff")
+#: * ``held`` — non-revenue-producing storage block (e.g. grid-forming / black-start
+#:   reserve); earns ``0.0`` LKR/yr while still carrying SoH, standby, augmentation, and
+#:   BOL-overbuild diagnostics.
+#: * ``capacity_charge_plus_night_peak`` — combined availability capacity charge plus
+#:   DoD-weighted night-peak energy tariff export stream.
+SUPPORTED_BESS_REVENUE_MODELS = (
+    "capacity_charge",
+    "energy_tariff",
+    "held",
+    "capacity_charge_plus_night_peak",
+)
+
+#: Canonical schema tag for external BESS performance profile YAML files.
+BESS_PROFILE_SCHEMA = "dutchbay.bess_profile.v1"
+REPO_ROOT = Path(__file__).resolve().parents[1]
 
 _MONTHS_PER_YEAR = 12.0
 _KWH_PER_MWH = 1000.0
+_KW_PER_MW = 1000.0  # arch01: SI kW per MW unit conversion
+_MAX_STANDBY_HOURS_PER_YEAR = 8784.0  # arch01: leap-year calendar hours (366 * 24)
 #: Fallback values when a scenario's revenue block does not declare the key (GWTF ARCH-01).
 #: They used to be literals here; each now lives in ``config/bess_revenue/defaults.yaml``
 #: with the source its comment cited (cycles 365/yr; RTE 0.85 NREL ATB 2024, #588; SoH floor
-#: 0.70 LFP warranty threshold; DoD 0.80 / 0.40; CEB tender LD 97% guarantee, 2x per point).
-BESS_REVENUE_DEFAULTS_PATH = (
-    Path(__file__).resolve().parents[1] / "config" / "bess_revenue" / "defaults.yaml"
-)
+#: 0.70 LFP warranty threshold; DoD 0.80 / 0.40; CEB tender LD 97% guarantee, 2x per point;
+#: standby hours 8760/yr non-leap calendar year).
+BESS_REVENUE_DEFAULTS_PATH = REPO_ROOT / "config" / "bess_revenue" / "defaults.yaml"
 BESS_REVENUE_DEFAULTS_SCHEMA = "dutchbay.bess_revenue.defaults.v1"
 _BESS_REVENUE_DEFAULT_KEYS = (
     "cycles_per_year",
@@ -133,6 +148,7 @@ _BESS_REVENUE_DEFAULT_KEYS = (
     "depth_of_discharge_energy_tariff",
     "ld_availability_guarantee",
     "ld_derate_per_point",
+    "standby_hours_per_year",
 )
 _BESS_REVENUE_FRACTION_KEYS = frozenset(
     {
@@ -198,6 +214,8 @@ _DEFAULT_MDSC_FLOOR_SOH = _BESS_REVENUE_DEFAULTS["mdsc_floor_soh"]
 #: CEB standalone-BESS tender: guaranteed monthly availability and LD derate per point.
 _LD_AVAILABILITY_GUARANTEE = _BESS_REVENUE_DEFAULTS["ld_availability_guarantee"]
 _LD_DERATE_PER_POINT = _BESS_REVENUE_DEFAULTS["ld_derate_per_point"]
+#: Default calendar hours per year for auxiliary standby / converter idle-loss exposure.
+_DEFAULT_STANDBY_HOURS_PER_YEAR = _BESS_REVENUE_DEFAULTS["standby_hours_per_year"]
 
 #: State-of-health degradation model selector values (``revenue.soh_model``).
 #:
@@ -206,12 +224,27 @@ _LD_DERATE_PER_POINT = _BESS_REVENUE_DEFAULTS["ld_derate_per_point"]
 #: * ``separable_calendar_cycle`` — NREL-BLAST-style separable calendar + cycle aging
 #:   (calendar loss ∝ time, cycle loss ∝ equivalent-full-cycle throughput; superposed
 #:   linearly). See the module docstring.
+#: * ``tabular_curve`` — OEM/profile year-indexed SoH curve supplied inline via
+#:   ``revenue.soh_curve`` or via ``revenue.profile_path`` (``dutchbay.bess_profile.v1``).
 _SOH_MODEL_GEOMETRIC = "geometric"
 _SOH_MODEL_SEPARABLE = "separable_calendar_cycle"
-SUPPORTED_SOH_MODELS = (_SOH_MODEL_GEOMETRIC, _SOH_MODEL_SEPARABLE)
+_SOH_MODEL_TABULAR = "tabular_curve"
+SUPPORTED_SOH_MODELS = (
+    _SOH_MODEL_GEOMETRIC,
+    _SOH_MODEL_SEPARABLE,
+    _SOH_MODEL_TABULAR,
+)
 #: The ``revenue.*`` keys that belong to each SoH model (used to reject cross-model mixing).
 _GEOMETRIC_ONLY_KEYS = ("mdsc_fade_pct_annual",)
 _SEPARABLE_ONLY_KEYS = ("calendar_fade_pct_annual", "cycle_fade_pct_per_efc")
+_TABULAR_ONLY_KEYS = ("soh_curve", "profile_path")
+_STANDBY_KEYS = (
+    "standby_load_kw",
+    "converter_idle_loss_pct",
+    "standby_hours_per_year",
+    "standby_tariff_lkr_per_kwh",
+    "standby_tariff_from_scenario_tariff",
+)
 #: Default depth-of-discharge, by revenue model, for the separable model's equivalent-full-
 #: cycle throughput. A capacity-charge (availability) BESS is dispatched deep on call
 #: (0.80); an energy-tariff night-peak BESS does a shallower daily partial shift (0.40).
@@ -342,6 +375,148 @@ def _soh_cycles_per_year(value: Any, *, tech: str) -> float:
     return coerced
 
 
+def _validate_unit_curve(
+    raw: Any,
+    *,
+    field: str,
+    require_non_increasing: bool = False,
+) -> Tuple[float, ...]:
+    """Validate a non-empty curve of finite values in ``(0, 1]``."""
+    if not isinstance(raw, (list, tuple)) or not raw:
+        raise ValueError(f"{field} must be a non-empty sequence of numbers in (0, 1].")
+    values: List[float] = []
+    for idx, item in enumerate(raw):
+        coerced = _as_float(item)
+        if coerced is None or not 0.0 < coerced <= 1.0:
+            raise ValueError(
+                f"{field}[{idx}]={item!r} must be a finite number in (0, 1]."
+            )
+        if require_non_increasing and values and coerced > values[-1]:
+            raise ValueError(
+                f"{field}[{idx}]={coerced} increases above prior entry "
+                f"{values[-1]}; SoH curves must be non-increasing."
+            )
+        values.append(coerced)
+    return tuple(values)
+
+
+def load_bess_profile(
+    profile_path: str | Path,
+    *,
+    allow_external: bool = False,
+) -> Dict[str, Any]:
+    """Load and validate an external ``dutchbay.bess_profile.v1`` YAML profile.
+
+    By default (``allow_external=False``), BOTH relative and absolute paths must reside
+    inside ``REPO_ROOT`` with zero symlink components anywhere along the relative path.
+    ``resolve_bess_specs`` never sets ``allow_external=True``.
+
+    Args:
+        profile_path: Path to the profile YAML (must stay inside ``REPO_ROOT`` unless
+            ``allow_external=True`` is explicitly passed by a test/tool).
+        allow_external: Permit absolute paths outside ``REPO_ROOT`` (default ``False``).
+
+    Returns:
+        Normalized profile mapping with validated ``soh_curve`` (and optional
+        ``rte_ac_incl_aux_curve``, ``bol_usable_ratio``, ``installed_energy_mwh``).
+
+    Raises:
+        ValueError: Missing file, symlink component, path escape, invalid YAML, wrong
+            schema, or invalid curve/scalar fields.
+    """
+    raw_str = str(profile_path).strip()
+    if not raw_str:
+        raise ValueError("profile_path must be a non-empty file path.")
+    candidate_input = Path(raw_str)
+    repo_root_resolved = REPO_ROOT.resolve()
+    if not allow_external:
+        if candidate_input.is_absolute():
+            if candidate_input.is_relative_to(REPO_ROOT):
+                rel_parts = candidate_input.relative_to(REPO_ROOT).parts
+                base_root = REPO_ROOT
+            elif candidate_input.is_relative_to(repo_root_resolved):
+                rel_parts = candidate_input.relative_to(repo_root_resolved).parts
+                base_root = repo_root_resolved
+            else:
+                raise ValueError(
+                    f"profile_path={profile_path!r} escapes repository root {REPO_ROOT}."
+                )
+        else:
+            rel_parts = candidate_input.parts
+            base_root = REPO_ROOT
+        cursor = base_root
+        for part in rel_parts:
+            cursor = cursor / part
+            if cursor.is_symlink():
+                raise ValueError(
+                    f"profile_path={profile_path!r} traverses a symlink at {cursor}."
+                )
+        candidate = base_root.joinpath(*rel_parts)
+        resolved = candidate.resolve()
+        if not resolved.is_relative_to(repo_root_resolved):
+            raise ValueError(
+                f"profile_path={profile_path!r} escapes repository root {REPO_ROOT}."
+            )
+    else:
+        candidate = (
+            candidate_input
+            if candidate_input.is_absolute()
+            else (REPO_ROOT / candidate_input)
+        )
+        for node in (candidate, *candidate.parents):
+            if node.is_symlink():
+                raise ValueError(
+                    f"profile_path={profile_path!r} traverses a symlink at {node}."
+                )
+        resolved = candidate.resolve()
+    if not resolved.exists() or not resolved.is_file():
+        raise ValueError(
+            f"profile_path={profile_path!r} does not exist or is not a regular file."
+        )
+    try:
+        parsed = yaml.safe_load(resolved.read_text(encoding="utf-8"))
+    except (OSError, yaml.YAMLError) as exc:
+        raise ValueError(
+            f"Failed to read BESS profile YAML {profile_path!r}: {exc}"
+        ) from exc
+    if not isinstance(parsed, Mapping):
+        raise ValueError(f"{profile_path}: profile YAML root must be a mapping.")
+    if parsed.get("schema") != BESS_PROFILE_SCHEMA:
+        raise ValueError(
+            f"{profile_path}: schema must be {BESS_PROFILE_SCHEMA!r}, got "
+            f"{parsed.get('schema')!r}."
+        )
+    profile = dict(parsed)
+    profile["soh_curve"] = _validate_unit_curve(
+        parsed.get("soh_curve"),
+        field=f"{profile_path}:soh_curve",
+        require_non_increasing=True,
+    )
+    if parsed.get("rte_ac_incl_aux_curve") is not None:
+        profile["rte_ac_incl_aux_curve"] = _validate_unit_curve(
+            parsed.get("rte_ac_incl_aux_curve"),
+            field=f"{profile_path}:rte_ac_incl_aux_curve",
+            require_non_increasing=False,
+        )
+    if parsed.get("bol_usable_ratio") is not None:
+        ratio = _as_float(parsed.get("bol_usable_ratio"))
+        if ratio is None or not 0.0 < ratio <= 1.0:
+            raise ValueError(
+                f"{profile_path}:bol_usable_ratio={parsed.get('bol_usable_ratio')!r} "
+                "must be a finite number in (0, 1]."
+            )
+        profile["bol_usable_ratio"] = ratio
+    if parsed.get("installed_energy_mwh") is not None:
+        installed = _as_float(parsed.get("installed_energy_mwh"))
+        if installed is None or installed <= 0.0:
+            raise ValueError(
+                f"{profile_path}:installed_energy_mwh="
+                f"{parsed.get('installed_energy_mwh')!r} must be a positive number."
+            )
+        profile["installed_energy_mwh"] = installed
+    return profile
+
+
 def _resolve_soh_model(
     revenue: Mapping[str, Any],
     *,
@@ -360,8 +535,10 @@ def _resolve_soh_model(
       ``calendar_fade_pct_annual + cycle_fade_pct_per_efc * cycles_per_year *
       depth_of_discharge`` (NREL BLAST: calendar aging ∝ time + cycle aging ∝ equivalent
       full cycles).
+    * ``tabular_curve`` — external or inline year-indexed SoH curve; returns ``0.0`` for
+      ``annual_fade_rate`` because degradation is read from ``soh_curve``.
 
-    The two models are mutually exclusive: a key that belongs to the OTHER model raises
+    The three models are mutually exclusive: a key that belongs to another model raises
     (no silent precedence), as does an unknown ``soh_model`` value. For the separable model
     the equivalent-full-cycle throughput ``cycles_per_year * depth_of_discharge`` uses the
     SAME inputs (and defaults) the LCOS energy basis uses — ``default_depth_of_discharge`` is
@@ -379,26 +556,41 @@ def _resolve_soh_model(
 
     if soh_model == _SOH_MODEL_GEOMETRIC:
         # Cross-model keys are a mis-configuration — fail loud rather than silently ignore
-        # the separable keys under the geometric model.
-        for key in _SEPARABLE_ONLY_KEYS:
+        # separable or tabular keys under the geometric model.
+        for key in (*_SEPARABLE_ONLY_KEYS, *_TABULAR_ONLY_KEYS):
             if revenue.get(key) is not None:
+                owner_model = (
+                    _SOH_MODEL_SEPARABLE
+                    if key in _SEPARABLE_ONLY_KEYS
+                    else _SOH_MODEL_TABULAR
+                )
                 raise ValueError(
                     f"generation.technologies['{tech}'].revenue.{key} is a "
-                    f"'{_SOH_MODEL_SEPARABLE}' key but soh_model is "
+                    f"'{owner_model}' key but soh_model is "
                     f"'{_SOH_MODEL_GEOMETRIC}' (the default); set "
-                    f"soh_model: {_SOH_MODEL_SEPARABLE} to use it, or remove the key."
+                    f"soh_model: {owner_model} to use it, or remove the key."
                 )
         annual = _fade_rate(revenue.get("mdsc_fade_pct_annual"), tech=tech)
         return _SOH_MODEL_GEOMETRIC, annual
 
+    if soh_model == _SOH_MODEL_TABULAR:
+        for key in (*_GEOMETRIC_ONLY_KEYS, *_SEPARABLE_ONLY_KEYS):
+            if revenue.get(key) is not None:
+                raise ValueError(
+                    f"generation.technologies['{tech}'].revenue.{key} cannot be "
+                    f"combined with soh_model: '{_SOH_MODEL_TABULAR}'; remove the key "
+                    "or switch soh_model."
+                )
+        return _SOH_MODEL_TABULAR, 0.0
+
     # separable_calendar_cycle
-    for key in _GEOMETRIC_ONLY_KEYS:
+    for key in (*_GEOMETRIC_ONLY_KEYS, *_TABULAR_ONLY_KEYS):
         if revenue.get(key) is not None:
             raise ValueError(
-                f"generation.technologies['{tech}'].revenue.{key} is a "
-                f"'{_SOH_MODEL_GEOMETRIC}' key but soh_model is "
-                f"'{_SOH_MODEL_SEPARABLE}'; use calendar_fade_pct_annual / "
-                "cycle_fade_pct_per_efc instead, or remove the key."
+                f"generation.technologies['{tech}'].revenue.{key} cannot be combined "
+                f"with soh_model: '{_SOH_MODEL_SEPARABLE}'; use "
+                "calendar_fade_pct_annual / cycle_fade_pct_per_efc instead, or remove "
+                "the key."
             )
     calendar = _separable_fade_rate(
         revenue.get("calendar_fade_pct_annual"),
@@ -426,6 +618,232 @@ def _resolve_soh_model(
             "is out of range; the combined per-year capacity loss must be in [0, 1)."
         )
     return _SOH_MODEL_SEPARABLE, annual
+
+
+def _resolve_tabular_profile_and_curve(
+    revenue: Mapping[str, Any], *, tech: str
+) -> Tuple[Tuple[float, ...], Optional[str], Optional[Dict[str, Any]]]:
+    """Resolve inline ``soh_curve`` or external ``profile_path`` for ``tabular_curve``."""
+    raw_curve = revenue.get("soh_curve")
+    raw_profile = revenue.get("profile_path")
+    has_inline = raw_curve is not None
+    has_profile = raw_profile is not None
+    if has_inline and has_profile:
+        raise ValueError(
+            f"generation.technologies['{tech}'].revenue must supply EITHER 'soh_curve' "
+            "OR 'profile_path' for soh_model 'tabular_curve', not both."
+        )
+    if not has_inline and not has_profile:
+        raise ValueError(
+            f"generation.technologies['{tech}'].revenue with soh_model 'tabular_curve' "
+            "requires either 'soh_curve' or 'profile_path'."
+        )
+    if has_inline:
+        curve = _validate_unit_curve(
+            raw_curve,
+            field=f"generation.technologies['{tech}'].revenue.soh_curve",
+            require_non_increasing=True,
+        )
+        return curve, None, None
+    if not isinstance(raw_profile, str) or not raw_profile.strip():
+        raise ValueError(
+            f"generation.technologies['{tech}'].revenue.profile_path must be a "
+            "non-empty string path."
+        )
+    profile = load_bess_profile(raw_profile)
+    return profile["soh_curve"], raw_profile, profile
+
+
+def _resolve_optional_block_or_revenue_scalar(
+    block: Mapping[str, Any],
+    revenue: Mapping[str, Any],
+    *,
+    tech: str,
+    field: str,
+) -> Any:
+    """Return ``field`` from either ``revenue`` or ``block``; reject duplicate definitions."""
+    rev_val = revenue.get(field)
+    blk_val = block.get(field)
+    if rev_val is not None and blk_val is not None:
+        raise ValueError(
+            f"generation.technologies['{tech}'] declares '{field}' in both the "
+            "technology block and its 'revenue' mapping; declare it in one place only."
+        )
+    return rev_val if rev_val is not None else blk_val
+
+
+def _resolve_standby_fields(
+    block: Mapping[str, Any],
+    revenue: Mapping[str, Any],
+    *,
+    tech: str,
+    power_mw: float,
+) -> Dict[str, Any]:
+    """Validate optional auxiliary standby and converter idle-loss settings."""
+    standby_block_raw = block.get("standby")
+    if standby_block_raw is not None and not isinstance(standby_block_raw, Mapping):
+        raise ValueError(
+            f"generation.technologies['{tech}'].standby must be a mapping when set."
+        )
+    standby_block: Mapping[str, Any] = standby_block_raw or {}
+    merged: Dict[str, Any] = {}
+    for key in _STANDBY_KEYS:
+        rev_val = revenue.get(key)
+        st_val = standby_block.get(key)
+        if rev_val is not None and st_val is not None:
+            raise ValueError(
+                f"generation.technologies['{tech}'] declares '{key}' in both 'revenue' "
+                "and 'standby'; declare each standby key in one place only."
+            )
+        merged[key] = rev_val if rev_val is not None else st_val
+
+    load_raw = merged["standby_load_kw"]
+    standby_load_kw = 0.0 if load_raw is None else _as_float(load_raw)
+    if standby_load_kw is None or standby_load_kw < 0.0:
+        raise ValueError(
+            f"generation.technologies['{tech}'].standby_load_kw={load_raw!r} must be "
+            "a finite non-negative number."
+        )
+
+    idle_raw = merged["converter_idle_loss_pct"]
+    converter_idle_loss_pct = (
+        0.0
+        if idle_raw is None
+        else _unit_factor(idle_raw, tech=tech, field="converter_idle_loss_pct")
+    )
+
+    hours_raw = merged["standby_hours_per_year"]
+    standby_hours_per_year = (
+        _DEFAULT_STANDBY_HOURS_PER_YEAR if hours_raw is None else _as_float(hours_raw)
+    )
+    if (
+        standby_hours_per_year is None
+        or not 0.0 <= standby_hours_per_year <= _MAX_STANDBY_HOURS_PER_YEAR
+    ):
+        raise ValueError(
+            f"generation.technologies['{tech}'].standby_hours_per_year="
+            f"{hours_raw!r} must be in [0, {_MAX_STANDBY_HOURS_PER_YEAR:g}]."
+        )
+
+    use_scenario_raw = merged["standby_tariff_from_scenario_tariff"]
+    if use_scenario_raw is None:
+        use_scenario_tariff = False
+    elif isinstance(use_scenario_raw, bool):
+        use_scenario_tariff = use_scenario_raw
+    else:
+        raise ValueError(
+            f"generation.technologies['{tech}'].standby_tariff_from_scenario_tariff="
+            f"{use_scenario_raw!r} must be a boolean."
+        )
+
+    tariff_raw = merged["standby_tariff_lkr_per_kwh"]
+    standby_tariff: Optional[float] = None
+    if tariff_raw is not None:
+        standby_tariff = _as_float(tariff_raw)
+        if standby_tariff is None or standby_tariff < 0.0:
+            raise ValueError(
+                f"generation.technologies['{tech}'].standby_tariff_lkr_per_kwh="
+                f"{tariff_raw!r} must be a finite non-negative number."
+            )
+
+    if standby_tariff is not None and use_scenario_tariff:
+        raise ValueError(
+            f"generation.technologies['{tech}']: standby_tariff_lkr_per_kwh and "
+            "standby_tariff_from_scenario_tariff: true are mutually exclusive."
+        )
+
+    total_standby_kw = standby_load_kw + converter_idle_loss_pct * power_mw * _KW_PER_MW
+    if (
+        total_standby_kw > 0.0
+        and standby_hours_per_year > 0.0
+        and standby_tariff is None
+        and not use_scenario_tariff
+    ):
+        raise ValueError(
+            f"generation.technologies['{tech}'] declares positive standby load "
+            f"({total_standby_kw:g} kW over {standby_hours_per_year:g} h/yr) without "
+            "'standby_tariff_lkr_per_kwh' or "
+            "'standby_tariff_from_scenario_tariff: true'."
+        )
+
+    return {
+        "standby_load_kw": standby_load_kw,
+        "converter_idle_loss_pct": converter_idle_loss_pct,
+        "standby_hours_per_year": standby_hours_per_year,
+        "standby_tariff_lkr_per_kwh": standby_tariff,
+        "standby_tariff_from_scenario_tariff": use_scenario_tariff,
+        "total_standby_kw": total_standby_kw,
+    }
+
+
+def _resolve_capacity_charge_fields(
+    spec: Dict[str, Any], revenue: Mapping[str, Any], *, tech: str
+) -> None:
+    """Validate and store ``capacity_charge`` parameters on ``spec``."""
+    r_lkr = _as_float(revenue.get("capacity_charge_lkr_per_mw_month"))
+    if r_lkr is None or r_lkr < 0:
+        raise ValueError(
+            f"generation.technologies['{tech}'].revenue."
+            "capacity_charge_lkr_per_mw_month must be a non-negative number "
+            "(LKR/MW/month, the bid Capacity Charge Rate)."
+        )
+    spec["r_lkr_per_mw_month"] = r_lkr
+    spec["dispatchable_ratio"] = _unit_factor(
+        revenue.get("dispatchable_ratio"),
+        tech=tech,
+        field="dispatchable_ratio",
+    )
+
+
+def _resolve_night_peak_fields(
+    spec: Dict[str, Any],
+    revenue: Mapping[str, Any],
+    *,
+    tech: str,
+    require_dod: bool,
+) -> None:
+    """Validate and store night-peak ``energy_tariff`` parameters on ``spec``."""
+    tariff = _as_float(revenue.get("tariff_lkr_per_kwh"))
+    if tariff is None or tariff < 0:
+        raise ValueError(
+            f"generation.technologies['{tech}'].revenue.tariff_lkr_per_kwh must "
+            "be a non-negative number (the night-peak export tariff)."
+        )
+    cycles = _as_float(revenue.get("cycles_per_year"))
+    cycles = _DEFAULT_CYCLES_PER_YEAR if cycles is None else cycles
+    if cycles <= 0:
+        raise ValueError(
+            f"generation.technologies['{tech}'].revenue.cycles_per_year="
+            f"{cycles} is invalid (must be > 0)."
+        )
+    rte_raw = revenue.get("round_trip_efficiency")
+    if rte_raw is None:
+        rte_curve = spec.get("rte_curve")
+        spec["round_trip_efficiency"] = (
+            float(rte_curve[0]) if rte_curve else _DEFAULT_ROUND_TRIP_EFFICIENCY
+        )
+    else:
+        spec["round_trip_efficiency"] = _unit_factor(
+            rte_raw, tech=tech, field="round_trip_efficiency"
+        )
+    spec["tariff_lkr_per_kwh"] = tariff
+    spec["cycles_per_year"] = cycles
+    escalable_raw = revenue.get("escalable_om_lkr_per_kwh")
+    escalable = 0.0 if escalable_raw is None else _as_float(escalable_raw)
+    if escalable is None or not 0.0 <= escalable <= tariff:
+        raise ValueError(
+            f"generation.technologies['{tech}'].revenue.escalable_om_lkr_per_kwh="
+            f"{escalable_raw!r} must be a number in [0, tariff_lkr_per_kwh="
+            f"{tariff}] (the indexed O&M part of the tariff)."
+        )
+    spec["escalable_om_lkr_per_kwh"] = escalable
+    if require_dod:
+        dod_raw = revenue.get("depth_of_discharge")
+        spec["depth_of_discharge"] = (
+            _DEFAULT_DOD_ENERGY_TARIFF
+            if dod_raw is None
+            else _unit_factor(dod_raw, tech=tech, field="depth_of_discharge")
+        )
 
 
 def _resolve_augmentation_events(value: Any, *, tech: str) -> List[Dict[str, Any]]:
@@ -651,11 +1069,68 @@ def resolve_bess_specs(
             tech=str(name),
             default_depth_of_discharge=default_dod,
         )
+        soh_curve: Optional[Tuple[float, ...]] = None
+        profile_path_str: Optional[str] = None
+        loaded_profile: Optional[Dict[str, Any]] = None
+        if soh_model == _SOH_MODEL_TABULAR:
+            soh_curve, profile_path_str, loaded_profile = (
+                _resolve_tabular_profile_and_curve(revenue, tech=str(name))
+            )
+
+        rte_curve: Optional[Tuple[float, ...]] = None
+        if revenue.get("rte_curve") is not None:
+            rte_curve = _validate_unit_curve(
+                revenue.get("rte_curve"),
+                field=f"generation.technologies['{name}'].revenue.rte_curve",
+                require_non_increasing=False,
+            )
+        elif loaded_profile is not None and "rte_ac_incl_aux_curve" in loaded_profile:
+            rte_curve = loaded_profile["rte_ac_incl_aux_curve"]
+        if revenue.get("round_trip_efficiency") is not None and rte_curve is not None:
+            raise ValueError(
+                f"generation.technologies['{name}'].revenue cannot supply scalar "
+                "'round_trip_efficiency' alongside an 'rte_curve' (inline or from "
+                "'profile_path'); declare one RTE source only."
+            )
+
+        bol_ratio_raw = _resolve_optional_block_or_revenue_scalar(
+            block, revenue, tech=str(name), field="bol_usable_ratio"
+        )
+        if bol_ratio_raw is not None:
+            bol_usable_ratio = _as_float(bol_ratio_raw)
+            if bol_usable_ratio is None or not 0.0 < bol_usable_ratio <= 1.0:
+                raise ValueError(
+                    f"generation.technologies['{name}'].bol_usable_ratio="
+                    f"{bol_ratio_raw!r} must be a finite number in (0, 1]."
+                )
+        elif loaded_profile is not None and "bol_usable_ratio" in loaded_profile:
+            bol_usable_ratio = float(loaded_profile["bol_usable_ratio"])
+        else:
+            bol_usable_ratio = 1.0  # arch01: multiplicative identity when unconfigured
+
+        installed_raw = _resolve_optional_block_or_revenue_scalar(
+            block, revenue, tech=str(name), field="installed_energy_mwh"
+        )
+        if installed_raw is not None:
+            installed_energy_mwh = _as_float(installed_raw)
+            if installed_energy_mwh is None or installed_energy_mwh <= 0.0:
+                raise ValueError(
+                    f"generation.technologies['{name}'].installed_energy_mwh="
+                    f"{installed_raw!r} must be a positive number."
+                )
+        elif loaded_profile is not None and "installed_energy_mwh" in loaded_profile:
+            installed_energy_mwh = float(loaded_profile["installed_energy_mwh"])
+        else:
+            installed_energy_mwh = energy_mwh
+
         floor_raw = revenue.get("mdsc_floor_soh")
         floor_soh = (
             _DEFAULT_MDSC_FLOOR_SOH
             if floor_raw is None
             else _unit_factor(floor_raw, tech=str(name), field="mdsc_floor_soh")
+        )
+        standby_fields = _resolve_standby_fields(
+            block, revenue, tech=str(name), power_mw=power_mw
         )
         spec: Dict[str, Any] = {
             "technology": str(name),
@@ -663,6 +1138,8 @@ def resolve_bess_specs(
             "power_mw": power_mw,
             "duration_h": sizing.duration_h,
             "energy_mwh": energy_mwh,
+            "installed_energy_mwh": installed_energy_mwh,
+            "bol_usable_ratio": bol_usable_ratio,
             "contract_years": contract_years,
             "availability_factor": availability,
             # For the geometric model this is the (1-rate)**t base; for the separable model
@@ -675,57 +1152,28 @@ def resolve_bess_specs(
             "augmentation_events": _resolve_augmentation_events(
                 revenue.get("augmentation_schedule"), tech=str(name)
             ),
+            **standby_fields,
         }
+        if soh_curve is not None:
+            spec["soh_curve"] = soh_curve
+        if profile_path_str is not None:
+            spec["profile_path"] = profile_path_str
+        if rte_curve is not None:
+            spec["rte_curve"] = rte_curve
 
         if model == "capacity_charge":
-            r_lkr = _as_float(revenue.get("capacity_charge_lkr_per_mw_month"))
-            if r_lkr is None or r_lkr < 0:
-                raise ValueError(
-                    f"generation.technologies['{name}'].revenue."
-                    "capacity_charge_lkr_per_mw_month must be a non-negative number "
-                    "(LKR/MW/month, the bid Capacity Charge Rate)."
-                )
-            spec["r_lkr_per_mw_month"] = r_lkr
-            spec["dispatchable_ratio"] = _unit_factor(
-                revenue.get("dispatchable_ratio"),
-                tech=str(name),
-                field="dispatchable_ratio",
-            )
+            _resolve_capacity_charge_fields(spec, revenue, tech=str(name))
         elif model == "energy_tariff":
-            tariff = _as_float(revenue.get("tariff_lkr_per_kwh"))
-            if tariff is None or tariff < 0:
-                raise ValueError(
-                    f"generation.technologies['{name}'].revenue.tariff_lkr_per_kwh must "
-                    "be a non-negative number (the night-peak export tariff)."
-                )
-            cycles = _as_float(revenue.get("cycles_per_year"))
-            cycles = _DEFAULT_CYCLES_PER_YEAR if cycles is None else cycles
-            if cycles <= 0:
-                raise ValueError(
-                    f"generation.technologies['{name}'].revenue.cycles_per_year="
-                    f"{cycles} is invalid (must be > 0)."
-                )
+            _resolve_night_peak_fields(spec, revenue, tech=str(name), require_dod=False)
+        elif model == "capacity_charge_plus_night_peak":
+            _resolve_capacity_charge_fields(spec, revenue, tech=str(name))
+            _resolve_night_peak_fields(spec, revenue, tech=str(name), require_dod=True)
+        elif model == "held":
             rte_raw = revenue.get("round_trip_efficiency")
-            spec["round_trip_efficiency"] = (
-                _DEFAULT_ROUND_TRIP_EFFICIENCY
-                if rte_raw is None
-                else _unit_factor(
+            if rte_raw is not None:
+                spec["round_trip_efficiency"] = _unit_factor(
                     rte_raw, tech=str(name), field="round_trip_efficiency"
                 )
-            )
-            spec["tariff_lkr_per_kwh"] = tariff
-            spec["cycles_per_year"] = cycles
-            # L-9: the part of the tariff the regulator indexes yearly (optional; 0.0 ->
-            # a flat tariff, byte-identical). It rides the scenario's tariff.om_indexation.
-            escalable_raw = revenue.get("escalable_om_lkr_per_kwh")
-            escalable = 0.0 if escalable_raw is None else _as_float(escalable_raw)
-            if escalable is None or not 0.0 <= escalable <= tariff:
-                raise ValueError(
-                    f"generation.technologies['{name}'].revenue.escalable_om_lkr_per_kwh="
-                    f"{escalable_raw!r} must be a number in [0, tariff_lkr_per_kwh="
-                    f"{tariff}] (the indexed O&M part of the tariff)."
-                )
-            spec["escalable_om_lkr_per_kwh"] = escalable
         else:  # pragma: no cover - guarded by the SUPPORTED_BESS_REVENUE_MODELS check
             raise AssertionError(f"unhandled BESS revenue model {model!r}")
 
@@ -778,32 +1226,103 @@ def resolve_bess_specs(
     return specs or None
 
 
+def _years_since_soh_origin(
+    spec: Mapping[str, Any], year_index: int
+) -> Tuple[int, float]:
+    """Return ``(years_since_origin, base_soh)`` respecting ``augmentation_events``."""
+    base_year_index = 0
+    base_soh = 1.0
+    for event in spec.get("augmentation_events") or []:
+        event_index = int(event["year"]) - 1  # 1-based year -> 0-based index
+        if event_index <= year_index:
+            base_year_index = event_index
+            base_soh = float(event["restore_to_soh"])
+        else:
+            break  # events are sorted ascending
+    return year_index - base_year_index, base_soh
+
+
+def bess_rte_for_year(spec: Mapping[str, Any], year_index: int) -> float:
+    """Return AC-AC round-trip efficiency for one operating year.
+
+    Uses ``spec['rte_curve']`` indexed by years since the current augmentation origin
+    (clamped to the last entry) when present; otherwise returns scalar
+    ``spec['round_trip_efficiency']`` (defaulting to ``_DEFAULT_ROUND_TRIP_EFFICIENCY``),
+    preserving byte-identical legacy behaviour.
+    """
+    rte_curve = spec.get("rte_curve")
+    if isinstance(rte_curve, (list, tuple)) and rte_curve:
+        years_since_origin, _ = _years_since_soh_origin(spec, year_index)
+        idx = min(max(0, years_since_origin), len(rte_curve) - 1)
+        return float(rte_curve[idx])
+    return float(spec.get("round_trip_efficiency", _DEFAULT_ROUND_TRIP_EFFICIENCY))
+
+
+def _capacity_charge_annual_lkr(spec: Mapping[str, Any]) -> float:
+    """Compute annual availability capacity-charge revenue (LKR, pre-SoH)."""
+    return float(
+        spec["r_lkr_per_mw_month"]
+        * spec["power_mw"]
+        * _MONTHS_PER_YEAR
+        * spec["availability_factor"]
+        * spec["dispatchable_ratio"]
+    )
+
+
+def _night_peak_annual_lkr(
+    spec: Mapping[str, Any],
+    *,
+    year_index: int,
+    tariff_uplift_lkr_per_kwh: float = 0.0,
+    include_dod: bool = False,
+) -> float:
+    """Compute annual night-peak energy-tariff revenue (LKR, pre-SoH)."""
+    dod_factor = (
+        float(spec.get("depth_of_discharge", _DEFAULT_DOD_ENERGY_TARIFF))
+        if include_dod
+        else 1.0
+    )
+    return float(
+        spec["energy_mwh"]
+        * _KWH_PER_MWH
+        * spec["cycles_per_year"]
+        * dod_factor
+        * bess_rte_for_year(spec, year_index)
+        * spec["availability_factor"]
+        * (spec["tariff_lkr_per_kwh"] + tariff_uplift_lkr_per_kwh)
+    )
+
+
 def _spec_annual_revenue_lkr(
-    spec: Dict[str, Any], tariff_uplift_lkr_per_kwh: float = 0.0
+    spec: Dict[str, Any],
+    tariff_uplift_lkr_per_kwh: float = 0.0,
+    year_index: int = 0,
 ) -> float:
     """The annual BESS revenue (LKR) for one resolved spec, by its model.
 
-    ``tariff_uplift_lkr_per_kwh`` is added to an ``energy_tariff`` spec's tariff (the
-    indexed uplift of its escalable O&M part); ``0.0`` gives the flat revenue.
+    ``tariff_uplift_lkr_per_kwh`` is added to an ``energy_tariff`` or
+    ``capacity_charge_plus_night_peak`` spec's tariff (the indexed uplift of its escalable
+    O&M part); ``0.0`` gives the flat revenue.
     """
     model = spec["model"]
     if model == "capacity_charge":
-        return float(
-            spec["r_lkr_per_mw_month"]
-            * spec["power_mw"]
-            * _MONTHS_PER_YEAR
-            * spec["availability_factor"]
-            * spec["dispatchable_ratio"]
-        )
+        return _capacity_charge_annual_lkr(spec)
     if model == "energy_tariff":
-        return float(
-            spec["energy_mwh"]
-            * _KWH_PER_MWH
-            * spec["cycles_per_year"]
-            * spec["round_trip_efficiency"]
-            * spec["availability_factor"]
-            * (spec["tariff_lkr_per_kwh"] + tariff_uplift_lkr_per_kwh)
+        return _night_peak_annual_lkr(
+            spec,
+            year_index=year_index,
+            tariff_uplift_lkr_per_kwh=tariff_uplift_lkr_per_kwh,
+            include_dod=False,
         )
+    if model == "capacity_charge_plus_night_peak":
+        return _capacity_charge_annual_lkr(spec) + _night_peak_annual_lkr(
+            spec,
+            year_index=year_index,
+            tariff_uplift_lkr_per_kwh=tariff_uplift_lkr_per_kwh,
+            include_dod=True,
+        )
+    if model == "held":
+        return 0.0
     raise AssertionError(  # pragma: no cover - specs only carry supported models
         f"unhandled BESS revenue model {model!r}"
     )
@@ -814,9 +1333,9 @@ def mdsc_soh_for_year(spec: Dict[str, Any], year_index: int) -> float:
 
     The fade shape is set by ``spec['soh_model']`` (default / absent ⇒ ``geometric``), and
     the per-year fade magnitude by ``spec['mdsc_fade_pct_annual']`` (the resolver stores the
-    separable model's collapsed calendar+cycle annual rate under the same key). Both models
-    share the augmentation-restore and floor semantics; ``n = year_index - base_year_index``
-    is the year count since the current fade origin:
+    separable model's collapsed calendar+cycle annual rate under the same key). All three
+    models share the augmentation-restore and floor semantics;
+    ``n = year_index - base_year_index`` is the year count since the current fade origin:
 
     * **geometric** (default) — ``soh = base_soh * (1 - fade) ** n`` (compounding). With the
       absent default fade ``0.0`` and no events this is exactly ``1.0`` (no degradation), so a
@@ -825,15 +1344,17 @@ def mdsc_soh_for_year(spec: Dict[str, Any], year_index: int) -> float:
       ``fade`` is the linear ``calendar + cycle-per-EFC * EFC/yr`` annual loss the resolver
       computed once (so revenue and LCOS share it). Calendar and cycle aging superpose
       linearly, matching the BLAST separable decomposition used by SAM.
+    * **tabular_curve** (opt-in) — ``soh = base_soh * (curve[idx] / curve[0])`` where
+      ``idx = min(max(0, n), len(curve) - 1)``, clamping past the last tabulated entry.
 
     With an ``augmentation_schedule`` the curve RESTORES to ``restore_to_soh`` at each event
     year and re-fades from there (the most recent event at or before ``year_index`` sets
     ``base_soh`` and ``base_year_index``), and ``mdsc_floor_soh`` bounds the result below —
-    identically for both models. ``year_index`` is 0-based (operating year 1 → 0).
+    identically for all models. ``year_index`` is 0-based (operating year 1 → 0).
 
     Args:
         spec: A resolved BESS spec (carries ``soh_model`` / ``mdsc_fade_pct_annual`` /
-            ``mdsc_floor_soh`` / ``augmentation_events``).
+            ``soh_curve`` / ``mdsc_floor_soh`` / ``augmentation_events``).
         year_index: Zero-based operating-year index.
 
     Returns:
@@ -841,18 +1362,26 @@ def mdsc_soh_for_year(spec: Dict[str, Any], year_index: int) -> float:
     """
     fade = float(spec.get("mdsc_fade_pct_annual", 0.0))
     soh_model = spec.get("soh_model", _SOH_MODEL_GEOMETRIC)
-    # Most recent augmentation event at or before this year sets the fade origin.
-    base_year_index = 0
-    base_soh = 1.0
-    for event in spec.get("augmentation_events") or []:
-        event_index = int(event["year"]) - 1  # 1-based year -> 0-based index
-        if event_index <= year_index:
-            base_year_index = event_index
-            base_soh = float(event["restore_to_soh"])
-        else:
-            break  # events are sorted ascending
-    years_since_origin = year_index - base_year_index
-    if fade <= 0.0:
+    years_since_origin, base_soh = _years_since_soh_origin(spec, year_index)
+    if soh_model == _SOH_MODEL_TABULAR:
+        curve = spec.get("soh_curve")
+        if not isinstance(curve, (list, tuple)) or not curve:
+            raise ValueError(
+                "tabular_curve SoH model requires a non-empty 'soh_curve' sequence."
+            )
+        c0 = _as_float(curve[0])
+        if c0 is None or c0 <= 0.0:
+            raise ValueError(
+                "tabular_curve 'soh_curve[0]' must be a finite number > 0."
+            )
+        idx = min(max(0, years_since_origin), len(curve) - 1)
+        ci = _as_float(curve[idx])
+        if ci is None or not 0.0 < ci <= 1.0:
+            raise ValueError(
+                f"tabular_curve 'soh_curve[{idx}]' must be a finite number in (0, 1]."
+            )
+        soh = base_soh * (ci / c0)
+    elif fade <= 0.0:
         soh = base_soh
     elif soh_model == _SOH_MODEL_SEPARABLE:
         # Linear (BLAST separable) superposition of calendar + cycle loss.
@@ -862,6 +1391,152 @@ def mdsc_soh_for_year(spec: Dict[str, Any], year_index: int) -> float:
         soh = base_soh * (1.0 - fade) ** years_since_origin
     floor = float(spec.get("mdsc_floor_soh", _DEFAULT_MDSC_FLOOR_SOH))
     return min(1.0, max(floor, soh))
+
+
+def bess_standby_cost_lkr_for_year(
+    specs: Optional[List[Dict[str, Any]]],
+    year_index: int,
+    scenario_tariff_lkr_per_kwh: float = 0.0,
+) -> float:
+    """Total BESS auxiliary standby and converter idle-loss cost (LKR) for one year.
+
+    Applies to every operating year (matching :func:`bess_augmentation_capex_lkr_for_year`),
+    returning ``0.0`` when no spec configures standby load or idle loss (byte-identical for
+    existing scenarios).
+
+    Args:
+        specs: Resolved BESS specs from :func:`resolve_bess_specs`, or ``None``.
+        year_index: Zero-based operating-year index (retained for interface symmetry).
+        scenario_tariff_lkr_per_kwh: Year-indexed scenario tariff used only by specs
+            that opt into ``standby_tariff_from_scenario_tariff: true``.
+
+    Returns:
+        Combined annual standby electricity cost in LKR.
+    """
+    _ = year_index
+    if not specs:
+        return 0.0
+    total_lkr = 0.0
+    for spec in specs:
+        standby_kw = float(spec.get("standby_load_kw", 0.0)) + (
+            float(spec.get("converter_idle_loss_pct", 0.0))
+            * float(spec.get("power_mw", 0.0))
+            * _KW_PER_MW
+        )
+        hours = float(
+            spec.get("standby_hours_per_year", _DEFAULT_STANDBY_HOURS_PER_YEAR)
+        )
+        if standby_kw <= 0.0 or hours <= 0.0:
+            continue
+        if spec.get("standby_tariff_from_scenario_tariff"):
+            tariff = _as_float(scenario_tariff_lkr_per_kwh)
+            if tariff is None or tariff < 0.0:
+                raise ValueError(
+                    "scenario_tariff_lkr_per_kwh must be a finite non-negative number "
+                    "when standby_tariff_from_scenario_tariff is true."
+                )
+        else:
+            tariff_raw = spec.get("standby_tariff_lkr_per_kwh")
+            tariff = _as_float(tariff_raw)
+            if tariff is None or tariff < 0.0:
+                raise ValueError(
+                    f"BESS '{spec.get('technology', '?')}' declares positive standby "
+                    "load without a valid 'standby_tariff_lkr_per_kwh'."
+                )
+        total_lkr += standby_kw * hours * tariff
+    return total_lkr
+
+
+def bol_overbuild_diagnostics(
+    spec: Mapping[str, Any],
+    *,
+    horizon_years: int,
+    required_usable_mwh: Optional[float] = None,
+    installed_mwh: Optional[float] = None,
+    bol_usable_ratio: Optional[float] = None,
+) -> Dict[str, Any]:
+    """Evaluate beginning-of-life (BOL) overbuild against end-of-life (EOL) energy need.
+
+    Checks ``installed_mwh * bol_usable_ratio * eol_soh >= required_usable_mwh``, using
+    :func:`mdsc_soh_for_year` as the single source of truth for ``eol_soh``. Surfaces the
+    ``1.1 * 0.91 = 1.001`` trap where nominal 10% overbuild barely covers BOL usable energy
+    and falls short once degradation accumulates.
+
+    Args:
+        spec: Resolved BESS spec mapping (or minimal dict accepted by
+            :func:`mdsc_soh_for_year`).
+        horizon_years: Non-negative integer operating year index at EOL (e.g. ``15``
+            indexes entry 15 of a 16-entry ``[BoL..Y15]`` curve).
+        required_usable_mwh: Contracted/required usable energy at EOL; defaults to
+            ``spec['energy_mwh']``.
+        installed_mwh: Nameplate installed energy (MWh); defaults to
+            ``spec['installed_energy_mwh']`` or ``spec['energy_mwh']``.
+        bol_usable_ratio: Fraction of installed energy usable at BOL in ``(0, 1]``;
+            defaults to ``spec['bol_usable_ratio']`` or ``1.0``.
+
+    Returns:
+        Dict with ``horizon_years``, ``installed_mwh``, ``bol_usable_ratio``,
+        ``bol_usable_mwh``, ``required_usable_mwh``, ``eol_soh``, ``eol_usable_mwh``,
+        ``margin_mwh``, ``shortfall_mwh``, and ``meets_eol_requirement``.
+    """
+    if (
+        isinstance(horizon_years, bool)
+        or not isinstance(horizon_years, int)
+        or horizon_years < 0
+    ):
+        raise ValueError(
+            f"horizon_years={horizon_years!r} must be a non-negative integer."
+        )
+    installed_raw = (
+        installed_mwh
+        if installed_mwh is not None
+        else spec.get("installed_energy_mwh", spec.get("energy_mwh"))
+    )
+    installed = _as_float(installed_raw)
+    if installed is None or installed <= 0.0:
+        raise ValueError(
+            f"installed_mwh={installed_raw!r} must be a finite positive number."
+        )
+    ratio_raw = (
+        bol_usable_ratio
+        if bol_usable_ratio is not None
+        else spec.get(
+            "bol_usable_ratio",
+            1.0,  # arch01: multiplicative identity when unconfigured
+        )
+    )
+    ratio = _as_float(ratio_raw)
+    if ratio is None or not 0.0 < ratio <= 1.0:
+        raise ValueError(
+            f"bol_usable_ratio={ratio_raw!r} must be a finite number in (0, 1]."
+        )
+    required_raw = (
+        required_usable_mwh
+        if required_usable_mwh is not None
+        else spec.get("energy_mwh")
+    )
+    required = _as_float(required_raw)
+    if required is None or required < 0.0:
+        raise ValueError(
+            f"required_usable_mwh={required_raw!r} must be a finite non-negative number."
+        )
+    bol_usable_mwh = installed * ratio
+    eol_soh = mdsc_soh_for_year(dict(spec), horizon_years)
+    eol_usable_mwh = bol_usable_mwh * eol_soh
+    margin_mwh = eol_usable_mwh - required
+    shortfall_mwh = max(0.0, required - eol_usable_mwh)
+    return {
+        "horizon_years": horizon_years,
+        "installed_mwh": installed,
+        "bol_usable_ratio": ratio,
+        "bol_usable_mwh": bol_usable_mwh,
+        "required_usable_mwh": required,
+        "eol_soh": eol_soh,
+        "eol_usable_mwh": eol_usable_mwh,
+        "margin_mwh": margin_mwh,
+        "shortfall_mwh": shortfall_mwh,
+        "meets_eol_requirement": eol_usable_mwh >= required,
+    }
 
 
 def bess_augmentation_capex_lkr_for_year(
@@ -942,18 +1617,23 @@ def bess_revenue_lkr_for_year(
             if om_indexation is not None and escalable > 0.0
             else 0.0
         )
-        total += _spec_annual_revenue_lkr(spec, uplift) * mdsc_soh_for_year(
-            spec, year_index
-        )
+        total += _spec_annual_revenue_lkr(
+            spec, uplift, year_index=year_index
+        ) * mdsc_soh_for_year(spec, year_index)
     return total
 
 
 __all__ = [
+    "BESS_PROFILE_SCHEMA",
     "BESS_TYPE",
     "SUPPORTED_BESS_REVENUE_MODELS",
     "SUPPORTED_SOH_MODELS",
     "resolve_bess_specs",
+    "load_bess_profile",
     "bess_revenue_lkr_for_year",
+    "bess_rte_for_year",
+    "bess_standby_cost_lkr_for_year",
+    "bol_overbuild_diagnostics",
     "mdsc_soh_for_year",
     "bess_augmentation_capex_lkr_for_year",
 ]

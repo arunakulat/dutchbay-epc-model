@@ -870,6 +870,7 @@ for _path, _disposition in (
             "opex_usd",
             "fx_rate",
             "opex_lkr",
+            "bess_standby_cost_lkr",
             "senior_fee_lkr",
             "ebitda_lkr",
             "pretax_cfads_lkr",

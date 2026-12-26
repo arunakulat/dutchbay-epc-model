@@ -27,6 +27,7 @@ from analytics.config_schema import RequiredFieldSpec, register_required_fields
 from .bess_revenue import (
     bess_augmentation_capex_lkr_for_year,
     bess_revenue_lkr_for_year,
+    bess_standby_cost_lkr_for_year,
     resolve_bess_specs,
 )
 from .cashflow_v14_contracts import CashflowParams, FxHedge
@@ -735,6 +736,12 @@ def calculate_single_year_cfads(
     if operating_adjustment is not None:
         opex_lkr += operating_adjustment.cost_lkr
 
+    # BESS auxiliary standby & converter idle loss cost (deductible operating cost,
+    # 0.0 when unconfigured -> byte-identical).
+    bess_standby_cost_lkr = bess_standby_cost_lkr_for_year(
+        params.get("bess_revenue_specs"), year_index, tariff_lkr_per_kwh
+    )
+
     # For this engine, EBITDA and EBIT coincide (no other non-cash items)
     # Depreciation is NOT in EBIT; it's a tax deduction.
     # senior_fee_lkr (#737) is the annual credit-support fee (guarantee + PRI on
@@ -746,6 +753,7 @@ def calculate_single_year_cfads(
         revenue_lkr
         - statutory["total_statutory_deductions"]
         - opex_lkr
+        - bess_standby_cost_lkr
         - senior_fee_lkr
     )
     ebit = ebitda_lkr
@@ -834,6 +842,7 @@ def calculate_single_year_cfads(
         "opex_usd": opex_usd_year,  # pre-VAT, escalated; with a split, LKR cost / fx_rate
         "fx_rate": fx_rate,
         "opex_lkr": opex_lkr,
+        "bess_standby_cost_lkr": bess_standby_cost_lkr,
         "senior_fee_lkr": senior_fee_lkr,
         "ebitda_lkr": ebitda_lkr,
         "pretax_cfads_lkr": ebit,
@@ -1819,6 +1828,12 @@ def build_annual_rows_efficient(
         # calculate_single_year_cfads so the two builders stay identical.
         opex_usd_year, opex_lkr = opex_for_year(params, year_index, fx_rate)
 
+        # BESS auxiliary standby & converter idle loss cost — mirrors
+        # calculate_single_year_cfads so the two builders stay identical.
+        bess_standby_cost_lkr = bess_standby_cost_lkr_for_year(
+            params.get("bess_revenue_specs"), year_index, tariff_lkr_per_kwh
+        )
+
         # Senior credit-support fee at the EBITDA line (#737) — mirrors
         # calculate_single_year_cfads so the two builders stay identical.
         senior_fee_lkr = senior_fee_series[year_index]
@@ -1826,6 +1841,7 @@ def build_annual_rows_efficient(
             revenue_lkr
             - statutory["total_statutory_deductions"]
             - opex_lkr
+            - bess_standby_cost_lkr
             - senior_fee_lkr
         )
 
@@ -1847,6 +1863,7 @@ def build_annual_rows_efficient(
                 "opex_usd": opex_usd_year,  # pre-VAT, escalated; with a split, LKR cost / fx_rate
                 "fx_rate": fx_rate,
                 "opex_lkr": opex_lkr,
+                "bess_standby_cost_lkr": bess_standby_cost_lkr,
                 "senior_fee_lkr": senior_fee_lkr,
                 "ebitda_lkr": ebitda_lkr,
             }

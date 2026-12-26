@@ -211,6 +211,7 @@ LINE_BASIS: Dict[str, str] = {
     "total_statutory_deductions_lkr": COMPUTED,
     "opex_usd": TIME_ACCRUED,
     "opex_lkr": TIME_ACCRUED,
+    "bess_standby_cost_lkr": TIME_ACCRUED,
     "senior_fee_lkr": TIME_ACCRUED,
     "ebitda_lkr": COMPUTED,
     "tax_lkr": ALLOCATED,
@@ -774,6 +775,7 @@ def _cascade_year(
     bess = _split(float(annual["bess_revenue_lkr"]), time_w)
     opex_usd = _split(float(annual["opex_usd"]), time_w)
     opex_lkr = _split(float(annual["opex_lkr"]), time_w)
+    standby = _split(float(annual.get("bess_standby_cost_lkr", 0.0)), time_w)
     fee = _split(float(annual["senior_fee_lkr"]), time_w)
     tax = _split(float(annual["tax_lkr"]), time_w)
     aug = _split(float(annual["bess_augmentation_capex_lkr"]), time_w)
@@ -797,7 +799,11 @@ def _cascade_year(
             float(params["social_levy_pct"]),
         )
         ebitda = (
-            revenue - statutory["total_statutory_deductions"] - opex_lkr[k] - fee[k]
+            revenue
+            - statutory["total_statutory_deductions"]
+            - opex_lkr[k]
+            - standby[k]
+            - fee[k]
         )
         posttax = ebitda - tax[k]
         if risk_haircut_rule == HAIRCUT_RULE_MONTH_ADVERSE:
@@ -827,6 +833,7 @@ def _cascade_year(
                 ],
                 "opex_usd": opex_usd[k],
                 "opex_lkr": opex_lkr[k],
+                "bess_standby_cost_lkr": standby[k],
                 "senior_fee_lkr": fee[k],
                 "ebitda_lkr": ebitda,
                 "tax_lkr": tax[k],

@@ -50,6 +50,7 @@ EXPECTED_PAYLOAD_SHA256 = {
     "profile/generation_profile.csv": "cefa4b9e37f85e5f7774a14727bf35a43c9c3bd8b3219bd730a35aff4f36ab76",
 }
 EXPECTED_PRODUCTION_MANIFEST_SHA256 = (
+    # Re-pinned for 15.39.5 (#2870 BESS tabular_curve SoH, held/combined models, standby load, BOL diagnostics, DOC-02: only VERSION moved).
     # Re-pinned for 15.39.4 (#2697 stated equity rate, DOC-02: only VERSION moved).
     # Re-pinned for #2761: generator v2 sets the solver's base frequency and shortens the
     # made-up connection to 0.1 km. The feeder files moved; the profile did not.
@@ -116,7 +117,7 @@ EXPECTED_PRODUCTION_MANIFEST_SHA256 = (
     # and profile are byte-identical - so this moved only because the manifest
     # records which sources produced them, which is the guard working, not
     # drifting. Verified deterministic across repeated runs (MRM-01).
-    "4b82e08a2645a8565d4b6f5c30c81daa591f567ac34b7eb7c22a1caafc943b32"
+    "2f24227c6fe21205bd1830c79df604e78f69101e981b82b198ce8455921ecef6"
 )
 
 MASTER_REDIRECT_MUTATIONS = [
