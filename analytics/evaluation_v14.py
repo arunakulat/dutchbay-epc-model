@@ -131,7 +131,7 @@ def _copy_config_tree(value: Any) -> Any:
     return value
 
 
-def _deep_merge_config(
+def deep_merge_config(
     base: Mapping[str, Any],
     overrides: Mapping[str, Any],
 ) -> dict[str, Any]:
@@ -160,7 +160,7 @@ def _deep_merge_config(
     Example:
         >>> base = {"finance": {"capex_usd": 1000}, "project": {"name": "test"}}
         >>> overrides = {"finance": {"capex_usd": 1100}}
-        >>> merged = _deep_merge_config(base, overrides)
+        >>> merged = deep_merge_config(base, overrides)
         >>> merged["finance"]["capex_usd"]
         1100
         >>> merged["project"]["name"]
@@ -176,7 +176,7 @@ def _deep_merge_config(
             and isinstance(base_value, Mapping)
             and isinstance(overrides[key], Mapping)
         ):
-            result[key] = _deep_merge_config(
+            result[key] = deep_merge_config(
                 cast(Mapping[str, Any], base_value),
                 cast(Mapping[str, Any], overrides[key]),
             )
@@ -190,6 +190,9 @@ def _deep_merge_config(
             result[key] = _copy_config_tree(override_value)
 
     return result
+
+
+_deep_merge_config = deep_merge_config
 
 
 def expand_dotted_overrides(overrides: Mapping[str, Any]) -> dict[str, Any]:
@@ -222,7 +225,7 @@ def expand_dotted_overrides(overrides: Mapping[str, Any]) -> dict[str, Any]:
         else:
             existing = expanded.get(key)
             if isinstance(existing, dict) and isinstance(value, Mapping):
-                expanded[key] = _deep_merge_config(existing, dict(value))
+                expanded[key] = deep_merge_config(existing, dict(value))
             else:
                 expanded[key] = value
     return expanded
@@ -458,7 +461,7 @@ def merge_evaluation_overrides(
     require_operating_scenario(base_config)
     expanded = expand_dotted_overrides(overrides or {})
     refuse_uncoupled_capacity_factor(base_config, expanded)
-    merged = _deep_merge_config(base_config, expanded)
+    merged = deep_merge_config(base_config, expanded)
     merged = with_usd_opex_fx_reference(base_config, merged, expanded)
     return with_tax_pack_override_provenance(merged, expanded)
 
@@ -795,6 +798,7 @@ evaluate_scenario = evaluate_with_overrides
 __all__ = [
     "PipelineValidationError",
     "compose_noncanonical_project_curtailment",
+    "deep_merge_config",
     "evaluate_with_overrides",
     "evaluate_scenario",
     "evaluate_scenario_from_dict",

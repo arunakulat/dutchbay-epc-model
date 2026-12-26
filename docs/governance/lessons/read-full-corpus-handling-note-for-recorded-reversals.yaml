@@ -1,0 +1,20 @@
+title: Read the full corpus handling document before flagging recorded handling reversals
+theme: review-and-authority
+status: active
+recorded: '2026-12-26'
+applies_when: Auditing or reviewing tracked corpus READMEs and handling notes that document both initial restrictions and later Owner decisions
+failure: Reviewers or automated checks flagged tracked corpus artifacts as unauthorized disclosures after reading only an early restriction notice without reading the complete handling document containing a subsequent dated Owner handling reversal.
+practice: Always read the complete corpus handling README and manifest note from start to finish before raising a disclosure finding, preserving both the initial analyst restriction and any subsequent dated Owner handling reversal in full context.
+rules:
+- DATA-01
+- RECRUIT-01
+- PERSIST-01
+coverage: partial
+check:
+  kind: review
+sources:
+- grok
+- agy
+evidence:
+- '#2917'
+- tests/lint/test_nso_corpus_manifest_integrity.py

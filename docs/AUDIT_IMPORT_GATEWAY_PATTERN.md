@@ -1,8 +1,15 @@
 # Import Audit & Contract Gateway Compliance Report
-## DutchBay EPC Model - Sprint 9
+## DutchBay EPC Model - Sprint 9 (Historical Snapshot)
 
-**Generated:** 2025-12-17  
-**Audit Status:** ✅ COMPLIANT
+> **Historical notice (Superseded):** This Sprint 9 snapshot from 2025-12-17 is
+> preserved for historical reference only. Live gateway enforcement and module
+> coverage status are governed by the LibCST gateway import lint in
+> [`tests/lint/test_contracts_gateway_imports.py`](../tests/lint/test_contracts_gateway_imports.py)
+> (covering all scopes including function/method bodies) and the generated
+> module map in [`docs/MODULE_COVERAGE_MAP.md`](MODULE_COVERAGE_MAP.md).
+
+**Generated:** 2025-12-17
+**Audit Status:** ✅ COMPLIANT (historical Sprint 9 snapshot)
 
 ---
 
@@ -232,6 +239,6 @@ The DutchBay EPC model codebase correctly implements the contract gateway patter
 
 ---
 
-**Audit Completed:** 2025-12-17 12:15 PM IST  
-**Auditor:** AI Assistant - Sprint 9 Code Review  
+**Audit Completed:** 2025-12-17 12:15 PM IST
+**Auditor:** AI Assistant - Sprint 9 Code Review
 **Confidence Level:** High (100% - automated search verification)

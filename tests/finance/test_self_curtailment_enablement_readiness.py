@@ -60,6 +60,7 @@ _DEMO_FEEDER_DSS = """\
 ! NOT the Kalpitiya / Puttalam CEB 33 kV distribution feeder — carries NO site physics.
 ! Exists solely so grid.qsts.feeder_model_path resolves to a real file in the demo test.
 Clear
+Set DefaultBaseFrequency=50
 New Circuit.demo923 basekv=33 pu=1.0 phases=3 bus1=sourcebus mvasc3=900
 New Line.l1 bus1=sourcebus bus2=poc phases=3 r1=0.6 x1=6.0 length=1
 New Generator.plant bus1=poc phases=3 kv=33 kw=1.0 pf=1.0

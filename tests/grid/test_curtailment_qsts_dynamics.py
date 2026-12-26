@@ -37,6 +37,7 @@ from analytics.grid.curtailment_qsts import run_qsts_curtailment  # noqa: E402
 # from physical quantities, not from the solver exit flag.
 _FEEDER_DSS = textwrap.dedent("""\
     Clear
+    Set DefaultBaseFrequency=50
     New Circuit.dutchbay basekv=33 pu=1.0 phases=3 bus1=source
     New Line.l1 bus1=source bus2=poc length=1 r1=0.1 x1=0.3 c1=0
     New Generator.plant bus1=poc phases=3 kv=33 kw=0 pf=1.0 model=1
