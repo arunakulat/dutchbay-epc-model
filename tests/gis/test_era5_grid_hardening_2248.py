@@ -238,3 +238,44 @@ def test_assemble_grids_and_spatial_representativeness_reject_overflow_and_accep
     ]
     with pytest.raises(ValueError, match="overflowed to non-finite"):
         spatial_representativeness(cells_f64_spread_overflow, 3)
+
+
+def test_downscale_clamps_hull_preventing_cf_overshoot_and_refuses_unphysical_inputs() -> (
+    None
+):
+    """#2911: steep coarse CF=0.90 gradient never overshoots 1.0, and negative ws / CF>1 fail loud."""
+    coarse = GridSpec("coarse", 8.0, 79.8, n=2, cell_deg=0.25, mode="native")
+    # Same-footprint fine grid has outer cell centres in the half-cell rim outside coarse centres:
+    # linear extrapolation previously yielded CF = 1.075 > 1.0 on a 0.20 -> 0.90 gradient.
+    fine = GridSpec("fine", 8.0, 79.8, n=4, cell_deg=0.125, mode="interpolated")
+    steep_cf = np.array([[0.20, 0.90], [0.20, 0.90]], dtype=np.float32)
+    steep_ws = np.array([[0.5, 14.0], [0.5, 14.0]], dtype=np.float32)
+
+    out = downscale_bilinear(
+        {"capacity_factor": steep_cf, "ws150_mean": steep_ws},
+        coarse,
+        fine,
+    )
+    assert float(out["capacity_factor"].max()) <= 1.0
+    assert float(out["capacity_factor"].max()) <= 0.90 + 1e-6
+    assert float(out["capacity_factor"].min()) >= 0.20 - 1e-6
+    assert float(out["ws150_mean"].min()) >= 0.5 - 1e-6
+
+    # Negative wind speeds and out-of-[0, 1] capacity factors are refused loudly.
+    neg_ws = np.array([[-0.1, 8.0], [7.0, 8.0]], dtype=np.float32)
+    with pytest.raises(ValueError, match="negative wind speeds"):
+        downscale_bilinear({"ws150_mean": neg_ws}, coarse, fine)
+
+    bad_cf = np.array([[0.3, 1.05], [0.3, 0.4]], dtype=np.float32)
+    with pytest.raises(ValueError, match="capacity_factor"):
+        downscale_bilinear({"capacity_factor": bad_cf}, coarse, fine)
+
+    cells = _sample_cells(coarse)
+    neg_cell = [
+        CellResult(cells[0].lat, cells[0].lon, -1.0, 0.4, 15.0),
+        *cells[1:],
+    ]
+    with pytest.raises(ValueError, match="ws150_mean"):
+        assemble_grids(neg_cell, 2)
+    with pytest.raises(ValueError, match="ws150_mean"):
+        order_cell_results(neg_cell, coarse)

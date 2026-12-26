@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import logging
 import math
+import numbers
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Tuple
 
@@ -186,49 +187,194 @@ def slope_aspect_hillshade(
     }
 
 
+def _is_bool_scalar(value: Any) -> bool:
+    return isinstance(value, bool) or (
+        type(value).__name__ in ("bool", "bool_")
+        and type(value).__module__.startswith("numpy")
+    )
+
+
+def _validate_finite_bbox(raw_bbox: Any, *, field: str = "bbox") -> BBox:
+    """Validate ``(west, south, east, north)`` as 4 finite real non-boolean numbers."""
+    if not isinstance(raw_bbox, (tuple, list)) or len(raw_bbox) != 4:
+        raise ValueError(
+            f"{field} must be a 4-element (west, south, east, north) sequence; "
+            f"got {raw_bbox!r}"
+        )
+    coords: list[float] = []
+    for idx, item in enumerate(raw_bbox):
+        if _is_bool_scalar(item) or not isinstance(item, numbers.Real):
+            raise ValueError(
+                f"{field}[{idx}] must be a finite real number (not bool); got {item!r}"
+            )
+        val = float(item)
+        if not math.isfinite(val):
+            raise ValueError(f"{field}[{idx}] must be finite; got {item!r}")
+        coords.append(val)
+    west, south, east, north = coords[0], coords[1], coords[2], coords[3]
+    if west >= east or south >= north:
+        raise ValueError(
+            f"{field} must be (west, south, east, north) with west<east and south<north, "
+            f"got {raw_bbox!r}"
+        )
+    return (west, south, east, north)
+
+
 def load_dem(
-    path: str | Path, bbox: BBox | None = None
+    path: str | Path,
+    bbox: BBox | None = None,
+    *,
+    dst_crs: str | None = None,
 ) -> Tuple[np.ndarray, BBox, bool]:
-    """Load a local DEM GeoTIFF and (optionally) clip it to ``bbox``.
+    """Load a local DEM GeoTIFF, optionally warping to ``dst_crs`` and clipping to ``bbox``.
 
     NEVER fetches from the network — the DEM tile is a LOCAL config/arg path (mosaicing of
     remote tiles happens out of band; this ingester consumes an already-local file). When
-    ``bbox`` is ``None`` the full raster extent is returned.
+    ``bbox`` is ``None`` the full raster extent is returned. When ``dst_crs`` is provided
+    and differs from the source raster CRS, continuous elevation pixels are genuinely
+    warped with ``Resampling.bilinear`` (#2911) rather than re-tagged in place.
 
     Args:
         path: Local ``.tif`` DEM path.
-        bbox: Optional ``(west, south, east, north)`` clip window in the DEM CRS.
+        bbox: Optional ``(west, south, east, north)`` clip window (in ``dst_crs`` when
+            ``dst_crs`` is supplied, otherwise in the DEM's native CRS).
+        dst_crs: Optional target CRS string (e.g. ``"EPSG:4326"``).
 
     Returns:
-        ``(elevation, bbox, is_geographic)`` — the (clipped) north-up elevation grid, its
-        actual bbox, and whether the DEM CRS is geographic (degree-spaced, e.g. EPSG:4326;
-        GLO-30's native grid). ``is_geographic`` drives the automatic degree→metre pixel
-        conversion so slope is physically correct for a native GLO-30 tile. A DEM with no
-        CRS is treated as non-geographic (raw spacing kept, as for a projected grid).
+        ``(elevation, bbox, is_geographic)`` — the north-up elevation grid, its achieved
+        bbox in the output CRS, and whether the output CRS is geographic.
     """
     rasterio = _require_rasterio()
+    from rasterio.crs import CRS
+    from rasterio.errors import WindowError
+    from rasterio.transform import from_bounds as transform_from_bounds
+    from rasterio.warp import (
+        Resampling,
+        calculate_default_transform,
+        reproject,
+        transform_bounds,
+    )
+    from rasterio.windows import Window
     from rasterio.windows import from_bounds as window_from_bounds
 
+    validated_bbox = _validate_finite_bbox(bbox) if bbox is not None else None
+
     with rasterio.open(path) as src:
-        crs = src.crs
-        is_geographic = bool(crs is not None and crs.is_geographic)
-        if bbox is None:
-            arr = src.read(1)
-            b = src.bounds
-            out_bbox: BBox = (b.left, b.bottom, b.right, b.top)
-        else:
-            west, south, east, north = bbox
-            window = window_from_bounds(
-                west, south, east, north, transform=src.transform
+        src_crs = src.crs
+        target_crs = CRS.from_string(dst_crs) if dst_crs is not None else src_crs
+        if dst_crs is not None and src_crs is None:
+            raise ValueError(
+                f"DEM GeoTIFF {path} has no CRS; cannot verify or warp to {dst_crs!r}"
             )
-            window = window.round_offsets().round_lengths()
-            arr = src.read(1, window=window)
-            win_transform = src.window_transform(window)
-            nrows, ncols = arr.shape
-            w, n = win_transform * (0, 0)
-            e, s = win_transform * (ncols, nrows)
-            out_bbox = (w, s, e, n)
-    return np.asarray(arr, dtype="float32"), out_bbox, is_geographic
+
+        reprojecting = (
+            src_crs is not None and target_crs is not None and src_crs != target_crs
+        )
+        if not reprojecting:
+            eff_crs = target_crs if target_crs is not None else src_crs
+            is_geographic = bool(eff_crs is not None and eff_crs.is_geographic)
+            if validated_bbox is None:
+                raw_arr = src.read(1)
+                b = src.bounds
+                out_bbox = _validate_finite_bbox(
+                    (b.left, b.bottom, b.right, b.top), field="DEM bounds"
+                )
+            else:
+                west, south, east, north = validated_bbox
+                window = (
+                    window_from_bounds(
+                        west, south, east, north, transform=src.transform
+                    )
+                    .round_offsets()
+                    .round_lengths()
+                )
+                try:
+                    window = window.intersection(Window(0, 0, src.width, src.height))
+                except WindowError as exc:
+                    raise ValueError(
+                        f"requested bbox {validated_bbox!r} does not overlap DEM extent"
+                    ) from exc
+                raw_arr = src.read(1, window=window)
+                if raw_arr.size == 0:
+                    raise ValueError(
+                        f"requested bbox {validated_bbox!r} produced an empty DEM window"
+                    )
+                win_transform = src.window_transform(window)
+                nrows, ncols = raw_arr.shape
+                w, n = win_transform * (0, 0)
+                e, s = win_transform * (ncols, nrows)
+                out_bbox = _validate_finite_bbox(
+                    (w, s, e, n), field="clipped DEM bounds"
+                )
+            arr_f32 = np.asarray(raw_arr, dtype="float32")
+            if src.nodata is not None and not math.isnan(float(src.nodata)):
+                arr_f32 = np.where(raw_arr == src.nodata, np.float32("nan"), arr_f32)
+            return arr_f32, out_bbox, is_geographic
+
+        if src_crs is None or target_crs is None:  # pragma: no cover - guarded above
+            raise ValueError("missing CRS for DEM warp")
+        is_geographic = bool(target_crs.is_geographic)
+        full_dst_transform, full_cols, full_rows = calculate_default_transform(
+            src_crs, target_crs, src.width, src.height, *src.bounds
+        )
+        if validated_bbox is None:
+            dst_cols_i = max(1, int(full_cols))
+            dst_rows_i = max(1, int(full_rows))
+            dst_arr = np.full((dst_rows_i, dst_cols_i), float("nan"), dtype="float32")
+            reproject(
+                source=rasterio.band(src, 1),
+                destination=dst_arr,
+                src_transform=src.transform,
+                src_crs=src_crs,
+                dst_transform=full_dst_transform,
+                dst_crs=target_crs,
+                src_nodata=src.nodata,
+                dst_nodata=float("nan"),
+                resampling=Resampling.bilinear,
+            )
+            w, n = full_dst_transform * (0, 0)
+            e, s = full_dst_transform * (dst_cols_i, dst_rows_i)
+            return (
+                dst_arr,
+                _validate_finite_bbox((w, s, e, n), field="warped DEM bounds"),
+                is_geographic,
+            )
+
+        west, south, east, north = validated_bbox
+        full_tgt_bounds = transform_bounds(src_crs, target_crs, *src.bounds)
+        t_w = max(west, full_tgt_bounds[0])
+        t_s = max(south, full_tgt_bounds[1])
+        t_e = min(east, full_tgt_bounds[2])
+        t_n = min(north, full_tgt_bounds[3])
+        if t_w >= t_e or t_s >= t_n:
+            raise ValueError(
+                f"requested bbox {validated_bbox!r} in {dst_crs} does not overlap "
+                f"warped DEM extent {full_tgt_bounds!r}"
+            )
+        px_w = abs(float(full_dst_transform.a))
+        px_h = abs(float(full_dst_transform.e))
+        dst_cols_i = max(1, int(round((t_e - t_w) / px_w))) if px_w > 0.0 else 1
+        dst_rows_i = max(1, int(round((t_n - t_s) / px_h))) if px_h > 0.0 else 1
+        dst_transform = transform_from_bounds(
+            t_w, t_s, t_e, t_n, dst_cols_i, dst_rows_i
+        )
+        dst_arr = np.full((dst_rows_i, dst_cols_i), float("nan"), dtype="float32")
+        reproject(
+            source=rasterio.band(src, 1),
+            destination=dst_arr,
+            src_transform=src.transform,
+            src_crs=src_crs,
+            dst_transform=dst_transform,
+            dst_crs=target_crs,
+            src_nodata=src.nodata,
+            dst_nodata=float("nan"),
+            resampling=Resampling.bilinear,
+        )
+        return (
+            dst_arr,
+            _validate_finite_bbox((t_w, t_s, t_e, t_n), field="warped DEM bounds"),
+            is_geographic,
+        )
 
 
 def derive_terrain_layers(
@@ -367,17 +513,10 @@ def run_dem_ingest(dem_cfg: Mapping[str, Any]) -> Dict[str, Any]:
 
     raw_bbox = dem_cfg.get("bbox")
     clip_bbox: BBox | None = (
-        (
-            float(raw_bbox[0]),
-            float(raw_bbox[1]),
-            float(raw_bbox[2]),
-            float(raw_bbox[3]),
-        )
-        if raw_bbox is not None
-        else None
+        _validate_finite_bbox(raw_bbox) if raw_bbox is not None else None
     )
 
-    elevation, bbox, is_geographic = load_dem(dem_path, clip_bbox)
+    elevation, bbox, is_geographic = load_dem(dem_path, clip_bbox, dst_crs=crs)
     grids = derive_terrain_layers(
         elevation,
         bbox,
@@ -446,7 +585,8 @@ def main() -> None:  # pragma: no cover - config-driven CLI (no argparse)
         "DEM_INGEST_CONFIG", "wind_resource/config/dem_ingest.yaml"
     )
     full = OmegaConf.to_container(OmegaConf.load(cfg_path), resolve=True)
-    assert isinstance(full, dict)
+    if not isinstance(full, dict):
+        raise ValueError("DEM ingest config must form a mapping")
     dem_cfg = full.get("dem", full)
     summary = run_dem_ingest(dem_cfg)
     print(json.dumps(summary, indent=2, default=str))

@@ -298,3 +298,81 @@ def test_run_exclusion_mask_reads_slope_from_geotiff(tmp_path):
         }
     )
     assert summary["diagnostics"]["cells_excluded_steep"] == 1
+
+
+def test_exclusion_mask_refuses_mismatched_crs_or_bounds_on_slope_geotiff(
+    tmp_path: Path,
+) -> None:
+    """#2911: slope_path CRS and bounds are verified against target crs and bbox (fail closed)."""
+    from rasterio.crs import CRS
+    from rasterio.transform import from_bounds
+
+    from analytics.gis.geotiff_export import write_geotiff
+
+    slope = _flat_slope(2.0).astype("float32")
+
+    # 1. Mismatched CRS (EPSG:32644 slope raster fed into EPSG:4326 exclusion mask).
+    utm_tif = tmp_path / "slope_utm.tif"
+    with rasterio.open(
+        utm_tif,
+        "w",
+        driver="GTiff",
+        height=NROWS,
+        width=NCOLS,
+        count=1,
+        dtype="float32",
+        crs=CRS.from_epsg(32644),
+        transform=from_bounds(400_000.0, 900_000.0, 401_000.0, 901_000.0, NCOLS, NROWS),
+    ) as dst:
+        dst.write(slope, 1)
+
+    with pytest.raises(ValueError, match="CRS"):
+        run_exclusion_mask(
+            {
+                "slope_path": str(utm_tif),
+                "bbox": list(BBOX),
+                "slope_max": 10.0,
+                "out_path": str(tmp_path / "out_crs.tif"),
+                "manifest_path": str(tmp_path / "m_crs.json"),
+                "crs": "EPSG:4326",
+            }
+        )
+
+    # 2. Same CRS (EPSG:4326) but mismatched geographic bounds.
+    shifted_bbox = (78.0, 7.0, 79.0, 8.0)
+    shifted_tif = tmp_path / "slope_shifted.tif"
+    write_geotiff(slope, shifted_bbox, shifted_tif, provenance={"src": "shifted"})
+
+    with pytest.raises(ValueError, match="bounds"):
+        run_exclusion_mask(
+            {
+                "slope_path": str(shifted_tif),
+                "bbox": list(BBOX),
+                "slope_max": 10.0,
+                "out_path": str(tmp_path / "out_bounds.tif"),
+                "manifest_path": str(tmp_path / "m_bounds.json"),
+            }
+        )
+    with pytest.raises(ValueError, match="bounds"):
+        build_buildable_mask(shifted_tif, BBOX, slope_max=10.0, crs="EPSG:4326")
+
+    # 3. Non-finite, boolean, or wrong-length bboxes fail closed (A2926-03).
+    for bad_bbox in (
+        (float("nan"), 8.0, 80.0, 9.0),
+        (79.0, 8.0, float("inf"), 9.0),
+        (False, 8.0, 80.0, 9.0),
+        (np.bool_(True), 8.0, 80.0, 9.0),
+        (79.0, 8.0, 80.0),
+    ):
+        with pytest.raises(ValueError, match="bbox"):
+            build_buildable_mask(slope, bad_bbox, slope_max=10.0)  # type: ignore[arg-type]
+        with pytest.raises(ValueError, match="bbox"):
+            run_exclusion_mask(
+                {
+                    "slope_array": slope.tolist(),
+                    "bbox": list(bad_bbox),
+                    "slope_max": 10.0,
+                    "out_path": str(tmp_path / "bad_bbox.tif"),
+                    "manifest_path": str(tmp_path / "m_bad.json"),
+                }
+            )
