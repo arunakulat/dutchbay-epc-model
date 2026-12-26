@@ -32,13 +32,21 @@ import json
 import logging
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Dict, List, Optional, cast
+from typing import Any, Dict, List, Mapping, Optional, Tuple, cast
 
 import numpy as np
 import pandas as pd
 import yaml
 
 from analytics.run_manifest import engine_version
+from wind_resource.era5_retrieval import (
+    assert_unique_timestamps,
+    compute_bounded_wind_shear,
+    ensure_confined_child,
+    sanitize_site_slug,
+    select_nearest_era5_cell,
+    validate_lat_lon,
+)
 
 CDS_AVAILABLE = (
     importlib.util.find_spec("cdsapi") is not None
@@ -127,8 +135,13 @@ class ERA5Fetcher:
         self.metadata_dir = self.cache_dir / "metadata"
 
         # Create directories
+        if self.cache_dir.is_symlink():
+            raise ValueError(f"Refusing symlink cache_dir: {self.cache_dir}")
         self.cache_dir.mkdir(parents=True, exist_ok=True)
+        if self.metadata_dir.is_symlink():
+            raise ValueError(f"Refusing symlink metadata_dir: {self.metadata_dir}")
         self.metadata_dir.mkdir(parents=True, exist_ok=True)
+        self._active_target_coords: Optional[Tuple[float, float]] = None
 
         # Load configuration (CCCDIR compliance)
         self._load_config(config_path)
@@ -171,6 +184,9 @@ class ERA5Fetcher:
             self.alpha_min = self.config["wind_shear"]["alpha_min"]
             self.alpha_max = self.config["wind_shear"]["alpha_max"]
             self.alpha_default = self.config["wind_shear"]["alpha_default"]
+            self.reference_height_low = self.config["wind_shear"]["reference_heights"][
+                0
+            ]  # 10m
             self.reference_height = self.config["wind_shear"]["reference_heights"][
                 1
             ]  # 100m
@@ -184,6 +200,43 @@ class ERA5Fetcher:
             f"Config loaded: area_buffer={self.area_buffer}, "
             f"alpha_range=[{self.alpha_min}, {self.alpha_max}]"
         )
+
+    @staticmethod
+    def _validate_location(location: Mapping[str, Any]) -> Tuple[str, float, float]:
+        """Validate ``location`` keys, traversal-free site slug, and finite ``(lat, lon)``."""
+        required_keys = ["name", "lat", "lon"]
+        if not isinstance(location, Mapping) or not all(
+            k in location for k in required_keys
+        ):
+            got = (
+                list(location.keys())
+                if isinstance(location, Mapping)
+                else type(location).__name__
+            )
+            raise ValueError(f"location must contain keys: {required_keys}. Got: {got}")
+        safe_slug = sanitize_site_slug(location["name"], field_name="location['name']")
+        lat_f, lon_f = validate_lat_lon(
+            location["lat"], location["lon"], where="location"
+        )
+        return safe_slug, lat_f, lon_f
+
+    @staticmethod
+    def _validate_iso_date_range(start_date: str, end_date: str) -> Tuple[str, str]:
+        """Validate ``start_date`` and ``end_date`` as ``YYYY-MM-DD`` with ``start <= end``."""
+        if not isinstance(start_date, str) or not isinstance(end_date, str):
+            raise ValueError("start_date and end_date must be 'YYYY-MM-DD' strings")
+        try:
+            start_dt = datetime.strptime(start_date, "%Y-%m-%d").date()
+            end_dt = datetime.strptime(end_date, "%Y-%m-%d").date()
+        except ValueError as exc:
+            raise ValueError(
+                f"Dates must match 'YYYY-MM-DD' format, got start_date={start_date!r}, end_date={end_date!r}"
+            ) from exc
+        if start_dt > end_dt:
+            raise ValueError(
+                f"start_date ({start_date}) must be <= end_date ({end_date})"
+            )
+        return start_dt.isoformat(), end_dt.isoformat()
 
     def download_wind_data(
         self,
@@ -212,29 +265,16 @@ class ERA5Fetcher:
             ws_100m, wd_10m, wd_100m, alpha (wind shear).
 
         Raises:
-            ValueError: If location dict is missing required keys.
+            ValueError: If location dict is missing required keys or invalid.
             RuntimeError: If CDS API request fails.
-
-        Example:
-            >>> location = {'name': 'MySite', 'lat': 8.5, 'lon': 80.0}
-            >>> csv_file = fetcher.download_wind_data(
-            ...     location=location,
-            ...     start_date='2020-01-01',
-            ...     end_date='2020-12-31'
-            ... )
-            >>> print(f"Data saved to: {csv_file}")
         """
-        # Validate location
-        required_keys = ["name", "lat", "lon"]
-        if not all(k in location for k in required_keys):
-            raise ValueError(
-                f"location must contain keys: {required_keys}. "
-                f"Got: {list(location.keys())}"
-            )
+        safe_slug, lat_f, lon_f = self._validate_location(location)
+        start_iso, end_iso = self._validate_iso_date_range(start_date, end_date)
 
-        # Generate cache filename
-        cache_file = self.cache_dir / (
-            f"era5_{location['name'].lower()}_" f"{start_date}_to_{end_date}.csv"
+        # Generate confined cache filename
+        cache_file = ensure_confined_child(
+            self.cache_dir,
+            f"era5_{safe_slug}_{start_iso}_to_{end_iso}.csv",
         )
 
         # Check cache
@@ -243,16 +283,20 @@ class ERA5Fetcher:
             return cache_file
 
         logger.info(f"Downloading ERA5 data for {location['name']}...")
-        logger.info(f"  Period: {start_date} to {end_date}")
-        logger.info(f"  Location: {location['lat']:.2f}°N, {location['lon']:.2f}°E")
+        logger.info(f"  Period: {start_iso} to {end_iso}")
+        logger.info(f"  Location: {lat_f:.2f}°N, {lon_f:.2f}°E")
 
         # Download from CDS API
         nc_file = self._download_from_cds(
-            location=location, start_date=start_date, end_date=end_date
+            location=location, start_date=start_iso, end_date=end_iso
         )
 
-        # Convert to CSV
-        df = self._convert_netcdf_to_dataframe(nc_file)
+        # Convert to DataFrame at the nearest grid cell to (lat_f, lon_f)
+        self._active_target_coords = (lat_f, lon_f)
+        try:
+            df = self._convert_netcdf_to_dataframe(nc_file)
+        finally:
+            self._active_target_coords = None
 
         # Calculate wind speed and direction
         df = self._calculate_wind_metrics(df)
@@ -262,7 +306,7 @@ class ERA5Fetcher:
         logger.info(f"Saved processed data: {cache_file}")
 
         # Save metadata
-        self._save_metadata(location, start_date, end_date, cache_file)
+        self._save_metadata(location, start_iso, end_iso, cache_file)
 
         return cache_file
 
@@ -284,14 +328,16 @@ class ERA5Fetcher:
         Raises:
             RuntimeError: If CDS API request fails.
         """
-        nc_file = self.cache_dir / (f"era5_{location['name'].lower()}_raw.nc")
+        safe_slug, lat_f, lon_f = self._validate_location(location)
+        start_iso, end_iso = self._validate_iso_date_range(start_date, end_date)
+        nc_file = ensure_confined_child(self.cache_dir, f"era5_{safe_slug}_raw.nc")
 
         # Define area using config buffer (CCCDIR: no hardcoded 0.5)
         area = [
-            location["lat"] + self.area_buffer,
-            location["lon"] - self.area_buffer,
-            location["lat"] - self.area_buffer,
-            location["lon"] + self.area_buffer,
+            lat_f + self.area_buffer,
+            lon_f - self.area_buffer,
+            lat_f - self.area_buffer,
+            lon_f + self.area_buffer,
         ]
 
         # CDS API request
@@ -304,7 +350,7 @@ class ERA5Fetcher:
                 {
                     "product_type": "reanalysis",
                     "variable": self.variables,  # CCCDIR: from config
-                    "year": self._get_years(start_date, end_date),
+                    "year": self._get_years(start_iso, end_iso),
                     "month": [f"{m:02d}" for m in range(1, 13)],
                     "day": [f"{d:02d}" for d in range(1, 32)],
                     "time": [f"{h:02d}:00" for h in range(24)],
@@ -351,36 +397,95 @@ class ERA5Fetcher:
         end_year = int(end_date.split("-")[0])
         return [str(y) for y in range(start_year, end_year + 1)]
 
-    def _convert_netcdf_to_dataframe(self, nc_file: Path) -> pd.DataFrame:
-        """Convert NetCDF to pandas DataFrame.
+    def _convert_netcdf_to_dataframe(
+        self,
+        nc_file: Path,
+        *,
+        target_lat: Optional[float] = None,
+        target_lon: Optional[float] = None,
+    ) -> pd.DataFrame:
+        """Convert NetCDF to pandas DataFrame after nearest-cell selection and unique-timestamp validation.
 
         Args:
             nc_file: Path to NetCDF file.
+            target_lat: Optional target latitude (degrees) for nearest-cell selection.
+            target_lon: Optional target longitude (degrees) for nearest-cell selection.
 
         Returns:
             DataFrame with columns: timestamp, u10, v10, u100, v100.
         """
+        if (target_lat is None) != (target_lon is None):
+            raise ValueError(
+                "target_lat and target_lon must be supplied together or both omitted"
+            )
+        coords_pair: Optional[Tuple[float, float]] = None
+        if target_lat is not None and target_lon is not None:
+            coords_pair = validate_lat_lon(
+                target_lat, target_lon, where="_convert_netcdf_to_dataframe"
+            )
+        elif self._active_target_coords is not None:
+            coords_pair = self._active_target_coords
+
         _ensure_netcdf_abi_qualified()
         xr_mod = globals().get("xr") or importlib.import_module("xarray")
-        ds = xr_mod.open_dataset(nc_file)
+        raw_ds = xr_mod.open_dataset(nc_file)
+        try:
+            ds = raw_ds
+            sizes = getattr(ds, "sizes", None)
+            has_multi_spatial = isinstance(sizes, Mapping) and any(
+                int(dim_size) > 1
+                for dim_name, dim_size in sizes.items()
+                if dim_name not in ("time", "valid_time")
+            )
+            if has_multi_spatial and coords_pair is None:
+                raise ValueError(
+                    f"Multi-cell ERA5 dataset {nc_file} requires target_lat and target_lon "
+                    "for nearest-cell selection (refusing silent multi-cell flattening)"
+                )
+            if coords_pair is not None:
+                ds = select_nearest_era5_cell(ds, coords_pair[0], coords_pair[1])
 
-        # Extract nearest point (should be single point due to small area)
-        df = ds.to_dataframe().reset_index()
+            df = ds.to_dataframe().reset_index()
+        finally:
+            close_fn = getattr(raw_ds, "close", None)
+            if callable(close_fn):
+                close_fn()
 
-        # Rename columns
-        df = df.rename(
-            columns={
-                "time": "timestamp",
-                "u10": "u10",
-                "v10": "v10",
-                "u100": "u100",
-                "v100": "v100",
-            }
-        )
+        # Rename standard ERA5 time/variable columns
+        rename_map: Dict[str, str] = {}
+        if "timestamp" not in df.columns:
+            if "valid_time" in df.columns:
+                rename_map["valid_time"] = "timestamp"
+            elif "time" in df.columns:
+                rename_map["time"] = "timestamp"
+        for src_col, dst_col in (
+            ("10m_u_component_of_wind", "u10"),
+            ("10m_v_component_of_wind", "v10"),
+            ("100m_u_component_of_wind", "u100"),
+            ("100m_v_component_of_wind", "v100"),
+        ):
+            if dst_col not in df.columns and src_col in df.columns:
+                rename_map[src_col] = dst_col
+        if rename_map:
+            df = df.rename(columns=rename_map)
 
-        # Keep only required columns
-        df = df[["timestamp", "u10", "v10", "u100", "v100"]].copy()
+        required_cols = ["timestamp", "u10", "v10", "u100", "v100"]
+        missing_cols = [c for c in required_cols if c not in df.columns]
+        if missing_cols:
+            raise KeyError(
+                f"ERA5 NetCDF {nc_file} is missing required columns {missing_cols}; "
+                f"got {list(df.columns)}"
+            )
 
+        assert_unique_timestamps(df["timestamp"], where=f"ERA5 NetCDF {nc_file}")
+        for comp_col in ("u10", "v10", "u100", "v100"):
+            vals = np.asarray(df[comp_col].to_numpy(), dtype="float64")
+            if not np.all(np.isfinite(vals)):
+                raise ValueError(
+                    f"ERA5 NetCDF {nc_file} column {comp_col!r} contains non-finite values"
+                )
+
+        df = df[required_cols].copy()
         return cast(pd.DataFrame, df)
 
     def _calculate_wind_metrics(self, df: pd.DataFrame) -> pd.DataFrame:
@@ -403,15 +508,17 @@ class ERA5Fetcher:
         df["wd_10m"] = (180 + np.rad2deg(np.arctan2(df["u10"], df["v10"]))) % 360
         df["wd_100m"] = (180 + np.rad2deg(np.arctan2(df["u100"], df["v100"]))) % 360
 
-        # Wind shear exponent (alpha)
-        # ws(h) = ws_ref * (h / h_ref)^alpha
-        # alpha = ln(ws_100 / ws_10) / ln(100 / 10)
-        with np.errstate(divide="ignore", invalid="ignore"):
-            df["alpha"] = np.log(df["ws_100m"] / df["ws_10m"]) / np.log(10.0)
-
-        # Clip alpha to config range (CCCDIR: no hardcoded 0.05, 0.40, 0.143)
-        df["alpha"] = df["alpha"].clip(self.alpha_min, self.alpha_max)
-        df["alpha"] = df["alpha"].fillna(self.alpha_default)
+        # Wind shear exponent (alpha): calm single-level zeros (+/-inf) and 0/0 (NaN)
+        # both resolve to self.alpha_default before clipping to [alpha_min, alpha_max] (#2912).
+        df["alpha"] = compute_bounded_wind_shear(
+            df["ws_10m"].to_numpy(dtype="float64"),
+            df["ws_100m"].to_numpy(dtype="float64"),
+            h_low=float(self.reference_height_low),
+            h_high=float(self.reference_height),
+            alpha_min=float(self.alpha_min),
+            alpha_max=float(self.alpha_max),
+            alpha_default=float(self.alpha_default),
+        )
 
         return df
 
@@ -504,7 +611,9 @@ class ERA5Fetcher:
             "version": engine_version(),
         }
 
-        metadata_file = self.metadata_dir / f"{cache_file.stem}_metadata.json"
+        metadata_file = ensure_confined_child(
+            self.metadata_dir, f"{cache_file.stem}_metadata.json"
+        )
 
         with open(metadata_file, "w") as f:
             json.dump(metadata, f, indent=2)
