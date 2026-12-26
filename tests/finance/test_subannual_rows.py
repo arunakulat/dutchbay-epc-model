@@ -148,7 +148,9 @@ def test_reconciliation_drift_is_zero_or_one_ulp_never_more(
     to the allocation code, and the one-ULP bound above still holds for every figure.
     #2541 (2026-12-20): the EN-206 147 MW / 417.1 GWh figures move it to 523/17, again
     with no change to the allocation code; every figure checked is exact or one ULP off,
-    and none is worse.
+    and none is worse. #2870 (2026-12-26): adding the default-zero
+    ``bess_standby_cost_lkr`` flow key adds 20 exact entries (543/17 across 560 checks;
+    existing off-by-one count unchanged).
     """
     sub = build_subannual_rows(lendercase_annual_rows, QUARTERLY, SEASONAL)
     exact = off_by_one = more_than_one_ulp = total_checked = 0
@@ -171,7 +173,7 @@ def test_reconciliation_drift_is_zero_or_one_ulp_never_more(
     assert more_than_one_ulp == 0, f"{more_than_one_ulp} figures drifted beyond 1 ULP"
     assert exact + off_by_one == total_checked
     assert (exact, off_by_one) == (
-        523,
+        543,
         17,
     ), f"reconciliation drift distribution moved: exact={exact} off_by_one={off_by_one}"
 

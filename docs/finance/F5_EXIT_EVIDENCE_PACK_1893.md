@@ -37,7 +37,7 @@ Committed artifact: [f5_exit_evidence_1893.json](f5_exit_evidence_1893.json) (sc
 - Hybrid BESS (`scenarios/dutchbay_hybrid_bess_2025Q4.yaml`), BESS augmentation (`scenarios/ceb_bess_10mw_capacity_charge.yaml`), and Wind Lot 5B shortfall reference (`scenarios/blue_whale_wind_lot5b_2026.yaml`) all emit exact expected baseline KPI digests with zero `quarterly_sculpting` output.
 
 ### Gate 2 — Monthly Cascade Conservation & Receivables Lag (`PASS`)
-- Checked `440` line sums across `20` operating years and all `22` `LINE_BASIS` entries (`computed`, `time_accrued`, `allocated`): maximum relative reconciliation error vs annual rows is `2.26e-16` (bound `1e-12`).
+- Checked `460` line sums across `20` operating years and all `23` `LINE_BASIS` entries (`computed`, `time_accrued`, `allocated`): maximum relative reconciliation error vs annual rows is `2.26e-16` (bound `1e-12`).
 - Seasonal calendar shape at `cod_month=7` shifts Year-1 monthly CFADS between peak month 7 (`$2,390,916.23`) and trough month 3 (`$761,576.05`), mean `$1,445,299.32`.
 - Independent `TEST-01` single-month hand-cascade oracle matches `build_monthly_cascade_from_annual_rows`: Year-2 Month-7 `net_kwh`, `revenue_lkr`, `ebitda_lkr`, `cfads_final_lkr` and `cfads_usd` errors are all `0.0`; hybrid hedged BESS + statutory charges oracle matches at `0.0` error across all 5 metrics.
 - Offtaker receivables lag (`receivable_days = 30`) exhibits `0.0` LKR EBITDA drift, `0.0` LKR tax drift, and `0.0` LKR project-life telescoping cash drift (`sum(net_collections_adjustment) == 0.0`). Year-9 augmentation capex (`269,174,677.40 LKR`) reconciles cleanly.

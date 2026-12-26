@@ -76,6 +76,7 @@ from .bess_revenue import (
     _DEFAULT_MDSC_FLOOR_SOH,
     _DEFAULT_ROUND_TRIP_EFFICIENCY,
     _SOH_MODEL_GEOMETRIC,
+    bess_rte_for_year,
     mdsc_soh_for_year,
     resolve_bess_specs,
 )
@@ -200,6 +201,10 @@ class LcosSpec:
     augmentation_events: Tuple[Dict[str, Any], ...]
     #: Resolution-time limitations (e.g. opex/capex excluded on a hybrid).
     notes: Tuple[str, ...] = ()
+    #: Optional year-indexed SoH curve for ``soh_model == 'tabular_curve'``.
+    soh_curve: Tuple[float, ...] = ()
+    #: Optional year-indexed AC-AC RTE curve.
+    rte_curve: Tuple[float, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -343,15 +348,22 @@ def resolve_lcos_specs(config: Mapping[str, Any]) -> Optional[List[LcosSpec]]:
             default=float(spec.get("cycles_per_year") or _DEFAULT_CYCLES_PER_YEAR),
         )
         # Presence check, not truthiness: a legal explicit RTE of 0.0 must not be silently
-        # replaced by the default (Fable #588). None (absent) -> canonical default.
+        # replaced by the default (Fable #588). None (absent) -> profile RTE curve BoL
+        # entry (when provided) or canonical default.
         _spec_rte = spec.get("round_trip_efficiency")
+        _rte_curve = tuple(spec.get("rte_curve") or ())
+        _default_rte = (
+            float(_spec_rte)
+            if _spec_rte is not None
+            else (
+                float(_rte_curve[0]) if _rte_curve else _DEFAULT_ROUND_TRIP_EFFICIENCY
+            )
+        )
         rte = _ratio(
             revenue.get("round_trip_efficiency"),
             tech=name,
             field="round_trip_efficiency",
-            default=float(
-                _spec_rte if _spec_rte is not None else _DEFAULT_ROUND_TRIP_EFFICIENCY
-            ),
+            default=_default_rte,
         )
         default_dod = (
             _DEFAULT_DOD_CAPACITY_CHARGE
@@ -369,6 +381,17 @@ def resolve_lcos_specs(config: Mapping[str, Any]) -> Optional[List[LcosSpec]]:
                 f"capacity-charge LCOS assumes {cycles:g} cycles/yr at "
                 f"{dod:g} depth-of-discharge — actual dispatch is set by CEB and not "
                 "simulated."
+            )
+        elif model == "capacity_charge_plus_night_peak":
+            notes.append(
+                f"combined capacity-charge + night-peak LCOS assumes {cycles:g} "
+                f"cycles/yr at {dod:g} depth-of-discharge — actual dispatch is not "
+                "simulated."
+            )
+        elif model == "held":
+            notes.append(
+                "held BESS carries zero operational revenue throughput — LCOS is "
+                "undefined (present value of discharged energy is zero)."
             )
         elif model == "energy_tariff":
             # Parallel fixed-dispatch-basis note (#596). Post-M1 (#557) the energy-tariff
@@ -448,6 +471,8 @@ def resolve_lcos_specs(config: Mapping[str, Any]) -> Optional[List[LcosSpec]]:
                 soh_floor=float(spec.get("mdsc_floor_soh", _DEFAULT_MDSC_FLOOR_SOH)),
                 augmentation_events=tuple(spec.get("augmentation_events") or ()),
                 notes=tuple(notes),
+                soh_curve=tuple(spec.get("soh_curve") or ()),
+                rte_curve=_rte_curve,
             )
         )
     return out
@@ -495,6 +520,9 @@ def compute_lcos(spec: LcosSpec, *, wacc: float, project_years: int) -> LcosResu
         "mdsc_fade_pct_annual": spec.soh_fade_pct_annual,
         "mdsc_floor_soh": spec.soh_floor,
         "augmentation_events": list(spec.augmentation_events),
+        "soh_curve": spec.soh_curve,
+        "rte_curve": spec.rte_curve,
+        "round_trip_efficiency": spec.round_trip_efficiency,
     }
 
     # Cashflow arrays indexed by period: index 0 = t0 (capex), index t = operating year t.
@@ -509,23 +537,24 @@ def compute_lcos(spec: LcosSpec, *, wacc: float, project_years: int) -> LcosResu
     # exports. bess_revenue's energy_tariff branch exports the FULL nameplate energy per
     # cycle (energy_mwh x cycles x RTE, NO depth-of-discharge factor), so applying the 0.40
     # energy_tariff DoD here double-derated the LCOS denominator and overstated the reported
-    # LCOS by 1/0.40 = 2.5x. Only a capacity_charge (availability-tolling) BESS is dispatched
-    # to a fractional DoD on call; gate by revenue_model (not by the default) so the fix holds
-    # even if a scenario overrides revenue.depth_of_discharge.
+    # LCOS by 1/0.40 = 2.5x. Only capacity_charge and capacity_charge_plus_night_peak are
+    # derated by depth_of_discharge; held units carry zero operational throughput.
     dod_factor = (
-        spec.depth_of_discharge if spec.revenue_model == "capacity_charge" else 1.0
+        spec.depth_of_discharge
+        if spec.revenue_model in ("capacity_charge", "capacity_charge_plus_night_peak")
+        else 1.0
     )
     for t in range(1, horizon + 1):
         opex_cf[t] = spec.opex_usd_per_year * (1.0 + spec.opex_escalation_pct) ** (
             t - 1
         )
+        if spec.revenue_model == "held":
+            energy_cf[t] = 0.0
+            continue
         soh = mdsc_soh_for_year(soh_lookup, t - 1)
+        rte_t = bess_rte_for_year(soh_lookup, t - 1)
         energy_cf[t] = (
-            spec.energy_per_cycle_mwh
-            * spec.cycles_per_year
-            * dod_factor
-            * spec.round_trip_efficiency
-            * soh
+            spec.energy_per_cycle_mwh * spec.cycles_per_year * dod_factor * rte_t * soh
         )
     for event in spec.augmentation_events:
         year = int(event["year"])

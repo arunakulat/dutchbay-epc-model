@@ -1041,6 +1041,7 @@ def _extract_spv_cashflow_series(
         rev_usd = float(row["revenue_usd"])
         stat_usd = float(row.get("total_statutory_deductions_lkr", _ZERO)) / fx
         sfee_usd = float(row.get("senior_fee_lkr", _ZERO)) / fx
+        standby_usd = float(row.get("bess_standby_cost_lkr", _ZERO)) / fx
         baug_usd = float(row.get("bess_augmentation_capex_lkr", _ZERO)) / fx
 
         ds_usd = (
@@ -1073,7 +1074,9 @@ def _extract_spv_cashflow_series(
                 if haircut_adj >= _ZERO
                 else haircut_adj / (_UNIT + h)
             )
-            lev_tax_raw = (rev_usd - opex_vat_usd - stat_usd - sfee_usd) - posttax_lev
+            lev_tax_raw = (
+                rev_usd - opex_vat_usd - stat_usd - standby_usd - sfee_usd
+            ) - posttax_lev
             if lev_tax_raw < -tol:
                 raise SpvLandOwnershipWaterfallError(
                     f"Recovered negative levered tax in year {idx + 1}: {lev_tax_raw}."
@@ -1081,7 +1084,9 @@ def _extract_spv_cashflow_series(
             tax_usd = _ZERO if lev_tax_raw < _ZERO else lev_tax_raw
             levered_tax_rows += 1
             if ed_row.get("cf_after_debt_usd") is not None:
-                raw_posttax_lev = rev_usd - opex_vat_usd - stat_usd - sfee_usd - tax_usd
+                raw_posttax_lev = (
+                    rev_usd - opex_vat_usd - stat_usd - standby_usd - sfee_usd - tax_usd
+                )
                 haircut_lev = (
                     raw_posttax_lev * (_UNIT - h)
                     if raw_posttax_lev >= _ZERO
@@ -1120,7 +1125,9 @@ def _extract_spv_cashflow_series(
         taxes.append(tax_usd)
         balloon_series.append(balloon_usd)
         wht_cash_series.append(wht_usd)
-        others.append(stat_usd + sfee_usd + baug_usd + wht_usd + balloon_usd)
+        others.append(
+            stat_usd + sfee_usd + standby_usd + baug_usd + wht_usd + balloon_usd
+        )
 
     if levered_tax_rows == len(annual_rows):
         tax_basis = "levered_equity_rows"

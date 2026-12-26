@@ -116,6 +116,7 @@ FLOW_KEYS: frozenset[str] = frozenset(
         "total_statutory_deductions_lkr",
         "opex_usd",
         "opex_lkr",
+        "bess_standby_cost_lkr",
         "senior_fee_lkr",
         "ebitda_lkr",
         "pretax_cfads_lkr",

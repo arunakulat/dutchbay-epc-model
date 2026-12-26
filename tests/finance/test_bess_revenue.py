@@ -201,7 +201,12 @@ def test_malformed_bess_fails_loud(block, match):
 
 
 def test_supported_models():
-    assert SUPPORTED_BESS_REVENUE_MODELS == ("capacity_charge", "energy_tariff")
+    assert SUPPORTED_BESS_REVENUE_MODELS == (
+        "capacity_charge",
+        "energy_tariff",
+        "held",
+        "capacity_charge_plus_night_peak",
+    )
 
 
 @pytest.mark.parametrize("bad", [float("nan"), float("inf"), float("-inf")])
