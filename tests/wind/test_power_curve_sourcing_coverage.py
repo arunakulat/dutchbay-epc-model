@@ -40,7 +40,7 @@ from wind_resource.power_curve_sourcing import (
 
 def test_fetch_oedb_rejects_blank_turbine_type() -> None:
     with pytest.raises(ValueError, match="turbine_type is required"):
-        fetch_oedb_power_curve("  ", manufacturer="Ghost")
+        fetch_oedb_power_curve("  ", hub_height_m=120.0, manufacturer="Ghost")
 
 
 def test_fetch_oedb_raises_when_no_power_curve(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -58,7 +58,7 @@ def test_fetch_oedb_raises_when_no_power_curve(monkeypatch: pytest.MonkeyPatch) 
     monkeypatch.setitem(sys.modules, "windpowerlib", fake_module)
 
     with pytest.raises(ValueError, match="No power curve in the oedb library"):
-        fetch_oedb_power_curve("NoCurve/9999", manufacturer="Ghost")
+        fetch_oedb_power_curve("NoCurve/9999", hub_height_m=120.0, manufacturer="Ghost")
 
 
 # ── validate_power_curve: the three remaining flag branches (190, 194, 196) ───
@@ -77,6 +77,8 @@ def test_validate_flags_negative_power() -> None:
         rated_capacity_kw=1000,
         wind_speeds_ms=[3.0, 4.0, 5.0],
         power_kw=[0.0, -10.0, 1000.0],
+        cut_in_ms=3.0,
+        cut_out_ms=25.0,
     )
     assert any("power must be non-negative" in i for i in validate_power_curve(pc))
 
@@ -89,6 +91,8 @@ def test_validate_flags_non_positive_rated() -> None:
         rated_capacity_kw=0.0,
         wind_speeds_ms=[3.0, 4.0, 5.0],
         power_kw=[0.0, 500.0, 1000.0],
+        cut_in_ms=3.0,
+        cut_out_ms=25.0,
     )
     issues = validate_power_curve(pc)
     assert any("rated_capacity_kw must be positive" in i for i in issues)
@@ -233,7 +237,7 @@ def test_from_wasp_wtg_bad_air_density_defaults(tmp_path) -> None:
     # _density() swallowed the ValueError and reported the 1.225 default.
     assert pc.provenance["air_density_kgm3"] == 1.225
     assert pc.rated_capacity_kw == 10000.0
-    # cut-in/out fall back to defaults (no StartStopStrategy present).
+    # No StartStopStrategy: the cut-in and cut-out are read from the points.
     assert pc.cut_in_ms == 3.0
     assert pc.cut_out_ms == 25.0
 

@@ -59,7 +59,25 @@ def _infer_cut_in_ms(
     first_pos = next((idx for idx, val in enumerate(power_kw) if val > 10.0**-9), None)
     if first_pos is not None and first_pos > 0:
         return float(wind_speeds_ms[first_pos - 1])
-    return float(wind_speeds_ms[0]) if wind_speeds_ms else 3.0
+    if not wind_speeds_ms:
+        raise ValueError("the power curve has no points, so it gives no cut-in speed")
+    return float(wind_speeds_ms[0])
+
+
+def _infer_cut_out_ms(
+    wind_speeds_ms: Sequence[float], power_kw: Sequence[float]
+) -> float:
+    """Return the wind speed at which the curve's own points end production.
+
+    That is the zero-power knot after the last producing one, or the last producing knot
+    when none follows: the mirror of :func:`_infer_cut_in_ms`. No speed is assumed, because
+    turbines differ (22.5 and 25 m/s both stand in committed scenarios).
+    """
+    producing = [idx for idx, val in enumerate(power_kw) if val > 10.0**-9]
+    if not producing or producing[-1] >= len(wind_speeds_ms):
+        raise ValueError("the power curve gives no power, so it gives no cut-out speed")
+    end = min(producing[-1] + 1, len(wind_speeds_ms) - 1)
+    return float(wind_speeds_ms[end])
 
 
 def _linear_interp_at(
@@ -92,10 +110,10 @@ class PowerCurve:
     rated_capacity_kw: float
     wind_speeds_ms: List[float]
     power_kw: List[float]
+    cut_in_ms: float
+    cut_out_ms: float
     hub_heights_m: List[float] = field(default_factory=list)
-    cut_in_ms: float = 3.0
     rated_ms: Optional[float] = None
-    cut_out_ms: float = 25.0
     # IEC thrust-coefficient curve (Ct), aligned to ``wind_speeds_ms``. Populated
     # only when the source provides it (e.g. IEA/DTU reference designs); ``None``
     # for sources that ship power-only. Captured for the oem-parser thrust path (#166).
@@ -163,7 +181,7 @@ def list_oedb_turbines(manufacturer: Optional[str] = None) -> pd.DataFrame:
 def fetch_oedb_power_curve(
     turbine_type: str,
     *,
-    hub_height_m: float = 100.0,
+    hub_height_m: float,
     manufacturer: str = "",
     key: Optional[str] = None,
 ) -> PowerCurve:
@@ -198,11 +216,13 @@ def fetch_oedb_power_curve(
         power_kw=power,
         hub_heights_m=[hub_height_m],
         cut_in_ms=_infer_cut_in_ms(ws, power),
+        cut_out_ms=_infer_cut_out_ms(ws, power),
         rated_ms=_rated_wind_speed(ws, power, rated_kw),
         source="oedb_windpowerlib",
         provenance={
             "dataset": "OpenEnergy Platform (oedb) turbine library",
             "turbine_type": turbine_type,
+            "read_from_points": ["cut_in_ms", "cut_out_ms"],
         },
     )
 
@@ -216,14 +236,25 @@ def manual_power_curve(
     power_kw: Sequence[float],
     *,
     hub_heights_m: Optional[Sequence[float]] = None,
-    cut_in_ms: float = 3.0,
-    cut_out_ms: float = 25.0,
+    cut_in_ms: Optional[float] = None,
+    cut_out_ms: Optional[float] = None,
     certificate: Optional[str] = None,
 ) -> PowerCurve:
-    """Build a curve from manufacturer / spec-sheet points (e.g. Envision EN-171, SG models)."""
+    """Build a curve from manufacturer / spec-sheet points (e.g. Envision EN-171, SG models).
+
+    A cut-in or cut-out speed that is not given is read from the points, and
+    ``provenance["read_from_points"]`` names it.
+    """
     ws = [float(x) for x in wind_speeds_ms]
     power = [float(x) for x in power_kw]
     prov: Dict[str, Any] = {"entry": "manual"}
+    read = [
+        name
+        for name, value in (("cut_in_ms", cut_in_ms), ("cut_out_ms", cut_out_ms))
+        if value is None
+    ]
+    if read:
+        prov["read_from_points"] = read
     if certificate:
         prov["certificate"] = certificate
     return PowerCurve(
@@ -234,9 +265,9 @@ def manual_power_curve(
         wind_speeds_ms=ws,
         power_kw=power,
         hub_heights_m=[float(h) for h in (hub_heights_m or [])],
-        cut_in_ms=cut_in_ms,
+        cut_in_ms=_infer_cut_in_ms(ws, power) if cut_in_ms is None else cut_in_ms,
         rated_ms=_rated_wind_speed(ws, power, float(rated_capacity_kw)),
-        cut_out_ms=cut_out_ms,
+        cut_out_ms=_infer_cut_out_ms(ws, power) if cut_out_ms is None else cut_out_ms,
         source="manual",
         provenance=prov,
     )
@@ -446,6 +477,7 @@ def fetch_turbine_models_curve(
     prov: Dict[str, Any] = {
         "dataset": "NREL turbine-models (BSD-3, reference design)",
         "file": csv.name,
+        "read_from_points": ["cut_in_ms", "cut_out_ms"],
     }
     if thrust is not None:
         prov["has_thrust_coefficient"] = True
@@ -458,6 +490,7 @@ def fetch_turbine_models_curve(
         power_kw=power,
         thrust_coeffs=thrust,
         cut_in_ms=_infer_cut_in_ms(ws, power),
+        cut_out_ms=_infer_cut_out_ms(ws, power),
         rated_ms=_rated_wind_speed(ws, power, rated),
         source="nrel_turbine_models",
         provenance=prov,
@@ -503,13 +536,21 @@ def from_wasp_wtg(
     cut_in = (
         float(_ci)
         if (strat is not None and (_ci := strat.get("LowSpeedCutIn")))
-        else 3.0
+        else _infer_cut_in_ms(ws, power)
     )
     cut_out = (
         float(_co)
         if (strat is not None and (_co := strat.get("HighSpeedCutOut")))
-        else 25.0
+        else _infer_cut_out_ms(ws, power)
     )
+    read = [
+        name
+        for name, attribute in (
+            ("cut_in_ms", "LowSpeedCutIn"),
+            ("cut_out_ms", "HighSpeedCutOut"),
+        )
+        if strat is None or not strat.get(attribute)
+    ]
     return PowerCurve(
         key=key or _slugify(str(desc)),
         manufacturer=manufacturer or "unknown",
@@ -523,6 +564,7 @@ def from_wasp_wtg(
         source="wasp_wtg",
         provenance={
             "file": Path(str(path)).name,
+            **({"read_from_points": read} if read else {}),
             "air_density_kgm3": _density(table),
             "rotor_diameter_m": float(rotor) if rotor else None,
         },
@@ -682,7 +724,7 @@ def from_tabular_file(
         power_kw=power,
         hub_heights_m=[float(h) for h in (hub_heights_m or [])],
         cut_in_ms=_infer_cut_in_ms(ws, power),
-        cut_out_ms=ws[-1] if ws else 25.0,
+        cut_out_ms=ws[-1],
         thrust_coeffs=thrust_coeffs,
         rated_ms=_rated_wind_speed(ws, power, rated),
         source="tabular_import",

@@ -65,7 +65,7 @@ def test_rated_wind_speed_detected() -> None:
 
 
 def test_validate_flags_bad_curves() -> None:
-    mismatch = manual_power_curve("k", "M", "m", 8000, [0, 3, 4], [0, 0])
+    mismatch = manual_power_curve("k", "M", "m", 8000, [0, 3, 4], [0, 100])
     assert any("length mismatch" in i for i in validate_power_curve(mismatch))
     nonmono = manual_power_curve("k", "M", "m", 8000, [0, 4, 3], [0, 1000, 2000])
     assert any("strictly increasing" in i for i in validate_power_curve(nonmono))
@@ -228,6 +228,8 @@ def test_to_yaml_block_emits_thrust_curve_only_when_present() -> None:
         rated_capacity_kw=1000,
         wind_speeds_ms=[3.0, 4.0, 5.0],
         power_kw=[0.0, 500.0, 1000.0],
+        cut_in_ms=3.0,
+        cut_out_ms=25.0,
         thrust_coeffs=[0.8, 0.85, 0.7],
     )
     block = with_ct.to_yaml_block()["k"]
@@ -241,6 +243,8 @@ def test_to_yaml_block_emits_thrust_curve_only_when_present() -> None:
         rated_capacity_kw=1000,
         wind_speeds_ms=[3.0, 4.0, 5.0],
         power_kw=[0.0, 500.0, 1000.0],
+        cut_in_ms=3.0,
+        cut_out_ms=25.0,
     )
     assert "thrust_curve" not in without_ct.to_yaml_block()["k"]
 
@@ -253,6 +257,8 @@ def test_validate_flags_bad_thrust() -> None:
         1000,
         [3.0, 4.0, 5.0],
         [0.0, 500.0, 1000.0],
+        3.0,
+        25.0,
         thrust_coeffs=[0.8],
     )
     assert any("thrust_coeffs length" in i for i in validate_power_curve(bad_len))
@@ -263,6 +269,8 @@ def test_validate_flags_bad_thrust() -> None:
         1000,
         [3.0, 4.0, 5.0],
         [0.0, 500.0, 1000.0],
+        3.0,
+        25.0,
         thrust_coeffs=[0.8, 0.9, 5.0],
     )
     assert any("thrust coefficients" in i for i in validate_power_curve(bad_range))

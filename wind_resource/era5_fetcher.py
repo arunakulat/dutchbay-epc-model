@@ -390,7 +390,7 @@ class ERA5Fetcher:
         return df
 
     def extrapolate_to_hub_height(
-        self, df: pd.DataFrame, hub_height: float = 150.0
+        self, df: pd.DataFrame, hub_height: float
     ) -> pd.DataFrame:
         """Extrapolate wind speed to hub height using power law.
 
@@ -401,7 +401,7 @@ class ERA5Fetcher:
         Args:
             df: DataFrame with ws_100m and alpha columns.
             hub_height: Target hub height in meters. Must be > reference_height
-                from config. Default is 150.0.
+                from config. No default: it is a fact of the project's turbine.
 
         Returns:
             DataFrame with added column 'ws_{hub_height}m' containing

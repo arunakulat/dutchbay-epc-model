@@ -770,12 +770,12 @@ def optimize_layout(
     baseline_x_m: Sequence[float],
     baseline_y_m: Sequence[float],
     min_spacing_diameters: float,
+    turbulence_intensity: float,
     wind_rose_freq: Optional[Sequence[float]] = None,
     exclusion_zones: Optional[Sequence[Sequence[Sequence[float]]]] = None,
     n_turbines: Optional[int] = None,
     initial_x_m: Optional[Sequence[float]] = None,
     initial_y_m: Optional[Sequence[float]] = None,
-    turbulence_intensity: float = 0.10,
     max_iterations: int = 200,
     use_smart_start: bool = True,
     default_sectors: int = 12,
@@ -799,6 +799,7 @@ def optimize_layout(
             uplift is measured against; scored on the SAME PyWake model.
         min_spacing_diameters: minimum inter-turbine spacing in rotor diameters
             (physical spacing = ``min_spacing_diameters * rotor_diameter_m``).
+        turbulence_intensity: the site's ambient TI for the wake closure; no default.
         wind_rose_freq: directional frequency per equal sector (summed to 1); when
             None an omnidirectional rose over ``default_sectors`` sectors is used.
         exclusion_zones: optional list of exclusion polygons (each an ordered list
@@ -808,7 +809,6 @@ def optimize_layout(
         initial_x_m, initial_y_m: optional starting positions (default: the
             baseline, trimmed or padded to ``n_turbines``). Ignored when
             ``use_smart_start`` re-seeds.
-        turbulence_intensity: ambient TI for the wake closure (default 0.10).
         max_iterations: SLSQP driver ``maxiter`` (a solver knob, not physics).
         use_smart_start: seed with PyWake ``smart_start`` (greedy high-AEP,
             spacing-respecting placement) before the gradient polish.
