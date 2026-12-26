@@ -54,12 +54,17 @@ import binascii
 import hashlib
 import hmac
 import json
+import math
 import os
+import threading
 import time
-from typing import Dict, Optional
+from collections import OrderedDict, deque
+from typing import Callable, Dict, Optional
 
-from fastapi import Depends, HTTPException, status
+from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import OAuth2PasswordBearer
+
+from app.api.config import load_serving_security_limits
 
 # --------------------------------------------------------------------------- #
 # Constants (CESSPIT: explicit, documented — not buried magic).
@@ -519,6 +524,147 @@ def login_for_access_token(username: str, password: str) -> str:
         issuer=_jwt_issuer(),
         audience=_jwt_audience(),
     )
+
+
+class SlidingWindowLoginRateLimiter:
+    """Thread-safe, bounded-memory CWE-307 sliding-window failed-login rate limiter.
+
+    Tracks failed login timestamps per ``(client_ip, normalized_username)`` in an
+    LRU-ordered dictionary capped at ``max_tracked_keys`` from
+    ``config/serving/security_and_compute_limits.yaml`` so spoofed unique keys
+    cannot exhaust server memory.
+    """
+
+    def __init__(self, *, clock: Callable[[], float] = time.monotonic) -> None:
+        self._clock = clock
+        self._lock = threading.Lock()
+        self._failures: "OrderedDict[tuple[str, str], deque[float]]" = OrderedDict()
+
+    @staticmethod
+    def _normalize_key(client_ip: str, username: str) -> tuple[str, str]:
+        ip_norm = (client_ip or "").strip() or "unknown"
+        user_norm = (username or "").strip().lower()
+        return (ip_norm, user_norm)
+
+    def _prune_deque(
+        self, key: tuple[str, str], *, cutoff: float
+    ) -> Optional[deque[float]]:
+        dq = self._failures.get(key)
+        if dq is None:
+            return None
+        while dq and dq[0] <= cutoff:
+            dq.popleft()
+        if not dq:
+            del self._failures[key]
+            return None
+        return dq
+
+    def check_retry_after(self, client_ip: str, username: str) -> Optional[int]:
+        """Return ``Retry-After`` seconds if ``(client_ip, username)`` is throttled, else ``None``."""
+        limits = load_serving_security_limits()
+        key = self._normalize_key(client_ip, username)
+        with self._lock:
+            now = self._clock()
+            cutoff = now - limits.login_window_seconds
+            dq = self._prune_deque(key, cutoff=cutoff)
+            if dq is None or len(dq) < limits.login_max_failed_attempts:
+                return None
+            remaining = (dq[0] + limits.login_window_seconds) - now
+            return max(1, int(math.ceil(remaining)))
+
+    def record_failure(self, client_ip: str, username: str) -> None:
+        """Record a failed credential attempt for ``(client_ip, username)`` with bounded LRU eviction."""
+        limits = load_serving_security_limits()
+        key = self._normalize_key(client_ip, username)
+        with self._lock:
+            now = self._clock()
+            cutoff = now - limits.login_window_seconds
+            dq = self._prune_deque(key, cutoff=cutoff)
+            if dq is None:
+                if len(self._failures) >= limits.login_max_tracked_keys:
+                    expired_keys = [
+                        k
+                        for k, timestamps in self._failures.items()
+                        if not timestamps or timestamps[-1] <= cutoff
+                    ]
+                    for k in expired_keys:
+                        del self._failures[k]
+                    while len(self._failures) >= limits.login_max_tracked_keys:
+                        self._failures.popitem(last=False)
+                dq = deque()
+                self._failures[key] = dq
+            dq.append(now)
+            self._failures.move_to_end(key)
+
+    def record_success(self, client_ip: str, username: str) -> None:
+        """Clear prior below-threshold failures on successful authentication."""
+        key = self._normalize_key(client_ip, username)
+        with self._lock:
+            self._failures.pop(key, None)
+
+    def tracked_key_count(self) -> int:
+        """Return current tracked failure-bucket count (for bounded-memory verification)."""
+        with self._lock:
+            return len(self._failures)
+
+    def reset(self) -> None:
+        """Clear all recorded login failure buckets."""
+        with self._lock:
+            self._failures.clear()
+
+
+_login_rate_limiter = SlidingWindowLoginRateLimiter()
+
+
+def get_login_rate_limiter() -> SlidingWindowLoginRateLimiter:
+    """Return the process-wide login rate limiter instance."""
+    return _login_rate_limiter
+
+
+def reset_login_rate_limiter() -> None:
+    """Reset the process-wide login rate limiter (used for deterministic test isolation)."""
+    _login_rate_limiter.reset()
+
+
+def extract_client_ip(request: Optional[Request]) -> str:
+    """Extract peer socket IP without trusting unverified client-supplied forwarding headers."""
+    if request is not None and request.client is not None and request.client.host:
+        return str(request.client.host)
+    return "unknown"
+
+
+def rate_limited_login_for_access_token(
+    username: str,
+    password: str,
+    *,
+    client_ip: str = "unknown",
+    limiter: Optional[SlidingWindowLoginRateLimiter] = None,
+) -> str:
+    """Enforce CWE-307 sliding-window rate limiting around :func:`login_for_access_token`.
+
+    Raises HTTP 429 with a ``Retry-After`` header when ``(client_ip, username)``
+    has reached ``login_max_failed_attempts`` within ``login_window_seconds``.
+    Server misconfigurations (HTTP 500) propagate without incrementing failure counts.
+    """
+    active_limiter = limiter if limiter is not None else _login_rate_limiter
+    retry_after = active_limiter.check_retry_after(client_ip, username)
+    if retry_after is not None:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Too many failed login attempts; please retry later.",
+            headers={"Retry-After": str(retry_after)},
+        )
+    try:
+        token = login_for_access_token(username, password)
+    except AuthError:
+        active_limiter.record_failure(client_ip, username)
+        raise
+    except HTTPException as exc:
+        if exc.status_code == status.HTTP_401_UNAUTHORIZED:
+            active_limiter.record_failure(client_ip, username)
+        raise
+    active_limiter.record_success(client_ip, username)
+    return token
 
 
 def _unauthorized() -> HTTPException:

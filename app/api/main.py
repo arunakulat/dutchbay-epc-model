@@ -44,9 +44,9 @@ import re
 import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Callable, Mapping, Optional, TypeVar
+from typing import Any, Awaitable, Callable, Mapping, Optional, TypeVar
 
-from fastapi import APIRouter, Depends, FastAPI, HTTPException
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import HTMLResponse, Response
 from fastapi.staticfiles import StaticFiles
@@ -56,11 +56,15 @@ from analytics.aep_provenance import AepProvenanceError
 from analytics.aep_reconciliation import AepReconciliationError
 from analytics.executive_workbook import emit_executive_workbook_from_pipeline
 from analytics.schema_guard import ConfigValidationError
+from api.pipeline_api import (
+    configure_compute_runner as configure_pipeline_compute_runner,
+)
 from api.pipeline_api import router as pipeline_router
 from api.sensitivity_api import SensitivityInput, SensitivityTornadoRow, run_tornado
 from app.api.auth import (
+    extract_client_ip,
     get_current_subject,
-    login_for_access_token,
+    rate_limited_login_for_access_token,
     security_posture_booleans,
 )
 from app.api.config import SYNC_ROUTE_MAX_CONCURRENCY, SYNC_ROUTE_TIMEOUT_SECONDS
@@ -261,13 +265,18 @@ class TokenResponse(BaseModel):
 
 
 @public_router.post("/token", response_model=TokenResponse, tags=["auth"])
-def issue_token(credentials: TokenRequest) -> TokenResponse:
+def issue_token(credentials: TokenRequest, request: Request) -> TokenResponse:
     """Exchange a username + password for a short-lived bearer JWT.
 
-    Returns a 401 on bad credentials and a 500 if the server's signing secret
-    (``DUTCHBAY_JWT_SECRET``) is unconfigured (fail-closed).
+    Returns a 401 on bad credentials, a 429 (with ``Retry-After``) when the
+    ``(client_ip, username)`` sliding-window rate limit is exceeded, and a 500
+    if the server's signing secret (``DUTCHBAY_JWT_SECRET``) is unconfigured.
     """
-    token = login_for_access_token(credentials.username, credentials.password)
+    token = rate_limited_login_for_access_token(
+        credentials.username,
+        credentials.password,
+        client_ip=extract_client_ip(request),
+    )
     return TokenResponse(access_token=token)
 
 
@@ -318,7 +327,7 @@ def _discard_task_result(task: "asyncio.Future[Any]") -> None:
 async def _run_with_timeout(
     func: Callable[..., _T],
     *args: Any,
-    timeout: float = SYNC_ROUTE_TIMEOUT_SECONDS,
+    timeout: Optional[float] = None,
 ) -> _T:
     """Run a blocking callable in the threadpool, concurrency-bounded and time-limited.
 
@@ -336,6 +345,7 @@ async def _run_with_timeout(
     ceiling bounds the *client* wait, not the work (honest: no silent over-promise). Exceptions
     raised by ``func`` (e.g. the fail-loud ``HTTPException(400)``) propagate unchanged.
     """
+    effective_timeout = SYNC_ROUTE_TIMEOUT_SECONDS if timeout is None else timeout
     sem = _get_compute_semaphore()
     if sem is not None and sem.locked():
         # Every slot taken (including timed-out computes still running) — shed, don't queue.
@@ -353,12 +363,22 @@ async def _run_with_timeout(
     task: "asyncio.Task[_T]" = asyncio.ensure_future(_guarded())
     task.add_done_callback(_discard_task_result)
     try:
-        return await asyncio.wait_for(asyncio.shield(task), timeout=timeout)
+        return await asyncio.wait_for(asyncio.shield(task), timeout=effective_timeout)
     except asyncio.TimeoutError as exc:
         raise HTTPException(
             status_code=504,
-            detail=f"Computation exceeded the {timeout:g}s server time limit.",
+            detail=(
+                f"Computation exceeded the {effective_timeout:g}s server time limit."
+            ),
         ) from exc
+
+
+def _pipeline_compute_runner(func: Callable[..., Any], payload: Any) -> Awaitable[Any]:
+    """Bind ``api.pipeline_api`` HTTP routes to ``_run_with_timeout``."""
+    return _run_with_timeout(func, payload)
+
+
+configure_pipeline_compute_runner(_pipeline_compute_runner)
 
 
 def _finance_case(scenario: Mapping[str, Any]) -> dict[str, Any]:

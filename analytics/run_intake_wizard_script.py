@@ -867,6 +867,7 @@ function update() {
 }
 
 function download() {
+  flushCurrentStep();
   update();
   const blob = new Blob([$('#out').value + '\n'], { type: 'application/json' });
   const a = document.createElement('a');
@@ -876,6 +877,7 @@ function download() {
 }
 
 async function finishIntake() {
+  flushCurrentStep();
   update();
   download();
   const status = document.getElementById('finish-status');

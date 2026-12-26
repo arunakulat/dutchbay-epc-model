@@ -1080,6 +1080,16 @@ def pytest_collection_modifyitems(
             item.add_marker(skip_qualification)
 
 
+@pytest.fixture(autouse=True)
+def _reset_serving_login_rate_limiter() -> Iterator[None]:
+    """Isolate in-memory CWE-307 login rate-limiter buckets across test functions."""
+    from app.api.auth import reset_login_rate_limiter
+
+    reset_login_rate_limiter()
+    yield
+    reset_login_rate_limiter()
+
+
 __all__ = [
     # Path setup
     "REPO_ROOT",

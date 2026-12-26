@@ -17,6 +17,7 @@ the asynchronous live-ERA5 path (roadmap Sprint 2) when AEP must be recomputed.
 
 from __future__ import annotations
 
+import math
 from functools import lru_cache
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -25,6 +26,7 @@ import yaml
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from analytics.scenario_loader import load_scenario_config
+from app.api.config import load_serving_security_limits
 from finance.cashflow_v14_params import with_project_life
 
 #: Repo root, resolved relative to this file (app/models/inputs.py → parents[2]).
@@ -195,6 +197,44 @@ class WindFarmInputs(BaseModel):
     # Optional debt knobs (inherited from the variant when omitted)
     debt_ratio: Optional[float] = Field(None, ge=0, le=1)
     target_dscr: Optional[float] = Field(None, gt=0)
+
+    @field_validator("num_turbines", "hub_height_m", mode="before")
+    @classmethod
+    def _reject_boolean_physical_scalars(cls, value: Any) -> Any:
+        if isinstance(value, bool) or (
+            type(value).__name__ in ("bool", "bool_")
+            and type(value).__module__.startswith("numpy")
+        ):
+            raise ValueError("boolean value is not a valid physical quantity")
+        return value
+
+    @field_validator("num_turbines")
+    @classmethod
+    def _enforce_num_turbines_upper_bound(cls, value: Optional[int]) -> Optional[int]:
+        if value is None:
+            return None
+        limits = load_serving_security_limits()
+        if value > limits.max_num_turbines:
+            raise ValueError(
+                f"num_turbines ({value}) exceeds configured maximum "
+                f"({limits.max_num_turbines})"
+            )
+        return value
+
+    @field_validator("hub_height_m")
+    @classmethod
+    def _enforce_hub_height_upper_bound(cls, value: Optional[float]) -> Optional[float]:
+        if value is None:
+            return None
+        if not math.isfinite(value):
+            raise ValueError("hub_height_m must be finite")
+        limits = load_serving_security_limits()
+        if value > limits.max_hub_height_m:
+            raise ValueError(
+                f"hub_height_m ({value}) exceeds configured maximum "
+                f"({limits.max_hub_height_m})"
+            )
+        return value
 
     @field_validator("scenario_variant")
     @classmethod
