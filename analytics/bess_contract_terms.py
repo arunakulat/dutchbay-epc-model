@@ -330,6 +330,7 @@ def contract_terms_result(
     ``answers`` holds the questionnaire's answer for each term id. A term with no answer
     is an open question.
     """
+    from finance.bess_contract_profile_verify import verify_bess_contract_profile
     from finance.bess_contract_profiles import load_bess_contract_profile
 
     terms = load_contract_terms()
@@ -367,6 +368,12 @@ def contract_terms_result(
             }
         )
     profile = load_bess_contract_profile(profile_id)
+    receipt = verify_bess_contract_profile(profile)
+    if receipt.profile_id != profile_id:
+        raise ValueError(
+            f"Verified BESS contract profile_id {receipt.profile_id!r} "
+            f"does not match requested {profile_id!r}"
+        )
     return {
         "evidence_kind": SYNTHETIC,
         "contract_profile": profile_id,

@@ -23,11 +23,18 @@ from analytics.grid.capabilities.shared_bess_ledger import (
 from analytics.run_manifest import config_sha256
 from analytics.scenario_loader import load_scenario_config
 from analytics.storage_dispatch_contracts import ChronologicalDispatchInput
+from analytics.storage_dispatch_qualification import (
+    DispatchTimestampQualificationError,
+    qualify_dispatch_input,
+    qualify_raw_mapping_timestamps,
+    qualify_utc_timestamp,
+)
 from app.reports.integrated_portfolio_emit import (
     emit_integrated_portfolio_annexures,
     evaluate_integrated_portfolio_request,
 )
 from app.reports.lender_report_emit import emit_internal_shared_bess_dbpl
+from finance.covenant_replay_verify import verify_covenant_replay_file
 
 
 def run_internal_shared_bess(
@@ -37,6 +44,7 @@ def run_internal_shared_bess(
     *,
     expected_manifest_config_sha256: str,
     integrated_request_path: str | None = None,
+    covenant_replay_path: str | Path | None = None,
 ) -> dict[str, Any]:
     """Declared hourly dispatch and dated external settlement, one manifest-bound asset."""
 
@@ -68,7 +76,23 @@ def run_internal_shared_bess(
             "benchmark",
         },
     )
-    inputs = ChronologicalDispatchInput.from_mapping(req["dispatch"])
+    raw_dispatch = req["dispatch"]
+    if not isinstance(raw_dispatch, dict):
+        raise DispatchTimestampQualificationError(
+            "raw dispatch input must be a mapping."
+        )
+    raw_ts = raw_dispatch.get("timestamps_utc")
+    if not isinstance(raw_ts, (list, tuple)) or not raw_ts:
+        raise DispatchTimestampQualificationError(
+            "timestamps_utc must be a non-empty sequence."
+        )
+    for idx, item in enumerate(raw_ts):
+        qualify_utc_timestamp(item, label=f"timestamps_utc[{idx}]")
+    inputs = ChronologicalDispatchInput.from_mapping(raw_dispatch)
+    if type(inputs.step_h) not in (int, float) or inputs.step_h != 1.0:
+        raise ValueError("shared BESS settlement requires hourly dispatch (step_h=1.0)")
+    qualify_raw_mapping_timestamps(raw_dispatch)
+    qualify_dispatch_input(inputs)
     if not isinstance(req["reserves"], list) or not isinstance(
         req["external_costs"], list
     ):
@@ -144,6 +168,27 @@ def run_internal_shared_bess(
             receipt,
             expected_manifest_config_sha256=expected_manifest_config_sha256,
         )
+    covenant_replay_summary: dict[str, Any] | None = None
+    if covenant_replay_path is not None:
+        replay_receipt = verify_covenant_replay_file(covenant_replay_path)
+        if (
+            replay_receipt.lender_covenant_waiver_granted is not False
+            or replay_receipt.independent_r3_approved is not False
+        ):
+            raise ValueError(
+                "covenant replay receipt must preserve non-waiver and non-approval flags"
+            )
+        covenant_replay_summary = {
+            "schema_version": replay_receipt.schema_version,
+            "scenario_id": replay_receipt.scenario_id,
+            "period_count": replay_receipt.period_count,
+            "min_dscr": replay_receipt.min_dscr,
+            "lockup_period_count": replay_receipt.lockup_period_count,
+            "default_breach_count": replay_receipt.default_breach_count,
+            "ledger_sha256": replay_receipt.ledger_sha256,
+            "lender_covenant_waiver_granted": False,
+            "independent_r3_approved": False,
+        }
     annexure_dir.parent.mkdir(parents=True, exist_ok=True)
     if annexure_dir.exists():
         raise FileExistsError("shared BESS annexure destination already exists")
@@ -192,6 +237,11 @@ def run_internal_shared_bess(
         **(
             {"integrated_portfolio_receipt_sha256": integrated["receipt_sha256"]}
             if integrated is not None
+            else {}
+        ),
+        **(
+            {"covenant_replay": covenant_replay_summary}
+            if covenant_replay_summary is not None
             else {}
         ),
     }

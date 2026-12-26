@@ -1,0 +1,27 @@
+# W7 Readiness Guard Audit (#2883)
+
+Per-guard audit of the 13 `unreached` guard modules remaining in `docs/MODULE_COVERAGE_MAP.md` at base commit `c1daddcdf5ae6bdf577d1a532250ad6d619558ab`, reconciled against `analytics/bankability_readiness.py` (`#2635`/`#2648`, `#2654`/`#2661`, `#2662`/`#2665`, `#2698`/`#2769`), `config/qualification/external_bankability_gates.yaml`, and the 53-file Tier-A qualification manifest (`docs/governance/tier_a_qualification_manifest.yaml`).
+
+**Active HOLDs preserved unchanged:** `#1110`, `v15.6.1`, `HOLD-79-80`, `TEST-02 NOT_READY`, `#924`, and Met Mast `617725`. Zero Tier-A files are modified by `#2883` (`0/53`).
+
+| Module | Issue Scope | Tier-A Pinned | Disposition vs `bankability_readiness.py` | Rationale & Active HOLD Preservation |
+|---|---|---:|---|---|
+| `analytics.ann_pipeline_execution_guard` | `#2249` | No | Active standalone default-off guard | Requires runtime ANN package execution receipts with source/output SHA-256 and A01 register bindings. Preserves `bankable=False` and `HOLD_UNION`. |
+| `analytics.ann_residual_harness_guard` | `#2403` | No | Active standalone default-off guard | Encodes `LOT-01..LOT-04` clean-room harness Q&A and runtime custody submissions (`enabled=False` by default). Preserves `#1110` and `v15.6.1`. |
+| `analytics.cfads_evidence_submission_guard` | `#1991` / `#924` | No | Active standalone default-off guard | Gates external CFADS/feasibility submissions and refuses quarterly CFADS/intra-year DSCR covenant reliance. Preserves `#924`, `#1110`, `v15.6.1`. |
+| `analytics.contracts.transmission_evidence_guard` | `#2234` / `#2226` | No | Active standalone default-off guard (gate `#2226` tracked in `external_bankability_gates.yaml`) | Requires authenticated utility/concession transmission annuity evidence at runtime. Preserves `bankable=False` and `HOLD_UNION`. |
+| `analytics.grid.feeder_evidence_guard` | `#1075` / `#1076` / `#1078` / `#2346` | No | Active standalone default-off guard (gates `#1075/#1076/#1078` tracked in `external_bankability_gates.yaml`) | Validates out-of-repo authenticated POC feeder files and SHA-256 digests (`#2679`); `canonical_finance_eligible` stays `False`. |
+| `analytics.grid.qsts_engineering_validation_guard` | `#1076` | No | Active standalone default-off guard (gate `#1076` tracked in `external_bankability_gates.yaml`) | Enforces real-feeder telemetry and engineering-validation invariants pending utility evidence. Preserves `#1110` and `v15.6.1`. |
+| `analytics.p03_claim_object_guard` | `#1162` | **Yes** | Tier-A pinned; untouched (gate `#1162` tracked in `external_bankability_gates.yaml`) | Enforces 42-claim / 74-object population contract, `PSR-0005/0009/0012` statuses, and independent admission (`#2679`). Never downgraded or bypassed. |
+| `finance.aep_qsts_wiring_guard` | `#923-B` / `#1078` | No | Active standalone default-off guard (gates `#1075/#1076/#1078` tracked in `external_bankability_gates.yaml`) | Requires `#1075/#1076` acceptance, before/after oracle digest, and explicit owner sign-off; refuses inferred revenue or synthetic feeders in finance. |
+| `finance.lender_terms_intake_guard` | `#1399` / `#1629` | No | Active standalone default-off guard | Collects authenticated lender term-sheet inputs (DSRA, coupon, fees, downside sizing). Preserves `HOLD-79-80`, `#1110`, and `TEST-02 NOT_READY`. |
+| `finance.mmra_lockup_evidence_guard` | `#1400` | **Yes** | Tier-A pinned; untouched | Transaction-gated MMRA and multi-tier DSCR lock-up evidence guard pending lender term-sheet evidence. Never bypassed. |
+| `finance.native_currency_fx_guard` | `#1629` | No | Active standalone default-off guard | Validates native-currency project-cost inputs and authenticated FX quotations; refuses silent USD/LKR mixing. Preserves `HOLD-79-80`, `#1110`, `TEST-02 NOT_READY`. |
+| `finance.r10_settlement_intake_guard` | `#2049` | No | Active standalone default-off guard | Collects runtime R10 shared settlement evidence references alongside `CovenantReplayReceipt` (verifier now attached opt-in on `app.reports.shared_bess_emit`). Preserves `HOLD-79-80`, `#1110`, `TEST-02 NOT_READY`. |
+| `finance.wbs_lifecycle_evidence_guard` | `#2226` | No | Active standalone default-off guard (gate `#2226` tracked in `external_bankability_gates.yaml`) | Collects authenticated owner-approved `ANN-C.COST.01-15` submissions alongside `WbsLifecycleCostReceipt` (verifier now attached opt-in on `app.reports.ann_c_shared_run`). Preserves `HOLD-79-80`, `#1110`, `TEST-02 NOT_READY`. |
+
+## Disposition Summary
+
+- **0 of 13** guards are superseded or retired: `analytics/bankability_readiness.py` aggregates Bucket 1 guards (`p01_completion_guard`, `p02_adjudication_guard`, `camp_clean_room_guard`) and the YAML inventory of open external gates (`config/qualification/external_bankability_gates.yaml`), while these 13 guards enforce distinct runtime evidence-submission schemas and owner Q&A prompts when external evidence becomes available.
+- **2 of 13** guards (`analytics.p03_claim_object_guard`, `finance.mmra_lockup_evidence_guard`) are pinned in the 53-file Tier-A manifest and remain strictly unmodified.
+- **None** of the 13 guards are wired to run unconditionally in default scenario evaluations, because wiring unauthenticated evidence prompts into default runs would violate `default-off` separation and cannot fabricate external evidence (including Met Mast `617725` raw 10-minute observations or signed lender term sheets).
