@@ -2,13 +2,33 @@
 
 [![Test Suite](https://github.com/arunakulat/dutchbay-epc-model/actions/workflows/test-suite.yml/badge.svg)](https://github.com/arunakulat/dutchbay-epc-model/actions/workflows/test-suite.yml)
 [![Python 3.12](https://img.shields.io/badge/python-3.12-blue.svg)](https://www.python.org/downloads/)
-[![Code style: black](https://img.shields.io/badge/code%20style-black-000000.svg)](https://github.com/psf/black)
+[![Code style: ruff](https://img.shields.io/badge/code%20style-ruff-000000.svg)](https://github.com/astral-sh/ruff)
 
-A lender and DFI-grade project-finance model for a 150 MW onshore wind farm (with optional
-BESS and hybrid solar) in Sri Lanka. The model computes a full cashflow waterfall, sizes
-multi-tranche debt against DSCR covenants, applies the Sri Lanka tax regime, runs Monte Carlo
-and global sensitivity analysis, and drives an ERA5 to Weibull to AEP to finance pipeline. It
-emits CSV, Excel, and JSON artifacts and an HTML or PDF lender report.
+A project-finance model for utility-scale onshore wind in Sri Lanka, with optional
+battery storage and hybrid solar. Each run takes its project facts from a scenario
+YAML file. The model computes a cashflow waterfall, sizes multi-tranche debt against
+DSCR covenants, applies the Sri Lanka tax regime, runs Monte Carlo and global
+sensitivity analysis, and can drive an ERA5 to Weibull to AEP to finance pipeline.
+It emits CSV, Excel and JSON artifacts and an HTML or PDF report.
+
+Dutch Bay and Blue Whale are separate projects. One project's figures are never the
+default for another. Installed capacity, turbine count, tariff and capital cost live
+in the chosen scenario file.
+
+## Screening status
+
+Outputs from `main` are screening material. They are not cleared for Board or lender
+circulation.
+
+- The latest **published release** is the `v15.6.1` tag of 4 October 2026. Issue
+  [#1110](https://github.com/arunakulat/dutchbay-epc-model/issues/1110) keeps the
+  Board and lender circulation `HOLD` on that release and on every later version on
+  `main`. The `v15.6.1` reliance boundary still applies.
+- The owner lifted the `F-5` hold on 21 December 2026. That lift does not clear
+  `#1110`, `v15.6.1`, or any other surviving hold.
+- `TEST-02` remains `NOT_READY`.
+- A successful local run, a green continuous-integration check, or a merged pull
+  request does not authorise reliance, release, or circulation.
 
 ## Quick start
 
@@ -24,36 +44,38 @@ source scripts/venv_up.sh            # activates it and binds imports to this ch
 # On an unconfigured/ephemeral host, leave DUTCHBAY_VENV unset; the same
 # commands use this checkout's isolated .venv fallback.
 
-# Run the canonical lender-case pipeline (Hydra CLI: key=value, not --flags)
+# Run one scenario through the canonical pipeline (Hydra CLI: key=value, not --flags).
+# The 2025Q4 lender-case file is one committed example, not the identity of the model.
 python run_full_pipeline_v14.py config=scenarios/dutchbay_lendercase_2025Q4.yaml
 ```
 
 See [QUICK_START.md](QUICK_START.md) for the four routines and
 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) for the full development guide.
 
-### Codex task context
+### Local task context
 
-Every new Codex task, regardless of subject, must be created from the `DutchBay_EPC_Model`
-project. Its durable project folder is `/Users/aruna/Downloads/Dutchbay_EPC_Model`, and Codex
-must use the persistent Python 3.12 environment at
-`/Users/aruna/Downloads/Dutchbay_EPC_Model/.venv`. Set `DUTCHBAY_VENV` to that exact path.
-Repository commands still run from this checkout or the task's dedicated worktree, with that
-checkout first on `PYTHONPATH`, so one environment persists independently of worktree cleanup
-without pinning imports to the worktree that provisioned it. The checkout-local `.venv`
-fallback is only for unconfigured or ephemeral hosts. See GWTF rules `THREAD-01` and `ENV-01`
-and [AGENTS.md](AGENTS.md).
+Every new local task, regardless of subject, needs independently checkable
+association with the `DutchBay_EPC_Model` project on an owner-authorized host.
+Codex remains a supported host. The durable project folder is
+`/Users/aruna/Downloads/Dutchbay_EPC_Model`, and local work uses the persistent
+Python 3.12 environment at `/Users/aruna/Downloads/Dutchbay_EPC_Model/.venv`.
+Set `DUTCHBAY_VENV` to that exact path. Repository commands still run from this
+checkout or the task's dedicated worktree, with that checkout first on
+`PYTHONPATH`. The checkout-local `.venv` fallback is only for unconfigured or
+ephemeral hosts. See GWTF rules `THREAD-01` and `ENV-01` and [AGENTS.md](AGENTS.md).
 
 ## Architecture overview
 
 ### Versions: product 15.x and the v14 contracts
 
-`VERSION` holds the **product version** of `main` (15.x). The latest **published release** is
-the `v15.6.1` tag; #1110's Board and lender circulation `HOLD` applies to it and to
-every later version on `main`. The `v14` in names such as `run_full_pipeline_v14.py` and
-`run_v14_pipeline` is the **contract and pipeline generation**, not a release number: the 15.x
-product runs on the v14 contracts, and those names are not renamed without a migration case.
-[docs/VERSIONS_AND_ENTRYPOINTS.md](docs/VERSIONS_AND_ENTRYPOINTS.md) explains both numbers and
-lists the supported entrypoints.
+`VERSION` holds the **product version** of `main` (15.x). The latest **published
+release** remains `v15.6.1`. A product version on `main` is not a published
+release, and it is not cleared for circulation. The `v14` in names such as
+`run_full_pipeline_v14.py` and `run_v14_pipeline` is the **contract and pipeline
+generation**, not a release number: the 15.x product runs on the v14 contracts,
+and those names are not renamed without a migration case.
+[docs/VERSIONS_AND_ENTRYPOINTS.md](docs/VERSIONS_AND_ENTRYPOINTS.md) explains both
+numbers and lists the supported entrypoints.
 
 The canonical, hardened execution path is v14. It provides:
 
@@ -66,11 +88,11 @@ The canonical, hardened execution path is v14. It provides:
   (`analytics/mc/`), and optimization.
 - Multi-technology generation: wind, solar, and BESS producers plus enum-recognised
   generation types via a config `type` discriminator (`finance/tech_types.py`).
-- Wind resource: ERA5 to Weibull to PyWake bankable AEP (P50/P75/P90), wind rose, and
+- Wind resource: ERA5 to Weibull to PyWake AEP (P50/P75/P90), wind rose, and
   micro-siting (opt-in `[wind]`/`[micrositing]`).
 - GIS-for-wind siting (opt-in `[gis]`) and grid interconnection screening (opt-in `[grid]`,
   advisory, default-off).
-- Export infrastructure (CSV, Excel, JSON) and an HTML/PDF lender report (`app/reports/`).
+- Export infrastructure (CSV, Excel, JSON) and an HTML/PDF report (`app/reports/`).
 
 ### Repository layout
 
@@ -82,13 +104,13 @@ constants.py                   Immutable physical constants and unit conversions
 analytics/                     Analytics, evaluation gateway, and scenario orchestration
   evaluation_v14.py            The single evaluation gateway (evaluate_with_overrides)
   contracts_v14.py             Centralized result contracts (the CCCDIR single source)
-  pipeline_v14_enhanced.py     Lender-grade pipeline orchestration (run_v14_pipeline)
+  pipeline_v14_enhanced.py     Pipeline orchestration (run_v14_pipeline)
   scenario_loader.py           YAML/JSON config parser
   schema_guard.py              Strict pre-flight config validation
   core/                        Canonical KPI, return, and risk primitives
   mc/                          Monte Carlo engine (the actual MC code)
   sensitivity/                 Tornado, global SA (Sobol/Morris/PAWN), optimizer
-  casper/                      Lender risk-block orchestration (P50/P90/P95, breach prob)
+  casper/                      Risk-block orchestration (P50/P90/P95, breach prob)
   fx/                          FX calibration (BIS/CBSL) and Monte Carlo FX drift
   wind/  gis/  grid/           Wind analytics bridge, GIS siting, grid screening
   cost/  portfolio/            Bottom-up cost engine and hybrid multi-tech aggregation
@@ -99,12 +121,13 @@ finance/                       Deterministic financial calculation engine
   cashflow_v14.py              Core annual cashflow engine (+ tax/fx/production helpers)
   debt_v14.py                  Debt modelling, tranche sizing, and DSCR
 
-wind_resource/                 ERA5 to Weibull to PyWake bankable AEP pipeline (opt-in [wind])
+wind_resource/                 ERA5 to Weibull to PyWake AEP pipeline (opt-in [wind])
 solar_resource/                pvlib solar producer for hybrid multi-tech (opt-in [solar])
-app/                           Web service (FastAPI), async jobs (arq/Redis), lender report
-api/                           Legacy standalone FastAPI routers (predecessor to app/api/)
+app/                           Web service (FastAPI), async jobs (arq/Redis), report layer
+api/                           FastAPI routers mounted by the web service
 scripts/                       Operational, CI, build, and analysis tooling
 scenarios/  conf/  config/     Scenario configs, Hydra defaults, and default parameters
+changelog.d/                   Per-change changelog fragments, compiled later into CHANGELOG.md
 tests/                         Test suite (unit, contract, integration, lint/architecture)
 docs/                          Documentation (see the index below)
 ```
@@ -115,7 +138,7 @@ Notes on the layout:
   code; the engine is `analytics/mc/`.
 - Generated outputs (CSV, Excel, PNG, JSON) are written to a git-ignored `exports/`- or
   `_out/`-style directory; those are runtime artifacts, not source.
-- There are two FastAPI surfaces: the current web service under `app/api/`, and a legacy
+- There are two FastAPI surfaces: the current web service under `app/api/`, and a
   standalone `api/` package retained for backward compatibility.
 
 For a complete, per-module reference (purpose, design reasoning, and academic grounding for
@@ -128,7 +151,7 @@ every package), see [docs/MODULE_REFERENCE.md](docs/MODULE_REFERENCE.md).
 - Multi-tranche debt (USD DFI, USD commercial, LKR local) with grace periods and interest
   during construction.
 - Cash flow analysis: CFADS, debt service coverage, and operating cash flows.
-- Returns: project IRR, equity IRR, and project and equity NPV, with a robust IRR solver that
+- Returns: project IRR, equity IRR, and project and equity NPV, with an IRR solver that
   returns no value rather than a fabricated one on non-convergence.
 - Risk metrics: DSCR (minimum, average), LLCR, PLCR, and break-even analysis.
 - Sri Lanka tax: 30% corporate income tax, plant/civil split depreciation, tax-loss
@@ -136,18 +159,18 @@ every package), see [docs/MODULE_REFERENCE.md](docs/MODULE_REFERENCE.md).
 
 ### Analytics
 
-- Scenario analysis across base, optimistic, and pessimistic cases.
+- Scenario analysis across the committed cases in `scenarios/`.
 - Sensitivity: single-factor tornado and variance-based global sensitivity (Sobol first-order
   and total, Morris elementary effects, PAWN) via SALib.
 - Monte Carlo: Latin Hypercube baseline with optional Sobol QMC, optional rank correlation
-  (Iman-Conover) and Gaussian copula, and CASPER lender risk blocks (P50/P90/P95, CVaR,
+  (Iman-Conover) and Gaussian copula, and CASPER risk blocks (P50/P90/P95, CVaR,
   breach probability).
 
 ### Wind and solar resource
 
 - Wind: ERA5/Copernicus ingestion to Weibull (k, A) fit to gross AEP to PyWake wake loss to an
   IEC 61400-15-2 uncertainty budget yielding P50/P75/P90 energy. The finance stack consumes a
-  frozen wind-export JSON, so lender runs need no Copernicus credentials.
+  frozen wind-export JSON, so finance runs need no Copernicus credentials.
 - Solar: a pvlib chain (clear-sky, transposition, cell temperature) with an
   IEC 61724-1 / IEA-PVPS Task 13 P50/P75/P90 build-up, at parity with the wind side.
 
@@ -164,7 +187,7 @@ An in-house design-stage grid study under `analytics/grid/` (short-circuit ratio
 of connection via pandapower, ANDES ride-through, reactive/voltage and harmonics screens).
 Default-off and additive, so committed scenarios stay result-identical.
 
-This is a screening/design-stage study only, not the utility-accepted bankable grid-connection
+This is a screening/design-stage study only, not the utility-accepted grid-connection
 study. CEB/NSCC require PSS/E or PowerFactory run against their confidential grid base case,
 and the OEM binaries feed that study. Cases the model cannot assert are reported as an explicit
 "not run". See [docs/GRID_INTERFACE_SCHEMA.md](docs/GRID_INTERFACE_SCHEMA.md).
@@ -172,10 +195,11 @@ and the OEM binaries feed that study. Cases the model cannot assert are reported
 ### Export and reporting
 
 - Timestamped CSV/Excel exports and machine-readable JSON/JSONL.
-- Board-ready executive workbooks (`analytics/executive_workbook.py`).
-- An HTML lender report (Jinja2, a core dependency) with an optional PDF backend (WeasyPrint,
+- Executive workbooks (`analytics/executive_workbook.py`).
+- An HTML report (Jinja2, a core dependency) with an optional PDF backend (WeasyPrint,
   opt-in `[report]`). The HTML report always renders; the PDF raises a clear dependency error
   when WeasyPrint is absent.
+- Report wording remains subject to the screening holds above.
 
 ## Development
 
@@ -191,9 +215,35 @@ make test        # pytest -n auto with the 95% coverage floor
 
 All parameters live in YAML with strict validation; IRR/NPV/WACC are isolated to
 `finance/`; analytics evaluate only through the contract gateway; and every change flows
-through branch to pull request to green CI to self-merge (never a direct commit to `main`).
-See [go_with_the_flow_rules_v3_0_clean.csv](go_with_the_flow_rules_v3_0_clean.csv) (GWTF v3.0,
-69 rules) for the complete standards.
+through a branch, a pull request, and green required checks. Direct commits to `main` are
+forbidden. Landing is a Role C function under `MERGE-01`. See
+[go_with_the_flow_rules_v3_0_clean.csv](go_with_the_flow_rules_v3_0_clean.csv) (GWTF v3.0,
+82 active rules) for the complete standards, and [AGENTS.md](AGENTS.md) for the agent
+gateway.
+
+### Changelog
+
+Do not edit [CHANGELOG.md](CHANGELOG.md) for a routine change. Add a fragment under
+[`changelog.d/`](changelog.d/README.md). A later compile folds those fragments into
+`CHANGELOG.md` `[Unreleased]`. The last published heading in `CHANGELOG.md` is
+`v15.6.1` of 4 October 2026. Product versions on `main` after that date are recorded
+in pending fragments until a compile runs. Read both `CHANGELOG.md` and `changelog.d/`
+before treating the compiled file as a complete history of `main`.
+
+A change that can affect IRR, DSCR, NPV or covenant logic also bumps `VERSION` in the
+same pull request (`DOC-02`).
+
+### Trackers
+
+Public coordination lives on GitHub issues listed in
+[config/trackers.json](config/trackers.json). New capability and intake records go on
+[#2541](https://github.com/arunakulat/dutchbay-epc-model/issues/2541), which continues
+#1353. Landing records go on
+[#2666](https://github.com/arunakulat/dutchbay-epc-model/issues/2666). Agent messages go
+on [#2667](https://github.com/arunakulat/dutchbay-epc-model/issues/2667). Semantic
+dispositions of those comments sit under
+[docs/governance/dispositions/](docs/governance/dispositions/). A disposition sorts a
+comment. It accepts no work, closes no issue, and changes no hold.
 
 ## Deployment
 
@@ -215,17 +265,19 @@ message when the extra is absent.
 | Extra | Installs | Powers |
 | --- | --- | --- |
 | `[dev]` | ruff/black/isort, mypy + stubs, bandit, pip-audit, pytest stack, hypothesis, libcst, build | The full CI gate |
+| `[test]` | pytest, pytest-cov, pytest-xdist, pytest-split | The test runner without the rest of `[dev]` |
 | `[api]` | fastapi, uvicorn | The HTTP API (`api/`, `app/`) |
 | `[dashboard]` | streamlit | The sensitivity dashboard |
-| `[wind]` | cdsapi, xarray, netcdf4, windpowerlib, turbine-models, py-wake | The ERA5 to bankable-AEP wind pipeline |
+| `[wind]` | cdsapi, xarray, netcdf4, windpowerlib, turbine-models, py-wake | The ERA5 to AEP wind pipeline |
 | `[micrositing]` | topfarm | The micro-siting layout optimizer |
 | `[solar]` | pvlib | The solar producer for hybrid multi-tech |
 | `[pareto]` | pymoo | NSGA-II multi-objective search |
 | `[gis]` | rasterio, shapely | The GIS-for-wind siting toolchain |
 | `[ingestion]` | markitdown[pdf], pdfplumber, pymupdf | Governed PDF conversion, extraction, inspection, and rendering |
-| `[report]` | weasyprint, reportlab, geopandas, contextily | The PDF lender report and location/context maps |
+| `[report]` | weasyprint, reportlab, geopandas, contextily | The PDF report and location/context maps |
 | `[jobs]` | arq, redis | The durable cross-process async job worker |
-| `[grid]` | pandapower==3.3.0, andes, opendssdirect.py | The grid interconnection screening study (advisory) |
+| `[grid]` | pandapower, andes, opendssdirect.py | The grid interconnection screening study (advisory) |
+| `[feasibility]` | wind, micrositing, gis, report, grid, mistune, SALib | The offline feasibility reproduce kit |
 
 Install `[grid]` under the constraints file to protect the core numeric pins:
 `PIP_CONSTRAINT=constraints.txt pip install -e ".[grid]"`.
@@ -233,7 +285,10 @@ Install `[grid]` under the constraints file to protect the core numeric pins:
 ## Documentation
 
 - [Development Guide](docs/DEVELOPMENT.md) — setup, gates, workflow, governance
+- [Agent gateway](AGENTS.md) — runtime, intake, delivery, and corpus rules
+- [Rules to follow](Rules to follow.md) — governance index; the CSV remains canonical
 - [Module Reference](docs/MODULE_REFERENCE.md) — per-module purpose, reasoning, and grounding
+- [Changelog](CHANGELOG.md) and [changelog fragments](changelog.d/README.md)
 - [Global Feasibility Report Contract v1](docs/FEASIBILITY_REPORT_CONTRACT.md) and its
   [primary-source ledger](docs/FEASIBILITY_REPORT_CONTRACT_SOURCES.md) — normative output,
   assurance, provenance and cross-delivery target (implementation conformance is explicitly
@@ -254,10 +309,10 @@ Install `[grid]` under the constraints file to protect the core numeric pins:
 
 ## Project information
 
-- Project: Dutch Bay 150 MW wind farm
-- Location: Sri Lanka
-- Technology: onshore wind (with optional BESS and hybrid solar)
-- Status: financial modelling and development phase
+- Projects: Dutch Bay wind, with Blue Whale as a separate project on the same site
+- Location: Dutch Bay, Kalpitiya, Sri Lanka
+- Technology: onshore wind, with optional BESS and hybrid solar, as each scenario declares
+- Status: screening model under the holds above; not cleared for Board or lender circulation
 - Repository: [arunakulat/dutchbay-epc-model](https://github.com/arunakulat/dutchbay-epc-model)
 
 ## License
