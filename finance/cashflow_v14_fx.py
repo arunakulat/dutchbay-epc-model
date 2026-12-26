@@ -9,6 +9,115 @@ from .cashflow_v14_utils import _as_float_or_none, _pct_to_decimal, get_nested
 
 logger = logging.getLogger(__name__)
 
+_FX_START_ALIASES: Tuple[str, ...] = (
+    "start_lkr_per_usd",
+    "start",
+    "base",
+    "base_rate",
+)
+
+
+def _is_boolean_scalar(value: Any) -> bool:
+    """Return True for Python ``bool`` and NumPy ``bool`` / ``bool_`` scalars."""
+    return isinstance(value, bool) or (
+        type(value).__name__ in ("bool", "bool_")
+        and type(value).__module__.startswith("numpy")
+    )
+
+
+def _coerce_real_float(value: Any, *, field: str) -> float:
+    """Coerce ``value`` to a finite ``float``, rejecting booleans and non-finite values."""
+    if _is_boolean_scalar(value):
+        raise ValueError(f"{field} must be a finite numeric value; got bool {value!r}")
+    try:
+        numeric = float(value)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(
+            f"{field} must be a finite numeric value; got {value!r}"
+        ) from exc
+    if not math.isfinite(numeric):
+        raise ValueError(f"{field} must be a finite numeric value; got {value!r}")
+    return numeric
+
+
+def _validate_depr_decimal(rate: float, *, field: str) -> float:
+    """Require ``1 + rate > 0`` so LKR/USD spot rates remain strictly positive."""
+    if 1.0 + rate <= 0.0:
+        raise ValueError(
+            f"{field} must exceed -1.0 (-100%) so FX rates stay positive; got {rate!r}"
+        )
+    return rate
+
+
+def _build_parametric_fx_curve(
+    *,
+    start_raw: Any,
+    start_field: str,
+    annual_depr: Any,
+    annual_depr_pct: Any,
+    depr_pct_alias: Any,
+    years: int,
+    offset: int,
+    allow_flat_fx: bool,
+) -> List[float]:
+    """Build a parametric LKR/USD curve from a start spot and explicit depreciation."""
+    start_val = _coerce_real_float(start_raw, field=start_field)
+    if start_val <= 0.0:
+        raise ValueError(f"{start_field} must be > 0 (LKR per USD); got {start_raw!r}")
+
+    total_years = years + offset
+    if annual_depr is not None:
+        if isinstance(annual_depr, (list, tuple)):
+            if not annual_depr:
+                raise ValueError("fx.annual_depr list must not be empty")
+            rates = [
+                _validate_depr_decimal(
+                    _coerce_real_float(x, field=f"fx.annual_depr[{idx}]"),
+                    field=f"fx.annual_depr[{idx}]",
+                )
+                for idx, x in enumerate(annual_depr)
+            ]
+            if len(rates) < total_years:
+                rates = rates + [rates[-1]] * (total_years - len(rates))
+            curve_out: List[float] = []
+            level = float(start_val)
+            for i in range(total_years):
+                curve_out.append(level)
+                level *= 1.0 + float(rates[i])
+            return curve_out[offset : offset + years]
+        depr = _validate_depr_decimal(
+            _coerce_real_float(annual_depr, field="fx.annual_depr"),
+            field="fx.annual_depr",
+        )
+    elif annual_depr_pct is not None or depr_pct_alias is not None:
+        pct_field = (
+            "fx.annual_depr_pct" if annual_depr_pct is not None else "fx.depr_pct"
+        )
+        pct_raw = annual_depr_pct if annual_depr_pct is not None else depr_pct_alias
+        pct_val = _coerce_real_float(pct_raw, field=pct_field)
+        dec_opt = _pct_to_decimal(pct_val)
+        if dec_opt is None:  # pragma: no cover - defensive; pct_val is a finite float
+            raise ValueError(f"{pct_field} must be a finite numeric value")
+        depr = _validate_depr_decimal(float(dec_opt), field=pct_field)
+    elif allow_flat_fx is True:
+        depr = 0.0
+    else:
+        raise ValueError(
+            "FX depreciation missing: `fx` declares a start rate without "
+            "`fx.annual_depr` or `fx.annual_depr_pct` (`fx.depr_pct`). Refusing to "
+            "fabricate a flat, non-depreciating FX curve for an unindexed-LKR model "
+            "(FIN-6). Declare `annual_depr: 0.0` explicitly for a zero-depreciation "
+            "assumption, or pass allow_flat_fx=True only for deliberately FX-agnostic "
+            "unit tests."
+        )
+
+    out: List[float] = []
+    cur = start_val
+    for _ in range(total_years):
+        out.append(cur)
+        cur *= 1.0 + depr
+    return out[offset : offset + years]
+
 
 def _financial_close_spot(config: Dict[str, Any]) -> float | None:
     """Return the authored financial-close LKR/USD spot, when declared.
@@ -21,17 +130,17 @@ def _financial_close_spot(config: Dict[str, Any]) -> float | None:
     if not isinstance(fx_cfg, dict):
         return None
 
-    for key in ("start_lkr_per_usd", "start", "base", "base_rate"):
+    for key in _FX_START_ALIASES:
         if key not in fx_cfg or fx_cfg[key] is None:
             continue
         try:
-            spot = float(fx_cfg[key])
-        except (TypeError, ValueError) as exc:
+            spot = _coerce_real_float(fx_cfg[key], field=f"fx.{key}")
+        except ValueError as exc:
             raise ValueError(
                 f"fx.{key} must be a finite positive financial-close spot; "
                 f"got {fx_cfg[key]!r}"
             ) from exc
-        if not math.isfinite(spot) or spot <= 0.0:
+        if spot <= 0.0:
             raise ValueError(
                 f"fx.{key} must be a finite positive financial-close spot; "
                 f"got {fx_cfg[key]!r}"
@@ -67,6 +176,11 @@ def _fx_curve(
 
     Fail-loud (FIN-6)
     -----------------
+    - If an `fx` block exists with a start rate (`start_lkr_per_usd` / `start` /
+      `base` / `base_rate`) but omits `annual_depr` and `annual_depr_pct`
+      (`depr_pct`), this function raises a ValueError unless ``allow_flat_fx=True``
+      is passed explicitly. Declare ``annual_depr: 0.0`` when zero depreciation is
+      genuinely intended.
     - If an `fx` block exists but has neither a curve nor a start value, this
       function raises a ValueError (schema violation).
     - If no FX curve can be resolved at all (no `fx` block, or a non-dict `fx`),
@@ -79,11 +193,14 @@ def _fx_curve(
     operating-period value. Explicit curves are already-resolved operating paths and
     remain verbatim. The default offset of zero preserves historical behaviour.
     """
+    if type(allow_flat_fx) is not bool:
+        raise ValueError(
+            f"allow_flat_fx must be a bool (True or False); got {allow_flat_fx!r}"
+        )
     years = max(1, int(years))
-    if period_offset < 0:
+    if _is_boolean_scalar(period_offset) or period_offset < 0:
         raise ValueError("period_offset must be non-negative")
     offset = int(period_offset)
-    total_years = years + offset
     fx_cfg = config.get("fx")
 
     # ------------------------------------------------------------------
@@ -93,104 +210,60 @@ def _fx_curve(
         # 1a) Explicit curve list
         curve = fx_cfg.get("curve") or fx_cfg.get("curve_lkr_per_usd")
         if isinstance(curve, (list, tuple)):
-            clean = [float(x) for x in curve]
+            clean = [
+                _coerce_real_float(x, field=f"fx.curve[{idx}]")
+                for idx, x in enumerate(curve)
+            ]
+            if any(v <= 0.0 for v in clean):
+                raise ValueError("fx.curve values must be > 0 (LKR per USD)")
             if len(clean) >= years:
                 return clean[:years]
             if clean:
                 # Pad with last known rate
                 return clean + [clean[-1]] * (years - len(clean))
 
-        # 1b) Parametric curve from start + depreciation
-        start = (
-            fx_cfg.get("start_lkr_per_usd")
-            or fx_cfg.get("start")
-            or fx_cfg.get("base")
-            or fx_cfg.get("base_rate")
-        )
-
-        if start is not None:
-            start_val = float(start)
-
-            # Accept either annual_depr_pct (percent) or annual_depr (decimal)
-            annual_depr = fx_cfg.get("annual_depr")
-            depr_pct = fx_cfg.get("annual_depr_pct") or fx_cfg.get("depr_pct")
-
-            if annual_depr is not None:
-                # Support both scalar (uniform) and list (per-year) depreciation
-                if isinstance(annual_depr, (list, tuple)):
-                    # Per-year depreciation rates (e.g., Monte Carlo scenarios)
-                    rates = [float(x) for x in annual_depr]
-                    if not rates:
-                        raise ValueError("fx.annual_depr list must not be empty")
-                    # Pad if shorter than project life
-                    if len(rates) < total_years:
-                        rates = rates + [rates[-1]] * (total_years - len(rates))
-                    # Build curve with year-specific rates
-                    curve_out: List[float] = []
-                    level = float(start_val)
-                    for i in range(total_years):
-                        curve_out.append(level)
-                        level *= 1.0 + float(rates[i])  # Apply year i depreciation
-                    return curve_out[offset : offset + years]
-                # Scalar depreciation (uniform across all years)
-                depr = float(annual_depr)  # expected as decimal (0.03 = 3%)
-            else:
-                depr = _pct_to_decimal(_as_float_or_none(depr_pct) or 0.0) or 0.0
-
-            # Build uniform depreciation curve
-            out: List[float] = []
-            cur = start_val
-            for _ in range(total_years):
-                out.append(cur)
-                cur *= 1.0 + depr
-            return out[offset : offset + years]
+        # 1b) Parametric curve from start + explicit depreciation
+        for candidate_key in _FX_START_ALIASES:
+            if candidate_key in fx_cfg and fx_cfg[candidate_key] is not None:
+                return _build_parametric_fx_curve(
+                    start_raw=fx_cfg[candidate_key],
+                    start_field=f"fx.{candidate_key}",
+                    annual_depr=fx_cfg.get("annual_depr"),
+                    annual_depr_pct=fx_cfg.get("annual_depr_pct"),
+                    depr_pct_alias=fx_cfg.get("depr_pct"),
+                    years=years,
+                    offset=offset,
+                    allow_flat_fx=allow_flat_fx,
+                )
 
         # 1c) Malformed fx block – present but missing both curve and start
         raise ValueError(
             "Invalid FX configuration: expected either "
             "`fx.curve`/`fx.curve_lkr_per_usd` or "
-            "`fx.start_lkr_per_usd` (+ optional annual_depr / annual_depr_pct)."
+            "`fx.start_lkr_per_usd` (+ required annual_depr / annual_depr_pct)."
         )
 
     # ------------------------------------------------------------------
-    # Case 2: legacy / minimal – no explicit fx block
+    # Case 2: legacy / minimal – case-insensitive nested fx block
     # ------------------------------------------------------------------
-    # Try legacy nested keys as a last-ditch attempt
     start_nested = get_nested(config, ["fx", "start_lkr_per_usd"], None)
     if start_nested is not None:
-        start_val = float(start_nested)
-        annual_depr_nested = get_nested(config, ["fx", "annual_depr"], None)
-        if annual_depr_nested is not None:
-            if isinstance(annual_depr_nested, (list, tuple)):
-                # Per-year rates from nested path
-                rates = [float(x) for x in annual_depr_nested]
-                if not rates:
-                    raise ValueError("fx.annual_depr list must not be empty")
-                if len(rates) < total_years:
-                    rates = rates + [rates[-1]] * (total_years - len(rates))
-                curve_out2: List[float] = []
-                level2 = float(start_val)
-                for i in range(total_years):
-                    curve_out2.append(level2)
-                    level2 *= 1.0 + float(rates[i])
-                return curve_out2[offset : offset + years]
-            depr = float(annual_depr_nested or 0.0)
-        else:
-            depr_nested = get_nested(config, ["fx", "annual_depr_pct"], None)
-            depr = _pct_to_decimal(_as_float_or_none(depr_nested) or 0.0) or 0.0
-
-        out2: List[float] = []
-        cur2 = start_val
-        for _ in range(total_years):
-            out2.append(cur2)
-            cur2 *= 1.0 + depr
-        return out2[offset : offset + years]
+        return _build_parametric_fx_curve(
+            start_raw=start_nested,
+            start_field="fx.start_lkr_per_usd",
+            annual_depr=get_nested(config, ["fx", "annual_depr"], None),
+            annual_depr_pct=get_nested(config, ["fx", "annual_depr_pct"], None),
+            depr_pct_alias=get_nested(config, ["fx", "depr_pct"], None),
+            years=years,
+            offset=offset,
+            allow_flat_fx=allow_flat_fx,
+        )
 
     # No resolvable FX curve (no `fx` block, or a non-dict `fx`). FIN-6 / CESSPIT:
     # refuse to fabricate a flat, non-depreciating curve — the single most optimistic
     # FX assumption for an unindexed-LKR model, which would silently erase the core
     # USD-erosion risk. Fail loud unless a caller has explicitly opted in.
-    if not allow_flat_fx:
+    if allow_flat_fx is not True:
         raise ValueError(
             "FX configuration missing or unresolvable: a scenario must declare an "
             "`fx` block (an explicit `curve_lkr_per_usd`, or `start_lkr_per_usd` + "

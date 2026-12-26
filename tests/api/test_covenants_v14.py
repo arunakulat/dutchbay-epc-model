@@ -73,8 +73,9 @@ def _common_project_block() -> Dict[str, Any]:
             "haircut_pct": 10.0,
         },
         "fx": {
-            # Simple, flat FX – the cashflow FX adapter will interpret this sanely.
+            # Explicit zero depreciation for flat-FX covenant unit checks (#2906).
             "start_lkr_per_usd": 375.0,
+            "annual_depr": 0.0,
         },
         "capex": {
             # Nominal CAPEX in USD – order of magnitude only
