@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 import math
+import numbers
 from typing import Any, Dict, List, Mapping, Optional, Sequence
 
 from finance.utils import as_float, get_nested
@@ -123,13 +124,30 @@ def _pmt(rate: float, nper: int, pv: float) -> float:
 
 
 def _npv(cashflows: Sequence[float], rate: float) -> float:
-    """Simple NPV helper (no IRR logic here - IRR stays in finance.irr)."""
+    """Simple period-1 NPV helper (no IRR logic here - IRR stays in finance.irr).
+
+    Discounts cashflows starting at period ``t = 1`` (``Σ cf / (1 + rate)^t``) as
+    required by LLCR/PLCR and sculpted-debt capacity sizing.
+
+    Raises:
+        ValueError: If ``rate`` is non-numeric, boolean, non-finite, or ``<= -1.0``.
+    """
+    if isinstance(rate, bool) or not isinstance(rate, numbers.Real):
+        raise ValueError(
+            f"rate must be a finite real number greater than -1.0 (got {rate!r})"
+        )
+    try:
+        r = float(rate)
+    except OverflowError as exc:
+        raise ValueError(f"rate overflows float64: {rate!r}") from exc
+    if not math.isfinite(r) or r <= -1.0:
+        raise ValueError(
+            f"rate must be a finite real number greater than -1.0 (got {rate!r})"
+        )
     if not cashflows:
         return 0.0
-    if rate <= -1.0:
-        return 0.0
 
-    df = 1.0 + rate
+    df = 1.0 + r
     pv = 0.0
     for t, cf in enumerate(cashflows, start=1):
         pv += float(cf) / (df**t)

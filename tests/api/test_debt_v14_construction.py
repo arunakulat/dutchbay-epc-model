@@ -218,6 +218,40 @@ def test_plan_debt_dscr_and_audit_status():
         "REVIEW",
     ), f"Unexpected audit_status: {audit_status}"
 
-    # If min_dscr >= 1.30, should be PASS
-    if min_dscr >= 1.30:
-        assert audit_status == "PASS", "min_dscr >= 1.30 should be PASS"
+    # Compare against the configured target DSCR using the exact audit_dscr_min
+    # basis from finance.debt.layer (non-None dscr_series at/after
+    # construction_periods folded with non-None dscr_by_year values) and
+    # _DSCR_LOCKUP_EPS rather than an unguarded min_dscr check (which excludes
+    # unmapped bridge periods).
+    from finance.debt.layer import _DSCR_LOCKUP_EPS
+
+    construction_periods = int(result.get("construction_years", 0) or 0)
+    dscr_op = [
+        float(d)
+        for i, d in enumerate(result.get("dscr_series") or ())
+        if i >= construction_periods and d is not None
+    ]
+    folded_dscr_op = [
+        float(v) for v in (result.get("dscr_by_year") or {}).values() if v is not None
+    ]
+    if dscr_op and folded_dscr_op:
+        computed_audit_dscr_min = min(min(dscr_op), min(folded_dscr_op))
+    elif folded_dscr_op:
+        computed_audit_dscr_min = min(folded_dscr_op)
+    elif dscr_op:
+        computed_audit_dscr_min = min(dscr_op)
+    else:
+        computed_audit_dscr_min = min_dscr
+
+    audit_dscr_min = float(result.get("audit_dscr_min", computed_audit_dscr_min))
+    target_dscr = float(cfg["Financing_Terms"]["target_dscr"])
+    if audit_dscr_min >= target_dscr - _DSCR_LOCKUP_EPS:
+        assert audit_status == "PASS", (
+            f"audit_dscr_min={audit_dscr_min!r} within {_DSCR_LOCKUP_EPS:g} of target "
+            f"{target_dscr!r} should be PASS"
+        )
+    else:
+        assert audit_status == "REVIEW", (
+            f"audit_dscr_min={audit_dscr_min!r} below target {target_dscr!r} - "
+            f"{_DSCR_LOCKUP_EPS:g} should be REVIEW"
+        )

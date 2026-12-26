@@ -4,7 +4,7 @@ This is the canonical project-finance discounting engine. The tests below drive
 synthetic, deterministic cashflow vectors through every public and internal path
 and assert *relationships* rather than memorised magic numbers:
 
-  * ``npv`` discounting identity, the -100% rate clamp, and t=0 weighting.
+  * ``npv`` discounting identity, rate <= -1.0 refusal, and t=0 weighting.
   * ``irr`` empty/flat contracts, the library-first path, and the bisection
     fallback (forced via out-of-bounds caps).
   * ``_irr_bisect`` exact-root-at-bound shortcuts, the no-sign-change ``None``
@@ -27,6 +27,7 @@ from __future__ import annotations
 import math
 from datetime import datetime
 
+import numpy as np
 import pytest
 
 from finance.irr import (
@@ -65,18 +66,26 @@ def test_npv_first_cashflow_is_undiscounted() -> None:
     assert npv(0.37, [-250.0]) == pytest.approx(-250.0)
 
 
-def test_npv_clamps_rate_at_or_below_minus_one() -> None:
-    """A rate <= -1.0 is clamped to -0.9999 to avoid division by zero (line 90).
-
-    The clamp means npv(-1.0, .) and npv(-5.0, .) both evaluate at -0.9999 and
-    therefore return the identical (finite) value.
-    """
+def test_npv_refuses_invalid_or_out_of_domain_rates() -> None:
+    """A rate <= -1.0, non-finite, or boolean raises ValueError; (-1, 0) stays valid."""
     cfs = [-100.0, 50.0, 80.0]
-    clamped = npv(-0.9999, cfs)
-    assert npv(-1.0, cfs) == pytest.approx(clamped)
-    assert npv(-5.0, cfs) == pytest.approx(clamped)
-    # And it is finite, not an exploded infinity.
-    assert abs(npv(-1.0, cfs)) < float("inf")
+    for bad_rate in (
+        -1.0,
+        -5.0,
+        float("nan"),
+        float("inf"),
+        float("-inf"),
+        True,
+        False,
+        np.bool_(True),
+        np.bool_(False),
+    ):
+        with pytest.raises(ValueError):
+            npv(bad_rate, cfs)  # type: ignore[arg-type]
+
+    near_floor = npv(-0.9999, cfs)
+    assert math.isfinite(near_floor)
+    assert npv(-0.5, cfs) == pytest.approx(-100.0 + 50.0 / 0.5 + 80.0 / 0.25)
 
 
 # ---------------------------------------------------------------------------
@@ -413,23 +422,40 @@ def test_project_npv_first_cfads_never_undiscounted() -> None:
     ) == pytest.approx(100.0 / (1.0 + rate))
 
 
-def test_project_npv_capex_typeerror_coerced_to_zero() -> None:
-    """A non-numeric capex_total is treated as 0.0 (lines 352-353)."""
+def test_project_npv_rejects_invalid_capex_total() -> None:
+    """Non-numeric, boolean, or non-finite capex_total raises ValueError."""
     rate = 0.05
     cfads = [100.0, 100.0]
-    # capex=None -> coerced to 0.0; result equals npv of [-0.0, 100, 100].
-    expected = npv(rate, [0.0] + cfads)
-    assert project_npv_from_cfads(rate, cfads, None) == pytest.approx(expected)  # type: ignore[arg-type]
+    for bad_capex in (
+        None,
+        "bad",
+        True,
+        False,
+        np.bool_(True),
+        float("nan"),
+        float("inf"),
+    ):
+        with pytest.raises(ValueError, match="capex_total"):
+            project_npv_from_cfads(rate, cfads, bad_capex)  # type: ignore[arg-type]
 
 
-def test_project_npv_construction_years_typeerror_coerced_to_zero() -> None:
-    """A non-numeric construction_years is treated as lag 0 (lines 357-358)."""
+def test_project_npv_rejects_invalid_construction_years() -> None:
+    """Non-integer, boolean, or non-finite construction_years raises ValueError."""
     rate = 0.05
     capex = 500.0
     cfads = [300.0, 300.0]
-    expected = npv(rate, [-capex] + cfads)  # lag 0
-    got = project_npv_from_cfads(rate, cfads, capex, construction_years="bad")  # type: ignore[arg-type]
-    assert got == pytest.approx(expected)
+    for bad_lag in (
+        "bad",
+        None,
+        True,
+        False,
+        np.bool_(True),
+        1.5,
+        float("nan"),
+        float("inf"),
+    ):
+        with pytest.raises(ValueError, match="construction_years"):
+            project_npv_from_cfads(rate, cfads, capex, construction_years=bad_lag)  # type: ignore[arg-type]
 
 
 def test_project_npv_negative_lag_floored_to_zero() -> None:
@@ -442,15 +468,16 @@ def test_project_npv_negative_lag_floored_to_zero() -> None:
     assert negative == pytest.approx(floored)
 
 
-def test_project_npv_npv_failure_returns_zero(monkeypatch: pytest.MonkeyPatch) -> None:
-    """If the inner npv call raises, the result is a neutral 0.0 (lines 364-366)."""
+def test_project_npv_propagates_npv_failure(monkeypatch: pytest.MonkeyPatch) -> None:
+    """If the inner npv call raises, the error propagates loudly."""
     import finance.irr as irr_mod
 
     def _boom(*_a: object, **_k: object) -> float:
         raise RuntimeError("forced npv failure")
 
     monkeypatch.setattr(irr_mod, "npv", _boom)
-    assert project_npv_from_cfads(0.1, [100.0, 100.0], 50.0) == 0.0
+    with pytest.raises(RuntimeError, match="forced npv failure"):
+        project_npv_from_cfads(0.1, [100.0, 100.0], 50.0)
 
 
 # ---------------------------------------------------------------------------
@@ -604,8 +631,7 @@ def test_approx_project_irr_npv_gap_exception_returns_none(
         calls["n"] += 1
         raise RuntimeError("forced gap failure")
 
-    # project_npv_from_cfads swallows exceptions and returns 0.0, so patch it
-    # directly to force the npv_gap call inside approx_project_irr to raise.
+    # Patch project_npv_from_cfads directly so npv_gap raises inside approx_project_irr.
     monkeypatch.setattr(irr_mod, "project_npv_from_cfads", _boom)
     assert approx_project_irr([400.0, 400.0], 1000.0) is None
     assert calls["n"] >= 1
