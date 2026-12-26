@@ -50,9 +50,10 @@ MCP_METHODS: Tuple[str, ...] = ("variance_ratio", "linear_regression")
 DEFAULT_MIN_CONCURRENT: int = 24
 
 #: Lender-disclosure floor on concurrent samples: ~4 months of hourly data (4 x 30 x 24).
-#: Sheridan et al. (Wind Energy Science, 2025) report long-term capacity-factor errors of
-#: ~47%/26%/16% for 1/3/6-month campaigns, so a transfer fit on less than ~4 months is
-#: statistically fittable but must not be put in front of a lender at all. :func:`run_mcp`
+#: Sheridan et al. (Wind Energy Science, 2025, doi:10.5194/wes-10-1451-2025) report
+#: worst-correlation median relative capacity-factor errors of ~47%/26%/16% for 1/3/6-month
+#: campaigns (average-case median relative error within 10% at 1 month), so a transfer fit on
+#: less than ~4 months is statistically fittable but must not be put in front of a lender at all. :func:`run_mcp`
 #: fails loud in the band ``min_concurrent <= n < LENDER_DISCLOSURE_MIN_CONCURRENT`` unless
 #: the caller explicitly opts out (``allow_below_bankable=True``), which downgrades the
 #: failure to a recorded disclosure (CESSPIT: no silent sub-threshold fits).
@@ -183,8 +184,10 @@ def run_mcp(
       fit a transfer at all. ``allow_below_bankable`` does NOT bypass this tier.
     * ``min_concurrent <= n < BANKABLE_MIN_CONCURRENT`` (~4 months of hourly data):
       ``ValueError`` unless ``allow_below_bankable=True``, which downgrades the failure to
-      a ``logger.warning`` bankability disclosure (Sheridan et al., WES 2025: capacity-
-      factor errors ~47%/26%/16% at 1/3/6 months).
+      a ``logger.warning`` bankability disclosure (Sheridan et al., Wind Energy Science 2025,
+      ``doi:10.5194/wes-10-1451-2025``: worst-correlation median relative capacity-factor
+      errors of ~47%/26%/16% for 1/3/6-month campaigns; average-case median relative error
+      within 10% at 1 month).
     * ``n >= BANKABLE_MIN_CONCURRENT``: clean.
 
     Args:

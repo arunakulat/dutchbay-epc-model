@@ -1,9 +1,9 @@
 # Dual DSCR Sensitivity Analysis - Integration Guide
 
-**Version**: 1.0.0  
-**Date**: December 21, 2025  
-**Module**: `analytics.dscr_sensitivity`  
-**Framework Compliance**: GWTF, CASPER, CESSPIT, CCCDIR  
+**Version**: 1.0.0
+**Date**: December 21, 2025
+**Module**: `analytics.dscr_sensitivity`
+**Framework Compliance**: GWTF, CASPER, CESSPIT, CCCDIR
 
 ---
 
@@ -39,8 +39,8 @@ The dual DSCR sensitivity analysis module provides **lender-grade debt sizing an
 ### Industry Standard
 
 This implementation follows:
-- **Bolinger (2017)**: Dual constraint debt sizing methodology
-- **DNV GL (2019)**: Project finance best practices
+- **Bolinger (2017, LBNL)**: Dual constraint debt sizing methodology
+- **Yescombe (2014)**: *Principles of Project Finance* (2nd ed.)
 - **Standard & Poor's**: Sensitivity analysis requirements
 - **Moody's/Fitch**: DSCR target ranges for renewable energy
 
@@ -233,27 +233,27 @@ from analytics.dscr_sensitivity import analyze_dscr_sensitivity
 
 def run_full_pipeline_with_sensitivity(cfg: DictConfig) -> dict:
     """Run complete pipeline including DSCR sensitivity."""
-    
+
     # Step 1-3: Wind assessment, cashflow, etc.
     results = run_base_pipeline(cfg)
-    
+
     # Step 4: DSCR sensitivity (if enabled)
     if cfg.get('sensitivity', {}).get('enabled', False):
         logger.info("Running dual DSCR sensitivity analysis...")
-        
+
         sensitivity_results = analyze_dscr_sensitivity(
             cfg,
             variables=cfg.sensitivity.get('variables', None)
         )
-        
+
         results['dscr_sensitivity'] = sensitivity_results
-        
+
         # Log key findings
         logger.info(
             f"Debt capacity range: ${sensitivity_results['summary']['base_debt']/1e6:.1f}M "
             f"±{sensitivity_results['tornado_chart'][0]['impact_range_pct']:.1f}%"
         )
-    
+
     return results
 ```
 
@@ -393,20 +393,20 @@ Produces JSON output for import into lender models.
 def run_full_pipeline(cfg: DictConfig) -> dict:
     # Wind assessment
     wind_results = run_wind_assessment(cfg)
-    
+
     # Cashflow model
     cashflow_results = build_cashflow_model(cfg, wind_results)
-    
+
     # DSCR sensitivity (new integration point)
     if cfg.get('sensitivity', {}).get('dscr_enabled', False):
         dscr_results = analyze_dscr_sensitivity(cfg)
         cashflow_results['dscr_sensitivity'] = dscr_results
-    
+
     # Monte Carlo (if enabled)
     if cfg.get('monte_carlo', {}).get('enabled', False):
         mc_results = run_monte_carlo(cfg)
         cashflow_results['monte_carlo'] = mc_results
-    
+
     return cashflow_results
 ```
 
@@ -422,10 +422,10 @@ def objective_function(params):
     cfg_dict = OmegaConf.to_container(base_cfg, resolve=True)
     cfg_dict['project']['degradation'] = params[0]
     cfg_dict['operations']['opex_usd_year'] = params[1]
-    
+
     cfg_opt = OmegaConf.create(cfg_dict)
     results = analyze_dscr_sensitivity(cfg_opt, variables=['degradation'])
-    
+
     return -results['summary']['base_debt']  # Negative for maximization
 
 # Optimize
@@ -470,24 +470,24 @@ import matplotlib.pyplot as plt
 def plot_tornado_chart(results):
     """Generate tornado chart for lender presentation."""
     tornado = results['tornado_chart']
-    
+
     fig, ax = plt.subplots(figsize=(10, 6))
-    
+
     y_pos = range(len(tornado))
     variables = [t['variable'] for t in tornado]
     min_impacts = [t['min_impact']/1e6 for t in tornado]
     max_impacts = [t['max_impact']/1e6 for t in tornado]
-    
+
     ax.barh(y_pos, max_impacts, left=0, color='green', alpha=0.6, label='Upside')
     ax.barh(y_pos, min_impacts, left=0, color='red', alpha=0.6, label='Downside')
-    
+
     ax.set_yticks(y_pos)
     ax.set_yticklabels([v.upper() for v in variables])
     ax.set_xlabel('Debt Capacity Impact ($M)')
     ax.set_title('Dual DSCR Sensitivity - Tornado Chart (±20% Perturbation)')
     ax.legend()
     ax.grid(axis='x', alpha=0.3)
-    
+
     plt.tight_layout()
     return fig
 
@@ -512,17 +512,17 @@ fig.savefig('tornado_chart_dutchbay.png', dpi=300)
 
 ### Dual DSCR Methodology
 
-1. **Bolinger, M. (2017)**. "Bookending Opportunity to Lower LCOE Through Reductions in Soft Cost Spreads Between P50 and P99 Wind Resource Estimates." Lawrence Berkeley National Laboratory.
+1. **Bolinger, M. (2017)**. "Using Probability of Exceedance to Compare the Resource Risk of Renewable and Gas-Fired Generation." Lawrence Berkeley National Laboratory.
 
-2. **DNV GL (2019)**. "Project Finance Debt Sizing Practices for Renewable Energy Projects."
+2. **Yescombe, E. R. (2014)**. *Principles of Project Finance* (2nd ed.). Academic Press.
 
 3. **Standard & Poor's**. "Project Finance Criteria" - Sensitivity analysis requirements for credit ratings.
 
 ### Degradation Studies
 
-4. **NREL (2020)**. "Wind Turbine Performance Trends: Focus on Degradation Rates."
+4. **Hamilton, S. D., Millstein, D., Bolinger, M., Wiser, R. H., & Jeong, S. (2020)**. "How Does Wind Project Performance Change with Age in the United States?" *Joule*, 4(5), 1004–1020. `doi:10.1016/j.joule.2020.04.005` (LBNL).
 
-5. **IEA Wind (2021)**. "Long-term Performance of Wind Turbines: Analysis of Degradation Trends."
+5. **Staffell, I., & Green, R. (2014)**. "How does wind farm performance decline with age?" *Renewable Energy*, 66, 775–786. `doi:10.1016/j.renene.2013.10.041`.
 
 6. **Vestas Technical Documentation**. Performance warranty assumptions (0.5%/year baseline).
 
@@ -633,7 +633,7 @@ For **Monte Carlo + DSCR Sensitivity** integrated analysis, see:
 
 ---
 
-**Document Version**: 1.0.0  
-**Last Updated**: December 21, 2025  
-**Status**: ✅ Production Ready  
-**Framework Compliance**: GWTF, CASPER, CESSPIT, CCCDIR  
+**Document Version**: 1.0.0
+**Last Updated**: December 21, 2025
+**Status**: ✅ Production Ready
+**Framework Compliance**: GWTF, CASPER, CESSPIT, CCCDIR

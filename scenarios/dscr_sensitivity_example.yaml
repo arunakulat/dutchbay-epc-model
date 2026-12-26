@@ -25,18 +25,18 @@ project:
   name: "DutchBay Wind Farm"
   location: "Mannar, Sri Lanka"
   capacity_mw: 150.0
-  
+
   # Capital expenditure (USD)
   capex_usd: 225_000_000  # $225M for 150MW = $1,500/kW
-  
+
   # Degradation rate (decimal form)
   # Industry standard: 0.5-0.7%/year for modern turbines
   # Conservative assumption for coastal environment
   degradation: 0.6  # 0.6%/year
-  
+
   # Operational life (years)
   life_years: 25
-  
+
   # Commercial operation date
   cod_date: "2027-06-30"
 
@@ -48,20 +48,20 @@ wind_resource:
   # Annual Energy Production - P50 (expected case)
   # Based on 11-year wind data analysis (2014-2025)
   aep_p50_mwh: 428_571  # 428.6 GWh/year = 32.7% capacity factor
-  
+
   # Annual Energy Production - P99 (downside case)
   # 1% probability of underperformance
   # Critical for dual DSCR debt sizing
   aep_p99_mwh: 364_286  # 364.3 GWh/year = 27.8% capacity factor
-  
+
   # P99 represents ~15% reduction from P50 (industry typical: 10-20%)
   # Used for conservative P99 DSCR constraint in debt sizing
-  
+
   # Data source
   era5_start_date: "2014-12-01"
   era5_end_date: "2025-12-31"
   years_of_data: 11
-  
+
   # Turbine specification
   turbine:
     model: "Vestas V150-4.2MW"
@@ -78,13 +78,13 @@ revenue:
   # Power Purchase Agreement (PPA) tariff
   # USD-denominated PPA with Ceylon Electricity Board (CEB)
   tariff_usd_mwh: 45.30  # $45.30/MWh
-  
+
   # Escalation (if applicable)
   escalation_rate: 0.00  # Flat tariff (typical for Sri Lankan PPAs)
-  
+
   # Tariff duration
   ppa_term_years: 20  # Standard for wind PPAs in Sri Lanka
-  
+
   # Post-PPA tariff assumption (merchant market)
   post_ppa_tariff_usd_mwh: 35.00  # Conservative merchant price
 
@@ -101,16 +101,16 @@ operations:
   # - Grid connection fees
   # - Administration and management
   opex_usd_year: 7_200_000  # $7.2M/year
-  
+
   # Typical breakdown (for reference):
   # - Turbine O&M: $4.5M (62%)
   # - Insurance: $1.5M (21%)
   # - Land lease: $0.8M (11%)
   # - Other: $0.4M (6%)
-  
+
   # OPEX escalation
   opex_escalation_rate: 0.025  # 2.5%/year (inflation)
-  
+
   # Availability guarantee
   availability_target: 0.97  # 97% (Vestas full-service contract)
 
@@ -122,37 +122,37 @@ financing:
   # ─────────────────────────────────────────────────────────────────────────
   # DUAL DSCR TARGETS (CRITICAL FOR DEBT SIZING)
   # ─────────────────────────────────────────────────────────────────────────
-  
+
   # P50 DSCR Target (Expected Case)
   # Industry range: 1.25x (aggressive) to 1.35x (conservative)
   # Standard for investment-grade renewable energy debt
   dscr_target_p50: 1.30  # 1.30x
-  
+
   # P99 DSCR Target (Downside Protection)
   # Industry range: 1.00x (break-even) to 1.05x (buffer)
   # Ensures debt serviceability even in low-probability downside
   dscr_target_p99: 1.00  # 1.00x (break-even in downside)
-  
+
   # Final debt sizing: min(Debt_P50, Debt_P99, Capex × debt_ratio_max)
   # Provides downside protection for lenders
-  
+
   # ─────────────────────────────────────────────────────────────────────────
   # DEBT STRUCTURE
   # ─────────────────────────────────────────────────────────────────────────
-  
+
   # Maximum debt-to-equity ratio (gearing)
   debt_ratio_max: 0.70  # 70/30 debt-to-equity
-  
+
   # Cost of debt (weighted average)
   # Blended rate across LKR, USD, and DFI tranches
   debt_rate: 0.08  # 8.0% nominal
-  
+
   # Debt tenor
   debt_tenor_years: 15
-  
+
   # Interest-only period
   interest_only_years: 2
-  
+
   # Tranche mix (reference - not used in sensitivity)
   tranches:
     lkr:
@@ -164,7 +164,7 @@ financing:
     dfi:
       max_share: 0.30  # 30% DFI (development finance)
       rate: 0.055  # 5.5% concessional rate
-  
+
   # Equity
   equity_target_irr: 0.15  # 15% equity IRR target
 
@@ -176,12 +176,12 @@ sensitivity:
   # Perturbation range for sensitivity analysis
   # Standard: ±20% covers typical parameter uncertainty
   perturbation_range_pct: 20.0  # ±20%
-  
+
   # Number of steps in sensitivity sweep
   # 9 steps: -20%, -15%, -10%, -5%, 0%, +5%, +10%, +15%, +20%
   # Trade-off: More steps = higher resolution, longer runtime
   n_steps: 9
-  
+
   # Variables to analyze (if not specified, uses all)
   # Options:
   # - degradation: Annual degradation rate
@@ -195,7 +195,7 @@ sensitivity:
     - tariff
     - opex
     - capex
-  
+
   # Output format
   output:
     json: true
@@ -230,14 +230,16 @@ sensitivity:
 # ═══════════════════════════════════════════════════════════════════════════
 
 # Dual DSCR Methodology:
-# - Bolinger (2017): "Bookending Opportunity to Lower LCOE Through Reductions
-#   in Soft Cost Spreads Between P50 and P99 Wind Resource Estimates"
-# - DNV GL (2019): "Project Finance Debt Sizing Practices for Renewable Energy"
+# - Bolinger (2017): "Using Probability of Exceedance to Compare the Resource
+#   Risk of Renewable and Gas-Fired Generation" (LBNL)
+# - Yescombe (2014): "Principles of Project Finance" (2nd ed.)
 # - Standard & Poor's: "Project Finance Criteria" - dual constraint requirement
 #
 # Degradation Rates:
-# - NREL (2020): "Wind Turbine Performance Trends: Focus on Degradation"
-# - IEA Wind (2021): "Long-term Performance of Wind Turbines"
+# - Hamilton et al. (2020, LBNL): "How Does Wind Project Performance Change
+#   with Age in the United States?" (Joule, doi:10.1016/j.joule.2020.04.005)
+# - Staffell & Green (2014): "How does wind farm performance decline with age?"
+#   (Renewable Energy, doi:10.1016/j.renene.2013.10.041)
 # - Vestas warranty assumptions: 0.5%/year baseline
 #
 # DSCR Targets:

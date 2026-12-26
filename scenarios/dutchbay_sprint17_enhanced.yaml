@@ -292,13 +292,13 @@ metadata:
     - CCCDIR: Complete config-driven
 
   assumptions:
-    - Degradation: 0.6%/year ± 0.1% (NREL 2019)
+    - Degradation: 0.6%/year ± 0.1% (Hamilton et al. 2020, LBNL, Joule)
     - Correlation: Industry-typical for renewable PPAs
     - DSCR targets: 1.30x / 1.00x (investment grade)
     - AEP: P75 used as conservative base
 
   references:
-    - "Bolinger (2017): Renewable project finance"
-    - "Iman & Conover (1982): Rank correlation in MC"
-    - "NREL (2019): Wind turbine degradation study"
-    - "Staffell & Green (2014): Performance decline"
+    - "Bolinger (2017, LBNL): Renewable project finance"
+    - "Iman & Conover (1982, doi:10.1080/03610918208812265): Rank correlation in MC"
+    - "Hamilton et al. (2020, LBNL, Joule, doi:10.1016/j.joule.2020.04.005): US wind project age degradation"
+    - "Staffell & Green (2014, Renewable Energy, doi:10.1016/j.renene.2013.10.041): Performance decline"

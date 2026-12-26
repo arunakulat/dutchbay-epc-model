@@ -15,6 +15,7 @@ held-financing equity return distributions, and release of active HOLDs
 [World Bank PPP finance guidance](https://ppp.worldbank.org/financing/issues-in-project-financed-transactions)
 describes DSCR as a period-specific coverage measure, distinct from LLCR.
 [Risk-based optimization of the debt service schedule in renewable energy project finance](https://www.sciencedirect.com/science/article/pii/S095717872100031X)
+(Firouzi & Meshkani, 2021, *Utilities Policy* 70:101197, `doi:10.1016/j.jup.2021.101197`)
 motivates explicitly constrained finance risk rather than reoptimizing every
 realization and treating its covenant as held. [OECD BEPS Action 4 overview](https://www.oecd.org/en/publications/corporate-tax-statistics-2026_73af6222-en/full-report/beps-actions_cfce0342.html)
 illustrates why deductibility can depend on earnings and jurisdiction. It is not

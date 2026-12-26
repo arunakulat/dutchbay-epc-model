@@ -15,7 +15,7 @@ GIS-MCDM recipe:
 4. **Boolean exclusion mask** (#833) applied as a *hard veto*: ``suitability = 0`` wherever
    the mask marks a cell not buildable. Exclusion is applied last, after scoring, exactly as
    in the wind-farm-siting MCDM literature (Boolean constraints first-class, weighted scoring
-   second; Cunden et al. 2020, *Energy* 205:118533, Mauritius wind-farm siting).
+   second; Cunden et al. 2020, *Energy* 211:118533, doi:10.1016/j.energy.2020.118533, Mauritius wind-farm siting).
 
 The suitability GeoTIFF, its ``.prov.json`` provenance sidecar and a
 ``DataLake_Manifest_All.json`` entry are written via the existing #20 helpers

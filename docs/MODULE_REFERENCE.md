@@ -259,7 +259,7 @@ Files read (repo-relative): `analytics/mc/{__init__,samplers,correlation,converg
 - `global_sa.py` — SALib Morris elementary-effects screening (mu*/sigma), with SALib's Campolongo/Ruano spread-maximising optimal-trajectory selection (`optimal_trajectories`, #617).
 - `global_sa.py` — PAWN moment-independent, KS-based global SA (Pianosi & Wagener 2018), used as the distribution-based complement robust on skewed / DSCR-floor-pinned KPIs.
 - `optimizer.py` — NSGA-II non-dominated-sorting genetic algorithm via the pymoo backend, for adaptive multi-objective frontier search.
-- `dscr_sensitivity.py` — Bolinger (2017) dual-DSCR methodology; Standard & Poor's sensitivity-analysis requirements; DNV GL (2019) debt-sizing best practices (cited in-header).
+- `dscr_sensitivity.py` — Bolinger (2017, LBNL) dual-DSCR methodology; Standard & Poor's sensitivity-analysis requirements; Yescombe (2014) project-finance debt sizing (cited in-header).
 
 ### Interfaces, optional extras, and limitations
 
@@ -346,7 +346,7 @@ Files read (repo-relative): `analytics/mc/{__init__,samplers,correlation,converg
 - `landcover_roughness.py` — WMO / Davenport–Wieringa roughness classification (Wieringa 1992, *J. Wind Eng. Ind. Aerodyn.* 41; WMO-No. 8 CIMO Guide) reclassified for ESA WorldCover ~10 m per the Global Wind Atlas v3/v4 pipeline (Davis et al., 2023, *Global Wind Atlas v3*, DTU); notes CORINE-based tables (Silva et al., 2007) as a Europe-only 100 m schema reference only.
 - `gwa_ingest.py` — Global Wind Atlas 250 m (DTU), ERA5→WRF 3 km→DTU generalization→WAsP microscale chain; native resolution per Davis et al., BAMS 2023.
 - `rix.py` — RIX/ΔRIX per Mortensen, Bowen & Antoniou (2006, DTU/Risø): WAsP prediction error is log-linear in ΔRIX, with |ΔRIX| > ~5% as the terrain-correction threshold; conventional critical slope 0.3 (≈16.7°).
-- `mcdm_suitability.py` — Saaty (1980, 2008) Analytic Hierarchy Process (principal-eigenvector priority via normalised-column mean; `CI=(λmax−n)/(n−1)`, `CR=CI/RI(n)`, Saaty Random Index table, CR ≤ 0.10 acceptance); Boolean-constraint-then-weighted-scoring wind-farm-siting recipe per Cunden et al. (2020, *Energy* 205:118533, Mauritius wind-farm siting).
+- `mcdm_suitability.py` — Saaty (1980, 2008) Analytic Hierarchy Process (principal-eigenvector priority via normalised-column mean; `CI=(λmax−n)/(n−1)`, `CR=CI/RI(n)`, Saaty Random Index table, CR ≤ 0.10 acceptance); Boolean-constraint-then-weighted-scoring wind-farm-siting recipe per Cunden et al. (2020, *Energy* 211:118533, `doi:10.1016/j.energy.2020.118533`, Mauritius wind-farm siting).
 - `wind_rose.py`, `siting_metadata.py`, `boundary_clip.py`, `exclusion_mask.py`, `geotiff_export.py`, `wind_integration.py`, the three interface schemas — no formal academic grounding; orchestration, GIS geometry plumbing, and contract registration (schema/provenance discipline rather than a cited method).
 
 ### Interfaces, optional extras, and limitations
@@ -497,7 +497,7 @@ Files read (repo-relative): `analytics/mc/{__init__,samplers,correlation,converg
 ### Academic / methodological grounding
 
 - `wacc_v14.py` — CAPM (Ke = Rf + β·MRP) for cost of equity, textbook asset-beta re-levering `β_equity = β_asset·[1+(1−T)·(D/E)]`, and the Fisher relationship for nominal→real WACC conversion.
-- `cashflow_v14_production.py` — IEC 61400-12-1:2022 (Annex C, performance monitoring) for turbine performance degradation; Staffell & Green (2014) for wind-farm degradation analysis; NREL (2019) long-term performance trends.
+- `cashflow_v14_production.py` — IEC 61400-12-1:2022 (Annex C, performance monitoring) for turbine performance degradation; Staffell & Green (2014, *Renewable Energy*, `doi:10.1016/j.renene.2013.10.041`) for wind-farm degradation analysis; Hamilton et al. (2020, LBNL, *Joule*, `doi:10.1016/j.joule.2020.04.005`) US long-term performance trends.
 - `cashflow_v14_fx.py` / `cashflow_v14_contracts.py` — Covered Interest Parity (CIP) forward, `forward_t = spot_0·((1+r_lkr)/(1+r_usd))^t`, as the hedge/forward FX basis.
 - `bess_revenue.py`, `bess_lcos.py` — NREL BLAST (Battery Lifetime Analysis and Simulation Tool; Smith et al., NREL — the lifetime model behind SAM's battery module) for the separable calendar+cycle aging decomposition; NREL ATB 2024/2023–24 for the canonical round-trip-efficiency baseline (0.85).
 - `bess_lcos.py` — LCOE-analogue LCOS methodology (`PV(lifetime cost)/PV(lifetime discharged energy)` at WACC), with the fixed-`cycles_per_year` simplification explicitly contrasted against 2025–26 MILP/stochastic dispatch-optimisation LCOS.
@@ -553,7 +553,7 @@ Files read (repo-relative): `analytics/mc/{__init__,samplers,correlation,converg
 - `bankable_aep.py` — IEC 61400-12-1 (air-density wind-speed normalization, `v_corr = v·(rho_site/rho_ref)^(1/3)`, applied to a reference-density power curve); Bastankhah & Porte-Agel 2014 Gaussian wake deficit via PyWake (DTU), with a `turbopark` conservative alternative; Niayifar & Porte-Agel 2016 turbulence-intensity closure `k* = 0.38·TI + 0.004` for wake growth; IEC 61400-15-2 (P50/P75/P90 uncertainty build-up — seven category sigmas combined by root-sum-of-squares in quadrature, interannual variability separated for 1-year vs project-life P90).
 - `energy_calculator.py` — IEC 61400-12-1 (density velocity correction) and IEC 61400-15-2 (exceedance/P-level build-up), reusing `bankable_aep` helpers and the shared `analytics.core.exceedance` z-score table.
 - `weibull_fit.py` / `wind_analyzer.py` — 2-parameter Weibull maximum-likelihood estimation via `scipy.stats.weibull_min` with `floc=0`; energy goodness-of-fit expressed as E[v³] relative error (high-wind-tail-sensitive).
-- `mcp.py` — Measure-Correlate-Predict per IEC 61400-15-2 / MEASNET practice; variance-ratio vs OLS transfer methods; sample-count bankability thresholds cite Sheridan et al., Wind Energy Science (2025) (long-term capacity-factor errors of ~47%/26%/16% for 1/3/6-month campaigns), with a fully bankable campaign ≥ ~12 months per IEC 61400-15-2.
+- `mcp.py` — Measure-Correlate-Predict per IEC 61400-15-2 / MEASNET practice; variance-ratio vs OLS transfer methods; sample-count bankability thresholds cite Sheridan et al., Wind Energy Science (2025, `doi:10.5194/wes-10-1451-2025`) (worst-correlation median relative capacity-factor errors of ~47%/26%/16% for 1/3/6-month campaigns; average-case median relative error within 10% at 1 month), with a fully bankable campaign ≥ ~12 months per IEC 61400-15-2.
 - `long_term_trend.py` — Mann-Kendall trend test + Sen's-slope / Theil-Sen estimator (with OLS R² for regime-shift-vs-stilling classification); minimum-record and reference-period guidance per IEC 61400-15-1 / MEASNET.
 - `layout_optimizer.py` — DTU TopFarm gradient (AEP-maximising) layout optimizer built on PyWake, using the same Bastankhah–Porte-Agel 2014 Gaussian model and Niayifar & Porte-Agel `k*` closure as the bankable engine so scored candidates reconcile.
 - `era5_fetcher.py` / `era5_retrieval.py` — power-law (shear-exponent) hub-height extrapolation; `era5_retrieval` derives per-hour α from the ws100/ws10 log profile, with a 1/7-power-law (α = 0.143) coastal/neutral-stability fallback.
@@ -721,7 +721,7 @@ aggregates the grounding stated per section above.
 | Domain | Module | Standard / method / reference | Used for |
 | --- | --- | --- | --- |
 | Returns | `finance/irr.py` | Robust root-finding (library solver with bisection fallback and NPV-root verification); documents `numpy-financial` issues #28/#33/#39 | IRR/XIRR/NPV with safe non-convergence handling |
-| Debt | `finance/debt_v14.py` | Bolinger (LBNL) 2017; DNV GL 2019 | Dual-DSCR (P50/P99) debt sizing; LLCR/PLCR at cost of debt |
+| Debt | `finance/debt_v14.py` | Bolinger (LBNL) 2017; Yescombe (2014) | Dual-DSCR (P50/P99) debt sizing; LLCR/PLCR at cost of debt |
 | WACC | `finance/wacc_v14.py` | CAPM; Hamada beta re-levering | Build-up discount rate |
 | Tax | `finance/cashflow_v14_tax.py` | Sri Lanka Inland Revenue Act, Fourth Schedule (Class 2 plant, Class 4 civils); SSCL | Plant/civil split depreciation; statutory charges |
 | Risk | `analytics/core/risk_metrics.py` | Value at Risk; Conditional VaR / Expected Shortfall (mean of the tail beyond VaR) | Downside tail metrics |

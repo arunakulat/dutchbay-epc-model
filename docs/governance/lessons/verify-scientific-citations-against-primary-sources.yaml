@@ -1,0 +1,24 @@
+title: Verify scientific citations against primary DOIs and published full text
+theme: verification
+status: active
+recorded: '2026-12-26'
+applies_when: Adding or reviewing academic, report, or benchmark citations in code headers, scenarios, or documentation
+failure: Unverified placeholder titles, misattributed institutions or volumes, and unqualified error metrics entered code, scenario comments, and documentation when citations were not checked against primary bibliographic records or final published articles (including preprint-versus-final differences).
+practice: Verify every cited paper or report via CrossRef, OpenAlex, or primary publisher lookup, include canonical authors, year, venue, and DOI, check quantitative claims against the final published article text rather than preprints alone, and record verified references in docs/SCIENTIFIC_CITATION_INDEX.md.
+rules:
+- DATA-01
+- DOC-01
+- VAL-01
+- LESSON-01
+coverage: partial
+check:
+  kind: review
+sources:
+- agy
+evidence:
+- '#2893'
+- '#2894'
+- '#2895'
+- docs/SCIENTIFIC_CITATION_INDEX.md
+- wind_resource/mcp.py
+- analytics/dscr_sensitivity.py
