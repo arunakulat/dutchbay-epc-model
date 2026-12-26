@@ -25,6 +25,7 @@ Version: 2.0 (YAML-configurable bounds)
 from __future__ import annotations
 
 import math
+import numbers
 from datetime import datetime
 from typing import Any, Callable, Iterable, List, Optional, Sequence, Tuple
 
@@ -67,6 +68,36 @@ def _normalize_cashflows(cashflows: Iterable[float]) -> List[float]:
 def _all_near_zero(cashflows: Sequence[float], tol: float = 1e-12) -> bool:
     """True if all cashflows are economically zero."""
     return all(abs(cf) < tol for cf in cashflows)
+
+
+def _validate_real_scalar(value: Any, name: str) -> float:
+    """Validate that ``value`` is a finite non-boolean real scalar."""
+    if isinstance(value, bool) or not isinstance(value, numbers.Real):
+        raise ValueError(f"{name} must be a finite real number; got {value!r}")
+    try:
+        numeric = float(value)
+    except OverflowError as exc:
+        raise ValueError(f"{name} overflows float64: {value!r}") from exc
+    if not math.isfinite(numeric):
+        raise ValueError(f"{name} must be a finite real number; got {value!r}")
+    return numeric
+
+
+def _validate_discount_rate(rate: Any, name: str = "rate") -> float:
+    """Validate that ``rate`` is a finite non-boolean real scalar strictly > -1.0."""
+    numeric = _validate_real_scalar(rate, name)
+    if numeric <= -1.0:
+        raise ValueError(
+            f"{name} must be a finite real number greater than -1.0; got {rate!r}"
+        )
+    return numeric
+
+
+def _validate_construction_years(value: Any) -> int:
+    """Validate that ``construction_years`` is a non-boolean integer count."""
+    if isinstance(value, bool) or not isinstance(value, numbers.Integral):
+        raise ValueError(f"construction_years must be a finite integer; got {value!r}")
+    return max(0, int(value))
 
 
 def _discounted(cf: float, base: Any, exponent: float) -> Any:
@@ -158,7 +189,7 @@ def npv(rate: float, cashflows: Sequence[float]) -> float:
     ----------
     rate:
         Periodic discount rate (e.g. annual WACC as decimal, 0.10 = 10%).
-        Clamped to [-0.9999, ∞) to prevent division by zero.
+        Must be a finite non-boolean real number strictly greater than -1.0.
     cashflows:
         Sequence of cashflows where index = period number, starting at 0.
 
@@ -167,15 +198,16 @@ def npv(rate: float, cashflows: Sequence[float]) -> float:
     float
         Present value of the cashflow series at the given rate.
 
+    Raises
+    ------
+    ValueError
+        If ``rate`` is non-numeric, boolean, non-finite, or ``<= -1.0``.
+
     Note
     ----
     All intermediate calculations use float64 for precision.
-    If rate ≤ -1.0, it is clamped to -0.9999 for numerical stability.
     """
-    r = float(rate)
-    if r <= -1.0:
-        # Prevent division by zero and nonsense values
-        r = _DEFAULT_IRR_LOWER_BOUND
+    r = _validate_discount_rate(rate, name="rate")
 
     total = 0.0
     for t, cf in enumerate(cashflows):
@@ -310,10 +342,11 @@ def _irr_bisect(
         return None
     lo, f_lo = bounded
 
-    # Exact roots at the bounds
-    if abs(f_lo) < 1e-12:
+    # Exact roots at the bounds. Require relative cancellation as well as |NPV| < 1e-12
+    # so tiny same-sign series (e.g. [1e-13, 1e-13]) are not misclassified as roots.
+    if abs(f_lo) < 1e-12 and _is_npv_root(lo, cfs):
         return lo
-    if abs(f_hi) < 1e-12:
+    if abs(f_hi) < 1e-12 and _is_npv_root(hi, cfs):
         return hi
 
     # If no sign change, there is no guarantee of a root
@@ -325,7 +358,7 @@ def _irr_bisect(
         mid = (lo + hi) / 2.0
         f_mid = npv(mid, cfs)
 
-        if abs(f_mid) < 1e-10:
+        if abs(f_mid) < 1e-10 and _is_npv_root(mid, cfs):
             return mid
 
         if _have_opposite_signs(f_lo, f_mid):
@@ -333,8 +366,9 @@ def _irr_bisect(
         else:
             lo, f_lo = mid, f_mid
 
-    # Best-effort approximation
-    return (lo + hi) / 2.0
+    # Verify the loop-exit midpoint actually cancels NPV before returning it.
+    mid = (lo + hi) / 2.0
+    return mid if _is_npv_root(mid, cfs) else None
 
 
 # ============================================================================
@@ -366,7 +400,8 @@ def xnpv(rate: float, cashflows: Sequence[float], dates: Sequence[datetime]) -> 
     Raises
     ------
     ValueError:
-        If cashflows and dates have different lengths.
+        If cashflows and dates have different lengths, or if ``rate`` is
+        non-numeric, boolean, non-finite, or ``<= -1.0``.
 
     Note
     ----
@@ -374,6 +409,8 @@ def xnpv(rate: float, cashflows: Sequence[float], dates: Sequence[datetime]) -> 
     """
     if len(cashflows) != len(dates):
         raise ValueError("Cashflows and dates must have same length")
+
+    r = _validate_discount_rate(rate, name="rate")
 
     cfs = _normalize_cashflows(cashflows)
     if not cfs:
@@ -385,7 +422,7 @@ def xnpv(rate: float, cashflows: Sequence[float], dates: Sequence[datetime]) -> 
     for cf, date in zip(cfs, dates, strict=True):
         days = (date - t0).days
         years = days / 365.25
-        total += _discounted(cf, 1.0 + float(rate), years)
+        total += _discounted(cf, 1.0 + r, years)
 
     return total
 
@@ -482,7 +519,7 @@ def _xirr_bisect(
         mid = (lo + hi) / 2.0
         npv_mid = xnpv(mid, cashflows, dates)
 
-        if abs(npv_mid) < 1e-8:
+        if abs(npv_mid) < 1e-8 and _xnpv_cancels(mid, cashflows, dates):
             return mid
 
         if _have_opposite_signs(npv_lo, npv_mid):
@@ -490,8 +527,9 @@ def _xirr_bisect(
         else:
             lo, npv_lo = mid, npv_mid
 
-    # Best-effort approximation
-    return (lo + hi) / 2.0
+    # Verify the loop-exit midpoint actually cancels XNPV before returning it.
+    mid = (lo + hi) / 2.0
+    return mid if _xnpv_cancels(mid, cashflows, dates) else None
 
 
 # ============================================================================
@@ -525,24 +563,20 @@ def project_npv_from_cfads(
     discounted it is negative). This convention now matches analytics.core.returns
     (``[-capex] + cfads``) and additionally honours the construction lag the debt
     engine already models.
-    """
-    try:
-        capex = float(capex_total)
-    except (TypeError, ValueError):
-        capex = 0.0
 
-    try:
-        lag = max(0, int(construction_years))
-    except (TypeError, ValueError):
-        lag = 0
+    Raises
+    ------
+    ValueError
+        If ``rate`` is non-numeric, boolean, non-finite, or ``<= -1.0``; if
+        ``capex_total`` is non-numeric, boolean, or non-finite; or if
+        ``construction_years`` is not a non-boolean integer.
+    """
+    r = _validate_discount_rate(rate, name="discount_rate")
+    capex = _validate_real_scalar(capex_total, "capex_total")
+    lag = _validate_construction_years(construction_years)
 
     project_vector = [-capex] + [0.0] * lag + [float(cf) for cf in cfads_series]
-
-    try:
-        return float(npv(rate, project_vector))
-    except Exception:
-        # Defensive: if NPV calculation fails, treat as neutral.
-        return 0.0
+    return float(npv(r, project_vector))
 
 
 def approx_project_irr(

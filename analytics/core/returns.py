@@ -255,7 +255,8 @@ def calculate_npv(
     cashflows : list of float
         Annual cashflows (positive or negative).
     discount_rate : float
-        Annual discount rate (0-1, e.g., 0.10 for 10%).
+        Annual discount rate strictly greater than -1.0 (e.g., 0.10 for 10%;
+        negative rates in ``(-1.0, 0.0)`` are evaluated via ``finance.irr.npv``).
     start_period : int, default 0
         Starting period for discounting (0 = immediate).
 
@@ -263,13 +264,14 @@ def calculate_npv(
     -------
     float
         NPV of cashflows in same currency as cashflows.
+
+    Raises
+    ------
+    ValueError
+        If ``discount_rate`` is non-numeric, boolean, non-finite, or ``<= -1.0``.
     """
     if not cashflows:
-        return 0.0
-
-    if discount_rate < 0.0:
-        logger.error("Negative discount rate %s, returning 0.0", discount_rate)
-        return 0.0
+        return float(_npv(discount_rate, []))
 
     # Time-shift cashflows by prepending zeros
     if start_period > 0:
@@ -279,6 +281,8 @@ def calculate_npv(
 
     try:
         return float(_npv(discount_rate, adjusted_cashflows))
+    except ValueError:
+        raise
     except Exception as exc:
         logger.error("NPV calculation failed: %s", exc, exc_info=True)
         return 0.0
