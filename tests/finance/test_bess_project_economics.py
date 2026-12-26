@@ -30,6 +30,7 @@ from finance.bess_project_economics import (
     resolve_charging_cost_spec,
     resolve_landed_capex,
 )
+from finance.bess_revenue import load_bess_revenue_defaults
 from finance.irr import npv
 
 
@@ -457,12 +458,31 @@ def test_resolve_charging_requires_tariff() -> None:
         resolve_charging_cost_spec(cfg)
 
 
-def test_resolve_charging_defaults_rte() -> None:
-    """RTE defaults to 0.85 (NREL ATB 2024, matching finance.bess_revenue)."""
+def test_resolve_charging_takes_the_shared_rte() -> None:
+    """An unstated RTE is the governed shared figure, 0.85 (NREL ATB 2024), not a copy."""
     cfg = _capacity_cfg(economics_overrides={"charging": {"tariff_lkr_per_kwh": 20.0}})
     spec = resolve_charging_cost_spec(cfg)
     assert spec is not None
-    assert spec.round_trip_efficiency == 0.85
+    governed = load_bess_revenue_defaults()["round_trip_efficiency"]
+    assert spec.round_trip_efficiency == governed == 0.85
+    assert spec.efficiency_is_shared_default is True
+
+
+@pytest.mark.parametrize("own", [None, 0.85, 0.88])
+def test_the_result_names_a_shared_rte(own: float | None) -> None:
+    """The notes say when the shared figure sets the charge energy, and only then (#2697)."""
+    charging = {"tariff_lkr_per_kwh": 5.0}
+    if own is not None:
+        charging["round_trip_efficiency"] = own
+    res = compute_bess_project_economics(
+        _capacity_cfg(economics_overrides={"charging": charging}),
+        discount_rate=0.10,
+        project_years=10,
+    )[0]
+    named = [n for n in res.notes if "belongs to no project" in n]
+    assert len(named) == (1 if own is None else 0)
+    if named:
+        assert "round_trip_efficiency" in named[0] and "0.85" in named[0]
 
 
 # ═════════════════════════════════════════════════════════════════════════════

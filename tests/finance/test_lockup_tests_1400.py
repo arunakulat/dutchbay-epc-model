@@ -235,8 +235,10 @@ def test_malformed_terms_are_refused_naming_the_path(
 
 @pytest.mark.parametrize("tests", [(), ("projected",), ("historical", "historical")])
 def test_config_object_refuses_bad_tests(tests: tuple[str, ...]) -> None:
-    with pytest.raises(ValidationError):
-        EquityDistributionConfig(min_dscr_threshold=1.3, lockup_tests=tests)
+    with pytest.raises(ValidationError, match="lockup_tests"):
+        EquityDistributionConfig(
+            min_dscr_threshold=1.3, min_reserve_months=6.0, lockup_tests=tests
+        )
 
 
 # --- pipeline -------------------------------------------------------------------------
@@ -345,8 +347,10 @@ def test_strict_preflight_refuses_malformed_terms(
 
 def test_config_object_refuses_a_boolean_cure_period() -> None:
     """A-3 / F2(b): True is not 1 cure period."""
-    with pytest.raises(ValidationError):
-        EquityDistributionConfig(min_dscr_threshold=1.3, lockup_cure_periods=True)
+    with pytest.raises(ValidationError, match="lockup_cure_periods"):
+        EquityDistributionConfig(
+            min_dscr_threshold=1.3, min_reserve_months=6.0, lockup_cure_periods=True
+        )
 
 
 def test_held_trial_with_non_default_terms_is_refused() -> None:

@@ -496,6 +496,7 @@ def test_letter_of_credit_is_refused_with_a_cash_sweep_balloon() -> None:
     cfg = EquityDistributionConfig(
         scenario_name="synthetic",
         min_dscr_threshold=0.0,
+        min_reserve_months=6.0,
         dsra_funding_form="letter_of_credit",
         dsra_lc_fee_rate=0.02,
     )
