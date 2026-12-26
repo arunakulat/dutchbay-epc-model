@@ -108,6 +108,23 @@ def test_list_analyses_cli_filters_json() -> None:
     assert payload["count"] == len(payload["entries"]) and payload["count"] > 0
     assert all(e["family"] == "resource_producer" for e in payload["entries"])
 
+    bad_tech_proc = subprocess.run(
+        [sys.executable, "scripts/list_analyses.py", "technology=nuclear"],
+        cwd=str(REPO_ROOT),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert bad_tech_proc.returncode == 2
+    tech_err = json.loads(bad_tech_proc.stderr)["error"]
+    assert "Invalid technology filter" in tech_err
+    for expected_tech in ("all", "bess", "hydro", "solar", "wind"):
+        assert expected_tech in tech_err
+
+    for valid_tech in ("all", "bess", "hydro", "solar", "wind"):
+        res = filter_analyses(cat, technology=valid_tech)
+        assert res["count"] > 0
+
     bad = subprocess.run(
         [sys.executable, "scripts/list_analyses.py", "family=nonexistent"],
         cwd=str(REPO_ROOT),
@@ -134,7 +151,9 @@ def test_netcdf_ingress_guard_fails_loud_and_passes_healthy() -> None:
             return SimpleNamespace(__version__="2025.1.0")
         raise ModuleNotFoundError(name)
 
-    imp_rcpt, abi_rcpt = _ensure_netcdf_abi_qualified(importer=_healthy_importer)
+    imp_rcpt, abi_rcpt = _ensure_netcdf_abi_qualified(
+        importer=_healthy_importer, verify_roundtrip=False
+    )
     assert imp_rcpt.qualified is True
     assert imp_rcpt.xarray_version == "2025.1.0"
     assert abi_rcpt.abi_compatible is True
@@ -147,7 +166,7 @@ def test_netcdf_ingress_guard_fails_loud_and_passes_healthy() -> None:
         return _healthy_importer(name)
 
     with pytest.raises(NetcdfAbiGuardError, match="netCDF4"):
-        _ensure_netcdf_abi_qualified(importer=_broken_nc)
+        _ensure_netcdf_abi_qualified(importer=_broken_nc, verify_roundtrip=False)
 
     # Broken xarray import fails loudly with NativeImportQualificationError.
     def _broken_xr(name: str) -> Any:
@@ -156,7 +175,7 @@ def test_netcdf_ingress_guard_fails_loud_and_passes_healthy() -> None:
         return _healthy_importer(name)
 
     with pytest.raises(NativeImportQualificationError, match="xarray"):
-        _ensure_netcdf_abi_qualified(importer=_broken_xr)
+        _ensure_netcdf_abi_qualified(importer=_broken_xr, verify_roundtrip=False)
 
     # Simulated RuntimeWarning("numpy.ndarray size changed") on COLD import (call == 1)
     # MUST be caught because qualify_netcdf_abi runs FIRST.
@@ -174,7 +193,9 @@ def test_netcdf_ingress_guard_fails_loud_and_passes_healthy() -> None:
         return _healthy_importer(name)
 
     with pytest.raises(NetcdfAbiGuardError, match="numpy.ndarray size changed"):
-        _ensure_netcdf_abi_qualified(importer=_warn_on_cold_import)
+        _ensure_netcdf_abi_qualified(
+            importer=_warn_on_cold_import, verify_roundtrip=False
+        )
     assert calls["nc"] == 1
     assert order == ["numpy", "netCDF4"]
 
@@ -185,8 +206,48 @@ def test_netcdf_ingress_guard_fails_loud_and_passes_healthy() -> None:
         healthy_order.append(name)
         return _healthy_importer(name)
 
-    _ensure_netcdf_abi_qualified(importer=_recording_importer)
+    _ensure_netcdf_abi_qualified(importer=_recording_importer, verify_roundtrip=False)
     assert healthy_order.index("netCDF4") < healthy_order.index("xarray")
+
+
+def test_default_roundtrip_qualification_and_process_era5_guard(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Default _ensure_netcdf_abi_qualified() executes a real round-trip probe."""
+    imp_rcpt, abi_rcpt = _ensure_netcdf_abi_qualified()
+    assert imp_rcpt.qualified is True
+    assert abi_rcpt.abi_compatible is True
+    assert abi_rcpt.roundtrip_verified is True
+
+    # scripts/process_era5_wind_data.py must fail closed before xr.open_dataset.
+    import importlib.util
+    import types
+
+    script_path = REPO_ROOT / "scripts" / "process_era5_wind_data.py"
+    spec = importlib.util.spec_from_file_location(
+        "process_era5_wind_data_w6b", script_path
+    )
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    opened = {"called": False}
+    fake_xr = types.ModuleType("xarray")
+
+    def _forbidden_open(_path: Any) -> Any:
+        opened["called"] = True
+        raise AssertionError("xr.open_dataset must not be called on ABI failure")
+
+    fake_xr.open_dataset = _forbidden_open  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "xarray", fake_xr)
+
+    def _fail_abi() -> Any:
+        raise NetcdfAbiGuardError("simulated ABI failure")
+
+    monkeypatch.setattr(mod, "_ensure_netcdf_abi_qualified", _fail_abi)
+    with pytest.raises(NetcdfAbiGuardError, match="simulated ABI failure"):
+        mod.load_era5_netcdf("ignored.nc")
+    assert opened["called"] is False
 
 
 def test_list_analyses_cli_and_loader_hardening(tmp_path: Path) -> None:

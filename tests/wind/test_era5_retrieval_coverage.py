@@ -194,9 +194,85 @@ def test_build_hub_height_series_falls_back_to_time_coord(
     df = build_hub_height_series(Path("ignored.nc"), _cfg())
     assert len(df) == n
     assert "ws_150m" in df.columns
+    abi_meta = df.attrs["netcdf_abi_receipt"]
+    assert abi_meta["status"] == "qualified"
+    assert abi_meta["roundtrip_verified"] is True
+    assert abi_meta["abi_compatible"] is True
+    assert abi_meta["bankable"] is False
+    for k in ("numpy_version", "netcdf4_version", "xarray_version"):
+        assert isinstance(abi_meta[k], str) and abi_meta[k]
     # ws10 = hypot(4,3)=5, ws100 = hypot(8,6)=10 -> alpha = log(2)/log(10) ~ 0.301.
     assert df["wind_shear_alpha"].between(0.05, 0.40).all()
     assert np.isclose(df["wind_shear_alpha"].iloc[0], np.log(2.0) / np.log(10.0))
+
+
+def test_build_hub_height_series_fails_closed_before_open_on_abi_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """qualify_netcdf_abi failure prevents xr.open_dataset from running (#2903)."""
+    from analytics import netcdf_abi_guard
+
+    opened = {"called": False}
+    fake_xr = types.ModuleType("xarray")
+    fake_xr.__version__ = "0.0.0-synthetic"  # type: ignore[attr-defined]
+
+    def _forbidden_open(_path: Any) -> Any:
+        opened["called"] = True
+        raise AssertionError("xr.open_dataset must not be called on ABI failure")
+
+    fake_xr.open_dataset = _forbidden_open  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "xarray", fake_xr)
+
+    def _fail_abi(**_kwargs: Any) -> Any:
+        raise netcdf_abi_guard.NetcdfAbiGuardError("simulated ABI mismatch")
+
+    monkeypatch.setattr(netcdf_abi_guard, "qualify_netcdf_abi", _fail_abi)
+    with pytest.raises(
+        netcdf_abi_guard.NetcdfAbiGuardError, match="simulated ABI mismatch"
+    ):
+        build_hub_height_series(Path("ignored.nc"), _cfg())
+    assert opened["called"] is False
+
+
+def test_run_propagates_netcdf_abi_receipt_when_present(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """run() forwards series.attrs['netcdf_abi_receipt'] into its JSON result (#2903)."""
+    expected_rcpt = {"status": "qualified", "roundtrip_verified": True}
+
+    def _fake_build(_nc: Path, _cfg: ERA5RequestConfig) -> pd.DataFrame:
+        frame = pd.DataFrame(
+            {"ws_150m": [7.0], "wd_100m": [180.0]},
+            index=pd.date_range("2023-01-01", periods=1, freq="h"),
+        )
+        frame.attrs["netcdf_abi_receipt"] = expected_rcpt
+        return frame
+
+    monkeypatch.setattr(
+        era5_retrieval, "retrieve_era5_timeseries", lambda _c: Path("x.nc")
+    )
+    monkeypatch.setattr(era5_retrieval, "build_hub_height_series", _fake_build)
+    monkeypatch.setattr(
+        era5_retrieval,
+        "validate_coverage",
+        lambda _s, _c: {
+            "actual_hours": 1,
+            "expected_hours": 1,
+            "coverage_complete": True,
+            "missing_hours": 0,
+        },
+    )
+    monkeypatch.setattr(
+        era5_retrieval,
+        "compute_site_aep",
+        lambda _s, c: {
+            "project": c.project_name,
+            "net_aep_p50_gwh": 1.0,
+            "capacity_factor_p50": 0.3,
+        },
+    )
+    out = era5_retrieval.run(_cfg())
+    assert out["netcdf_abi_receipt"] == expected_rcpt
 
 
 def test_build_hub_height_series_fills_nan_alpha_with_default_not_floor(

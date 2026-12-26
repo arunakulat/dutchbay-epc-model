@@ -360,10 +360,30 @@ def _met_direction_deg(u: np.ndarray, v: np.ndarray) -> np.ndarray:
     return np.asarray((180.0 + np.rad2deg(np.arctan2(u, v))) % 360.0, dtype="float64")
 
 
+def _abi_receipt_metadata(import_receipt: Any, abi_receipt: Any) -> Dict[str, Any]:
+    """Build a JSON-safe metadata receipt binding NetCDF ABI and import qualification."""
+    return {
+        "schema_version": abi_receipt.schema_version,
+        "status": (
+            "qualified"
+            if (abi_receipt.abi_compatible and import_receipt.qualified)
+            else "unqualified"
+        ),
+        "numpy_version": abi_receipt.numpy_version,
+        "netcdf4_version": abi_receipt.netcdf4_version,
+        "xarray_version": import_receipt.xarray_version,
+        "roundtrip_verified": bool(abi_receipt.roundtrip_verified),
+        "abi_compatible": bool(abi_receipt.abi_compatible),
+        "receipt_sha256": abi_receipt.receipt_sha256,
+        "bankable": False,
+        "hold_union": list(abi_receipt.hold_union),
+    }
+
+
 def _ensure_netcdf_abi_qualified(
     *,
     importer: Optional[Callable[[str], Any]] = None,
-    verify_roundtrip: bool = False,
+    verify_roundtrip: bool = True,
 ) -> Tuple[Any, Any]:
     """Lazily verify NumPy/netCDF4/xarray import & ABI health before NetCDF reads (#2882)."""
     from analytics.netcdf_abi_guard import qualify_netcdf_abi
@@ -394,7 +414,7 @@ def build_hub_height_series(nc_path: Path, config: ERA5RequestConfig) -> pd.Data
     DataFrame indexed by timestamp with ``ws_<hub>m``, ``wind_shear_alpha``, ``wd_10m``
     and ``wd_100m`` columns.
     """
-    _ensure_netcdf_abi_qualified()
+    imp_rcpt, abi_rcpt = _ensure_netcdf_abi_qualified()
     import xarray as xr
 
     ds = xr.open_dataset(nc_path)
@@ -452,6 +472,7 @@ def build_hub_height_series(nc_path: Path, config: ERA5RequestConfig) -> pd.Data
         index=times,
     )
     df.index.name = "timestamp"
+    df.attrs["netcdf_abi_receipt"] = _abi_receipt_metadata(imp_rcpt, abi_rcpt)
     logger.info(
         "Built %d-h hub series for %s: mean %.2f m/s (%.2f yr)",
         len(df),
@@ -579,6 +600,9 @@ def run(config: ERA5RequestConfig) -> Dict[str, Any]:
     series = build_hub_height_series(nc_path, config)
     coverage = validate_coverage(series, config)  # raises on a silent partial (strict)
     result = compute_site_aep(series, config)
+    abi_meta = series.attrs.get("netcdf_abi_receipt")
+    if isinstance(abi_meta, Mapping):
+        result["netcdf_abi_receipt"] = dict(abi_meta)
     result["coverage"] = coverage
     result["vintage"] = {
         "reference_mode": config.reference_mode,

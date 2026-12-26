@@ -186,13 +186,23 @@ def filter_analyses(
             raise ValueError(
                 f"Invalid family filter {family!r}; expected one of {sorted(VALID_FAMILIES)}"
             )
+    valid_techs = frozenset(
+        str(t).strip().lower()
+        for entry in catalogue["entries"]
+        for t in entry.get("applicable_technologies", [])
+        if isinstance(t, str) and t.strip()
+    )
     tech_norm: Optional[str] = None
     if technology is not None:
         if not isinstance(technology, str) or not technology.strip():
             raise ValueError(
-                f"Invalid technology filter {technology!r}; must be a non-empty string"
+                f"Invalid technology filter {technology!r}; expected one of {sorted(valid_techs)}"
             )
         tech_norm = technology.strip().lower()
+        if tech_norm not in valid_techs:
+            raise ValueError(
+                f"Invalid technology filter {technology!r}; expected one of {sorted(valid_techs)}"
+            )
     matched = []
     for entry in catalogue["entries"]:
         if family is not None and entry["family"] != family:

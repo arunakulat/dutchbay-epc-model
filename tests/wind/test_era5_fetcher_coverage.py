@@ -318,6 +318,29 @@ def test_convert_netcdf_to_dataframe(tmp_path: Path) -> None:
     assert len(df) == 3
 
 
+def test_convert_netcdf_fails_closed_before_open_on_abi_error(tmp_path: Path) -> None:
+    """ERA5Fetcher must refuse NetCDF opens before xr.open_dataset when ABI fails (#2903)."""
+    from types import SimpleNamespace
+
+    from analytics.netcdf_abi_guard import NetcdfAbiGuardError
+
+    fetcher = _make_fetcher(tmp_path)
+    nc_file = fetcher.cache_dir / "era5_dutchbay_raw.nc"
+    open_mock = mock.MagicMock()
+    fake_xr = SimpleNamespace(open_dataset=open_mock)
+    with (
+        mock.patch.object(
+            era5_fetcher,
+            "_ensure_netcdf_abi_qualified",
+            side_effect=NetcdfAbiGuardError("simulated fetcher ABI failure"),
+        ),
+        mock.patch.dict(era5_fetcher.__dict__, {"xr": fake_xr}),
+    ):
+        with pytest.raises(NetcdfAbiGuardError, match="simulated fetcher ABI failure"):
+            fetcher._convert_netcdf_to_dataframe(nc_file)
+    open_mock.assert_not_called()
+
+
 def test_calculate_wind_metrics_values(tmp_path: Path) -> None:
     fetcher = _make_fetcher(tmp_path)
     df = fetcher._calculate_wind_metrics(_fake_uv_frame())

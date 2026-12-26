@@ -1,0 +1,31 @@
+title: Keep production guard defaults fail-closed across every ingress caller
+theme: verification
+status: active
+recorded: '2026-12-26'
+applies_when: Adding runtime ABI/dependency guards or CLI domain filters over optional native libraries or catalogues
+failure: Setting a production guard default (verify_roundtrip=False) to satisfy a
+  minimal stub mock, discarding its returned qualification receipt, guarding only one
+  ingress module while sibling callers import the dependency eagerly, testing only the
+  helper instead of the live caller, and leaving a CLI filter (technology) unvalidated
+  leave real ingress paths unverified.
+practice: Keep production guard defaults fail-closed (verify_roundtrip=True), attach
+  returned qualification receipts to run metadata, sweep and guard every sibling
+  ingress caller before opening files, assert caller-level fail-closed refusal directly
+  in tests, and validate every CLI filter against its canonical domain with non-zero
+  exit on unknown values.
+rules:
+- TEST-01
+- ARCH-01
+- LESSON-01
+coverage: partial
+check:
+  kind: review
+sources:
+- grok
+- agy
+evidence:
+- '#2882'
+- '#2903'
+- wind_resource/era5_retrieval.py
+- wind_resource/era5_fetcher.py
+- scripts/list_analyses.py

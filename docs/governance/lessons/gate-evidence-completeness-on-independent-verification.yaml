@@ -1,0 +1,28 @@
+title: Gate evidence-completeness booleans on independent verification and isolate retirements
+theme: review-and-authority
+status: active
+recorded: '2026-12-26'
+applies_when: Designing evidence-intake completeness flags or bundling module retirements into wiring pull requests
+failure: Exposing a top-level completeness boolean that flips true on caller-asserted
+  schema payloads risks misleading downstream consumers into treating unauthenticated
+  assertions as verified evidence, and bundling the retirement of a still-tested
+  module with unrelated verifier wiring obscures review scope.
+practice: Gate evidence-completeness booleans strictly on independent file or
+  cryptographic verification while keeping schema-only submission flags separate, and
+  isolate the retirement of any still-tested or documented module into its own
+  standalone pull request.
+rules:
+- TEST-01
+- DELIVERY-01
+- LESSON-01
+coverage: partial
+check:
+  kind: review
+sources:
+- grok
+- agy
+evidence:
+- '#2883'
+- '#2898'
+- '#2904'
+- finance/irr_config.py
