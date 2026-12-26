@@ -18,6 +18,17 @@ from app.jobs.config import MAX_RETAINED_JOBS
 from app.jobs.models import TERMINAL_STATES, JobRecord, utc_now_iso
 
 
+class JobQuotaExceededError(RuntimeError):
+    """Raised when an authenticated subject exceeds their active-job concurrency quota."""
+
+    def __init__(self, owner: str, max_active: int) -> None:
+        super().__init__(
+            f"Active job quota ({max_active}) exceeded for subject {owner!r}"
+        )
+        self.owner = owner
+        self.max_active = max_active
+
+
 class JobStore(Protocol):
     """Persistence seam for job records (thread-safe; returns detached copies)."""
 
@@ -55,9 +66,28 @@ class InMemoryJobStore:
         max_retained: int = MAX_RETAINED_JOBS,
     ) -> None:
         self._jobs: "OrderedDict[str, JobRecord]" = OrderedDict()
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()
         self._clock = clock
         self._max_retained = max(1, max_retained)
+
+    def _count_active_unlocked(self, owner: str) -> int:
+        return sum(
+            1
+            for rec in self._jobs.values()
+            if rec.owner == owner and rec.state not in TERMINAL_STATES
+        )
+
+    def count_active_for_owner(self, owner: str) -> int:
+        """Count non-terminal (``QUEUED`` or ``RUNNING``) jobs owned by ``owner``."""
+        with self._lock:
+            return self._count_active_unlocked(owner)
+
+    def create_with_owner_quota(self, record: JobRecord, *, max_active: int) -> None:
+        """Atomically enforce ``max_active`` non-terminal jobs for ``record.owner`` and insert."""
+        with self._lock:
+            if self._count_active_unlocked(record.owner) >= max_active:
+                raise JobQuotaExceededError(record.owner, max_active)
+            self.create(record)
 
     def _evict_if_full(self) -> None:
         """Evict oldest terminal (else oldest) records until below capacity."""

@@ -8,7 +8,212 @@ environment with documented defaults rather than living in a scenario/report YAM
 
 from __future__ import annotations
 
+import math
 import os
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Mapping, Optional
+
+import yaml
+
+SERVING_SECURITY_LIMITS_PATH = (
+    Path(__file__).resolve().parents[2]
+    / "config"
+    / "serving"
+    / "security_and_compute_limits.yaml"
+)
+SERVING_SECURITY_LIMITS_SCHEMA = "dutchbay_serving_security_and_compute_limits_v1"
+
+
+@dataclass(frozen=True)
+class ServingSecurityLimits:
+    """Config-sourced physical input caps, per-subject job quota, and login rate limits."""
+
+    max_num_turbines: int
+    max_hub_height_m: float
+    max_active_jobs_per_subject: int
+    quota_retry_after_seconds: int
+    login_max_failed_attempts: int
+    login_window_seconds: float
+    login_max_tracked_keys: int
+
+
+_YAML_CACHE: dict[Path, tuple[int, Mapping[str, object]]] = {}
+
+
+def _is_bool_like(value: object) -> bool:
+    return isinstance(value, bool) or (
+        type(value).__name__ in ("bool", "bool_")
+        and type(value).__module__.startswith("numpy")
+    )
+
+
+def _require_mapping_exact_keys(
+    raw: object, expected: set[str], *, context: str
+) -> Mapping[str, object]:
+    if not isinstance(raw, Mapping):
+        raise ValueError(f"{context} must be a mapping")
+    actual = {str(k) for k in raw}
+    if actual != expected:
+        missing = sorted(expected - actual)
+        unknown = sorted(actual - expected)
+        raise ValueError(
+            f"{context} keys mismatch; missing={missing}, unknown={unknown}"
+        )
+    return raw
+
+
+def _require_positive_int(raw: object, *, context: str) -> int:
+    if _is_bool_like(raw) or not isinstance(raw, int) or raw <= 0:
+        raise ValueError(f"{context} must be a positive integer, got {raw!r}")
+    return int(raw)
+
+
+def _require_positive_float(raw: object, *, context: str) -> float:
+    if _is_bool_like(raw) or not isinstance(raw, (int, float)):
+        raise ValueError(f"{context} must be a finite positive number, got {raw!r}")
+    val = float(raw)
+    if not math.isfinite(val) or val <= 0.0:
+        raise ValueError(f"{context} must be a finite positive number, got {raw!r}")
+    return val
+
+
+def _positive_int_env_override(name: str, fallback: int) -> int:
+    raw = os.environ.get(name)
+    if raw is None or not raw.strip():
+        return fallback
+    text = raw.strip()
+    try:
+        parsed = int(text)
+    except ValueError as exc:
+        raise ValueError(f"{name} must be a positive integer, got {raw!r}") from exc
+    if parsed <= 0:
+        raise ValueError(f"{name} must be > 0, got {parsed}")
+    return parsed
+
+
+def _positive_float_env_override(name: str, fallback: float) -> float:
+    raw = os.environ.get(name)
+    if raw is None or not raw.strip():
+        return fallback
+    text = raw.strip()
+    try:
+        parsed = float(text)
+    except ValueError as exc:
+        raise ValueError(
+            f"{name} must be a finite positive number, got {raw!r}"
+        ) from exc
+    if not math.isfinite(parsed) or parsed <= 0.0:
+        raise ValueError(f"{name} must be finite and > 0, got {parsed!r}")
+    return parsed
+
+
+def _read_cached_limits_yaml(path: Path) -> Mapping[str, object]:
+    resolved = path.resolve()
+    try:
+        mtime_ns = resolved.stat().st_mtime_ns
+    except OSError as exc:
+        raise ValueError(
+            f"Cannot read serving security limits config {resolved}: {exc}"
+        ) from exc
+    cached = _YAML_CACHE.get(resolved)
+    if cached is not None and cached[0] == mtime_ns:
+        return cached[1]
+    try:
+        loaded = yaml.safe_load(resolved.read_text(encoding="utf-8"))
+    except (OSError, yaml.YAMLError) as exc:
+        raise ValueError(
+            f"Invalid serving security limits YAML {resolved}: {exc}"
+        ) from exc
+    root = _require_mapping_exact_keys(
+        loaded,
+        {"schema_version", "physical_bounds", "jobs_quota", "login_rate_limit"},
+        context="security_and_compute_limits",
+    )
+    if root["schema_version"] != SERVING_SECURITY_LIMITS_SCHEMA:
+        raise ValueError(
+            "security_and_compute_limits.schema_version must equal "
+            f"{SERVING_SECURITY_LIMITS_SCHEMA!r}"
+        )
+    _YAML_CACHE[resolved] = (mtime_ns, root)
+    return root
+
+
+def load_serving_security_limits(
+    path: Optional[Path] = None,
+) -> ServingSecurityLimits:
+    """Load and validate serving security & compute bounds from canonical YAML (ARCH-01)."""
+    cfg_path = path if path is not None else SERVING_SECURITY_LIMITS_PATH
+    root = _read_cached_limits_yaml(cfg_path)
+    phys = _require_mapping_exact_keys(
+        root["physical_bounds"],
+        {"max_num_turbines", "max_hub_height_m"},
+        context="physical_bounds",
+    )
+    quota = _require_mapping_exact_keys(
+        root["jobs_quota"],
+        {"max_active_jobs_per_subject", "quota_retry_after_seconds"},
+        context="jobs_quota",
+    )
+    login = _require_mapping_exact_keys(
+        root["login_rate_limit"],
+        {"max_failed_attempts", "window_seconds", "max_tracked_keys"},
+        context="login_rate_limit",
+    )
+    max_turb = _positive_int_env_override(
+        "DUTCHBAY_MAX_NUM_TURBINES",
+        _require_positive_int(
+            phys["max_num_turbines"], context="physical_bounds.max_num_turbines"
+        ),
+    )
+    max_hub = _positive_float_env_override(
+        "DUTCHBAY_MAX_HUB_HEIGHT_M",
+        _require_positive_float(
+            phys["max_hub_height_m"], context="physical_bounds.max_hub_height_m"
+        ),
+    )
+    max_active_jobs = _positive_int_env_override(
+        "DUTCHBAY_MAX_ACTIVE_JOBS_PER_SUBJECT",
+        _require_positive_int(
+            quota["max_active_jobs_per_subject"],
+            context="jobs_quota.max_active_jobs_per_subject",
+        ),
+    )
+    quota_retry_after = _positive_int_env_override(
+        "DUTCHBAY_JOBS_QUOTA_RETRY_AFTER_SECONDS",
+        _require_positive_int(
+            quota["quota_retry_after_seconds"],
+            context="jobs_quota.quota_retry_after_seconds",
+        ),
+    )
+    login_attempts = _positive_int_env_override(
+        "DUTCHBAY_LOGIN_MAX_FAILED_ATTEMPTS",
+        _require_positive_int(
+            login["max_failed_attempts"],
+            context="login_rate_limit.max_failed_attempts",
+        ),
+    )
+    login_window = _positive_float_env_override(
+        "DUTCHBAY_LOGIN_WINDOW_SECONDS",
+        _require_positive_float(
+            login["window_seconds"], context="login_rate_limit.window_seconds"
+        ),
+    )
+    login_max_keys = _positive_int_env_override(
+        "DUTCHBAY_LOGIN_MAX_TRACKED_KEYS",
+        _require_positive_int(
+            login["max_tracked_keys"], context="login_rate_limit.max_tracked_keys"
+        ),
+    )
+    return ServingSecurityLimits(
+        max_num_turbines=max_turb,
+        max_hub_height_m=max_hub,
+        max_active_jobs_per_subject=max_active_jobs,
+        quota_retry_after_seconds=quota_retry_after,
+        login_max_failed_attempts=login_attempts,
+        login_window_seconds=login_window,
+        login_max_tracked_keys=login_max_keys,
+    )
 
 
 def _float_env(name: str, default: float) -> float:

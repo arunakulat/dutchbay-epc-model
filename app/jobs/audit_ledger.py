@@ -27,7 +27,7 @@ from pathlib import Path
 from typing import Any, Dict, Iterator, List, Mapping, Optional
 
 from app.jobs.models import TERMINAL_STATES, JobRecord
-from app.jobs.store import JobStore
+from app.jobs.store import JobQuotaExceededError, JobStore
 
 logger = logging.getLogger(__name__)
 
@@ -144,6 +144,21 @@ class AuditingJobStore:
         return self._ledger
 
     def create(self, record: JobRecord) -> None:
+        self._inner.create(record)
+
+    def count_active_for_owner(self, owner: str) -> int:
+        counter = getattr(self._inner, "count_active_for_owner", None)
+        if callable(counter):
+            return int(counter(owner))
+        return 0
+
+    def create_with_owner_quota(self, record: JobRecord, *, max_active: int) -> None:
+        atomic_creator = getattr(self._inner, "create_with_owner_quota", None)
+        if callable(atomic_creator):
+            atomic_creator(record, max_active=max_active)
+            return
+        if self.count_active_for_owner(record.owner) >= max_active:
+            raise JobQuotaExceededError(record.owner, max_active)
         self._inner.create(record)
 
     def get(self, job_id: str) -> Optional[JobRecord]:

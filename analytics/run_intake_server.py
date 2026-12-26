@@ -6,6 +6,7 @@ import html as html_lib
 import json
 import math
 import os
+import re
 import secrets
 import threading
 import time
@@ -13,7 +14,7 @@ import webbrowser
 from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any, Callable, Dict, Mapping, Optional
+from typing import Any, Callable, Dict, Mapping, Optional, Sequence
 from urllib.parse import urlparse
 
 import yaml
@@ -124,20 +125,55 @@ def _json_response(handler: BaseHTTPRequestHandler, status: int, payload: Any) -
     handler.wfile.flush()
 
 
+_ABS_PATH_SCRUB_RE = re.compile(
+    r"(?:[A-Za-z]:\\[^\s'\";,)]+|/(?:Users|Volumes|private|var|tmp|etc|home|opt|root|srv|usr)(?:/[^\s'\";,)]*)+)"
+)
+_MAX_CLIENT_ERROR_CHARS = 300  # arch01: sanitized HTTP error message character cap
+
+
 def _is_loopback_host(header_value: str) -> bool:
-    if not header_value:
-        return True
-    parsed = urlparse(f"http://{header_value}")
+    if not isinstance(header_value, str):
+        return False
+    cleaned = header_value.strip()
+    if not cleaned:
+        return False
+    parsed = urlparse(f"http://{cleaned}")
     return (parsed.hostname or "").lower() in LOOPBACK_HOSTS
 
 
 def _is_loopback_origin(header_value: str) -> bool:
-    if not header_value:
-        return True
-    parsed = urlparse(header_value)
+    if not isinstance(header_value, str):
+        return False
+    cleaned = header_value.strip()
+    if not cleaned or cleaned.lower() == "null":
+        return False
+    parsed = urlparse(cleaned)
     return parsed.scheme in ("http", "https") and (
         (parsed.hostname or "").lower() in LOOPBACK_HOSTS
     )
+
+
+def _sanitize_client_error(
+    exc: Exception, *, sensitive_paths: Sequence[Path] = ()
+) -> str:
+    """Return a client-safe error summary stripped of host filesystem paths and IO internals."""
+    if isinstance(exc, ImportError):
+        return "required optional dependency unavailable"
+    if isinstance(exc, yaml.YAMLError):
+        return "invalid YAML payload"
+    if isinstance(exc, FileNotFoundError):
+        return "requested file or resource was not found"
+    if isinstance(exc, OSError):
+        return "filesystem operation failed"
+    message = str(exc).strip() or "invalid request"
+    for candidate in sensitive_paths:
+        for variant in (str(candidate), str(candidate.resolve())):
+            if variant and variant != "/":
+                message = message.replace(variant, "<redacted-path>")
+    message = _ABS_PATH_SCRUB_RE.sub("<redacted-path>", message)
+    if len(message) > _MAX_CLIENT_ERROR_CHARS:
+        message = message[:_MAX_CLIENT_ERROR_CHARS] + "..."
+    return message
 
 
 def _inject_csrf_meta(page_html: str, token: str) -> str:
@@ -199,9 +235,29 @@ def make_handler(
     cache_lock = threading.Lock()
     evidence_lock = threading.Lock()
 
+    sensitive_roots: tuple[Path, ...] = (root, rt_dir, scen_dir, curve_store)
+
     class IntakeHandler(BaseHTTPRequestHandler):
         def log_message(self, fmt: str, *args: Any) -> None:
             return
+
+        def _check_host_and_origin(self, *, require_origin: bool = False) -> bool:
+            host_values = self.headers.get_all("Host") or []
+            if len(host_values) != 1 or not _is_loopback_host(host_values[0]):
+                _json_response(self, 403, {"error": "non-loopback Host refused"})
+                return False
+            origin_values = self.headers.get_all("Origin") or []
+            if len(origin_values) > 1:
+                _json_response(self, 403, {"error": "cross-origin request refused"})
+                return False
+            if len(origin_values) == 1:
+                if not _is_loopback_origin(origin_values[0]):
+                    _json_response(self, 403, {"error": "cross-origin request refused"})
+                    return False
+            elif require_origin:
+                _json_response(self, 403, {"error": "cross-origin request refused"})
+                return False
+            return True
 
         def do_OPTIONS(self) -> None:
             _json_response(self, 405, {"error": "method not allowed"})
@@ -209,13 +265,7 @@ def make_handler(
         def do_GET(self) -> None:
             path = urlparse(self.path).path
             if path in ("/", "/index.html"):
-                host_hdr = self.headers.get("Host", "")
-                if not _is_loopback_host(host_hdr):
-                    _json_response(self, 403, {"error": "non-loopback Host refused"})
-                    return
-                origin_hdr = self.headers.get("Origin", "")
-                if origin_hdr and not _is_loopback_origin(origin_hdr):
-                    _json_response(self, 403, {"error": "cross-origin request refused"})
+                if not self._check_host_and_origin():
                     return
                 if on_activity is not None:
                     on_activity()
@@ -228,16 +278,12 @@ def make_handler(
                 self.wfile.flush()
                 return
             if path == "/api/health":
+                if not self._check_host_and_origin():
+                    return
                 _json_response(self, 200, {"ok": True})
                 return
             if path == "/api/evidence/status":
-                host_hdr = self.headers.get("Host", "")
-                if not _is_loopback_host(host_hdr):
-                    _json_response(self, 403, {"error": "non-loopback Host refused"})
-                    return
-                origin_hdr = self.headers.get("Origin", "")
-                if origin_hdr and not _is_loopback_origin(origin_hdr):
-                    _json_response(self, 403, {"error": "cross-origin request refused"})
+                if not self._check_host_and_origin():
                     return
                 if on_activity is not None:
                     on_activity()
@@ -252,20 +298,27 @@ def make_handler(
                     OSError,
                     yaml.YAMLError,
                 ) as exc:
-                    _json_response(self, 400, {"error": str(exc)})
+                    _json_response(
+                        self,
+                        400,
+                        {
+                            "error": _sanitize_client_error(
+                                exc, sensitive_paths=sensitive_roots
+                            )
+                        },
+                    )
+                    return
+                except Exception:  # noqa: BLE001 - never leak internal tracebacks
+                    _json_response(self, 500, {"error": "internal server error"})
                     return
                 _json_response(self, 200, report.to_dict())
+                return
+            if not self._check_host_and_origin():
                 return
             _json_response(self, 404, {"error": "not found"})
 
         def _authorize_post(self) -> bool:
-            host_hdr = self.headers.get("Host", "")
-            if not _is_loopback_host(host_hdr):
-                _json_response(self, 403, {"error": "non-loopback Host refused"})
-                return False
-            origin_hdr = self.headers.get("Origin", "")
-            if origin_hdr and not _is_loopback_origin(origin_hdr):
-                _json_response(self, 403, {"error": "cross-origin request refused"})
+            if not self._check_host_and_origin():
                 return False
             supplied = self.headers.get(CSRF_HEADER, "")
             if not supplied or not secrets.compare_digest(supplied, token):
@@ -323,7 +376,17 @@ def make_handler(
                 OSError,
                 yaml.YAMLError,
             ) as exc:
-                _json_response(self, 400, {"error": str(exc)})
+                _json_response(
+                    self,
+                    400,
+                    {
+                        "error": _sanitize_client_error(
+                            exc, sensitive_paths=sensitive_roots
+                        )
+                    },
+                )
+            except Exception:  # noqa: BLE001 - sanitize unexpected server exceptions
+                _json_response(self, 500, {"error": "internal server error"})
 
         def _dispatch_post(self, path: str, payload: Dict[str, Any]) -> None:
             if path == "/api/deletion/plan":
