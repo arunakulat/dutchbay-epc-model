@@ -1,0 +1,1 @@
+- Consolidate green Dependabot `requirements.txt` lockfile bumps: `annotated-doc` (`0.0.5` -> `0.0.7`, #2538), `cyclonedx-python-lib` (`11.12.0` -> `11.14.0`, #2536), `fsspec` (`2026.7.0` -> `2026.9.0`, #2537), `jsonpointer` (`3.1.1` -> `3.12`, #2534), and `markdownify` (`1.2.3` -> `1.2.4`, #2535).
