@@ -1,0 +1,82 @@
+schema: dutchbay.run_intake.evidence_guards.v1
+hold_banner: "Evidence not presented — Finance and Board Hold applies"
+complete_banner: "All 13 Step 2 evidence guard checks accepted (see per-guard verification_tier: caller-asserted DTOs are not independently file-authenticated; surviving HOLD_UNION remains active and owner release remains separately gated)"
+guards:
+  - guard_id: ann_pipeline_execution
+    module: analytics.ann_pipeline_execution_guard
+    title: "ANN Pipeline Execution & Receipt Binding"
+    issue_scope: "#2249"
+    required_evidence: "AnnPipelineExecutionRequest fields plus EXECUTED AnnProducerExecutionRecord entries with source/output SHA-256 and runtime_evidence_verified=true."
+    expected_payload_hint: '{"request": {...}, "records": [...], "runtime_evidence_verified": true}'
+  - guard_id: ann_residual_harness
+    module: analytics.ann_residual_harness_guard
+    title: "ANN Clean-Room Residual Harness"
+    issue_scope: "#2403"
+    required_evidence: "Harness config with candidate_references, authenticated_lots covering required_lots, and owner attestation."
+    expected_payload_hint: '{"enabled": true, "candidate_references": [...], "authenticated_lots": [...], "required_lots": [...]}'
+  - guard_id: cfads_evidence_submission
+    module: analytics.cfads_evidence_submission_guard
+    title: "CFADS & Feasibility Evidence Submission"
+    issue_scope: "#1991"
+    required_evidence: "CfadsQualificationRequest plus verified records for covenant_row_completeness, effective_resource_source, grid_feeder_evidence, and financial_reliance_clearance."
+    expected_payload_hint: '{"request": {...}, "evidence": [...], "runtime_evidence_verified": true}'
+  - guard_id: transmission_evidence
+    module: analytics.contracts.transmission_evidence_guard
+    title: "Transmission Investment & Annuity Evidence"
+    issue_scope: "#2234 / #2226"
+    required_evidence: "Enabled CandidateTransmissionSubmission with utility-authenticated TransmissionEvidenceReference records."
+    expected_payload_hint: '{"run_id": "...", "enabled": true, "evidence_refs": [...]}'
+  - guard_id: feeder_evidence
+    module: analytics.grid.feeder_evidence_guard
+    title: "POC Feeder Evidence Submission"
+    issue_scope: "#1075 / #1076 / #1078 / #2346"
+    required_evidence: "Enabled CandidateFeederSubmission with utility-authenticated FeederEvidenceReference records."
+    expected_payload_hint: '{"run_id": "...", "enabled": true, "evidence_refs": [...]}'
+  - guard_id: qsts_engineering_validation
+    module: analytics.grid.qsts_engineering_validation_guard
+    title: "Real-Feeder AEP/QSTS Engineering Validation"
+    issue_scope: "#1076"
+    required_evidence: "Enabled QstsEngineeringValidationRequest with independent engineer attestation and converged QstsTelemetrySummary."
+    expected_payload_hint: '{"request": {...}, "telemetry": {...}}'
+  - guard_id: p03_claim_object
+    module: analytics.p03_claim_object_guard
+    title: "P03 Claim & Retained-Object Evidence"
+    issue_scope: "#1162"
+    required_evidence: "Enabled P03 guard config with verified claim_references, retained_objects, result_path, result_locator, result_sha256, reviewer_id, and sandbox_run_id."
+    expected_payload_hint: '{"enabled": true, "claim_references": [...], "retained_objects": {...}, "result_sha256": "..."}'
+  - guard_id: aep_qsts_wiring
+    module: finance.aep_qsts_wiring_guard
+    title: "Authenticated AEP/QSTS Finance Wiring"
+    issue_scope: "#1078"
+    required_evidence: "Enabled wiring config with upstream #1075/#1076 accepted, authenticated outcome_references, before_after_oracle_sha256, and owner_signoff_id."
+    expected_payload_hint: '{"enabled": true, "upstream_1075_accepted": true, "upstream_1076_accepted": true, "outcome_references": [...], "before_after_oracle_sha256": "...", "owner_signoff_id": "..."}'
+  - guard_id: lender_terms_intake
+    module: finance.lender_terms_intake_guard
+    title: "Lender Term-Sheet Intake"
+    issue_scope: "#1399 / #1629"
+    required_evidence: "Enabled LenderTermsCandidate plus evidenced refs for dsra_funding_form, coupon_margin_daycount, upfront_fee_basis, and downside_debt_sizing_ratio."
+    expected_payload_hint: '{"candidate": {...}, "evidence_refs": [...]}'
+  - guard_id: mmra_lockup_evidence
+    module: finance.mmra_lockup_evidence_guard
+    title: "MMRA & Multi-Tier Lock-Up Evidence"
+    issue_scope: "#1400 / P3-COV-08"
+    required_evidence: "Enabled CandidateMmraLockupSubmission with lender-authenticated MmraLockupEvidenceReference records."
+    expected_payload_hint: '{"run_id": "...", "enabled": true, "evidence_refs": [...]}'
+  - guard_id: native_currency_fx
+    module: finance.native_currency_fx_guard
+    title: "Native Currency & FX Basis Evidence"
+    issue_scope: "#1629"
+    required_evidence: "Enabled NativeCurrencyCandidate plus evidenced refs for capex_currency_basis, opex_currency_basis, equipment_currency_basis, and fx_quotation_source."
+    expected_payload_hint: '{"candidate": {...}, "evidence_refs": [...]}'
+  - guard_id: r10_settlement_intake
+    module: finance.r10_settlement_intake_guard
+    title: "R10 Operating Settlement & Covenant Replay"
+    issue_scope: "#2049"
+    required_evidence: "Enabled R10SettlementCandidate plus evidenced refs for external_storage_settlement_bridge, lkr_operating_allocation_once, realized_r04_r05_trial_projection, and covenant_replay_ledger."
+    expected_payload_hint: '{"candidate": {...}, "evidence_refs": [...]}'
+  - guard_id: wbs_lifecycle_evidence
+    module: finance.wbs_lifecycle_evidence_guard
+    title: "WBS & Lifecycle Costing Evidence"
+    issue_scope: "#2226"
+    required_evidence: "Authenticated WbsLifecycleEvidenceSubmission records covering capex, opex_annual, replacement, and decommissioning with enabled=true."
+    expected_payload_hint: '{"enabled": true, "submissions": [...]}'

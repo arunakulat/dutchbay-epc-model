@@ -1148,6 +1148,11 @@ modules:
   role_description: Lists public and external-only power-curve catalog entries and
     appends validated manual, library, or private OEM curves to an external store.
   excel_representation: governance_metadata
+- module_path: analytics.run_intake_evidence_guards
+  pipeline_stage: governance
+  role_description: Orchestrates all 13 Step 2 (ANN/run-intake) readiness and evidence
+    guards read-only without lifting active HOLDs.
+  excel_representation: governance_metadata
 - module_path: analytics.run_intake_server
   pipeline_stage: governance
   role_description: Loopback-only HTTP assistant server for the guided run intake

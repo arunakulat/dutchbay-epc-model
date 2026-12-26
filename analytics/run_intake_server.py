@@ -25,6 +25,10 @@ from analytics.run_intake import (
     persist_intake_submission,
     render_intake_html,
 )
+from analytics.run_intake_evidence_guards import (
+    evaluate_step2_evidence_guards,
+    validate_evidence_submission_patch,
+)
 from analytics.scenario_lifecycle import (
     DeletionPlan,
     ScenarioLifecycleError,
@@ -175,6 +179,7 @@ def make_handler(
     runtime_dir: Optional[Path] = None,
     scenario_dir: Optional[Path] = None,
     curve_store_path: Optional[Path] = None,
+    initial_evidence_submissions: Optional[Mapping[str, Any]] = None,
     on_finish: Optional[Callable[[Dict[str, Any]], None]] = None,
     on_activity: Optional[Callable[[], None]] = None,
 ) -> type[BaseHTTPRequestHandler]:
@@ -188,7 +193,11 @@ def make_handler(
     )
     page = _inject_csrf_meta(html, token).encode("utf-8")
     plan_cache: Dict[str, DeletionPlan] = {}
+    evidence_store: Dict[str, Any] = (
+        dict(initial_evidence_submissions) if initial_evidence_submissions else {}
+    )
     cache_lock = threading.Lock()
+    evidence_lock = threading.Lock()
 
     class IntakeHandler(BaseHTTPRequestHandler):
         def log_message(self, fmt: str, *args: Any) -> None:
@@ -220,6 +229,32 @@ def make_handler(
                 return
             if path == "/api/health":
                 _json_response(self, 200, {"ok": True})
+                return
+            if path == "/api/evidence/status":
+                host_hdr = self.headers.get("Host", "")
+                if not _is_loopback_host(host_hdr):
+                    _json_response(self, 403, {"error": "non-loopback Host refused"})
+                    return
+                origin_hdr = self.headers.get("Origin", "")
+                if origin_hdr and not _is_loopback_origin(origin_hdr):
+                    _json_response(self, 403, {"error": "cross-origin request refused"})
+                    return
+                if on_activity is not None:
+                    on_activity()
+                with evidence_lock:
+                    snapshot = dict(evidence_store)
+                try:
+                    report = evaluate_step2_evidence_guards(snapshot)
+                except (
+                    ValueError,
+                    TypeError,
+                    KeyError,
+                    OSError,
+                    yaml.YAMLError,
+                ) as exc:
+                    _json_response(self, 400, {"error": str(exc)})
+                    return
+                _json_response(self, 200, report.to_dict())
                 return
             _json_response(self, 404, {"error": "not found"})
 
@@ -361,6 +396,28 @@ def make_handler(
                     return
                 _json_response(self, 200, {"ok": True, **added})
                 return
+            if path == "/api/evidence/submit":
+                patch = validate_evidence_submission_patch(payload)
+                with evidence_lock:
+                    evidence_store.update(patch)
+                    snapshot = dict(evidence_store)
+                report = evaluate_step2_evidence_guards(snapshot)
+                status_by_id = {
+                    str(g["guard_id"]): str(g["status"]) for g in report.guards
+                }
+                submission_accepted = all(
+                    status_by_id.get(gid) == "submitted" for gid in patch
+                )
+                _json_response(
+                    self,
+                    200,
+                    {
+                        "ok": True,
+                        "submission_accepted": submission_accepted,
+                        "evidence_guards": report.to_dict(),
+                    },
+                )
+                return
             if path == "/api/intake/finish":
                 result = persist_intake_submission(
                     payload,
@@ -368,7 +425,14 @@ def make_handler(
                     scenario_dir=scen_dir,
                     runtime_dir=rt_dir,
                 )
-                response_payload = {"ok": True, **result}
+                with evidence_lock:
+                    snapshot = dict(evidence_store)
+                evidence_report = evaluate_step2_evidence_guards(snapshot)
+                response_payload = {
+                    "ok": True,
+                    **result,
+                    "evidence_guards": evidence_report.to_dict(),
+                }
                 _json_response(self, 200, response_payload)
                 if on_finish is not None:
                     on_finish(response_payload)

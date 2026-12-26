@@ -1252,10 +1252,140 @@ if (wizardRoot) {
 
 wireWizardNav();
 
+function renderEvidenceGuardsPanel(report) {
+  if (!report || typeof report !== 'object') return;
+  const banner = document.getElementById('evidence-notice-banner');
+  if (banner) {
+    banner.textContent = report.notice_banner || '';
+    banner.className = report.hold_applies ? 'warn' : 'ok';
+  }
+  const ack = document.getElementById('evidence-acknowledgement');
+  if (ack) {
+    ack.textContent = report.acknowledgement || '';
+  }
+  const holdEl = document.getElementById('evidence-hold-union');
+  if (holdEl) {
+    const holds = Array.isArray(report.hold_union) && report.hold_union.length
+      ? report.hold_union.join(', ')
+      : 'none';
+    holdEl.textContent = 'Active HOLD_UNION: ' + holds + ' — release_authorized=false.';
+  }
+  const list = document.getElementById('evidence-missing-list');
+  if (list) {
+    list.textContent = '';
+    const missing = Array.isArray(report.missing_evidence) ? report.missing_evidence : [];
+    if (!missing.length) {
+      const li = document.createElement('li');
+      li.textContent = report.all_evidence_independently_verified
+        ? 'None — all 13 Step 2 evidence guard checks independently file-verified (surviving HOLD_UNION remains active and release_authorized=False).'
+        : 'No unsubmitted/invalid rows, but NOT independently verified (' +
+            String(report.independently_verified_count || 0) +
+            '/' +
+            String(report.total_guards || 13) +
+            ' independently file-verified; caller-asserted DTOs remain unverified; surviving HOLD_UNION remains active and release_authorized=False).';
+      list.appendChild(li);
+    } else {
+      missing.forEach(item => {
+        const li = document.createElement('li');
+        const strong = document.createElement('strong');
+        strong.textContent = String(item.title || item.guard_id || '');
+        li.appendChild(strong);
+        const reqs = Array.isArray(item.missing_requirements) && item.missing_requirements.length
+          ? ' [missing_requirements: ' + item.missing_requirements.join(', ') + ']'
+          : '';
+        li.appendChild(
+          document.createTextNode(
+            ' (' +
+              String(item.guard_id || '') +
+              ' · ' +
+              String(item.module || '') +
+              ' · ' +
+              String(item.status || '') +
+              ' · ' +
+              String(item.verification_tier || '') +
+              '): ' +
+              String(item.required_evidence || '') +
+              ' — ' +
+              String(item.reason || '') +
+              reqs
+          )
+        );
+        list.appendChild(li);
+      });
+    }
+  }
+}
+
+async function refreshEvidenceGuardsStatus() {
+  if (!assistantAvailable) return;
+  try {
+    const res = await fetch('/api/evidence/status', { method: 'GET' });
+    if (!res.ok) return;
+    const report = await res.json();
+    renderEvidenceGuardsPanel(report);
+  } catch (_err) {
+    // Keep server-rendered fail-closed banner intact when offline.
+  }
+}
+
+async function submitStep2Evidence() {
+  const statusEl = document.getElementById('evidence-submit-status');
+  const sel = document.getElementById('evidence-guard-select');
+  const input = document.getElementById('evidence-payload-input');
+  if (!sel || !input || !statusEl) return;
+  if (!assistantAvailable) {
+    statusEl.textContent = 'Start the local intake assistant to submit evidence.';
+    return;
+  }
+  let parsed;
+  try {
+    parsed = JSON.parse(input.value || '{}');
+  } catch (err) {
+    statusEl.textContent = 'Invalid JSON payload: ' + err;
+    return;
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    statusEl.textContent = 'Evidence JSON must be an object.';
+    return;
+  }
+  const body = Object.prototype.hasOwnProperty.call(parsed, 'submissions')
+    ? parsed
+    : { guard_id: sel.value, submission: parsed };
+  statusEl.textContent = 'Submitting evidence and re-running all 13 guards...';
+  try {
+    const res = await fetch('/api/evidence/submit', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...csrfHeaders() },
+      body: JSON.stringify(body),
+    });
+    const payload = await res.json();
+    if (!res.ok) {
+      statusEl.textContent = 'Submission rejected: ' + (payload.error || res.status);
+      return;
+    }
+    renderEvidenceGuardsPanel(payload.evidence_guards);
+    const ackText = payload.evidence_guards && payload.evidence_guards.acknowledgement
+      ? payload.evidence_guards.acknowledgement
+      : 'Evidence re-checked.';
+    statusEl.textContent = payload.submission_accepted === false
+      ? 'Not accepted — ' + ackText
+      : ackText;
+  } catch (err) {
+    statusEl.textContent = 'Submit failed: ' + err;
+  }
+}
+
+const evidenceSubmitBtn = document.getElementById('evidence-submit-btn');
+if (evidenceSubmitBtn) {
+  evidenceSubmitBtn.addEventListener('click', submitStep2Evidence);
+}
+
 (async () => {
   const nextBtn = document.getElementById('next');
   if (nextBtn) nextBtn.disabled = true;
   await probeAssistant();
+  if (D.evidence_guards_initial) renderEvidenceGuardsPanel(D.evidence_guards_initial);
+  await refreshEvidenceGuardsStatus();
   try {
     buildFieldRoot();
     showStep();
