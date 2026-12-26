@@ -57,6 +57,7 @@ from typing import Any, Mapping
 
 from analytics.contracts_v14 import ReactiveCapabilityResult
 from analytics.grid.reactive_screen import pf_to_qp_ratio
+from analytics.grid.screening_defaults import SCREENING_DEFAULTS
 from finance.tech_types import is_modelled_generation_type
 
 #: The technology class this plug-in models.
@@ -66,7 +67,7 @@ SOLAR_TECH = "solar"
 #: pu of rated current. Real firmware limits sit ~1.1-1.2 pu; 1.1 pu is the conservative
 #: screening value. NOT a synchronous-machine sub-transient contribution (that would be
 #: ~5-6 pu) — solar rides its current limit, so the fault infeed is small.
-DEFAULT_FAULT_CURRENT_PU = 1.1
+DEFAULT_FAULT_CURRENT_PU = SCREENING_DEFAULTS["pv_fault_current_pu"]
 
 #: Provenance stamped on the solar capability screen results.
 _SOLAR_CAPABILITY_PROVENANCE = (

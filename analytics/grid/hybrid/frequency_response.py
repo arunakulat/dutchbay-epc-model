@@ -100,6 +100,12 @@ from typing import Any, Mapping, Sequence, TypeGuard
 from analytics.contracts_v14 import FreqResponseResult, GroupDroopContribution
 from analytics.grid.capabilities.bess_soc import bess_soc_state, split_reserves
 from analytics.grid.frequency_response import NOMINAL_FREQ_HZ, freq_band_from_gridcode
+from analytics.grid.screening_defaults import (
+    SCREENING_DEFAULTS,
+    nominal_frequency_hz,
+    refuse_band_without_nominal,
+    shared_figures_note,
+)
 
 #: Provenance stamped on the frequency-response study results (kept identical to the
 #: contract default so the emitter and the contract never drift).
@@ -123,7 +129,7 @@ _STORAGE_TECH = "bess"
 #: Default mandated sustain window (s) a primary-frequency-response contribution must be
 #: held for — the energy horizon a BESS group's SOC must cover. 15 s is a conventional
 #: fast-frequency-response floor; the mandated value is read from config when present.
-_DEFAULT_SUSTAIN_S = 15.0
+_DEFAULT_SUSTAIN_S = SCREENING_DEFAULTS["frequency_response_sustain_s"]
 
 #: A hair of numerical tolerance so a delivered response that equals its command to within
 #: floating-point round-off is not spuriously judged inadequate. One-sided slack only.
@@ -575,7 +581,7 @@ def run_hybrid_frequency_response(
     *,
     deviation_hz: float | None = None,
     run_dynamics: bool = False,
-    nominal_hz: float = NOMINAL_FREQ_HZ,
+    nominal_hz: float | None = None,
     reference_year: int | None = None,
     provenance: str | None = None,
 ) -> FreqResponseResult:
@@ -605,7 +611,8 @@ def run_hybrid_frequency_response(
             ride-through core applies a real frequency excursion and reports a MEASURED
             dynamic nadir (``dynamic_nadir_hz`` = the frequency extreme) — or ``None`` when
             the solve did not run / measured no frequency var (never a fabricated value).
-        nominal_hz: nominal system frequency (Hz; > 0).
+        nominal_hz: nominal system frequency (Hz; > 0). None (default) reads
+            ``grid.nominal_frequency_hz``, else the shared one, which the notes name.
         reference_year: the BESS SoH evaluation year (``None`` = end-of-life, binding case).
         provenance: override the stamped provenance string.
 
@@ -614,7 +621,8 @@ def run_hybrid_frequency_response(
         never feeds the finance engine (KPI-neutral).
 
     Raises:
-        ValueError: on an absent ``grid`` / ``ppc`` block, an absent event deviation, or any
+        ValueError: on an absent ``grid`` / ``ppc`` block, an absent event deviation, a
+            continuous band that does not hold the system frequency, or any
             strict per-group / priority-order input failure (CESSPIT — no silent defaults).
     """
     grid = _resolve_grid_block(config)
@@ -625,6 +633,14 @@ def run_hybrid_frequency_response(
             "controller (groups + p_priority_order); the study is meaningless without it."
         )
 
+    shared = []
+    if nominal_hz is None:
+        nominal_hz = nominal_frequency_hz(grid)
+        if grid.get("nominal_frequency_hz") is None:
+            shared.append("nominal_frequency_hz")
+    if grid.get("freq_response_sustain_s") is None:
+        shared.append("frequency_response_sustain_s")
+    assumed = shared_figures_note(shared)
     dev_hz = _resolve_deviation_hz(grid, deviation_hz, nominal_hz)
     sustain_s = _resolve_sustain_s(grid)
 
@@ -638,6 +654,7 @@ def run_hybrid_frequency_response(
     )
 
     under_hz, over_hz, band_source = freq_band_from_gridcode(grid.get("gridcode"))
+    refuse_band_without_nominal(under_hz, over_hz, nominal_hz)
     settling_hz = _settling_frequency_hz(
         deviation_hz=dev_hz,
         total_commanded_mw=total_commanded,
@@ -670,7 +687,7 @@ def run_hybrid_frequency_response(
     dynamic_nadir_hz: float | None = None
     dynamic_ran = False
     if run_dynamics:
-        dynamic_ran, dynamic_nadir_hz = _attempt_dynamic_nadir(dev_hz, grid)
+        dynamic_ran, dynamic_nadir_hz = _attempt_dynamic_nadir(dev_hz, grid, nominal_hz)
 
     over_frequency = dev_hz > 0.0
     direction = (
@@ -709,7 +726,7 @@ def run_hybrid_frequency_response(
             "band compliance are physical; the ANDES dynamic nadir is "
             f"{'not measured (gate off / NOT-RUN)' if dynamic_nadir_hz is None else f'{dynamic_nadir_hz:.3f} Hz (D4b excursion)'}"
             ". ADVISORY — confirm the dynamic PFR with an RMS/EMT "
-            "study against the utility base case."
+            "study against the utility base case." + (f" {assumed}" if assumed else "")
         ),
     )
 
@@ -779,6 +796,7 @@ def _resolve_sustain_s(grid: Mapping[str, Any]) -> float:
 def _attempt_dynamic_nadir(
     deviation_hz: float,
     grid: Mapping[str, Any],
+    nominal_hz: float,
 ) -> tuple[bool, float | None]:
     """Attempt the ANDES dynamic frequency-event solve via the SHARED D4b machinery.
 
@@ -801,8 +819,8 @@ def _attempt_dynamic_nadir(
             "frequency",
             run_dynamics=True,
             envelope=envelope_from_grid(grid),
-            freq_excursion_hz=NOMINAL_FREQ_HZ + deviation_hz,
-            nominal_hz=NOMINAL_FREQ_HZ,
+            freq_excursion_hz=nominal_hz + deviation_hz,
+            nominal_hz=nominal_hz,
         )
     except ImportError:
         # CASPER: the [grid] extra (andes) is absent — the frequency excursion cannot be

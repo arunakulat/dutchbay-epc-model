@@ -78,6 +78,10 @@ import yaml
 
 from analytics.contracts_v14 import RideThroughResult
 from analytics.grid.frequency_response import NOMINAL_FREQ_HZ, freq_band_from_gridcode
+from analytics.grid.screening_defaults import (
+    nominal_frequency_hz,
+    refuse_band_without_nominal,
+)
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 #: Generic limits for what a scenario does not declare: labelled assumptions.
@@ -179,9 +183,6 @@ def load_placeholder_limits(
     if missing:
         raise ValueError(f"{path}: limits must also give {missing}")
     return limits
-
-
-_NOMINAL_FREQ_HZ = 50.0
 
 
 def _extremal_clearing_setpoint(rows: Any, *, longest: bool) -> float | None:
@@ -287,6 +288,8 @@ class RideThroughEnvelope:
     # always supplies the fixture-derived values.
     ov_trip_pu: float = _DEFAULT_OV_TRIP_PU
     freq_trip_hz: tuple[float, float] = _DEFAULT_FREQ_TRIP_HZ
+    #: System frequency (Hz) that the frequency case is measured against (#2697).
+    nominal_hz: float = NOMINAL_FREQ_HZ
 
 
 def _pcs_block(fixture_path: Path | str | None) -> tuple[Mapping[str, Any], str]:
@@ -405,11 +408,7 @@ def _refuse_contradictions(envelope: RideThroughEnvelope) -> None:
     """Refuse limits that cannot all hold, after the placeholder has filled the gaps."""
     low, high = envelope.freq_continuous_hz
     trip_low, trip_high = envelope.freq_trip_hz
-    if not low < NOMINAL_FREQ_HZ < high:
-        raise ValueError(
-            f"ride-through limits: the continuous band {low}-{high} Hz must hold "
-            f"{NOMINAL_FREQ_HZ} Hz"
-        )
+    refuse_band_without_nominal(low, high, envelope.nominal_hz)
     if trip_low > low or trip_high < high:
         raise ValueError(
             f"ride-through limits: the plant trips at {trip_low} and {trip_high} Hz, inside "
@@ -542,6 +541,7 @@ def envelope_from_grid(grid: Mapping[str, Any]) -> RideThroughEnvelope:
             used.append("frequency band")
         if used:
             origin.append(f"{', '.join(used)} from the scenario's grid.gridcode")
+    envelope = replace(envelope, nominal_hz=nominal_frequency_hz(grid))
     _refuse_contradictions(envelope)
     missing = [name for name, declared in held.items() if not declared]
     if missing:
@@ -950,7 +950,7 @@ def frequency_rode_through(
     evidence: FreqEvidence,
     envelope: RideThroughEnvelope,
     *,
-    nominal_hz: float = _NOMINAL_FREQ_HZ,
+    nominal_hz: float = NOMINAL_FREQ_HZ,
 ) -> bool | None:
     """Envelope-derived frequency ride-through verdict (PURE — no ANDES, grid-free).
 
@@ -997,7 +997,7 @@ def _frequency_dynamic_verdict(
     converged: bool,
     evidence: FreqEvidence | None,
     envelope: RideThroughEnvelope,
-    nominal_hz: float = _NOMINAL_FREQ_HZ,
+    nominal_hz: float = NOMINAL_FREQ_HZ,
 ) -> bool | None:
     """Map a solved frequency dynamics run to a ``rode_through`` verdict (PURE, grid-free).
 
@@ -1316,7 +1316,7 @@ def _solve_case(  # pragma: no cover - requires [grid] extra
     andes: Any,
     spec: RideThroughCaseSpec,
     *,
-    nominal_hz: float = _NOMINAL_FREQ_HZ,
+    nominal_hz: float = NOMINAL_FREQ_HZ,
     tf: float = 2.0,
 ) -> tuple[
     bool,
@@ -1518,7 +1518,7 @@ def run_ride_through_case(
     lvrt_fault_x_pu: float = 0.05,
     freq_excursion_hz: float | None = None,
     freq_mechanism: str = "generator_trip",
-    nominal_hz: float = _NOMINAL_FREQ_HZ,
+    nominal_hz: float | None = None,
     tf: float = 2.0,
 ) -> RideThroughResult:
     """Run ONE ride-through case and report whether the RMS solve rode it through.
@@ -1543,7 +1543,7 @@ def run_ride_through_case(
         fault_bus / fault_start_s / fault_clear_s / lvrt_fault_x_pu / freq_excursion_hz /
             freq_mechanism: disturbance parameters forwarded to :func:`build_case_spec`.
         nominal_hz: nominal system frequency (Hz) — the reference the frequency extreme is
-            measured against.
+            measured against. None (default) = the envelope's own.
         tf: TDS stop time (s) for the dynamics solve.
 
     Returns:
@@ -1560,6 +1560,8 @@ def run_ride_through_case(
         spurious pass.
     """
     env = envelope if envelope is not None else envelope_from_fixture(fixture_path)
+    if nominal_hz is None:
+        nominal_hz = env.nominal_hz
     spec = build_case_spec(
         kind,
         env,

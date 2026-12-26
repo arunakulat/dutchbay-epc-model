@@ -33,6 +33,7 @@ import yaml
 
 from analytics.contracts_v14 import PowerFlowResult, ReactiveCapabilityResult
 from analytics.grid.pandapower_screening import in_screening_worker, run_screening
+from analytics.grid.screening_defaults import SCREENING_DEFAULTS
 
 #: Provenance stamped on the reactive/power-flow screen results. Mirrors the string the
 #: contract dataclasses default to; kept here so the screen module owns its own provenance.
@@ -45,7 +46,10 @@ _REACTIVE_SCREEN_PROVENANCE = (
 
 #: Default grid-code voltage window (pu) when a config does not declare one. The IEC /
 #: SLSEA steady-state operating window at HV connection points is conventionally ±10 %.
-DEFAULT_GRID_VOLTAGE_WINDOW_PU: tuple[float, float] = (0.9, 1.1)
+DEFAULT_GRID_VOLTAGE_WINDOW_PU: tuple[float, float] = (
+    SCREENING_DEFAULTS["grid_voltage_low_pu"],
+    SCREENING_DEFAULTS["grid_voltage_high_pu"],
+)
 
 #: Number of active-power steps in the P sweep (0 → rated, inclusive of both ends).
 _DEFAULT_P_STEPS = 5
