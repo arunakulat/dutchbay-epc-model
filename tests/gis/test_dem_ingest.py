@@ -257,3 +257,122 @@ def test_srtm_fallback_source_label(tmp_path):
         }
     )
     assert summary["source"] == DEM_SOURCES["srtm"]
+
+
+def test_run_dem_ingest_warps_projected_epsg32644_dem_to_epsg4326_degrees(
+    tmp_path: Path,
+) -> None:
+    """#2911: projected UTM Zone 44N (EPSG:32644) metres DEM is warped with bilinear, not retagged."""
+    from rasterio.crs import CRS
+    from rasterio.transform import from_bounds
+    from rasterio.warp import transform_bounds
+
+    utm_crs = CRS.from_epsg(32644)
+    utm_bbox = (
+        400_000.0,
+        900_000.0,
+        401_800.0,
+        901_800.0,
+    )  # 1.8 km box (~80.09E, ~8.14N)
+    rows, cols = 18, 18
+    x_idx = np.arange(cols, dtype="float32")
+    elev_utm = 25.0 + np.tile(x_idx * 2.0, (rows, 1))
+    utm_dem = tmp_path / "dem_utm44n.tif"
+    with rasterio.open(
+        utm_dem,
+        "w",
+        driver="GTiff",
+        height=rows,
+        width=cols,
+        count=1,
+        dtype="float32",
+        crs=utm_crs,
+        transform=from_bounds(*utm_bbox, cols, rows),
+    ) as dst:
+        dst.write(elev_utm, 1)
+
+    out_dir = tmp_path / "warped_terrain"
+    manifest = tmp_path / "DataLake_Manifest_All.json"
+    summary = run_dem_ingest(
+        {
+            "dem_path": str(utm_dem),
+            "out_dir": str(out_dir),
+            "manifest_path": str(manifest),
+            "crs": "EPSG:4326",
+        }
+    )
+
+    expected_deg = transform_bounds(utm_crs, CRS.from_string("EPSG:4326"), *utm_bbox)
+    out_bbox = summary["bbox"]
+    # Warped bounds are genuine geographic degrees (~80.09E, ~8.14N), never 400000/900000 m.
+    assert 79.5 < out_bbox[0] < 80.5 and 79.5 < out_bbox[2] < 80.5
+    assert 7.5 < out_bbox[1] < 8.8 and 7.5 < out_bbox[3] < 8.8
+    assert np.allclose(out_bbox, expected_deg, atol=1e-3)
+
+    with rasterio.open(out_dir / "dutchbay_dem_elevation.tif") as src:
+        assert src.crs.to_string() == "EPSG:4326"
+        assert np.allclose(tuple(src.bounds), expected_deg, atol=1e-3)
+        band = src.read(1)
+        finite = band[np.isfinite(band)]
+        assert finite.size > 0
+        assert float(finite.min()) >= 24.5
+        assert float(finite.max()) <= 60.0
+
+
+def test_clipped_int16_nodata_projected_dem_warp_and_invalid_bboxes_2911(
+    tmp_path: Path,
+) -> None:
+    """C1-D-01 / A2926-01 / A2926-03: clipped int16 SRTM nodata (-32768) warps to NaN without contaminating elevations, and NaN/inf/bool bboxes fail loud."""
+    from rasterio.crs import CRS
+    from rasterio.transform import from_bounds
+    from rasterio.warp import transform_bounds
+
+    utm_crs = CRS.from_epsg(32644)
+    utm_bbox = (400_000.0, 900_000.0, 402_000.0, 902_000.0)
+    rows, cols = 20, 20
+    # int16 DEM (like SRTM) with constant 120 m land and -32768 nodata block in NW corner.
+    elev_i16 = np.full((rows, cols), 120, dtype="int16")
+    elev_i16[:6, :6] = -32768
+    i16_dem = tmp_path / "srtm_i16_utm.tif"
+    with rasterio.open(
+        i16_dem,
+        "w",
+        driver="GTiff",
+        height=rows,
+        width=cols,
+        count=1,
+        dtype="int16",
+        crs=utm_crs,
+        nodata=-32768,
+        transform=from_bounds(*utm_bbox, cols, rows),
+    ) as dst:
+        dst.write(elev_i16, 1)
+
+    w_deg, s_deg, e_deg, n_deg = transform_bounds(
+        utm_crs, CRS.from_string("EPSG:4326"), *utm_bbox
+    )
+    # Clip to a sub-bbox straddling both the NW nodata region and valid 120 m interior.
+    clip_deg = (
+        w_deg + 0.05 * (e_deg - w_deg),
+        s_deg + 0.20 * (n_deg - s_deg),
+        e_deg - 0.10 * (e_deg - w_deg),
+        n_deg - 0.05 * (n_deg - s_deg),
+    )
+    warped_arr, achieved_bbox, is_geo = load_dem(i16_dem, clip_deg, dst_crs="EPSG:4326")
+    assert is_geo is True
+    assert np.allclose(achieved_bbox, clip_deg, atol=1e-5)
+    assert np.any(np.isnan(warped_arr))
+    finite_vals = warped_arr[np.isfinite(warped_arr)]
+    assert finite_vals.size > 0
+    # Zero -32768 bilinear contamination: every finite cell equals ~120 m!
+    assert np.allclose(finite_vals, 120.0, atol=1e-3)
+
+    for bad_bbox in (
+        (float("nan"), 7.9, 79.5, 8.0),
+        (79.4, float("-inf"), 79.5, 8.0),
+        (True, 7.9, 79.5, 8.0),
+        (np.bool_(False), 7.9, 79.5, 8.0),
+        (79.4, 7.9, 79.5),
+    ):
+        with pytest.raises(ValueError, match="bbox"):
+            load_dem(i16_dem, bad_bbox, dst_crs="EPSG:4326")  # type: ignore[arg-type]

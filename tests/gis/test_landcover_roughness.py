@@ -153,3 +153,132 @@ def test_export_config_override_recorded_in_provenance(tmp_path):
         z0 = src.read(1)
         assert z0[0, 0] == pytest.approx(0.9)
         assert z0[0, 1] == pytest.approx(0.04)
+
+
+def test_export_warps_projected_landcover_with_nearest_preserving_discrete_classes(
+    tmp_path: Path,
+) -> None:
+    """#2911: EPSG:32644 -> EPSG:4326 warps via Resampling.nearest with zero interpolated class IDs."""
+    from rasterio.crs import CRS
+    from rasterio.transform import from_bounds
+    from rasterio.warp import transform_bounds
+
+    utm_crs = CRS.from_epsg(32644)
+    utm_bbox = (400_000.0, 900_000.0, 402_000.0, 902_000.0)
+    rows, cols = 20, 20
+    # Sharp categorical step between class 10 (Tree cover, z0=0.60) and class 80 (Water, z0=0.0002).
+    # Bilinear resampling would fabricate intermediate codes ~45 (unmapped -> fallback 0.03)!
+    codes = np.full((rows, cols), 10, dtype="uint8")
+    codes[:, cols // 2 :] = 80
+    lc_utm = tmp_path / "worldcover_utm44n.tif"
+    with rasterio.open(
+        lc_utm,
+        "w",
+        driver="GTiff",
+        height=rows,
+        width=cols,
+        count=1,
+        dtype="uint8",
+        crs=utm_crs,
+        transform=from_bounds(*utm_bbox, cols, rows),
+    ) as dst:
+        dst.write(codes, 1)
+
+    out = tmp_path / "z0_wgs84.tif"
+    summary = export_roughness_raster(lc_utm, out, crs="EPSG:4326")
+    expected_deg = transform_bounds(utm_crs, CRS.from_string("EPSG:4326"), *utm_bbox)
+
+    assert summary["crs"] == "EPSG:4326"
+    assert summary["unmapped_codes"] == []
+    assert 79.5 < summary["bbox"][0] < 80.5 and 7.5 < summary["bbox"][1] < 8.8
+    assert np.allclose(summary["bbox"], expected_deg, atol=1e-3)
+
+    with rasterio.open(out) as src:
+        assert src.crs.to_string() == "EPSG:4326"
+        z0 = src.read(1)
+    valid_vals = z0[np.isfinite(z0)]
+    assert valid_vals.size > 0
+    allowed = np.array(
+        [DEFAULT_LANDCOVER_Z0[10], DEFAULT_LANDCOVER_Z0[80]], dtype="float32"
+    )
+    assert all(np.any(np.isclose(v, allowed, atol=1e-6)) for v in np.unique(valid_vals))
+
+
+def test_clipped_projected_landcover_without_nodata_and_int32_min_edge_2911(
+    tmp_path: Path,
+) -> None:
+    """C1-D-02 / A2926-02 / N-2926-01 / A2926-03: clipped projected warp with src.nodata=None marks out-of-extent corners NaN (never class 0), handles INT32_MIN safely, and rejects NaN/inf/bool bboxes."""
+    from rasterio.crs import CRS
+    from rasterio.transform import from_bounds
+    from rasterio.warp import transform_bounds
+
+    utm_crs = CRS.from_epsg(32644)
+    utm_bbox = (400_000.0, 900_000.0, 402_000.0, 902_000.0)
+    rows, cols = 20, 20
+    codes = np.full((rows, cols), 10, dtype="uint8")
+    codes[:, cols // 2 :] = 80
+    lc_utm = tmp_path / "lc_nodata_none.tif"
+    with rasterio.open(
+        lc_utm,
+        "w",
+        driver="GTiff",
+        height=rows,
+        width=cols,
+        count=1,
+        dtype="uint8",
+        crs=utm_crs,
+        nodata=None,
+        transform=from_bounds(*utm_bbox, cols, rows),
+    ) as dst:
+        dst.write(codes, 1)
+
+    w_deg, s_deg, e_deg, n_deg = transform_bounds(
+        utm_crs, CRS.from_string("EPSG:4326"), *utm_bbox
+    )
+    # Request a bbox extending slightly beyond the west edge so some target pixels fall outside source extent.
+    partial_bbox = (w_deg - 0.005, s_deg + 0.002, e_deg - 0.002, n_deg - 0.002)
+    out_partial = tmp_path / "z0_partial.tif"
+    summary = export_roughness_raster(
+        lc_utm, out_partial, bbox=partial_bbox, crs="EPSG:4326"
+    )
+    # Out-of-extent cells must NOT become class 0 in unmapped_codes or fallback_z0!
+    assert summary["unmapped_codes"] == []
+    with rasterio.open(out_partial) as src:
+        z0 = src.read(1)
+    valid_vals = z0[np.isfinite(z0)]
+    assert valid_vals.size > 0
+    allowed = np.array(
+        [DEFAULT_LANDCOVER_Z0[10], DEFAULT_LANDCOVER_Z0[80]], dtype="float32"
+    )
+    assert all(np.any(np.isclose(v, allowed, atol=1e-6)) for v in np.unique(valid_vals))
+
+    # INT32_MIN raster value does not underflow sentinel selection.
+    i32_min = int(np.iinfo(np.int32).min)
+    lc_i32 = tmp_path / "lc_i32_min.tif"
+    i32_arr = np.full((8, 8), i32_min, dtype="int32")
+    i32_arr[:, 4:] = 10
+    with rasterio.open(
+        lc_i32,
+        "w",
+        driver="GTiff",
+        height=8,
+        width=8,
+        count=1,
+        dtype="int32",
+        crs=utm_crs,
+        nodata=i32_min,
+        transform=from_bounds(*utm_bbox, 8, 8),
+    ) as dst:
+        dst.write(i32_arr, 1)
+    out_i32 = tmp_path / "z0_i32.tif"
+    sum_i32 = export_roughness_raster(lc_i32, out_i32, crs="EPSG:4326")
+    assert sum_i32["unmapped_codes"] == []
+
+    for bad_bbox in (
+        (float("nan"), 7.9, 80.1, 8.2),
+        (79.9, float("inf"), 80.1, 8.2),
+        (True, 7.9, 80.1, 8.2),
+        (np.bool_(True), 7.9, 80.1, 8.2),
+    ):
+        with pytest.raises(ValueError, match="bbox"):
+            export_roughness_raster(lc_utm, tmp_path / "bad.tif", bbox=bad_bbox)  # type: ignore[arg-type]

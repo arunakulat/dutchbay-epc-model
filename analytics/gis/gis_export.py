@@ -435,7 +435,7 @@ def run_gis_export(
                     if declared_request is not None
                     else "bilinear_downscale_of_injected"
                 ),
-                "edge_policy": "linear_extension_within_source_footprint",
+                "edge_policy": "clamp_to_cell_center_hull_within_source_footprint",
                 "source_grid": src_name,
                 "cell_deg": spec.cell_deg,
                 "note": "interpolated from native source; NOT a measured sub-grid field",
