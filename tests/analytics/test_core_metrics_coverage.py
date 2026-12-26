@@ -231,8 +231,9 @@ def test_derive_cfads_series_missing_fx_or_lkr_yields_zero() -> None:
 # calculate_scenario_kpis — CFADS aggregates & defaults
 # ---------------------------------------------------------------------------
 def test_calculate_kpis_minimal_no_inputs_stable_surface() -> None:
-    # With no config/rows/debt the function must still return the stable lender
-    # KPI surface with zero defaults (API stability, not economic substitution).
+    # With no config/rows/debt the function keeps the stable lender KPI keys present;
+    # uncomputed project_npv/npv/equity_irr/llcr/plcr emit None (#2914), while
+    # project_irr/irr keep #1494's 0.0 placeholder marked by project_irr_status.
     result = calculate_scenario_kpis(discount_rate=_RATE)
     for key in (
         "project_npv",
@@ -249,12 +250,19 @@ def test_calculate_kpis_minimal_no_inputs_stable_surface() -> None:
         "wacc_is_real",
     ):
         assert key in result
-    assert result["project_npv"] == 0.0
+    assert result["project_npv"] is None
+    assert result["npv"] is None
+    assert result["equity_irr"] is None
     assert result["irr"] == 0.0
     assert result["discount_rate_used"] == _RATE
-    # No debt -> llcr/plcr fall back to dscr_mean (here 0.0).
-    assert result["llcr"] == 0.0
-    assert result["plcr"] == 0.0
+    assert result["llcr"] is None
+    assert result["plcr"] is None
+    assert result["kpi_statuses"] == {
+        "project_npv": "not_computed",
+        "equity_irr": "not_computed",
+        "llcr": "not_computed",
+        "plcr": "not_computed",
+    }
 
 
 def test_calculate_kpis_cfads_aggregates_conserve() -> None:
@@ -300,13 +308,12 @@ def test_calculate_kpis_npv_irr_match_finance_engine() -> None:
     assert math.isclose(result["project_irr"], expected_irr, rel_tol=1e-9)
     assert math.isclose(result["irr"], expected_irr, rel_tol=1e-9)
     # Profitable: total CFADS exceeds capex, so NPV at this rate is positive and
-    # equity_irr does NOT mirror the (unlevered) project_irr when no equity-distribution
-    # value is supplied — that would present one metric as another. It defaults to the
-    # neutral 0.0 sentinel (Wave-2 fix); the live pipeline overwrites it with the real
-    # levered waterfall equity IRR.
+    # equity_irr does NOT mirror the (unlevered) project_irr or fabricate 0.0 when
+    # no equity-distribution waterfall ran — it reports None (#2914). The live
+    # pipeline overwrites it with the real levered waterfall equity IRR.
     assert result["project_npv"] > 0.0
     assert result["project_irr"] > 0.0
-    assert result["equity_irr"] == 0.0
+    assert result["equity_irr"] is None
 
 
 def test_calculate_kpis_construction_lag_lowers_npv() -> None:
@@ -406,10 +413,12 @@ def test_calculate_kpis_valuation_uncoercible_falls_back_to_engine() -> None:
     )
 
 
-def test_calculate_kpis_no_capex_keeps_zero_npv_default() -> None:
-    # CFADS present but capex == 0 -> engine NPV branch skipped, stable zero.
+def test_calculate_kpis_no_capex_keeps_none_npv() -> None:
+    # CFADS present but capex == 0 -> engine NPV branch skipped, emit None (#2914).
     result = calculate_scenario_kpis(discount_rate=_RATE, cfads_series_usd=[300.0] * 6)
-    assert result["project_npv"] == 0.0
+    assert result["project_npv"] is None
+    assert result["npv"] is None
+    assert result["kpi_statuses"]["project_npv"] == "not_computed"
     assert result["project_irr"] == 0.0
 
 
@@ -476,19 +485,23 @@ def test_calculate_kpis_llcr_plcr_from_debt_result() -> None:
     assert result["plcr"] == 1.9
 
 
-def test_calculate_kpis_llcr_plcr_uncoercible_fall_back_to_dscr_mean() -> None:
-    # Non-numeric llcr/plcr -> fall back to dscr_mean (lines 368-370).
+def test_calculate_kpis_llcr_plcr_uncoercible_emit_none() -> None:
+    # Non-numeric llcr/plcr -> emit None and mark undefined, never dscr_mean (#2914).
     debt = {"dscr_series": [1.4, 1.6], "llcr": "bad", "plcr": object()}
     result = calculate_scenario_kpis(discount_rate=_RATE, debt_result=debt)
-    assert result["llcr"] == result["dscr_mean"]
-    assert result["plcr"] == result["dscr_mean"]
+    assert result["llcr"] is None
+    assert result["plcr"] is None
+    assert result["kpi_statuses"]["llcr"] == "undefined"
+    assert result["kpi_statuses"]["plcr"] == "undefined"
 
 
-def test_calculate_kpis_no_debt_result_llcr_plcr_branch() -> None:
-    # Without a debt_result the explicit else-branch sets llcr/plcr = dscr_mean.
+def test_calculate_kpis_no_debt_result_llcr_plcr_emit_none() -> None:
+    # Without a debt_result, llcr/plcr emit None and mark not_computed (#2914).
     result = calculate_scenario_kpis(discount_rate=_RATE, cfads_series_usd=[1.0])
-    assert result["llcr"] == result["dscr_mean"]
-    assert result["plcr"] == result["dscr_mean"]
+    assert result["llcr"] is None
+    assert result["plcr"] is None
+    assert result["kpi_statuses"]["llcr"] == "not_computed"
+    assert result["kpi_statuses"]["plcr"] == "not_computed"
 
 
 def test_calculate_kpis_balloon_surface_numeric() -> None:

@@ -867,7 +867,12 @@ class ScenarioAnalytics:
             # (1) KPI comparison bar — pick the first available IRR column.
             irr_col: Optional[str] = None
             for candidate in ("equity_irr", "project_irr"):
-                if candidate in summary_df.columns:
+                if (
+                    candidate in summary_df.columns
+                    and pd.to_numeric(summary_df[candidate], errors="coerce")
+                    .notna()
+                    .any()
+                ):
                     irr_col = candidate
                     break
             if irr_col is not None:

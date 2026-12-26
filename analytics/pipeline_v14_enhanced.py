@@ -50,6 +50,8 @@ from analytics.contracts_v14 import (
     WaccResult,
 )
 from analytics.core.metrics import (
+    KPI_UNDEFINED,
+    _coerce_optional_finite_float,
     calculate_scenario_kpis,
     resolve_project_discount_rate,
 )
@@ -1404,15 +1406,34 @@ def _update_kpis_with_equity_distribution(
         if value is not None:
             kpis[target_key] = value
 
-    # #1436: the waterfall ran, so a None equity IRR means no rate solves the equity
-    # cashflows (IRR undefined), not "not computed". Overwrite the metrics 0.0 sentinel
-    # with None rather than leave it: a 0.0 here reads as break-even (#782) and was
-    # reported for the worst cases, e.g. a long balloon refinance.
-    if summary_raw.get("equity_irr") is None:
+    # #1436 / #2914: the waterfall ran, so a missing or non-finite equity IRR means no
+    # rate solved the equity cashflows (IRR undefined), not "not computed". Keep
+    # kpis["equity_irr"] as None and set kpi_statuses["equity_irr"] = KPI_UNDEFINED;
+    # pop "equity_irr" (and drop kpi_statuses when empty so canonical runs keep their
+    # exact 43-key KPI surface) ONLY when a finite real value is merged.
+    equity_irr = _coerce_optional_finite_float(summary_raw.get("equity_irr"))
+    raw_statuses = kpis.get("kpi_statuses")
+    if equity_irr is None:
         kpis["equity_irr"] = None
+        statuses = (
+            raw_statuses
+            if isinstance(raw_statuses, dict)
+            else dict(raw_statuses) if isinstance(raw_statuses, Mapping) else {}
+        )
+        statuses["equity_irr"] = KPI_UNDEFINED
+        kpis["kpi_statuses"] = statuses
+    elif isinstance(raw_statuses, Mapping):
+        statuses = (
+            raw_statuses if isinstance(raw_statuses, dict) else dict(raw_statuses)
+        )
+        statuses.pop("equity_irr", None)
+        if statuses:
+            kpis["kpi_statuses"] = statuses
+        else:
+            kpis.pop("kpi_statuses", None)
 
     return EquityPerformance(
-        equity_irr=summary_raw.get("equity_irr"),
+        equity_irr=equity_irr,
         equity_npv=summary_raw.get("equity_npv"),
         equity_multiple=summary_raw.get("equity_multiple"),
         metadata={
@@ -1817,7 +1838,11 @@ def run_v14_pipeline_enhanced(
             metrics.equity_distribution_time_sec,
         )
 
-        project_npv = float(kpis.get("project_npv", 0.0))
+        # #2914: an uncomputed/failed project NPV arrives as None (disclosed in
+        # kpis["kpi_statuses"]) and stays None on the contract rather than crashing
+        # float(None) or fabricating 0.0.
+        raw_project_npv = kpis.get("project_npv")
+        project_npv = None if raw_project_npv is None else float(raw_project_npv)
         # #1494: an undefined project IRR arrives as None (kpis["project_irr_status"]
         # says why) and stays None on the contract; float(None) would raise, and a 0.0
         # here would read as a genuine break-even.
@@ -1899,10 +1924,10 @@ def run_v14_pipeline_enhanced(
         metrics.fx_integration_time_sec = time.perf_counter() - _fx_t0
 
         logger.info(
-            "ScenarioResult assembled: project_irr=%s, min_dscr=%.2f, project_npv=%.0f",
+            "ScenarioResult assembled: project_irr=%s, min_dscr=%.2f, project_npv=%s",
             _format_irr_for_log(project_irr),
             min_dscr,
-            project_npv,
+            "undefined" if project_npv is None else f"{project_npv:.0f}",
         )
 
         metrics.total_runtime_sec = time.time() - start_time

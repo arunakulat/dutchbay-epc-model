@@ -189,6 +189,14 @@ def run_capex_mc(
                 "report equity IRR percentiles for this scenario."
             )
         eqirr.append(float(kpis["equity_irr"]))
+        if kpis.get("project_npv") is None:
+            # #2914: an uncomputed project NPV has no number to put in a percentile;
+            # refuse rather than raising TypeError on float(None) or coercing to 0.0.
+            raise ValueError(
+                f"project NPV is unavailable (missing capex/CFADS or calculation "
+                f"failure) at capex factor {float(factor):.6f}; the capex Monte Carlo "
+                "cannot place it in a percentile."
+            )
         npv.append(float(kpis["project_npv"]))
         dscr.append(float(kpis["min_dscr"]))
 

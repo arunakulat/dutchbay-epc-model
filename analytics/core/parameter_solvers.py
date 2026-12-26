@@ -61,6 +61,7 @@ Sprint 16 P3-2 Enhancements (12h)
 from __future__ import annotations
 
 import logging
+import math
 from typing import Any, Callable, Dict, Mapping, Optional, Tuple
 
 from analytics.contracts_v14 import BreakevenResult
@@ -819,7 +820,10 @@ def solve_for_max_debt_multi_covenant(
         # The engine emits the loan-life coverage ratio under "llcr"; the old
         # "llcr_min" key never existed, so LLCR read 0.0 and the covenant could
         # never be satisfied -> debt always collapsed to the floor.
-        llcr = float(kpis.get("llcr", 0.0))
+        # #2914: an absent/uncomputed LLCR is NaN (never silently coerced to 0.0 or
+        # crashed on float(None)), matching optimization_v14._read_kpi.
+        raw_llcr = kpis.get("llcr")
+        llcr = math.nan if raw_llcr is None else float(raw_llcr)
         return dscr, llcr
 
     last_good_mid: Optional[float] = None
