@@ -42,6 +42,61 @@ def _slugify(text: str) -> str:
     return re.sub(r"[^a-z0-9]+", "_", text.lower()).strip("_")
 
 
+def _is_bool_like(value: Any) -> bool:
+    """Return True for Python ``bool`` or NumPy ``bool_``/``bool`` scalars."""
+    return isinstance(value, bool) or (
+        type(value).__name__ in ("bool", "bool_")
+        and type(value).__module__.startswith("numpy")
+    )
+
+
+def _parse_strict_finite_float(
+    raw: Any,
+    *,
+    context: str,
+    allow_negative: bool = False,
+) -> float:
+    """Parse ``raw`` as a strict finite float (rejecting booleans, NaN, +/-inf, and bad strings)."""
+    if _is_bool_like(raw) or raw is None:
+        raise ValueError(f"{context}: expected finite number, got {raw!r}")
+    if isinstance(raw, str):
+        token = raw.strip()
+        if not token or token.lower() in {
+            "true",
+            "false",
+            "nan",
+            "+nan",
+            "-nan",
+            "inf",
+            "+inf",
+            "-inf",
+            "infinity",
+            "+infinity",
+            "-infinity",
+            "null",
+            "none",
+            "na",
+            "n/a",
+        }:
+            raise ValueError(f"{context}: invalid numeric cell {raw!r}")
+        try:
+            val = float(token)
+        except ValueError as exc:
+            raise ValueError(f"{context}: non-numeric cell {raw!r}") from exc
+    elif isinstance(raw, (int, float)) or (
+        hasattr(raw, "__float__") and type(raw).__module__.startswith("numpy")
+    ):
+        val = float(raw)
+    else:
+        raise ValueError(f"{context}: expected finite number, got {raw!r}")
+
+    if not math.isfinite(val):
+        raise ValueError(f"{context}: value must be finite, got {raw!r}")
+    if not allow_negative and val < 0.0:
+        raise ValueError(f"{context}: wind speeds must be non-negative (got {val})")
+    return val
+
+
 def _rated_wind_speed(
     wind_speeds_ms: Sequence[float], power_kw: Sequence[float], rated_kw: float
 ) -> Optional[float]:
@@ -245,8 +300,41 @@ def manual_power_curve(
     A cut-in or cut-out speed that is not given is read from the points, and
     ``provenance["read_from_points"]`` names it.
     """
-    ws = [float(x) for x in wind_speeds_ms]
-    power = [float(x) for x in power_kw]
+    ws = [
+        _parse_strict_finite_float(x, context="manual_power_curve.wind_speeds_ms")
+        for x in wind_speeds_ms
+    ]
+    power = [
+        _parse_strict_finite_float(
+            x, context="manual_power_curve.power_kw", allow_negative=True
+        )
+        for x in power_kw
+    ]
+    rated_kw = _parse_strict_finite_float(
+        rated_capacity_kw,
+        context="manual_power_curve.rated_capacity_kw",
+        allow_negative=True,
+    )
+    heights = [
+        _parse_strict_finite_float(
+            h, context="manual_power_curve.hub_heights_m", allow_negative=True
+        )
+        for h in (hub_heights_m or [])
+    ]
+    ci_val = (
+        _infer_cut_in_ms(ws, power)
+        if cut_in_ms is None
+        else _parse_strict_finite_float(
+            cut_in_ms, context="manual_power_curve.cut_in_ms", allow_negative=True
+        )
+    )
+    co_val = (
+        _infer_cut_out_ms(ws, power)
+        if cut_out_ms is None
+        else _parse_strict_finite_float(
+            cut_out_ms, context="manual_power_curve.cut_out_ms", allow_negative=True
+        )
+    )
     prov: Dict[str, Any] = {"entry": "manual"}
     read = [
         name
@@ -261,13 +349,13 @@ def manual_power_curve(
         key=key,
         manufacturer=manufacturer,
         model=model,
-        rated_capacity_kw=float(rated_capacity_kw),
+        rated_capacity_kw=rated_kw,
         wind_speeds_ms=ws,
         power_kw=power,
-        hub_heights_m=[float(h) for h in (hub_heights_m or [])],
-        cut_in_ms=_infer_cut_in_ms(ws, power) if cut_in_ms is None else cut_in_ms,
-        rated_ms=_rated_wind_speed(ws, power, float(rated_capacity_kw)),
-        cut_out_ms=_infer_cut_out_ms(ws, power) if cut_out_ms is None else cut_out_ms,
+        hub_heights_m=heights,
+        cut_in_ms=ci_val,
+        rated_ms=_rated_wind_speed(ws, power, rated_kw),
+        cut_out_ms=co_val,
         source="manual",
         provenance=prov,
     )
@@ -287,7 +375,10 @@ def validate_power_curve(pc: PowerCurve, *, rated_tol_pct: float = 5.0) -> List[
         ("power_kw", power),
         ("thrust_coeffs", pc.thrust_coeffs or []),
     ):
-        if not all(math.isfinite(value) for value in values):
+        if any(_is_bool_like(value) for value in values) or not all(
+            isinstance(value, (int, float)) and math.isfinite(float(value))
+            for value in values
+        ):
             issues.append(f"{name} must contain only finite values")
     if len(ws) != len(power):
         issues.append(f"ws/power length mismatch ({len(ws)} vs {len(power)})")
@@ -445,21 +536,16 @@ def fetch_turbine_models_curve(
         raise ValueError(
             f"No turbine-models curve named {name!r}; see list_turbine_models()"
         )
-    csv = matches[0]
-    df = pd.read_csv(csv)
+    curve_csv = matches[0]
+    df = pd.read_csv(curve_csv, dtype=str, keep_default_na=False)
     ws_col = next((c for c in df.columns if "wind speed" in str(c).lower()), None)
     power_col = next(
         (c for c in df.columns if str(c).lower().startswith("power")), None
     )
     if ws_col is None or power_col is None:
         raise ValueError(
-            f"{csv.name} missing wind-speed/power columns: {list(df.columns)}"
+            f"{curve_csv.name} missing wind-speed/power columns: {list(df.columns)}"
         )
-    sub = df[[ws_col, power_col]].apply(pd.to_numeric, errors="coerce").dropna()
-    ws = [float(x) for x in sub[ws_col]]
-    power = [float(x) for x in sub[power_col]]  # already kW
-    # Capture the thrust-coefficient (Ct) curve when the source ships one, aligned
-    # to the same rows as ws/power (IEA/DTU reference designs carry it; others don't).
     ct_col = next(
         (
             c
@@ -468,23 +554,48 @@ def fetch_turbine_models_curve(
         ),
         None,
     )
-    thrust: Optional[List[float]] = None
-    if ct_col is not None:
-        ct_series = pd.to_numeric(df.loc[sub.index, ct_col], errors="coerce")
-        if not bool(ct_series.isna().any()):
-            thrust = [float(x) for x in ct_series]
-    rated = max(power) if power else 0.0
+
+    ws: List[float] = []
+    power: List[float] = []
+    thrust: Optional[List[float]] = [] if ct_col is not None else None
+
+    for row_idx, row in df.iterrows():
+        # Skip completely blank trailing lines while failing closed on partial/corrupt rows (#2913).
+        if all(not str(val).strip() for val in row.tolist()):
+            continue
+        line_label = f"{curve_csv.name}:row {int(row_idx) + 2}"  # type: ignore[call-overload]
+        w_val = _parse_strict_finite_float(
+            row[ws_col], context=f"{line_label} ({ws_col})", allow_negative=False
+        )
+        p_val = _parse_strict_finite_float(
+            row[power_col], context=f"{line_label} ({power_col})", allow_negative=True
+        )
+        if p_val < -1e-9:
+            raise ValueError(
+                f"{line_label} ({power_col}): power must be non-negative, got {p_val}"
+            )
+        ws.append(w_val)
+        power.append(p_val)
+        if thrust is not None and ct_col is not None:
+            ct_val = _parse_strict_finite_float(
+                row[ct_col], context=f"{line_label} ({ct_col})", allow_negative=True
+            )
+            thrust.append(ct_val)
+
+    if not ws:
+        raise ValueError(f"{curve_csv.name} contains no curve data rows")
+    rated = max(power)
     prov: Dict[str, Any] = {
         "dataset": "NREL turbine-models (BSD-3, reference design)",
-        "file": csv.name,
+        "file": curve_csv.name,
         "read_from_points": ["cut_in_ms", "cut_out_ms"],
     }
     if thrust is not None:
         prov["has_thrust_coefficient"] = True
     return PowerCurve(
-        key=key or _slugify(csv.stem),
+        key=key or _slugify(curve_csv.stem),
         manufacturer=manufacturer,
-        model=csv.stem,
+        model=curve_csv.stem,
         rated_capacity_kw=round(rated, 1),
         wind_speeds_ms=ws,
         power_kw=power,
@@ -693,12 +804,14 @@ def from_tabular_file(
                 continue
             if len(row) != len(header):
                 raise ValueError(f"Wrong curve field count at line {number}")
-            try:
-                values = [float(row[i]) for i in columns]
-            except ValueError:
-                raise ValueError(f"Non-numeric curve cell at line {number}") from None
-            if not all(map(math.isfinite, values)):
-                raise ValueError("Curve cells must be finite numbers")
+            values = [
+                _parse_strict_finite_float(
+                    row[col_i],
+                    context=f"Curve cell at line {number}",
+                    allow_negative=True,
+                )
+                for col_i in columns
+            ]
             ws.append(values[0])
             power.append(values[1] / 1000 if unit == "w" else values[1])
             if thrust_coeffs is not None:

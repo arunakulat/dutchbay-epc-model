@@ -67,6 +67,61 @@ from wind_resource.project_terms import WindProjectTerms
 logger = logging.getLogger(__name__)
 
 
+def _is_bool_like(value: Any) -> bool:
+    """Return True for Python ``bool`` or NumPy ``bool_``/``bool`` scalars."""
+    return isinstance(value, bool) or (
+        type(value).__name__ in ("bool", "bool_")
+        and type(value).__module__.startswith("numpy")
+    )
+
+
+def _validate_wind_speed_series(
+    series: pd.Series,
+    *,
+    column_name: str,
+) -> np.ndarray:
+    """Validate a wind-speed Series strictly (finite, non-bool, non-string, >= 0 m/s)."""
+    if len(series) == 0:
+        raise ValueError(f"Wind speed column '{column_name}' must not be empty.")
+    if pd.api.types.is_bool_dtype(series.dtype):
+        raise ValueError(
+            f"Wind speed column '{column_name}' contains boolean values; expected finite numbers."
+        )
+    if series.dtype == object or pd.api.types.is_string_dtype(series.dtype):
+        cleaned: List[float] = []
+        for idx, item in enumerate(series.tolist()):
+            if _is_bool_like(item) or not isinstance(item, (int, float, np.number)):
+                raise ValueError(
+                    f"Wind speed column '{column_name}' contains non-numeric or boolean "
+                    f"entry at position {idx}: {item!r}"
+                )
+            cleaned.append(float(item))
+        arr = np.asarray(cleaned, dtype="float64")
+    else:
+        raw_arr = series.to_numpy()
+        if raw_arr.dtype.kind == "b":
+            raise ValueError(
+                f"Wind speed column '{column_name}' contains boolean values; expected finite numbers."
+            )
+        try:
+            arr = np.asarray(raw_arr, dtype="float64")
+        except (TypeError, ValueError) as exc:
+            raise ValueError(
+                f"Wind speed column '{column_name}' cannot be converted to float64: {exc}"
+            ) from exc
+
+    # Check finiteness BEFORE '< 0.0': IEEE-754 NaN < 0.0 evaluates to False (#2913).
+    if not np.all(np.isfinite(arr)):
+        raise ValueError(
+            f"Wind speed column '{column_name}' contains non-finite (NaN or inf) values."
+        )
+    if np.any(arr < 0.0):
+        raise ValueError(
+            f"Wind speed column '{column_name}' contains negative wind speeds."
+        )
+    return arr
+
+
 def available_turbine_models(power_curves_path: Optional[str] = None) -> List[str]:
     """Return the turbine-model keys defined in ``power_curves.yaml``.
 
@@ -123,6 +178,7 @@ class EnergyCalculator:
         air_density_site_kgm3: Optional[float] = None,
         air_density_ref_kgm3: float = IEC_REFERENCE_AIR_DENSITY_KGM3,
         project_terms: Optional[WindProjectTerms] = None,
+        allow_partial_year: bool = False,
     ) -> None:
         """Initialize energy calculator with configuration.
 
@@ -176,14 +232,28 @@ class EnergyCalculator:
                 "num_turbines is required (config-driven; no silent default). "
                 "Pass it from resource.turbines.count / turbine.n_turbines."
             )
+        if (
+            _is_bool_like(num_turbines)
+            or not isinstance(num_turbines, (int, np.integer))
+            or int(num_turbines) <= 0
+        ):
+            raise ValueError(
+                f"num_turbines must be a positive integer, got {num_turbines!r}"
+            )
+        if type(allow_partial_year) is not bool:
+            raise ValueError(
+                f"allow_partial_year must be a strict bool (True or False), got {allow_partial_year!r}"
+            )
 
-        if ws_column not in df.columns:
+        if not isinstance(df, pd.DataFrame) or ws_column not in df.columns:
             raise ValueError(f"Wind speed column '{ws_column}' not found in DataFrame.")
+        _validate_wind_speed_series(df[ws_column], column_name=ws_column)
 
         self.df = df
         self.ws_column = ws_column
-        self.num_turbines = num_turbines
+        self.num_turbines = int(num_turbines)
         self.project_terms = project_terms
+        self.allow_partial_year = allow_partial_year
 
         # resource.uncertainty.* plumbing (#618): stored as a plain dict; consumed by
         # calculate_net_aep. Empty mapping == the shared defaults of config/defaults.yaml.
@@ -320,16 +390,36 @@ class EnergyCalculator:
                 f"Got: {list(power_curve.keys())}"
             )
 
-        ws = np.array(power_curve["ws"])
-        power = np.array(power_curve["power"])
-
-        if len(ws) != len(power):
+        raw_ws = power_curve["ws"]
+        raw_power = power_curve["power"]
+        if len(raw_ws) != len(raw_power):
             raise ValueError(
                 f"ws and power arrays must have same length. "
-                f"Got: {len(ws)} vs {len(power)}"
+                f"Got: {len(raw_ws)} vs {len(raw_power)}"
             )
+        if len(raw_ws) < 2:
+            raise ValueError("Manual power_curve must contain at least 2 points.")
+        for label, seq in (("ws", raw_ws), ("power", raw_power)):
+            for item in seq:
+                if _is_bool_like(item) or not isinstance(item, (int, float, np.number)):
+                    raise ValueError(
+                        f"Manual power_curve '{label}' contains non-numeric/boolean value {item!r}"
+                    )
 
-        self.rated_capacity = float(max(power))
+        ws = np.asarray(raw_ws, dtype="float64")
+        power = np.asarray(raw_power, dtype="float64")
+        if not (np.all(np.isfinite(ws)) and np.all(np.isfinite(power))):
+            raise ValueError("Manual power_curve 'ws' and 'power' must be finite.")
+        if np.any(ws < 0.0) or np.any(power < 0.0):
+            raise ValueError(
+                "Manual power_curve 'ws' and 'power' must be non-negative."
+            )
+        if np.any(np.diff(ws) <= 0.0):
+            raise ValueError("Manual power_curve 'ws' must be strictly increasing.")
+
+        self.rated_capacity = float(np.max(power))
+        if self.rated_capacity <= 0.0:
+            raise ValueError("Manual power_curve max power must be positive.")
 
         self.power_curve_func = interpolate.interp1d(
             ws, power, kind="linear", bounds_error=False, fill_value=(0, 0)
@@ -357,6 +447,31 @@ class EnergyCalculator:
             total *= loss_factor
         return total
 
+    def _validated_annual_wind_speeds(self) -> np.ndarray:
+        """Re-validate ``self.df[self.ws_column]`` and enforce full-year hourly coverage."""
+        if self.ws_column not in self.df.columns:
+            raise ValueError(
+                f"Wind speed column '{self.ws_column}' not found in DataFrame."
+            )
+        wind_speeds = _validate_wind_speed_series(
+            self.df[self.ws_column], column_name=self.ws_column
+        )
+        if isinstance(self.df.index, pd.DatetimeIndex):
+            if self.df.index.hasnans:
+                raise ValueError("Wind DataFrame DatetimeIndex contains NaT entries.")
+            if self.df.index.has_duplicates:
+                raise ValueError(
+                    "Wind DataFrame DatetimeIndex contains duplicate timestamps."
+                )
+        min_annual_hours = 8760
+        if not self.allow_partial_year and len(wind_speeds) < min_annual_hours:
+            raise ValueError(
+                f"Refusing sub-annual wind series for AEP calculation: got "
+                f"{len(wind_speeds)} hours (< {min_annual_hours}); pass "
+                "allow_partial_year=True only for explicit partial-year screening."
+            )
+        return wind_speeds
+
     def calculate_gross_aep(self) -> Dict[str, float]:
         """Calculate gross Annual Energy Production (no losses).
 
@@ -375,14 +490,8 @@ class EnergyCalculator:
                 - windfarm_aep_mwh: Total AEP for all turbines (MWh/year).
                 - density_velocity_factor: The IEC 61400-12-1 factor applied
                   (1.0 = no correction).
-
-        Example:
-            >>> gross = calc.calculate_gross_aep()
-            >>> print(f"Gross CF: {gross['capacity_factor_gross']:.1f}%")
-            Gross CF: 42.5%
         """
-        # Apply power curve to (density-corrected) wind speeds
-        wind_speeds = self.df[self.ws_column].to_numpy()
+        wind_speeds = self._validated_annual_wind_speeds()
         power_output = self.power_curve_func(wind_speeds * self.density_velocity_factor)
 
         # Average power (kW)
@@ -554,13 +663,14 @@ class EnergyCalculator:
             >>> monthly = calc.calculate_monthly_energy()
             >>> print(monthly.head())
         """
+        wind_speeds = self._validated_annual_wind_speeds()
         df = self.df.copy()
         df["month"] = self._month_of_row(df.index)
         # Same IEC 61400-12-1 density correction as calculate_gross_aep (factor 1.0
         # when no site density was supplied), so the monthly profile stays consistent
         # with the corrected annual gross (#618).
         df["power_kw"] = self.power_curve_func(
-            df[self.ws_column] * self.density_velocity_factor
+            wind_speeds * self.density_velocity_factor
         )
 
         # Monthly averages

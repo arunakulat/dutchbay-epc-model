@@ -1,0 +1,1 @@
+Enforce fail-closed finite/non-negative/non-boolean wind-speed validation, sub-annual partial-series refusal (`allow_partial_year=True` opt-in), strict cached wind CSV schema validation, and fail-closed numeric parsing across `energy_calculator`, `oem_parser`, `wind_pipeline`, `power_curve_sourcing`, and `weibull_fit` (#2913).

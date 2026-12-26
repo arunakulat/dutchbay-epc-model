@@ -110,9 +110,9 @@ def test_added_curve_consumable_by_energy_calculator(tmp_path: Path) -> None:
 
     from wind_resource.energy_calculator import EnergyCalculator
 
-    idx = pd.date_range("2023-01-01", periods=240, freq="h")
+    idx = pd.date_range("2023-01-01", periods=8760, freq="h")
     df = pd.DataFrame(
-        {"ws_150m": np.random.default_rng(1).weibull(2.4, 240) * 8.0}, index=idx
+        {"ws_150m": np.random.default_rng(1).weibull(2.4, 8760) * 8.0}, index=idx
     )
     calc = EnergyCalculator(
         df=df,

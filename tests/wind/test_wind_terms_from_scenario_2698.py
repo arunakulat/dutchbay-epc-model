@@ -81,7 +81,7 @@ def test_losses_that_name_no_loss_are_refused() -> None:
 
 def test_the_calculator_gives_gross_energy_only_without_terms() -> None:
     calc = EnergyCalculator(
-        pd.DataFrame({"ws_150m": np.full(48, 9.0)}),
+        pd.DataFrame({"ws_150m": np.full(8760, 9.0)}),
         turbine_model="vestas_v150_5p6",
         num_turbines=2,
     )
@@ -92,7 +92,7 @@ def test_the_calculator_gives_gross_energy_only_without_terms() -> None:
 
 def test_revenue_needs_the_commercial_terms() -> None:
     calc = EnergyCalculator(
-        pd.DataFrame({"ws_150m": np.full(48, 9.0)}),
+        pd.DataFrame({"ws_150m": np.full(8760, 9.0)}),
         turbine_model="vestas_v150_5p6",
         num_turbines=2,
         project_terms=WindProjectTerms(losses={"availability_pct": 97.0}),

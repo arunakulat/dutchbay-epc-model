@@ -155,6 +155,8 @@ def test_fit_recovers_known_weibull() -> None:
 
 def test_fit_requires_enough_points() -> None:
     with pytest.raises(ValueError, match=">=2"):
+        fit_weibull_on_series(pd.DataFrame({"ws_150m": [0.0, 1.0]}), "ws_150m")
+    with pytest.raises(ValueError, match="negative"):
         fit_weibull_on_series(pd.DataFrame({"ws_150m": [0.0, -1.0]}), "ws_150m")
 
 

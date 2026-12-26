@@ -37,6 +37,66 @@ from scipy import stats
 FitMethod = str
 
 
+def _is_bool_like(value: Any) -> bool:
+    """Return True for Python ``bool`` or NumPy ``bool_``/``bool`` scalars."""
+    return isinstance(value, bool) or (
+        type(value).__name__ in ("bool", "bool_")
+        and type(value).__module__.startswith("numpy")
+    )
+
+
+def _validate_positive_finite_param(value: Any, *, name: str) -> float:
+    """Require a strictly positive, finite, non-boolean scalar parameter."""
+    if _is_bool_like(value) or not isinstance(value, (int, float, np.number)):
+        raise ValueError(f"{name} must be a positive finite number, got {value!r}")
+    val = float(value)
+    if not math.isfinite(val) or val <= 0.0:
+        raise ValueError(f"{name} must be a positive finite number, got {value!r}")
+    return val
+
+
+def _extract_strict_wind_speeds(series: pd.DataFrame, ws_column: str) -> np.ndarray:
+    """Extract ``series[ws_column]`` failing closed on strings, booleans, NaN, +/-inf, or < 0 (#2913)."""
+    if not isinstance(series, pd.DataFrame) or ws_column not in series.columns:
+        cols = list(series.columns) if isinstance(series, pd.DataFrame) else []
+        raise ValueError(f"Series has no column {ws_column!r}; got {cols}.")
+    col = series[ws_column]
+    if len(col) == 0:
+        raise ValueError(f"Column {ws_column!r} is empty.")
+    if pd.api.types.is_bool_dtype(col.dtype):
+        raise ValueError(f"Column {ws_column!r} contains boolean values.")
+
+    if col.dtype == object or pd.api.types.is_string_dtype(col.dtype):
+        cleaned: list[float] = []
+        for idx, item in enumerate(col.tolist()):
+            if _is_bool_like(item) or not isinstance(item, (int, float, np.number)):
+                raise ValueError(
+                    f"Column {ws_column!r} contains non-numeric or boolean value "
+                    f"at index {idx}: {item!r}"
+                )
+            cleaned.append(float(item))
+        arr = np.asarray(cleaned, dtype="float64")
+    else:
+        raw = col.to_numpy()
+        if raw.dtype.kind == "b":
+            raise ValueError(f"Column {ws_column!r} contains boolean values.")
+        try:
+            arr = np.asarray(raw, dtype="float64")
+        except (TypeError, ValueError) as exc:
+            raise ValueError(
+                f"Column {ws_column!r} cannot be converted to float64: {exc}"
+            ) from exc
+
+    # Check finiteness BEFORE '< 0.0': IEEE-754 NaN < 0.0 evaluates to False (#2913).
+    if not np.all(np.isfinite(arr)):
+        raise ValueError(
+            f"Column {ws_column!r} contains non-finite (NaN or +/-inf) wind speeds."
+        )
+    if np.any(arr < 0.0):
+        raise ValueError(f"Column {ws_column!r} contains negative wind speeds.")
+    return arr
+
+
 @dataclass(frozen=True)
 class WeibullFit:
     """An MLE Weibull fit on a wind-speed series (A = scale m/s, k = shape)."""
@@ -99,29 +159,27 @@ def weibull_std(weibull_a: float, weibull_k: float) -> float:
     interface field so it is consistent with the fitted distribution rather than the
     raw (clipped) sample std.
     """
-    g1 = math.gamma(1.0 + 1.0 / weibull_k)
-    g2 = math.gamma(1.0 + 2.0 / weibull_k)
-    return float(weibull_a) * math.sqrt(max(g2 - g1 * g1, 0.0))
+    a_val = _validate_positive_finite_param(weibull_a, name="weibull_a")
+    k_val = _validate_positive_finite_param(weibull_k, name="weibull_k")
+    g1 = math.gamma(1.0 + 1.0 / k_val)
+    g2 = math.gamma(1.0 + 2.0 / k_val)
+    return a_val * math.sqrt(max(g2 - g1 * g1, 0.0))
 
 
 def energy_moment_gof_pct(arr: np.ndarray, weibull_a: float, weibull_k: float) -> float:
-    """Energy-weighted goodness-of-fit: relative error in the wind-power third moment.
-
-    WIND-9 (#484): the headline ``r_squared`` is computed on the CDF, where agreement is
-    dominated by the bulk of the distribution and a misfit in the high-wind TAIL — exactly
-    where energy concentrates, since available wind power scales as ``v**3`` — is masked. This
-    diagnostic compares the fitted Weibull's third moment ``E[v**3] = A**3 * Γ(1 + 3/k)`` to
-    the empirical ``mean(v**3)`` and returns ``100 * |fit - empirical| / empirical``. It is
-    curve-independent (no power curve needed), tail-sensitive (cubic weighting), and purely a
-    REPORTING metric — it does NOT change the accepted MLE fit or any AEP. A small value
-    (canonical lender series ≈ 0.5–1%) corroborates the high CDF R²; a large value with a high
-    R² is the WIND-9 red flag (good bulk fit, poor energy-relevant tail).
-    """
-    a = np.asarray(arr, dtype=float)
+    """Energy-weighted goodness-of-fit: relative error in the wind-power third moment."""
+    a_val = _validate_positive_finite_param(weibull_a, name="weibull_a")
+    k_val = _validate_positive_finite_param(weibull_k, name="weibull_k")
+    raw = np.asarray(arr)
+    if raw.dtype.kind == "b" or raw.size == 0:
+        raise ValueError("arr must be a non-empty numeric wind-speed array")
+    a = np.asarray(raw, dtype="float64")
+    if not np.all(np.isfinite(a)) or np.any(a < 0.0):
+        raise ValueError("arr must contain finite non-negative wind speeds")
     emp_m3 = float(np.mean(a**3))
     if emp_m3 <= 0.0:
         return float("nan")
-    fit_m3 = float(weibull_a) ** 3 * math.gamma(1.0 + 3.0 / float(weibull_k))
+    fit_m3 = a_val**3 * math.gamma(1.0 + 3.0 / k_val)
     return 100.0 * abs(fit_m3 - emp_m3) / emp_m3
 
 
@@ -149,18 +207,13 @@ def fit_weibull_on_series(
     """
     if method != "mle":
         raise ValueError(f"Unsupported Weibull fit method: {method!r} (only 'mle').")
-    if ws_column not in series.columns:
-        raise ValueError(
-            f"Series has no column {ws_column!r}; got {list(series.columns)}."
-        )
 
-    ws_data = pd.to_numeric(series[ws_column], errors="coerce").dropna()
-    ws_data = ws_data[ws_data > 0.0]
-    if len(ws_data) < 2:
+    all_ws = _extract_strict_wind_speeds(series, ws_column)
+    arr = all_ws[all_ws > 0.0]
+    if len(arr) < 2:
         raise ValueError(
-            f"Need >=2 positive wind speeds to fit a Weibull; got {len(ws_data)}."
+            f"Need >=2 positive wind speeds to fit a Weibull; got {len(arr)}."
         )
-    arr = np.asarray(ws_data, dtype=float)
 
     shape_k, _loc, scale_c = stats.weibull_min.fit(arr, floc=0)
 
@@ -199,17 +252,31 @@ def weibull_drift(
     ``within_tolerance`` when BOTH absolute drifts are <= ``tolerance_pct``. This is a
     VALIDATE-mode signal — it never mutates the declared values.
     """
-    a_drift = 100.0 * (a_fit - a_declared) / a_declared
-    k_drift = 100.0 * (k_fit - k_declared) / k_declared
-    within = abs(a_drift) <= tolerance_pct and abs(k_drift) <= tolerance_pct
+    a_fit_f = _validate_positive_finite_param(a_fit, name="a_fit")
+    k_fit_f = _validate_positive_finite_param(k_fit, name="k_fit")
+    a_dec_f = _validate_positive_finite_param(a_declared, name="a_declared")
+    k_dec_f = _validate_positive_finite_param(k_declared, name="k_declared")
+    if (
+        _is_bool_like(tolerance_pct)
+        or not isinstance(tolerance_pct, (int, float, np.number))
+        or not math.isfinite(float(tolerance_pct))
+        or float(tolerance_pct) < 0.0
+    ):
+        raise ValueError(
+            f"tolerance_pct must be a non-negative finite number, got {tolerance_pct!r}"
+        )
+    tol_f = float(tolerance_pct)
+    a_drift = 100.0 * (a_fit_f - a_dec_f) / a_dec_f
+    k_drift = 100.0 * (k_fit_f - k_dec_f) / k_dec_f
+    within = abs(a_drift) <= tol_f and abs(k_drift) <= tol_f
     return WeibullDrift(
-        a_declared=float(a_declared),
-        k_declared=float(k_declared),
-        a_fit=float(a_fit),
-        k_fit=float(k_fit),
+        a_declared=a_dec_f,
+        k_declared=k_dec_f,
+        a_fit=a_fit_f,
+        k_fit=k_fit_f,
         a_drift_pct=float(a_drift),
         k_drift_pct=float(k_drift),
-        tolerance_pct=float(tolerance_pct),
+        tolerance_pct=tol_f,
         within_tolerance=bool(within),
     )
 
