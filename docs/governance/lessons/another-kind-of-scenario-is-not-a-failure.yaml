@@ -1,0 +1,24 @@
+title: A scenario of another kind is not a failed scenario
+theme: config-and-data
+status: active
+recorded: '2026-12-24'
+applies_when: A change adds a block, register, report or test that every scenario must have
+failure: A construction-only contract has no operating cashflow. The main command knows that
+  and runs its margin alone, but other tools reported a list of missing operating inputs,
+  reviews counted it as a failure, and any extra block in its file, even a register entry,
+  sent it down the wrong route.
+practice: Let the scenario state its kind and have every entry point read it from one place.
+  A tool that does not apply says so with the reason. Registers and labels are allowed on
+  every kind. Count a scenario as run, not applicable or broken, never as two of these.
+rules:
+- ARCH-01
+- FRAMEWORK-02
+coverage: partial
+check:
+  kind: review
+sources:
+- claude
+evidence:
+- '#1780'
+- '#2698'
+- finance/epc_margin.py
