@@ -74,10 +74,21 @@ def test_truthy_flag_string_aliases() -> None:
 
 
 def test_npv_empty_and_degenerate_rate() -> None:
+    import numpy as np
+
     assert _npv([], 0.08) == 0.0
-    # rate <= -1.0 is a documented guard returning 0.0 (avoids divide blow-up).
-    assert _npv([1.0, 2.0], -1.0) == 0.0
-    assert _npv([1.0, 2.0], -2.0) == 0.0
+    for bad_rate in (
+        -1.0,
+        -2.0,
+        float("nan"),
+        float("inf"),
+        float("-inf"),
+        True,
+        False,
+        np.bool_(True),
+    ):
+        with pytest.raises(ValueError):
+            _npv([1.0, 2.0], bad_rate)  # type: ignore[arg-type]
 
 
 def test_clean_public_dscr_series_drops_nonfinite_and_nonnumeric() -> None:

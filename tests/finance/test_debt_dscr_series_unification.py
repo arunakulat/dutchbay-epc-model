@@ -471,7 +471,7 @@ def test_lender_case_min_dscr_and_series_shape_are_pinned() -> None:
     assert debt_result["first_operating_period"] == 3
     assert debt_result["dscr_series"][3] == float(lender_expected_kpis()["dscr_max"])
     assert debt_result["dscr_periods"][3]["operating_year"] == 1
-    assert float(debt_result["min_dscr"]) == 1.2999999999999998
+    assert float(debt_result["min_dscr"]) == pytest.approx(1.30, rel=0.0, abs=1e-9)
 
 
 # ---------------------------------------------------------------------------

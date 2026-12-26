@@ -19,6 +19,7 @@ import math
 from pathlib import Path
 from typing import Any, Dict, List
 
+import numpy as np
 import pytest
 import yaml
 
@@ -94,10 +95,23 @@ def test_calculate_npv_empty_series_is_zero() -> None:
     assert calculate_npv([], 0.10) == 0.0
 
 
-def test_calculate_npv_negative_rate_returns_zero() -> None:
-    # Negative discount rate is rejected (returns 0.0), distinct from a valid
-    # zero rate which sums the cashflows.
-    assert calculate_npv([100.0, 100.0], -0.01) == 0.0
+def test_calculate_npv_accepts_valid_negative_rate_and_refuses_invalid() -> None:
+    # Valid rates in (-1.0, 0.0) delegate to finance.irr.npv rather than returning 0.0.
+    cfs = [100.0, 100.0]
+    expected = 100.0 + 100.0 / 0.99
+    assert calculate_npv(cfs, -0.01) == pytest.approx(expected)
+    assert calculate_npv(cfs, -0.01) == pytest.approx(_live_npv(-0.01, cfs))
+    for bad_rate in (
+        -1.0,
+        -1.5,
+        float("nan"),
+        float("inf"),
+        True,
+        False,
+        np.bool_(True),
+    ):
+        with pytest.raises(ValueError):
+            calculate_npv(cfs, bad_rate)  # type: ignore[arg-type]
 
 
 def test_calculate_npv_zero_start_matches_live_engine() -> None:
@@ -335,7 +349,7 @@ def test_equity_returns_invariants_against_live_engine() -> None:
 
     total_investment = cfg.capex_usd * cfg.capex_fx_rate
     equity_investment = total_investment * (1.0 - cfg.debt_ratio)
-    expected_ecf = [c - d for c, d in zip(cfads, debt_service)]
+    expected_ecf = [c - d for c, d in zip(cfads, debt_service, strict=True)]
     # Equity CF conservation: CFADS - debt service, element-wise.
     assert er.equity_cashflows == pytest.approx(expected_ecf)
     assert er.equity_cashflows_with_investment == [-equity_investment] + expected_ecf
