@@ -63,6 +63,7 @@ def _row_layout() -> Dict[str, Any]:
         "weibull_a": 8.0,
         "weibull_k": 2.0,
         "wind_rose_freq": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0],
+        "turbulence_intensity": 0.10,
     }
 
 

@@ -164,19 +164,19 @@ def test_wake_live_drives_pywake_when_fully_specified(cfg: dict) -> None:
 # ── #832: coastal-TI parametrization (config-driven, CESSPIT-strict, default-off) ─
 
 
-def test_resolve_wake_ti_defaults_to_kernel_ti() -> None:
-    # DEFAULT-OFF: an unset TI reproduces the engine default 0.10 (today's exact k*).
+def test_resolve_wake_ti_names_the_shared_default() -> None:
+    # An unset TI takes the shared figure, still 0.10, and the source says so (#2697).
     from wind_resource.aep_summary import _resolve_wake_ti
-    from wind_resource.bankable_aep import DEFAULT_TURBULENCE_INTENSITY
 
-    assert _resolve_wake_ti({}) == DEFAULT_TURBULENCE_INTENSITY
-    assert _resolve_wake_ti({"model_live": True}) == DEFAULT_TURBULENCE_INTENSITY
+    shared = (0.10, ":turbulence=0.1 from shared defaults")
+    assert _resolve_wake_ti({}) == shared
+    assert _resolve_wake_ti({"model_live": True}) == shared
 
 
 def test_resolve_wake_ti_accepts_a_coastal_value() -> None:
     from wind_resource.aep_summary import _resolve_wake_ti
 
-    assert _resolve_wake_ti({"turbulence_intensity": 0.08}) == pytest.approx(0.08)
+    assert _resolve_wake_ti({"turbulence_intensity": 0.08}) == (0.08, "")
 
 
 @pytest.mark.parametrize("bad", [0.0, -0.05, 1.5, "0.08", True])

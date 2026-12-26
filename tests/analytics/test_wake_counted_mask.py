@@ -42,6 +42,7 @@ def _run(x=X, y=Y, counted=None):
         weibull_a=A,
         weibull_k=K,
         wind_rose_freq=ROSE,
+        turbulence_intensity=0.10,
         counted=counted,
     )
 

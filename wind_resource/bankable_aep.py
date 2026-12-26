@@ -42,6 +42,7 @@ import hashlib
 import json
 import logging
 from dataclasses import asdict, dataclass, fields, replace
+from functools import lru_cache
 from math import fsum, isclose, isfinite
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
@@ -192,11 +193,71 @@ def _require_pywake() -> Any:
 _K_STAR_SLOPE = 0.38
 _K_STAR_INTERCEPT = 0.004
 
-#: The kernel default ambient turbulence intensity (TI). This is the value the live
-#: PyWake path uses when a scenario does not declare ``resource.wake.turbulence_intensity``;
-#: keeping it here (and as the ``model_wake_loss`` default) is what makes the coastal-TI
-#: feature DEFAULT-OFF — an unset TI reproduces today's exact ``k*`` and wake loss.
-DEFAULT_TURBULENCE_INTENSITY = 0.10
+_DEFAULTS_PATH = Path(__file__).resolve().parents[1] / "config" / "defaults.yaml"
+
+
+@lru_cache(maxsize=None)
+def _read_wind_figures(
+    path: Path, block_name: str, names: Tuple[str, ...]
+) -> Tuple[Tuple[str, float], ...]:
+    import yaml  # only a run that needs the shared figures reads them
+
+    where = f"defaults.wind_resource.{block_name} in {path.name}"
+    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    try:
+        block = data["defaults"]["wind_resource"][block_name]
+    except (KeyError, TypeError):
+        block = None
+    if not isinstance(block, Mapping):
+        raise ValueError(f"{where} is missing")
+    if set(block) != set(names):
+        raise ValueError(
+            f"{where} must state exactly {sorted(names)}; "
+            f"differs in {sorted(set(block) ^ set(names), key=str)}"
+        )
+    return tuple(
+        (name, positive_figure(block[name], f"{where}: {name}")) for name in names
+    )
+
+
+def positive_figure(value: Any, where: str) -> float:
+    """``value`` as a float, refused when it is not a finite number above zero."""
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, (int, float))
+        or not isfinite(value)
+        or value <= 0
+    ):
+        raise ValueError(f"{where} must be a finite number above 0, got {value!r}")
+    return float(value)
+
+
+def shared_wind_figures(block_name: str, names: Tuple[str, ...]) -> Dict[str, float]:
+    """Figures of ``defaults.wind_resource`` in ``config/defaults.yaml`` (#2697).
+
+    They belong to no project. A caller uses one only where the scenario states none, and
+    names it in its result.
+
+    Args:
+        block_name: ``wake_model`` or ``aep_tornado``.
+        names: The figures that the caller needs. The block must state exactly these.
+
+    Raises:
+        ValueError: If the block is missing, leaves a figure out, names another or holds no
+            finite number above zero.
+    """
+    return dict(_read_wind_figures(_DEFAULTS_PATH, block_name, names))
+
+
+def default_turbulence_intensity() -> float:
+    """The turbulence of a live wake calculation whose scenario states none (a fraction)."""
+    name = "turbulence_intensity"
+    value = shared_wind_figures("wake_model", (name,))[name]
+    if value > 1.0:
+        raise ValueError(
+            f"defaults.wind_resource.wake_model.{name} is a fraction, got {value!r}"
+        )
+    return value
 
 
 def gaussian_k_star(turbulence_intensity: float) -> float:
@@ -254,7 +315,7 @@ def model_wake_loss(
     weibull_a: float,
     weibull_k: float,
     wind_rose_freq: Optional[Sequence[float]] = None,
-    turbulence_intensity: float = DEFAULT_TURBULENCE_INTENSITY,
+    turbulence_intensity: float,
     deficit_model: str = "bastankhah",
     counted: Optional[Sequence[bool]] = None,
 ) -> WakeResult:
@@ -451,8 +512,8 @@ def wake_loss_ti_sensitivity(
     weibull_a: float,
     weibull_k: float,
     wind_rose_freq: Optional[Sequence[float]] = None,
+    baseline_ti: float,
     ti_grid: Sequence[float] = (0.06, 0.08, 0.10, 0.12, 0.14),
-    baseline_ti: float = DEFAULT_TURBULENCE_INTENSITY,
     deficit_model: str = "bastankhah",
 ) -> WakeTISensitivity:
     """Recompute array wake loss over a grid of ambient TI values (issue #832).
@@ -466,8 +527,8 @@ def wake_loss_ti_sensitivity(
 
     Args:
         ti_grid: ambient turbulence intensities to evaluate (fractions, e.g. 0.08).
-        baseline_ti: the reference TI the deltas are measured against (default = the
-            onshore closure default 0.10). Added to the grid if not already present.
+        baseline_ti: the reference TI the deltas are measured against, the project's own.
+            Added to the grid if not already present.
 
     Returns:
         A :class:`WakeTISensitivity` with a ``WakeTISensitivityPoint`` per TI, sorted by
