@@ -79,6 +79,10 @@ from analytics.lender_terms import (
     band_text,
     evidence_text,
 )
+from analytics.run_intake_evidence_guards import (
+    evaluate_step2_evidence_guards,
+    render_step2_evidence_guards_html,
+)
 from analytics.run_intake_grid_poi import list_grid_poi_catalog
 from analytics.run_intake_plain_language import (
     GLOSSARY,
@@ -1915,6 +1919,8 @@ def render_intake_html(
     enriched_questions[NEW_SCENARIO] = [
         augment_ann_question_plain(q, {"gates": {}}) for q in ann_questions(None)
     ]
+    evidence_report = evaluate_step2_evidence_guards()
+    evidence_guards_html = render_step2_evidence_guards_html(evidence_report)
     payload = {
         "submission_schema": SUBMISSION_SCHEMA,
         "catalog_sha256": cat.sha256,
@@ -1925,6 +1931,7 @@ def render_intake_html(
         "protected_scenarios": list(protected_scenario_files()),
         "intake_assistant_mode": intake_assistant_mode,
         "evidence_guides": evidence_guides,
+        "evidence_guards_initial": evidence_report.to_dict(),
         "sections": [dict(s) for s in cat.sections],
         "fields": [
             {
@@ -2001,6 +2008,7 @@ Abbreviations are explained on each page. Nothing here makes outputs bankable or
 <button type="button" class="primary" id="next">Continue</button>
 </div>
 </section>
+{evidence_guards_html}
 <div id="chrome-storage" hidden>
 <select id="scenario" aria-label="Scenario file">{options}</select>
 <div id="ann-storage" hidden></div>

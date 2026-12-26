@@ -196,6 +196,12 @@ ALLOWLIST: dict[str, str] = {
         "finance.trade_finance_structures on top of an already-evaluated "
         "evaluate_with_overrides result; no evaluation bypass or senior sizing mutation."
     ),
+    "analytics/run_intake_evidence_guards.py": (
+        "[PERMANENT] Step 2 intake evidence-guard dispatcher (#2898): imports only "
+        "the 6 pure-leaf finance.* intake evidence guards (no finance engine, "
+        "cashflow, debt, or evaluation bypass; advisory/evidence-completeness "
+        "reporting only; surviving HOLDs remain enforced)."
+    ),
     # --- [TODO] real layering violations to refactor toward the gateway -----
     "analytics/dscr_sensitivity.py": (
         "[TODO #36] Imports finance.debt_v14.size_debt_with_dual_dscr directly "
