@@ -28,6 +28,7 @@ GWTF:
 
 from __future__ import annotations
 
+from dataclasses import fields
 from math import gamma
 from typing import Any, Mapping, Optional, Tuple, Union
 
@@ -279,6 +280,19 @@ def build_aep_resource_sensitivity(
                 )
         notes.append(line)
     if committed_p90 is not None:
+        from wind_resource.bankable_aep import (
+            UncertaintyBudget,
+            sigmas_from_shared_defaults,
+        )
+
+        shared = sigmas_from_shared_defaults(uncertainty)
+        shared_note = (
+            f" The scenario states no figure of its own for {len(shared)} of the "
+            f"{len(fields(UncertaintyBudget))} parts of that budget, so shared defaults that "
+            "belong to no project stand in for them."
+            if shared
+            else ""
+        )
         notes.append(
             f"The Monte Carlo P90 of {pct['p90']:,.1f} GWh differs from the committed P90 of "
             f"{committed_p90:,.1f} GWh by {_pct_diff(pct['p90'], committed_p90):+.1f}%. "
@@ -286,6 +300,7 @@ def build_aep_resource_sensitivity(
             "and k alone (monte_carlo.weibull_uncertainty_pct); the committed P90 comes from "
             "the IEC 61400-15-2 uncertainty budget in the frozen AEP summary. They are "
             "different uncertainty models, and the report basis stays the committed figure."
+            + shared_note
         )
 
     return AepResourceSensitivityBlock(

@@ -15,7 +15,8 @@ the frozen-export adapter can build P75/P90 exports without dragging the optiona
 toolchain (CASPER). The exceedance z-table is the SHARED ``analytics.core.exceedance`` table
 (one table for wind and solar — parity-tested, never forked).
 
-Default budget provenance: the 1-sigma defaults below are literature-typical for a tropical
+Default budget provenance: the shared 1-sigma figures stand in ``config/defaults.yaml``, not
+here (ARCH-01, #2697). They are literature-typical for a tropical
 fixed-tilt utility-scale plant (IEA-PVPS Task 13 "Uncertainties in Yield Assessments",
 IEC 61724-1). They are NOT site-specific; a real lender energy-yield assessment supplies a
 site budget either programmatically (constructing a ``SolarUncertaintyBudget`` and passing
@@ -33,15 +34,20 @@ defaults is ~7.6%.
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass, fields
-from typing import Any, Mapping, Optional
+from dataclasses import dataclass, fields, replace
+from typing import Any, List, Mapping, Optional
 
-from analytics.core.exceedance import EXCEEDANCE_Z, exceedance_value
+from analytics.core.exceedance import (
+    EXCEEDANCE_Z,
+    exceedance_value,
+    shared_sigma_defaults,
+)
 
 __all__ = [
     "SolarUncertaintyBudget",
     "SolarExceedanceResult",
     "exceedance_levels_solar",
+    "solar_sigmas_from_shared_defaults",
     "solar_uncertainty_from_config",
 ]
 
@@ -53,8 +59,8 @@ class SolarUncertaintyBudget:
     All but ``interannual_ghi_variability_pct`` are treated as *systematic* (constant over
     the project life); the interannual GHI term is the single time-averageable component and
     is divided by ``sqrt(life_years)`` for the multi-year P90, exactly mirroring the wind
-    budget's interannual handling. The defaults are tropical-fixed-tilt literature typicals;
-    a caller supplies a site budget programmatically via
+    budget's interannual handling. The class holds no figure of its own: :meth:`shared_defaults`
+    reads the shared ones from ``config/defaults.yaml``, and a caller supplies a site budget programmatically via
     ``compute_solar_aep(uncertainty_budget=...)`` or config-first via the scenario's
     ``resource.solar.uncertainty`` block (#604; parsed by
     :func:`solar_uncertainty_from_config`).
@@ -64,14 +70,20 @@ class SolarUncertaintyBudget:
     NOT here — this budget is energy-yield *uncertainty*, not an energy *derate*.
     """
 
-    interannual_ghi_variability_pct: float = 3.0
-    ghi_dataset_pct: float = 4.0
-    transposition_pct: float = 2.5
-    pv_simulation_pct: float = 4.0
-    soiling_pct: float = 2.0
-    module_power_tolerance_pct: float = 2.0
-    thermal_model_pct: float = 1.5
-    availability_pct: float = 1.0
+    interannual_ghi_variability_pct: float
+    ghi_dataset_pct: float
+    transposition_pct: float
+    pv_simulation_pct: float
+    soiling_pct: float
+    module_power_tolerance_pct: float
+    thermal_model_pct: float
+    availability_pct: float
+
+    @classmethod
+    def shared_defaults(cls) -> "SolarUncertaintyBudget":
+        """The shared figures of ``config/defaults.yaml``, which belong to no project."""
+        names = tuple(f.name for f in fields(cls))
+        return cls(**shared_sigma_defaults("solar_resource", names))
 
     def __post_init__(self) -> None:
         for f in fields(self):
@@ -130,7 +142,12 @@ class SolarUncertaintyBudget:
                 f"resource.solar.uncertainty has unknown field(s): {sorted(unknown)}; "
                 f"valid keys: {sorted(known)}"
             )
-        return cls(**block)
+        return replace(cls.shared_defaults(), **block)
+
+
+def solar_sigmas_from_shared_defaults(block: Optional[Mapping[str, Any]]) -> List[str]:
+    """The one-sigma figures that the scenario leaves out, so the shared ones are used."""
+    return sorted({f.name for f in fields(SolarUncertaintyBudget)} - set(block or {}))
 
 
 def solar_uncertainty_from_config(
@@ -150,7 +167,8 @@ def solar_uncertainty_from_config(
 
     Returns:
         ``(budget, p50_haircut_pct, correlation, life_years)``. With ``block=None`` (or an
-        empty mapping) this is ``(SolarUncertaintyBudget(), 0.0, 0.0, None)``. ``life_years``
+        empty mapping) this is
+        ``(SolarUncertaintyBudget.shared_defaults(), 0.0, 0.0, None)``. ``life_years``
         is None when the block names none: the project's own life then applies, never a
         figure from here (#2697). The absent-knob haircut default is
         0.0 — the wind side's no-EYA ``RECOMMENDED_P50_HAIRCUT_PCT`` policy default (#587)
@@ -161,7 +179,7 @@ def solar_uncertainty_from_config(
         TypeError / ValueError: a knob or budget value is non-numeric or out of range.
     """
     if block is None:
-        return SolarUncertaintyBudget(), 0.0, 0.0, None
+        block = {}
     unc = dict(block)
     p50_haircut_pct = float(unc.pop("p50_haircut_pct", 0.0))
     correlation = float(unc.pop("correlation", 0.0))
