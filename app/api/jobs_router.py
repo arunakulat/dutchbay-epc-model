@@ -37,6 +37,7 @@ from analytics.yield_consistency import (
     verify_yield_consistency_certificate,
 )
 from app.api.auth import get_current_subject
+from app.api.config import ServingSecurityLimits, load_serving_security_limits
 from app.api.localization import (
     AccountingStandardLabel,
     ContractProjectionResponse,
@@ -63,7 +64,7 @@ from app.jobs.models import (
 )
 from app.jobs.runner import new_queued_record, run_wind_job
 from app.jobs.sse import job_event_stream
-from app.jobs.store import InMemoryJobStore, JobStore
+from app.jobs.store import InMemoryJobStore, JobQuotaExceededError, JobStore
 from app.reports.feasibility_contract_projection_emit import (
     FeasibilityContractProjectionError,
     verify_feasibility_contract_projection,
@@ -201,6 +202,31 @@ def _job_urls(http_request: Request, job_id: str) -> tuple[str, str]:
     return status_url, events_url
 
 
+def _create_queued_record_with_quota(
+    store: JobStore, record: JobRecord, limits: ServingSecurityLimits
+) -> None:
+    """Enforce per-subject active-job quota atomically before scheduling work."""
+    max_active = limits.max_active_jobs_per_subject
+    try:
+        atomic_creator = getattr(store, "create_with_owner_quota", None)
+        if callable(atomic_creator):
+            atomic_creator(record, max_active=max_active)
+            return
+        counter = getattr(store, "count_active_for_owner", None)
+        if callable(counter) and int(counter(record.owner)) >= max_active:
+            raise JobQuotaExceededError(record.owner, max_active)
+        store.create(record)
+    except JobQuotaExceededError as exc:
+        raise HTTPException(
+            status_code=429,
+            detail=(
+                f"Active job quota ({max_active}) exceeded for authenticated subject; "
+                "wait for in-flight jobs to complete before submitting more."
+            ),
+            headers={"Retry-After": str(limits.quota_retry_after_seconds)},
+        ) from exc
+
+
 @router.post("", status_code=202, response_model=JobAccepted)
 def enqueue_job(
     request: WindJobRequest,
@@ -220,9 +246,12 @@ def enqueue_job(
     (FastAPI runs it in a threadpool with no running loop, so the arq enqueue — which is
     async — runs via ``asyncio.run`` on the redis branch only).
     """
+    limits = load_serving_security_limits()
     job_id = _new_job_id()
-    store.create(
-        JobRecord(**new_queued_record(job_id, now=utc_now_iso(), owner=subject))
+    _create_queued_record_with_quota(
+        store,
+        JobRecord(**new_queued_record(job_id, now=utc_now_iso(), owner=subject)),
+        limits,
     )
     if JOBS_BACKEND == "redis":
         import asyncio
@@ -257,8 +286,10 @@ def enqueue_analysis_job(
     producing onto the arq queue for the durable, cross-process worker on the ``redis``
     backend (#663/#837 parity — PR-B-redis). Both drive the same ``run_analysis_job``.
     """
+    limits = load_serving_security_limits()
     job_id = _new_job_id()
-    store.create(
+    _create_queued_record_with_quota(
+        store,
         JobRecord(
             **new_queued_record(
                 job_id,
@@ -266,7 +297,8 @@ def enqueue_analysis_job(
                 owner=subject,
                 total_steps=ANALYSIS_TOTAL_STEPS,
             )
-        )
+        ),
+        limits,
     )
     if JOBS_BACKEND == "redis":
         import asyncio

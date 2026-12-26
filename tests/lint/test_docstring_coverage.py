@@ -94,7 +94,7 @@ PACKAGES: Tuple[str, ...] = ("api", "analytics", "finance")
 # to make a regression pass — add the missing docstring instead.
 # ─────────────────────────────────────────────────────────────────────────────
 MIN_COVERAGE_PCT: Dict[str, float] = {
-    "api": 63.0,
+    "api": 67.7,
     "analytics": 90.4,
     "finance": 91.0,
 }

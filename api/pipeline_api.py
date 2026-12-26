@@ -15,9 +15,21 @@ import copy
 import json
 import logging
 import math
-from typing import Annotated, Any, Dict, List, Literal, Mapping, Optional
+from typing import (
+    Annotated,
+    Any,
+    Awaitable,
+    Callable,
+    Dict,
+    List,
+    Literal,
+    Mapping,
+    Optional,
+    cast,
+)
 
 from fastapi import APIRouter, HTTPException
+from fastapi.concurrency import run_in_threadpool
 from pydantic import (
     BaseModel,
     Field,
@@ -685,11 +697,20 @@ def extract_finance_report_blocks(
 
 
 # ---------------------------------------------------------------------------
-# Endpoint
+# Endpoint & bounded compute hook
 # ---------------------------------------------------------------------------
-@router.post("/run-pipeline", response_model=RunPipelineResponse)
+_ComputeRunner = Callable[[Callable[..., Any], Any], Awaitable[Any]]
+_compute_runner: Optional[_ComputeRunner] = None
+
+
+def configure_compute_runner(runner: Optional[_ComputeRunner]) -> None:
+    """Register the host application's bounded async compute runner (e.g. ``_run_with_timeout``)."""
+    global _compute_runner
+    _compute_runner = runner
+
+
 def run_pipeline(payload: RunPipelineRequest) -> RunPipelineResponse:
-    """Run the full v14 finance pipeline and return KPIs + sculpted debt + AEP."""
+    """Run the full v14 finance pipeline and return KPIs + sculpted debt + AEP (synchronous core)."""
     if payload.config_path:
         try:
             safe_path = confined_path(payload.config_path, must_exist=True)
@@ -824,3 +845,11 @@ def run_pipeline(payload: RunPipelineRequest) -> RunPipelineResponse:
         manifest=ManifestBlock(**manifest_dict),
         capex_price_basis=_extract_capex_price_basis(result),
     )
+
+
+@router.post("/run-pipeline", response_model=RunPipelineResponse)
+async def run_pipeline_endpoint(payload: RunPipelineRequest) -> RunPipelineResponse:
+    """HTTP handler for ``POST /run-pipeline`` executed under the host compute limiter."""
+    if _compute_runner is not None:
+        return cast(RunPipelineResponse, await _compute_runner(run_pipeline, payload))
+    return await run_in_threadpool(run_pipeline, payload)

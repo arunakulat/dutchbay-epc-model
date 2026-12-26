@@ -44,11 +44,10 @@ gap). User-supplied fields — the site name and location — are therefore alwa
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Callable, Dict, Optional, TypeVar, cast
 from urllib.parse import parse_qsl
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
-from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 from pydantic import ValidationError
@@ -56,7 +55,11 @@ from pydantic import ValidationError
 from analytics.aep_provenance import AepProvenanceError
 from analytics.aep_reconciliation import AepReconciliationError
 from analytics.schema_guard import ConfigValidationError
-from app.api.auth import AuthError, login_for_access_token
+from app.api.auth import (
+    AuthError,
+    extract_client_ip,
+    rate_limited_login_for_access_token,
+)
 from app.models.inputs import (
     WindFarmInputs,
     scenario_form_values,
@@ -358,7 +361,11 @@ async def login_submit(request: Request) -> Response:
     username = form.get("username", "")
     password = form.get("password", "")
     try:
-        token = login_for_access_token(username, password)
+        token = rate_limited_login_for_access_token(
+            username,
+            password,
+            client_ip=extract_client_ip(request),
+        )
     except AuthError:
         # Defensive: login_for_access_token raises HTTPException(401), not AuthError, but a
         # future refactor could surface AuthError — treat both as a failed login, not a 500.
@@ -366,6 +373,8 @@ async def login_submit(request: Request) -> Response:
     except (
         Exception
     ) as exc:  # noqa: BLE001 — narrow immediately below; re-raise otherwise.
+        if _is_rate_limited(exc):
+            return _login_throttled(exc)
         if _is_bad_credentials(exc):
             return _login_failure()
         raise
@@ -472,7 +481,7 @@ async def wizard_run(
     except ValueError as exc:
         return _message_error_fragment(str(exc), status_code=_HTTP_422_UNPROCESSABLE)
     try:
-        surface = await run_in_threadpool(_case_runners().build_case_surface, inputs)
+        surface = await _run_wizard_compute(_case_runners().build_case_surface, inputs)
     except (
         ConfigValidationError,
         AepReconciliationError,
@@ -532,7 +541,9 @@ async def wizard_report_html(
     if error is not None:
         return error
     assert inputs is not None
-    return await run_in_threadpool(_case_runners().run_case_report_html, inputs)
+    return await _run_wizard_report_or_error(
+        _case_runners().run_case_report_html, inputs
+    )
 
 
 @router.post(
@@ -559,7 +570,9 @@ async def wizard_report_pdf(
     if error is not None:
         return error
     assert inputs is not None
-    return await run_in_threadpool(_case_runners().run_case_report_pdf, inputs)
+    return await _run_wizard_report_or_error(
+        _case_runners().run_case_report_pdf, inputs
+    )
 
 
 @router.post(
@@ -585,7 +598,7 @@ async def wizard_report_xlsx(
     if error is not None:
         return error
     assert inputs is not None
-    return await run_in_threadpool(_case_runners().run_case_workbook, inputs)
+    return await _run_wizard_report_or_error(_case_runners().run_case_workbook, inputs)
 
 
 # --------------------------------------------------------------------------- #
@@ -616,12 +629,63 @@ def _has_valid_session(request: Request) -> bool:
         return False
 
 
+_W = TypeVar("_W")
+
+
+async def _run_wizard_compute(
+    func: Callable[[WindFarmInputs], _W], inputs: WindFarmInputs
+) -> _W:
+    """Execute a wizard compute action under :func:`app.api.main._run_with_timeout`."""
+    runners = _case_runners()
+    return cast(_W, await runners._run_with_timeout(func, inputs))
+
+
+async def _run_wizard_report_or_error(
+    func: Callable[[WindFarmInputs], Response], inputs: WindFarmInputs
+) -> Response:
+    """Run a wizard artifact generator with bounded concurrency/timeout and friendly 400/422 UX."""
+    try:
+        return await _run_wizard_compute(func, inputs)
+    except (
+        ConfigValidationError,
+        AepReconciliationError,
+        AepProvenanceError,
+    ) as exc:
+        return _engine_error_fragment(exc)
+    except HTTPException as exc:
+        if exc.status_code in (
+            status.HTTP_400_BAD_REQUEST,
+            _HTTP_422_UNPROCESSABLE,
+        ):
+            return _http_error_fragment(exc)
+        raise
+
+
 def _login_failure() -> HTMLResponse:
     """Render the login page with an error banner and a ``401`` status (no cookie set)."""
     return HTMLResponse(
         content=_render("login.html.j2", error="Incorrect username or password."),
         status_code=status.HTTP_401_UNAUTHORIZED,
     )
+
+
+def _login_throttled(exc: Exception) -> HTMLResponse:
+    """Render the login page with a ``429`` status and ``Retry-After`` header (no cookie set)."""
+    raw_headers = getattr(exc, "headers", None)
+    headers = dict(raw_headers) if isinstance(raw_headers, dict) else {}
+    return HTMLResponse(
+        content=_render(
+            "login.html.j2",
+            error="Too many failed login attempts. Please wait before retrying.",
+        ),
+        status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+        headers=headers,
+    )
+
+
+def _is_rate_limited(exc: Exception) -> bool:
+    """Return whether ``exc`` is an HTTP 429 rate-limit exception."""
+    return getattr(exc, "status_code", None) == status.HTTP_429_TOO_MANY_REQUESTS
 
 
 def _is_bad_credentials(exc: Exception) -> bool:
