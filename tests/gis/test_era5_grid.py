@@ -124,10 +124,29 @@ def test_representativeness_rejects_even_n_and_wrong_count():
         spatial_representativeness(_uniform_cells(3)[:8], 3)
 
 
-def _bilinear_oracle(spec: GridSpec) -> np.ndarray:
-    """Non-affine bilinear analytic surface, not a copy of interpolator logic."""
+def _bilinear_oracle(
+    spec: GridSpec,
+    *,
+    hull_source: GridSpec | None = None,
+) -> np.ndarray:
+    """Non-affine bilinear analytic surface, optionally clamped to source cell-centre hull."""
+    if hull_source is None:
+        pts = spec.cell_centers()
+    else:
+        src_pts = hull_source.cell_centers()
+        lat_min = min(la for la, _ in src_pts)
+        lat_max = max(la for la, _ in src_pts)
+        lon_min = min(lo for _, lo in src_pts)
+        lon_max = max(lo for _, lo in src_pts)
+        pts = [
+            (
+                min(max(la, lat_min), lat_max),
+                min(max(lo, lon_min), lon_max),
+            )
+            for la, lo in spec.cell_centers()
+        ]
     return np.asarray(
-        [2 + 3 * lon + 4 * lat + 5 * lon * lat for lat, lon in spec.cell_centers()],
+        [2 + 3 * lon + 4 * lat + 5 * lon * lat for lat, lon in pts],
         dtype=np.float32,
     ).reshape(spec.n, spec.n)
 
@@ -144,7 +163,12 @@ def test_downscale_analytic_bilinear_interior_and_edges(fine: GridSpec) -> None:
     coarse = GridSpec("native", 0.0, 0.0, n=2, cell_deg=1.0)
     field = _bilinear_oracle(coarse)
     out = downscale_bilinear({"oracle": field}, coarse, fine)["oracle"]
-    np.testing.assert_allclose(out, _bilinear_oracle(fine), atol=1e-6, rtol=0)
+    np.testing.assert_allclose(
+        out, _bilinear_oracle(fine, hull_source=coarse), atol=1e-6, rtol=0
+    )
+    # Convexity / maximum-principle invariant (#2911): zero extrapolation overshoot.
+    assert float(out.min()) >= float(field.min()) - 1e-6
+    assert float(out.max()) <= float(field.max()) + 1e-6
     assert out.dtype == np.float32
 
 

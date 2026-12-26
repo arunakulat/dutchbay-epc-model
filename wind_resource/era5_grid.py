@@ -142,6 +142,23 @@ def validate_wgs84_bounds(spec: GridSpec) -> None:
         )
 
 
+def _validate_physical_cell_bounds(cell: CellResult, *, label: str) -> None:
+    """Refuse negative wind/AEP or out-of-[0, 1] capacity factors (#2911)."""
+    if float(cell.ws150_mean) < 0.0:
+        raise ValueError(
+            f"{label} has negative ws150_mean {cell.ws150_mean!r}; wind speed must be >= 0"
+        )
+    cf = float(cell.capacity_factor)
+    if cf < 0.0 or cf > 1.0:
+        raise ValueError(
+            f"{label} has capacity_factor {cell.capacity_factor!r} outside [0.0, 1.0]"
+        )
+    if float(cell.aep_per_turbine_gwh) < 0.0:
+        raise ValueError(
+            f"{label} has negative aep_per_turbine_gwh {cell.aep_per_turbine_gwh!r}"
+        )
+
+
 def assemble_grids(
     cells: List[CellResult], n: int
 ) -> Dict[str, npt.NDArray[np.float32]]:
@@ -156,6 +173,7 @@ def assemble_grids(
         for field in ("ws150_mean", "capacity_factor", "aep_per_turbine_gwh"):
             if not _real_finite(getattr(cell, field)):
                 raise ValueError(f"cell {idx} has a non-finite or non-numeric {field}")
+        _validate_physical_cell_bounds(cell, label=f"cell {idx}")
     with np.errstate(over="ignore"):
         ws = np.array([c.ws150_mean for c in cells], dtype=np.float32).reshape(n, n)
         cf = np.array([c.capacity_factor for c in cells], dtype=np.float32).reshape(
@@ -193,10 +211,11 @@ def order_cell_results(cells: Iterable[CellResult], spec: GridSpec) -> List[Cell
       of one expected :meth:`GridSpec.cell_centers` coordinate, and no two results
       claim the same centre.
 
-    Results that pass are returned in the documented row-major order (north→south,
-    then west→east). A same-length input in another order is therefore mapped by its
-    coordinates, deterministically; anything else raises :class:`ValueError`. The
-    values are not changed, and no plausibility range is imposed on them.
+    Results that pass — including physical domain bounds (``ws150_mean >= 0.0``,
+    ``capacity_factor`` in ``[0.0, 1.0]``, and ``aep_per_turbine_gwh >= 0.0``) —
+    are returned unchanged in the documented row-major order (north→south, then
+    west→east). A same-length input in another order is therefore mapped by its
+    coordinates, deterministically; anything else raises :class:`ValueError`.
     """
     if spec.mode != "native":
         raise ValueError(
@@ -235,6 +254,9 @@ def order_cell_results(cells: Iterable[CellResult], spec: GridSpec) -> List[Cell
                     f"grid '{spec.name}': result {position} has a non-finite "
                     f"or non-numeric {field}"
                 )
+        _validate_physical_cell_bounds(
+            cell, label=f"grid '{spec.name}': result {position}"
+        )
         row = round((north_lat - float(cell.lat)) / spec.cell_deg)
         col = round((float(cell.lon) - west_lon) / spec.cell_deg)
         if not (0 <= row < spec.n and 0 <= col < spec.n):
@@ -375,9 +397,13 @@ def downscale_bilinear(
     """Bilinearly interpolate each coarse field onto the fine grid's cell centres.
 
     The fine grid's complete footprint must lie within the coarse footprint.
-    Within that footprint, linear edge extension beyond the outermost cell
-    centres preserves the existing interpolation policy (no clipping). Such
-    edge values need not lie within the sampled range. The result is a smooth
+    Query coordinates outside the convex hull of the coarse cell centres (i.e. in
+    the outer half-cell rim of the coarse footprint) are clamped to the coarse
+    cell-centre hull rather than linearly extrapolated (#2911), preserving the
+    bilinear maximum principle and preventing unphysical overshoot (such as
+    ``capacity_factor > 1.0`` or negative wind speeds). Known physical variables
+    additionally enforce domain bounds (``capacity_factor`` in ``[0.0, 1.0]``,
+    ``ws150_mean >= 0.0``, ``aep_per_turbine >= 0.0``). The result is a smooth
     ERA5 *downscale* (gradient inherited from the 0.25° field), NOT a measured sub-grid
     observation — the GIS export stamps this in provenance.
 
@@ -408,6 +434,18 @@ def downscale_bilinear(
             )
         if not np.all(np.isfinite(arr)):
             raise ValueError(f"coarse field '{var}' contains non-finite values")
+        if var == "ws150_mean" and bool(np.any(arr < 0.0)):
+            raise ValueError(
+                "coarse field 'ws150_mean' contains negative wind speeds (< 0.0)"
+            )
+        if var == "capacity_factor" and bool(np.any((arr < 0.0) | (arr > 1.0))):
+            raise ValueError(
+                "coarse field 'capacity_factor' must lie within physical bounds [0.0, 1.0]"
+            )
+        if var in ("aep_per_turbine", "aep_per_turbine_gwh") and bool(
+            np.any(arr < 0.0)
+        ):
+            raise ValueError(f"coarse field '{var}' must be >= 0.0")
 
     from scipy.interpolate import RegularGridInterpolator
 
@@ -426,7 +464,13 @@ def downscale_bilinear(
         ]
     )
     lat_asc = clats_desc[::-1]  # RegularGridInterpolator needs strictly ascending axes
-    fine_pts = np.array(fine_spec.cell_centers())  # (m*m, 2) as (lat, lon)
+    fine_pts = np.array(fine_spec.cell_centers(), dtype=float)  # (m*m, 2) as (lat, lon)
+    clamped_pts = np.column_stack(
+        (
+            np.clip(fine_pts[:, 0], float(lat_asc[0]), float(lat_asc[-1])),
+            np.clip(fine_pts[:, 1], float(clons[0]), float(clons[-1])),
+        )
+    )
 
     out: Dict[str, npt.NDArray[np.float32]] = {}
     for var, grid in coarse.items():
@@ -435,15 +479,18 @@ def downscale_bilinear(
             (lat_asc, clons),
             grid_asc,
             method="linear",
-            bounds_error=False,
-            fill_value=None,
+            bounds_error=True,
         )
         with np.errstate(over="ignore"):
-            vals = np.asarray(interp(fine_pts), dtype=np.float32).reshape(
+            vals = np.asarray(interp(clamped_pts), dtype=np.float32).reshape(
                 fine_spec.n, fine_spec.n
             )
         if not np.all(np.isfinite(vals)):
             raise ValueError(f"interpolated field '{var}' produced non-finite values")
+        if var == "capacity_factor":
+            vals = np.clip(vals, np.float32(0.0), np.float32(1.0))
+        elif var in ("ws150_mean", "aep_per_turbine", "aep_per_turbine_gwh"):
+            vals = np.maximum(vals, np.float32(0.0))
         out[var] = vals
     return out
 

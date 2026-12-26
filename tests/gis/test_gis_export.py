@@ -348,7 +348,8 @@ def test_same_footprint_fine_grid_discloses_edge_policy(tmp_path):
     manifest = json.loads(Path(summary["manifest_path"]).read_text())
     entry = next(d for d in manifest["datasets"] if d["name"] == "DutchBay/GIS/fine")
     assert (
-        entry["provenance"]["edge_policy"] == "linear_extension_within_source_footprint"
+        entry["provenance"]["edge_policy"]
+        == "clamp_to_cell_center_hull_within_source_footprint"
     )
 
 

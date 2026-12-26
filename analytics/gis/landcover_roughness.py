@@ -54,6 +54,8 @@ the only thing hardcoded here is the cited :data:`DEFAULT_LANDCOVER_Z0` default 
 
 from __future__ import annotations
 
+import math
+import numbers
 from pathlib import Path
 from typing import Any, Dict, Mapping, Optional
 
@@ -153,20 +155,256 @@ def reclass_landcover_to_z0(
     return z0, sorted(unmapped)
 
 
-def _read_landcover_geotiff(path: str | Path) -> tuple[np.ndarray, BBox, str]:
-    """Read an ESA WorldCover GeoTIFF: return ``(class_array, bbox, crs)``.
+def _is_bool_scalar(value: Any) -> bool:
+    return isinstance(value, bool) or (
+        type(value).__name__ in ("bool", "bool_")
+        and type(value).__module__.startswith("numpy")
+    )
 
-    CASPER-guards rasterio at call time. The bbox is derived from the raster bounds so
-    the exported z0 raster is co-registered with the input land cover.
+
+def _validate_finite_bbox(raw_bbox: Any, *, field: str = "bbox") -> BBox:
+    """Validate ``(west, south, east, north)`` as 4 finite real non-boolean numbers."""
+    if not isinstance(raw_bbox, (tuple, list)) or len(raw_bbox) != 4:
+        raise ValueError(
+            f"{field} must be a 4-element (west, south, east, north) sequence; "
+            f"got {raw_bbox!r}"
+        )
+    coords: list[float] = []
+    for idx, item in enumerate(raw_bbox):
+        if _is_bool_scalar(item) or not isinstance(item, numbers.Real):
+            raise ValueError(
+                f"{field}[{idx}] must be a finite real number (not bool); got {item!r}"
+            )
+        val = float(item)
+        if not math.isfinite(val):
+            raise ValueError(f"{field}[{idx}] must be finite; got {item!r}")
+        coords.append(val)
+    west, south, east, north = coords[0], coords[1], coords[2], coords[3]
+    if west >= east or south >= north:
+        raise ValueError(
+            f"{field} must be (west, south, east, north) with west<east and south<north, "
+            f"got {raw_bbox!r}"
+        )
+    return (west, south, east, north)
+
+
+def _prepare_int32_landcover_and_sentinel(
+    raw_arr: np.ndarray,
+    src_nodata: Any,
+) -> tuple[np.ndarray, int]:
+    """Validate discrete integer land-cover codes and pick an unused int32 nodata sentinel."""
+    if raw_arr.dtype.kind == "b" or raw_arr.dtype.kind not in ("i", "u", "f"):
+        raise ValueError(
+            f"land-cover raster must have an integer-compatible numeric dtype; got {raw_arr.dtype}"
+        )
+    if src_nodata is None:
+        nodata_mask = np.zeros(raw_arr.shape, dtype=bool)
+    elif isinstance(src_nodata, float) and math.isnan(src_nodata):
+        nodata_mask = np.isnan(raw_arr)
+    else:
+        nodata_mask = np.asarray(raw_arr == src_nodata, dtype=bool)
+
+    valid_vals = raw_arr[~nodata_mask]
+    i32_info = np.iinfo(np.int32)
+    i32_min = int(i32_info.min)
+    i32_max = int(i32_info.max)
+
+    if valid_vals.size > 0:
+        if raw_arr.dtype.kind == "f":
+            if not bool(np.all(np.isfinite(valid_vals))) or not bool(
+                np.all(np.floor(valid_vals) == valid_vals)
+            ):
+                raise ValueError(
+                    "land-cover raster contains non-integer or non-finite class values"
+                )
+        vmin_f = int(valid_vals.min())
+        vmax_f = int(valid_vals.max())
+        if vmin_f < i32_min or vmax_f > i32_max:
+            raise ValueError(
+                f"land-cover class codes [{vmin_f}, {vmax_f}] exceed int32 range"
+            )
+        if vmin_f > i32_min:
+            nodata_sentinel = -1 if vmin_f >= 0 else (vmin_f - 1)
+        elif vmax_f < i32_max:
+            nodata_sentinel = vmax_f + 1
+        else:
+            used = set(np.unique(valid_vals.astype(np.int64)).tolist())
+            chosen: Optional[int] = None
+            for cand in range(-1, i32_min, -1):
+                if cand not in used:
+                    chosen = cand
+                    break
+            if chosen is None:  # pragma: no cover - requires 2^31 distinct codes
+                raise ValueError("no unused int32 nodata sentinel available")
+            nodata_sentinel = chosen
+    else:
+        nodata_sentinel = -1
+
+    src_i32 = np.full(raw_arr.shape, nodata_sentinel, dtype="int32")
+    if valid_vals.size > 0:
+        src_i32[~nodata_mask] = valid_vals.astype("int32")
+    return src_i32, nodata_sentinel
+
+
+def _read_landcover_geotiff(
+    path: str | Path,
+    *,
+    dst_crs: Optional[str] = None,
+    bbox: Optional[BBox] = None,
+) -> tuple[np.ndarray, Optional[np.ndarray], BBox, str]:
+    """Read an ESA WorldCover GeoTIFF, warping categorical classes with nearest-neighbour.
+
+    When ``dst_crs`` differs from the source CRS, discrete land-cover class IDs are warped
+    via ``Resampling.nearest`` BEFORE class-to-``z0`` lookup (#2911) — never ``bilinear``
+    (which invents invalid intermediate class IDs) and never CRS retagging without warping.
     """
     rasterio = _require_rasterio()
+    from rasterio.crs import CRS
+    from rasterio.errors import WindowError
+    from rasterio.transform import from_bounds as transform_from_bounds
+    from rasterio.warp import (
+        Resampling,
+        calculate_default_transform,
+        reproject,
+        transform_bounds,
+    )
+    from rasterio.windows import Window
+    from rasterio.windows import from_bounds as window_from_bounds
+
+    validated_bbox = _validate_finite_bbox(bbox) if bbox is not None else None
+
     src_path = Path(path)
     with rasterio.open(src_path) as src:
-        classes = src.read(1)
-        b = src.bounds  # (left, bottom, right, top) == (west, south, east, north)
-        bbox: BBox = (b.left, b.bottom, b.right, b.top)
-        crs = src.crs.to_string() if src.crs is not None else DEFAULT_CRS
-    return classes, bbox, crs
+        src_crs = src.crs
+        if src_crs is None and dst_crs is not None:
+            raise ValueError(
+                f"land-cover GeoTIFF {src_path} has no CRS; cannot warp to {dst_crs!r}"
+            )
+        target_crs = CRS.from_string(dst_crs) if dst_crs is not None else src_crs
+        out_crs = target_crs.to_string() if target_crs is not None else DEFAULT_CRS
+
+        reprojecting = (
+            src_crs is not None and target_crs is not None and src_crs != target_crs
+        )
+        if not reprojecting:
+            if validated_bbox is None:
+                raw_classes = src.read(1)
+                b = src.bounds
+                out_bbox = _validate_finite_bbox(
+                    (b.left, b.bottom, b.right, b.top), field="land-cover bounds"
+                )
+            else:
+                west, south, east, north = validated_bbox
+                window = (
+                    window_from_bounds(
+                        west, south, east, north, transform=src.transform
+                    )
+                    .round_offsets()
+                    .round_lengths()
+                )
+                try:
+                    window = window.intersection(Window(0, 0, src.width, src.height))
+                except WindowError as exc:
+                    raise ValueError(
+                        f"requested bbox {validated_bbox!r} does not overlap land-cover extent"
+                    ) from exc
+                raw_classes = src.read(1, window=window)
+                if raw_classes.size == 0:
+                    raise ValueError(
+                        f"requested bbox {validated_bbox!r} does not overlap land-cover extent"
+                    )
+                wt = src.window_transform(window)
+                rows, cols = raw_classes.shape
+                w, n = wt * (0, 0)
+                e, s = wt * (cols, rows)
+                out_bbox = _validate_finite_bbox(
+                    (w, s, e, n), field="clipped land-cover bounds"
+                )
+            classes_i32, sentinel = _prepare_int32_landcover_and_sentinel(
+                raw_classes, src.nodata
+            )
+            valid_mask = (
+                None
+                if src.nodata is None
+                else np.asarray(classes_i32 != sentinel, dtype=bool)
+            )
+            return classes_i32, valid_mask, out_bbox, out_crs
+
+        if src_crs is None or target_crs is None:  # pragma: no cover - guarded above
+            raise ValueError("missing CRS for land-cover warp")
+        src_i32, nodata_sentinel = _prepare_int32_landcover_and_sentinel(
+            src.read(1), src.nodata
+        )
+        full_dst_transform, full_cols, full_rows = calculate_default_transform(
+            src_crs, target_crs, src.width, src.height, *src.bounds
+        )
+        if validated_bbox is None:
+            dst_cols_i = max(1, int(full_cols))
+            dst_rows_i = max(1, int(full_rows))
+            dst_codes = np.full(
+                (dst_rows_i, dst_cols_i), nodata_sentinel, dtype="int32"
+            )
+            reproject(
+                source=src_i32,
+                destination=dst_codes,
+                src_transform=src.transform,
+                src_crs=src_crs,
+                dst_transform=full_dst_transform,
+                dst_crs=target_crs,
+                src_nodata=nodata_sentinel,
+                dst_nodata=nodata_sentinel,
+                resampling=Resampling.nearest,
+            )
+            w, n = full_dst_transform * (0, 0)
+            e, s = full_dst_transform * (dst_cols_i, dst_rows_i)
+            out_bbox = _validate_finite_bbox(
+                (w, s, e, n), field="warped land-cover bounds"
+            )
+            return (
+                dst_codes,
+                np.asarray(dst_codes != nodata_sentinel, dtype=bool),
+                out_bbox,
+                out_crs,
+            )
+
+        west, south, east, north = validated_bbox
+        full_tgt_bounds = transform_bounds(src_crs, target_crs, *src.bounds)
+        t_w = max(west, full_tgt_bounds[0])
+        t_s = max(south, full_tgt_bounds[1])
+        t_e = min(east, full_tgt_bounds[2])
+        t_n = min(north, full_tgt_bounds[3])
+        if t_w >= t_e or t_s >= t_n:
+            raise ValueError(
+                f"requested bbox {validated_bbox!r} in {out_crs} does not overlap warped "
+                f"land-cover extent {full_tgt_bounds!r}"
+            )
+        px_w = abs(float(full_dst_transform.a))
+        px_h = abs(float(full_dst_transform.e))
+        dst_cols_i = max(1, int(round((t_e - t_w) / px_w))) if px_w > 0.0 else 1
+        dst_rows_i = max(1, int(round((t_n - t_s) / px_h))) if px_h > 0.0 else 1
+        dst_transform = transform_from_bounds(
+            t_w, t_s, t_e, t_n, dst_cols_i, dst_rows_i
+        )
+        dst_codes = np.full((dst_rows_i, dst_cols_i), nodata_sentinel, dtype="int32")
+        reproject(
+            source=src_i32,
+            destination=dst_codes,
+            src_transform=src.transform,
+            src_crs=src_crs,
+            dst_transform=dst_transform,
+            dst_crs=target_crs,
+            src_nodata=nodata_sentinel,
+            dst_nodata=nodata_sentinel,
+            resampling=Resampling.nearest,
+        )
+        return (
+            dst_codes,
+            np.asarray(dst_codes != nodata_sentinel, dtype=bool),
+            _validate_finite_bbox(
+                (t_w, t_s, t_e, t_n), field="warped land-cover bounds"
+            ),
+            out_crs,
+        )
 
 
 def export_roughness_raster(
@@ -198,13 +436,30 @@ def export_roughness_raster(
         Summary dict: ``z0_path``, ``bbox``, ``crs``, ``unmapped_codes``,
         ``z0_table_id`` and (if written) ``manifest_path``.
     """
-    classes, src_bbox, src_crs = _read_landcover_geotiff(landcover_path)
-    out_bbox: BBox = tuple(bbox) if bbox is not None else src_bbox  # type: ignore[assignment]
-    out_crs = str(crs) if crs is not None else src_crs
-
-    z0, unmapped = reclass_landcover_to_z0(
-        classes, z0_table=z0_table, fallback_z0=fallback_z0
+    req_bbox: Optional[BBox] = _validate_finite_bbox(bbox) if bbox is not None else None
+    classes, valid_mask, out_bbox, out_crs = _read_landcover_geotiff(
+        landcover_path,
+        dst_crs=(str(crs) if crs is not None else None),
+        bbox=req_bbox,
     )
+
+    if valid_mask is None or bool(np.all(valid_mask)):
+        z0, unmapped = reclass_landcover_to_z0(
+            classes, z0_table=z0_table, fallback_z0=fallback_z0
+        )
+    else:
+        table = _table_from_config(z0_table)
+        z0 = np.full(classes.shape, float("nan"), dtype="float32")
+        z0[valid_mask] = float(fallback_z0)
+        present_valid = np.unique(classes[valid_mask])
+        unmapped_list: list[int] = []
+        for code in present_valid:
+            icode = int(code)
+            if icode in table:
+                z0[valid_mask & (classes == code)] = table[icode]
+            else:
+                unmapped_list.append(icode)
+        unmapped = sorted(unmapped_list)
 
     provenance: Dict[str, Any] = {
         "method": "landcover_reclass_to_roughness_length",

@@ -35,6 +35,8 @@ is kept self-contained here so this module does not hard-depend on #825 having m
 from __future__ import annotations
 
 import logging
+import math
+import numbers
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Sequence, Tuple
 
@@ -205,11 +207,94 @@ def build_exclusion_geometry(
     return unary_union(pieces)
 
 
-def _load_slope_array(slope: np.ndarray | str | Path) -> np.ndarray:
-    """Return a 2-D slope-degree array from an array or a GeoTIFF path (#829 output)."""
+_SLOPE_BOUNDS_ABS_FLOOR = 1e-6
+
+
+def _is_bool_scalar(value: Any) -> bool:
+    return isinstance(value, bool) or (
+        type(value).__name__ in ("bool", "bool_")
+        and type(value).__module__.startswith("numpy")
+    )
+
+
+def _validate_finite_bbox(raw_bbox: Any, *, field: str = "bbox") -> BBox:
+    """Validate ``(west, south, east, north)`` as 4 finite real non-boolean numbers."""
+    if not isinstance(raw_bbox, (tuple, list)) or len(raw_bbox) != 4:
+        raise ValueError(
+            f"{field} must be a 4-element (west, south, east, north) sequence; "
+            f"got {raw_bbox!r}"
+        )
+    coords: list[float] = []
+    for idx, item in enumerate(raw_bbox):
+        if _is_bool_scalar(item) or not isinstance(item, numbers.Real):
+            raise ValueError(
+                f"{field}[{idx}] must be a finite real number (not bool); got {item!r}"
+            )
+        val = float(item)
+        if not math.isfinite(val):
+            raise ValueError(f"{field}[{idx}] must be finite; got {item!r}")
+        coords.append(val)
+    west, south, east, north = coords[0], coords[1], coords[2], coords[3]
+    if west >= east or south >= north:
+        raise ValueError(
+            f"{field} must be (west, south, east, north) with west<east and south<north, "
+            f"got {raw_bbox!r}"
+        )
+    return (west, south, east, north)
+
+
+def _load_slope_array(
+    slope: np.ndarray | str | Path,
+    *,
+    expected_bbox: BBox | None = None,
+    expected_crs: str | None = None,
+) -> np.ndarray:
+    """Return a 2-D slope-degree array, verifying GeoTIFF CRS and bounds (#2911)."""
+    checked_expected = (
+        _validate_finite_bbox(expected_bbox, field="expected_bbox")
+        if expected_bbox is not None
+        else None
+    )
     if isinstance(slope, (str, Path)):
         rasterio = _require_rasterio()
+        from rasterio.crs import CRS
+
         with rasterio.open(slope) as src:
+            if expected_crs is not None:
+                if src.crs is None:
+                    raise ValueError(
+                        f"slope GeoTIFF {slope} has no CRS; expected {expected_crs!r}"
+                    )
+                if src.crs != CRS.from_string(expected_crs):
+                    raise ValueError(
+                        f"slope GeoTIFF CRS {src.crs.to_string()!r} does not match "
+                        f"configured mask CRS {expected_crs!r}"
+                    )
+            if checked_expected is not None:
+                b = src.bounds
+                actual_bbox = _validate_finite_bbox(
+                    (b.left, b.bottom, b.right, b.top), field="slope GeoTIFF bounds"
+                )
+                tol_x = max(
+                    _SLOPE_BOUNDS_ABS_FLOOR,
+                    abs(checked_expected[2] - checked_expected[0])
+                    / max(1, 2 * src.width),
+                )
+                tol_y = max(
+                    _SLOPE_BOUNDS_ABS_FLOOR,
+                    abs(checked_expected[3] - checked_expected[1])
+                    / max(1, 2 * src.height),
+                )
+                if (
+                    abs(actual_bbox[0] - checked_expected[0]) > tol_x
+                    or abs(actual_bbox[2] - checked_expected[2]) > tol_x
+                    or abs(actual_bbox[1] - checked_expected[1]) > tol_y
+                    or abs(actual_bbox[3] - checked_expected[3]) > tol_y
+                ):
+                    raise ValueError(
+                        f"slope GeoTIFF bounds {actual_bbox!r} do not match configured "
+                        f"mask bbox {checked_expected!r}"
+                    )
             arr = src.read(1)
         return np.asarray(arr, dtype="float64")
     arr = np.asarray(slope, dtype="float64")
@@ -260,6 +345,7 @@ def build_buildable_mask(
     protected_areas: Sequence[GeometryLike] | None = None,
     boundary: GeometryLike | None = None,
     all_touched: bool = True,
+    crs: str | None = None,
 ) -> Tuple[np.ndarray, Dict[str, Any]]:
     """Compute the Boolean buildable-area mask over the slope grid's extent.
 
@@ -283,7 +369,8 @@ def build_buildable_mask(
         same shape as the slope grid; ``diagnostics`` records per-constraint excluded-cell
         counts and the resulting buildable fraction for provenance/audit.
     """
-    slope_arr = _load_slope_array(slope)
+    bbox = _validate_finite_bbox(bbox)
+    slope_arr = _load_slope_array(slope, expected_bbox=bbox, expected_crs=crs)
     shape = slope_arr.shape
 
     # 1. Slope constraint: buildable where slope <= slope_max (NaN slope -> not buildable).
@@ -393,13 +480,7 @@ def run_exclusion_mask(cfg: Mapping[str, Any]) -> Dict[str, Any]:
     else:
         raise KeyError("exclusion mask config needs 'slope_path' or 'slope_array'")
 
-    raw_bbox = cfg["bbox"]
-    bbox: BBox = (
-        float(raw_bbox[0]),
-        float(raw_bbox[1]),
-        float(raw_bbox[2]),
-        float(raw_bbox[3]),
-    )
+    bbox = _validate_finite_bbox(cfg["bbox"])
     slope_max = float(cfg["slope_max"])
     out_path = Path(cfg["out_path"])
     manifest_path = cfg["manifest_path"]
@@ -419,6 +500,7 @@ def run_exclusion_mask(cfg: Mapping[str, Any]) -> Dict[str, Any]:
         protected_areas=protected_areas,
         boundary=boundary,
         all_touched=all_touched,
+        crs=crs,
     )
 
     provenance = _mask_provenance(bbox, diagnostics)

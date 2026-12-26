@@ -1,0 +1,32 @@
+title: Warp rasters across coordinate systems using nearest resampling for categorical classes and bilinear for continuous fields
+theme: finance-and-energy
+status: active
+recorded: '2026-12-26'
+applies_when: Ingesting, reprojecting, masking or downscaling geospatial rasters and gridded renewable resource fields
+failure: Writing a target CRS tag onto an unwarped raster stamped projected metre bounds as geographic degrees,
+  bilinear resampling on categorical land-cover grids can fabricate nonexistent intermediate class codes, and
+  unbounded linear extrapolation outside coarse cell centres can push capacity factors above unity.
+practice: Always warp pixels when source and target CRS differ, selecting Resampling.nearest for discrete categorical
+  class rasters before lookup tables and Resampling.bilinear for continuous terrain or wind fields; verify derived
+  raster CRS and bounds at mask boundaries; and clamp downscaled query points to the source cell-centre hull while
+  enforcing physical domain bounds on capacity factor and wind speed.
+rules:
+- VAL-01
+- MRM-01
+- TEST-01
+coverage: covered
+check:
+  kind: automated
+  path: tests/gis/test_landcover_roughness.py
+sources:
+- grok
+- agy
+evidence:
+- '#2911'
+- analytics/gis/dem_ingest.py
+- analytics/gis/landcover_roughness.py
+- analytics/gis/exclusion_mask.py
+- wind_resource/era5_grid.py
+- tests/gis/test_dem_ingest.py
+- tests/gis/test_exclusion_mask.py
+- tests/gis/test_era5_grid_hardening_2248.py
