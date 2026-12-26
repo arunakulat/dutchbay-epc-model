@@ -11,6 +11,7 @@ import sqlite3
 import subprocess
 import sys
 import time
+import uuid
 from pathlib import Path
 from unittest import mock
 
@@ -23,7 +24,9 @@ from scripts.steward_dispatch_role_c import (
     run_worker_loop,
 )
 
-SESSION = "f3168093-23e6-4a62-b684-07841d2b9961"
+# The recipient looks for its session among all processes of the machine. Each test worker
+# imports this file once, so one worker's fake CLI never looks like the recipient of another.
+SESSION = str(uuid.uuid4())
 MODEL = "gemini-4-neon-medium"
 IDENTITY = "role-c-synthetic"
 FAKE = r"""
