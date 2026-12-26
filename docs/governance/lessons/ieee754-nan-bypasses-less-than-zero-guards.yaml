@@ -1,0 +1,25 @@
+title: IEEE-754 NaN comparisons evaluate to False and bypass less-than-zero domain guards
+theme: verification
+status: active
+recorded: '2026-12-26'
+applies_when: Validating numeric arrays or tabular columns against lower or upper domain bounds
+failure: Guarding wind speeds with np.any(arr < 0.0) passed silently when arr contained NaN or +inf because NaN < 0.0 and +inf < 0.0 are both False, propagating NaN or clipped +inf into AEP outputs.
+practice: Check boolean exclusion and np.all(np.isfinite(arr)) strictly before evaluating ordered inequality bounds such as arr < 0.0, and never mask corrupted inputs with errors='coerce' followed by dropna.
+rules:
+- FIN-02
+- TEST-01
+coverage: partial
+check:
+  kind: automated
+  path: tests/wind/test_d08_wind_nan_partial_year_csv_2913.py
+sources:
+- grok
+- agy
+evidence:
+- '#2913'
+- wind_resource/energy_calculator.py
+- analytics/power_curves/oem_parser.py
+- wind_resource/wind_pipeline.py
+- wind_resource/power_curve_sourcing.py
+- wind_resource/weibull_fit.py
+- tests/wind/test_d08_wind_nan_partial_year_csv_2913.py

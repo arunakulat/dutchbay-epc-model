@@ -66,6 +66,50 @@ AIR_DENSITY_MIN_KGM3: float = 0.8
 AIR_DENSITY_MAX_KGM3: float = 1.4
 
 
+def _is_bool_like(value: Any) -> bool:
+    """Return True for Python ``bool`` or NumPy ``bool_``/``bool`` scalars."""
+    return isinstance(value, bool) or (
+        type(value).__name__ in ("bool", "bool_")
+        and type(value).__module__.startswith("numpy")
+    )
+
+
+def _validate_wind_speed_array(wind_speeds_ms: Any) -> np.ndarray:
+    """Validate wind speeds strictly: non-empty, non-bool, finite, and >= 0 m/s (#2913)."""
+    if _is_bool_like(wind_speeds_ms) or isinstance(wind_speeds_ms, (str, bytes)):
+        raise ValueError(
+            f"Wind speeds must be a 1-D numeric sequence, got {type(wind_speeds_ms).__name__}"
+        )
+    raw = np.asarray(wind_speeds_ms)
+    if raw.ndim != 1 or raw.size == 0:
+        raise ValueError(
+            f"Wind speeds must be a non-empty 1-D array, got shape {raw.shape}"
+        )
+    if raw.dtype.kind == "b":
+        raise ValueError("Wind speeds cannot be boolean values")
+    if raw.dtype.kind in ("O", "U", "S"):
+        vals: List[float] = []
+        for idx, item in enumerate(raw.tolist()):
+            if _is_bool_like(item) or not isinstance(item, (int, float, np.number)):
+                raise ValueError(
+                    f"Wind speeds contain non-numeric or boolean entry at index {idx}: {item!r}"
+                )
+            vals.append(float(item))
+        arr = np.asarray(vals, dtype="float64")
+    else:
+        try:
+            arr = np.asarray(raw, dtype="float64")
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"Wind speeds must be numeric: {exc}") from exc
+
+    # Check finiteness BEFORE '< 0.0': IEEE-754 NaN < 0.0 is False (#2913).
+    if not np.all(np.isfinite(arr)):
+        raise ValueError("Wind speeds must be finite (NaN and +/-inf are forbidden)")
+    if np.any(arr < 0.0):
+        raise ValueError("Wind speeds cannot be negative")
+    return arr
+
+
 def _load_curve_entry(
     store_path: Path = POWER_CURVE_STORE,
     key: str = CANONICAL_CURVE_KEY,
@@ -276,26 +320,39 @@ def interpolate_power_curve(
     Raises:
         ValueError: If ``method`` is unknown.
     """
+    if not isinstance(curve, pd.DataFrame) or not {
+        "wind_speed_ms",
+        "power_kw",
+    }.issubset(curve.columns):
+        raise ValueError(
+            "curve must be a DataFrame containing 'wind_speed_ms' and 'power_kw' columns"
+        )
+    ws_arr = _validate_wind_speed_array(wind_speeds_ms)
+    curve_ws = np.asarray(curve["wind_speed_ms"].to_numpy(), dtype="float64")
+    curve_pw = np.asarray(curve["power_kw"].to_numpy(), dtype="float64")
+    if curve_ws.size < 2 or not (
+        np.all(np.isfinite(curve_ws)) and np.all(np.isfinite(curve_pw))
+    ):
+        raise ValueError("Power curve contains insufficient or non-finite knots")
+
     # interp_func is one of several scipy interpolators (PchipInterpolator /
     # CubicSpline); annotate the common callable shape so both branches assign
     # to the same declared type.
     interp_func: Callable[..., np.ndarray]
     if method == "pchip":
-        interp_func = PchipInterpolator(
-            curve["wind_speed_ms"].to_numpy(),
-            curve["power_kw"].to_numpy(),
-        )
+        interp_func = PchipInterpolator(curve_ws, curve_pw, extrapolate=False)
     elif method == "cubic":
         interp_func = CubicSpline(
-            curve["wind_speed_ms"].to_numpy(),
-            curve["power_kw"].to_numpy(),
-            bc_type="natural",
+            curve_ws, curve_pw, bc_type="natural", extrapolate=False
         )
     else:
         raise ValueError(f"Unknown interpolation method: {method}")
 
-    power_interpolated = interp_func(wind_speeds_ms)
-    power_interpolated = np.clip(power_interpolated, 0.0, curve["power_kw"].max())
+    power_interpolated = np.asarray(interp_func(ws_arr), dtype="float64")
+    # Out-of-domain speeds (< min curve ws or > cut-out ws) map to 0.0 kW, never NaN/extrapolation.
+    out_of_domain = (ws_arr < float(curve_ws[0])) | (ws_arr > float(curve_ws[-1]))
+    power_interpolated = np.where(out_of_domain, 0.0, power_interpolated)
+    power_interpolated = np.clip(power_interpolated, 0.0, float(np.max(curve_pw)))
 
     return cast("np.ndarray", power_interpolated)
 
@@ -309,6 +366,8 @@ def compute_aep_from_curve(
     wake_loss_pct: Optional[float] = None,
     availability_pct: Optional[float] = None,
     electrical_loss_pct: Optional[float] = None,
+    *,
+    allow_partial_year: bool = False,
 ) -> Tuple[float, float, Dict[str, float]]:
     """Compute Annual Energy Production (AEP) from a wind distribution.
 
@@ -316,8 +375,9 @@ def compute_aep_from_curve(
     Never hardcode loss factors in function calls.
 
     Args:
-        wind_dist_ms: 8760-hour wind speed timeseries (m/s).
-        curve: Power curve DataFrame from :func:`parse_envision_en171_curve`.
+        wind_dist_ms: 8760-hour wind speed timeseries (m/s), unless
+            ``allow_partial_year=True`` is explicitly requested for screening.
+        curve: Power curve DataFrame from :func:`parse_power_curve`.
         n_turbines: Number of turbines (from ``config.resource.turbines.count``).
         capacity_mw: Per-turbine rated capacity in MW (farm capacity is computed
             internally as ``n_turbines * capacity_mw``). E.g. 6.5 for EN-171/6.5.
@@ -326,42 +386,57 @@ def compute_aep_from_curve(
         wake_loss_pct: Wake loss percentage (from config).
         availability_pct: Availability percentage (from config).
         electrical_loss_pct: Electrical loss percentage (from config).
+        allow_partial_year: Explicit opt-in to annualize a non-8760 series via
+            sample-mean power * 8760 hours. Defaults to False (fail-closed).
 
     Returns:
-        Tuple of:
-            - ``net_aep_gwh``: Net annual energy production (GWh)
-            - ``capacity_factor``: Net capacity factor (0.0 to 1.0)
-            - ``losses_dict``: Breakdown of losses applied
-
-    Raises:
-        ValueError: If the timeseries is not 8760 hours or contains negatives, or losses
-            are to be applied and one of them is not given.
-
-    Example:
-        >>> curve = parse_envision_en171_curve(air_density_kgm3=1.15)
-        >>> wind = np.full(8760, 8.0)
-        >>> aep, cf, losses = compute_aep_from_curve(
-        ...     wind_dist_ms=wind, curve=curve, n_turbines=23, capacity_mw=6.5,
-        ...     apply_losses=False,
-        ... )
+        Tuple of ``(net_aep_gwh, capacity_factor, losses_dict)``.
     """
-    if len(wind_dist_ms) != 8760:
+    if type(allow_partial_year) is not bool:
         raise ValueError(
-            f"Expected 8760-hour timeseries, got {len(wind_dist_ms)} hours"
+            f"allow_partial_year must be a strict bool (True or False), got {allow_partial_year!r}"
         )
-    if np.any(np.asarray(wind_dist_ms, dtype=float) < 0.0):
-        raise ValueError("Wind speeds cannot be negative")
+    if type(apply_losses) is not bool:
+        raise ValueError(
+            f"apply_losses must be a strict bool (True or False), got {apply_losses!r}"
+        )
+    if (
+        _is_bool_like(n_turbines)
+        or not isinstance(n_turbines, (int, np.integer))
+        or int(n_turbines) <= 0
+    ):
+        raise ValueError(f"n_turbines must be a positive integer, got {n_turbines!r}")
+    if (
+        _is_bool_like(capacity_mw)
+        or not isinstance(capacity_mw, (int, float, np.number))
+        or not np.isfinite(float(capacity_mw))
+        or float(capacity_mw) <= 0.0
+    ):
+        raise ValueError(
+            f"capacity_mw must be a positive finite number, got {capacity_mw!r}"
+        )
+
+    ws_arr = _validate_wind_speed_array(wind_dist_ms)
+    hours_per_year = 8760
+    if not allow_partial_year and len(ws_arr) != hours_per_year:
+        raise ValueError(
+            f"Expected 8760-hour timeseries, got {len(ws_arr)} hours "
+            "(pass allow_partial_year=True only for explicit partial-year screening)"
+        )
 
     # Interpolate power for each hour (monotonic PCHIP).
     power_per_hour_kw = interpolate_power_curve(
         curve=curve,
-        wind_speeds_ms=wind_dist_ms,
+        wind_speeds_ms=ws_arr,
         method="pchip",
     )
 
-    # Gross AEP (single turbine, no losses) then farm-level.
-    gross_aep_single_turbine_gwh = power_per_hour_kw.sum() / 1e6  # kWh -> GWh
-    gross_aep_farm_gwh = gross_aep_single_turbine_gwh * n_turbines
+    # Gross AEP (single turbine, annualized over 8760 h) then farm-level.
+    # For len(ws_arr) == 8760, mean * 8760 == sum identically.
+    gross_aep_single_turbine_gwh = (
+        float(np.mean(power_per_hour_kw)) * float(hours_per_year) / 1e6
+    )
+    gross_aep_farm_gwh = gross_aep_single_turbine_gwh * int(n_turbines)
 
     losses_dict: Dict[str, float] = {}
     if apply_losses:
@@ -374,14 +449,31 @@ def compute_aep_from_curve(
                 "applying losses needs wake_loss_pct, availability_pct and "
                 "electrical_loss_pct, as the project states them"
             )
-        wake_multiplier = 1.0 - (wake_loss_pct / 100.0)
-        availability_multiplier = availability_pct / 100.0
-        electrical_multiplier = 1.0 - (electrical_loss_pct / 100.0)
+        for loss_name, loss_val in (
+            ("wake_loss_pct", wake_loss_pct),
+            ("availability_pct", availability_pct),
+            ("electrical_loss_pct", electrical_loss_pct),
+        ):
+            if (
+                _is_bool_like(loss_val)
+                or not isinstance(loss_val, (int, float, np.number))
+                or not np.isfinite(float(loss_val))
+                or not (0.0 <= float(loss_val) <= 100.0)
+            ):
+                raise ValueError(
+                    f"{loss_name} must be a finite percentage in [0, 100], got {loss_val!r}"
+                )
+        wake_f = float(wake_loss_pct)
+        avail_f = float(availability_pct)
+        elec_f = float(electrical_loss_pct)
+        wake_multiplier = 1.0 - (wake_f / 100.0)
+        availability_multiplier = avail_f / 100.0
+        electrical_multiplier = 1.0 - (elec_f / 100.0)
 
-        losses_dict["wake_loss_pct"] = wake_loss_pct
-        losses_dict["availability_pct"] = availability_pct
-        losses_dict["availability_loss_pct"] = 100.0 - availability_pct
-        losses_dict["electrical_loss_pct"] = electrical_loss_pct
+        losses_dict["wake_loss_pct"] = wake_f
+        losses_dict["availability_pct"] = avail_f
+        losses_dict["availability_loss_pct"] = 100.0 - avail_f
+        losses_dict["electrical_loss_pct"] = elec_f
 
         net_aep_gwh = (
             gross_aep_farm_gwh
@@ -389,18 +481,22 @@ def compute_aep_from_curve(
             * availability_multiplier
             * electrical_multiplier
         )
-        losses_dict["total_loss_pct"] = 100.0 * (1.0 - net_aep_gwh / gross_aep_farm_gwh)
+        losses_dict["total_loss_pct"] = (
+            100.0 * (1.0 - net_aep_gwh / gross_aep_farm_gwh)
+            if gross_aep_farm_gwh > 0.0
+            else 100.0
+            * (1.0 - wake_multiplier * availability_multiplier * electrical_multiplier)
+        )
     else:
         net_aep_gwh = gross_aep_farm_gwh
         losses_dict["total_loss_pct"] = 0.0
 
     # Capacity factor. net_aep_gwh is FARM-level (scaled by n_turbines above),
-    # so the denominator must be FARM capacity = n_turbines * capacity_mw (the
-    # per-turbine rating). The prior `capacity_mw * 8.760` omitted n_turbines,
-    # inflating CF by ~n_turbines x (#166); callers supply per-turbine capacity
-    # (the retired analytics/simulation/monte_carlo_aep passed rated_power_kw/1000).
-    farm_capacity_mw = n_turbines * capacity_mw
-    capacity_factor = net_aep_gwh / (farm_capacity_mw * 8.760)
+    # so the denominator must be FARM capacity = n_turbines * capacity_mw.
+    farm_capacity_mw = int(n_turbines) * float(capacity_mw)
+    capacity_factor = net_aep_gwh / (
+        farm_capacity_mw * (float(hours_per_year) / 1000.0)
+    )
 
     logger.info(
         "AEP: %d turbines x %.1f MW | gross %.2f GWh | net %.2f GWh | "
