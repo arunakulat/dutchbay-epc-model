@@ -11,8 +11,8 @@ Key Features:
 
 Industry Standards:
 - IEC 61400-12-1:2022 Annex C: Performance monitoring
-- Staffell & Green (2014): Wind farm degradation analysis
-- NREL (2019): Long-term performance trends
+- Staffell & Green (2014): Wind farm degradation analysis (Renewable Energy, doi:10.1016/j.renene.2013.10.041)
+- Hamilton et al. (2020, LBNL): US wind project age degradation (Joule, doi:10.1016/j.joule.2020.04.005)
 
 Author: Dutch Bay EPC Model Team
 Date: December 2025

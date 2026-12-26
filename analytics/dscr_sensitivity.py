@@ -14,10 +14,10 @@ Usage:
     # CLI (Hydra)
     python -m analytics.dscr_sensitivity \
         scenario=scenarios/dutchbay_lendercase_2025Q4.yaml
-    
+
     # Python API
     from analytics.dscr_sensitivity import analyze_dscr_sensitivity
-    
+
     results = analyze_dscr_sensitivity(
         config=cfg,
         variables=['degradation', 'aep', 'tariff']
@@ -32,9 +32,10 @@ Framework Compliance:
 - TYPE-01: Full type hints
 
 Industry References:
-- Bolinger (2017): Dual DSCR methodology
+- Bolinger (2017, LBNL): Using Probability of Exceedance to Compare the Resource Risk of
+  Renewable and Gas-Fired Generation (dual DSCR methodology)
 - Standard & Poor's: Sensitivity analysis requirements
-- DNV GL (2019): Debt sizing best practices
+- Yescombe (2014): Principles of Project Finance (2nd ed.)
 
 Author: DutchBay V14 Team
 Date: December 2025

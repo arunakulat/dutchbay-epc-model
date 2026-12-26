@@ -187,8 +187,10 @@ def _require_pywake() -> Any:
     return py_wake
 
 
-# Niayifar & Porte-Agel (2016) TI-based closure for the Bastankhah-Porte-Agel 2014
-# Gaussian wake-expansion coefficient. This is the ONLY place the closure is written;
+# Niayifar & Porte-Agel (2016, Energies 9(9):741, doi:10.3390/en9090741) TI-based closure
+# for the Bastankhah-Porte-Agel 2014 Gaussian wake-expansion coefficient. Eq. (15) specifies
+# k* = 0.3837*I + 0.003678 (0.065 < I < 0.15) using local streamwise TI; this module keeps the
+# rounded 0.38*TI + 0.004 ambient-TI convention. This is the ONLY place the closure is written;
 # both ``model_wake_loss`` and the coastal-TI sensitivity share it so they can never drift.
 _K_STAR_SLOPE = 0.38
 _K_STAR_INTERCEPT = 0.004
@@ -615,7 +617,7 @@ class UncertaintyBudget:
 
         ``correlation`` rho in [0, 1] is a uniform inter-category correlation. The
         standard IEC 61400-15-2 convention combines categories as the root-sum-of-
-        squares (rho=0, uncorrelated) — but empirical work (e.g. WES 2021) shows this
+        squares (rho=0, uncorrelated) — but empirical work (e.g. Lee & Fields, 2021, Wind Energy Science 6:311-365, doi:10.5194/wes-6-311-2021) shows this
         understates total uncertainty. With a single uniform rho the variance is
         ``(1-rho)*RSS^2 + rho*(sum sigma)^2``, so rho=0 -> RSS and rho=1 -> linear sum
         (fully correlated). Default 0.0 preserves the IEC RSS baseline.
@@ -744,7 +746,7 @@ class ExceedanceResult:
 #: Recommended default pre-construction P50 over-prediction haircut (%), applied by the config
 #: layer (:func:`wind_resource.aep_summary._uncertainty_from_config`) ONLY when a
 #: scenario declares no ``resource.uncertainty.p50_haircut_pct``. Operational P50s run BELOW
-#: pre-construction model estimates: Hammond & Simley (WES 2026) measure a −6.6%/−7.4%
+#: pre-construction model estimates: Hammond & Simley (WES 2026, doi:10.5194/wes-11-1251-2026) measure a −6.6%/−7.4%
 #: pre-construction bias, and the operational-vs-predicted validation literature places the
 #: adjustment in a ~0–7% range. 5.0% is a documented default that is deliberately CONSERVATIVE —
 #: it sits below the WES-2026 central estimate — for a project WITHOUT its own operational or

@@ -2,7 +2,7 @@
 
 Validates dual constraint debt sizing against industry standards:
 - Bolinger (2017): P50/P99 methodology
-- DNV GL (2019): Project finance debt sizing
+- Yescombe (2014): Principles of Project Finance (2nd ed.)
 - Standard & Poor's: Dual DSCR requirements
 
 Author: Dutch Bay EPC Model Team
