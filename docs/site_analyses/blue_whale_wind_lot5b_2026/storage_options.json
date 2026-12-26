@@ -1034,10 +1034,10 @@
     "block": "storage_options",
     "code": {
       "files": {
-        "analytics/wind/wind_bess_options.py": "d0a89d4116e85ecdefedf032692787648151b178df668d04771f3ff5fd4fdbc8",
-        "analytics/wind/wind_bess_options_runner.py": "68d742096cecd1cb93b215f656f32ca47e62d9695b9ccc4cdd73efe42223c7ed"
+        "analytics/wind/wind_bess_options.py": "e293e1d46f04e1940014ed7856e0e0185249995e60855da24626c8c3d039c675",
+        "analytics/wind/wind_bess_options_runner.py": "cf3664dd3119d4a870cbaab58aef00c35d8dbcc1038e4594d5173e530e5d2115"
       },
-      "tree": "ad16e16d4398074e960d3a4227df98403edfa4decb661063804d24ce30c82ba2"
+      "tree": "7571b03ab299f20e9679d14f593d750889025a56798f7001032c3c403159ca5b"
     },
     "config": {
       "files": {

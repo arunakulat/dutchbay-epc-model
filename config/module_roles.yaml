@@ -1439,6 +1439,11 @@ modules:
   role_description: Builds diagnostic coastal and complex-terrain wind-siting metadata
     blocks without moving KPIs.
   excel_representation: governance_metadata
+- module_path: analytics.wind.commercial_bess_lp
+  pipeline_stage: tech_hybrid_bess
+  role_description: Config-first HiGHS LP/MILP optimizer for commercial BESS capacity-charge,
+    peak-shaving, and night-peak arbitrage dispatch.
+  excel_representation: non_model_adapter
 - module_path: analytics.wind.wind_bess_options
   pipeline_stage: tech_hybrid_bess
   role_description: Evaluates co-located wind-plus-BESS dispatch, tariff basis, and

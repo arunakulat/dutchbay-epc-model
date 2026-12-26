@@ -26,13 +26,22 @@ from numpy.typing import NDArray
 
 from analytics.core.returns import calculate_irr, calculate_npv
 from analytics.storage_headline import strip_headline_option
+from analytics.wind.commercial_bess_lp import (
+    CommercialBessLpResult,
+    CommercialBessLpSpec,
+    solve_commercial_bess_lp,
+)
 
 FloatArray = NDArray[np.float64]
 HOURS_PER_YEAR = 8760.0
-REVENUE_BASES = (
+PUCSL_REVENUE_BASES = (
     "whole_wind_peak_rate",
     "stacked",
     "whole_wind_peak_rate_on_all_window_exports",
+)
+REVENUE_BASES = (
+    *PUCSL_REVENUE_BASES,
+    "commercial_capacity_plus_night_peak",
 )
 OPERATIONS = ("cycled", "held")
 
@@ -141,8 +150,14 @@ def validate_config(
                 f"unknown {sorted(set(cfg[block]) - set(expected))}"
             )
     bases = [cfg["revenue_bases"]["base"], *cfg["revenue_bases"]["sensitivities"]]
-    if any(b not in REVENUE_BASES for b in bases) or len(set(bases)) != len(bases):
-        raise ValueError(f"revenue bases must be distinct members of {REVENUE_BASES}")
+    if any(b not in PUCSL_REVENUE_BASES for b in bases) or len(set(bases)) != len(
+        bases
+    ):
+        raise ValueError(
+            f"revenue bases must be distinct members of {PUCSL_REVENUE_BASES}; "
+            "'commercial_capacity_plus_night_peak' runs through "
+            "dispatch_commercial_lp() / solve_commercial_bess_lp()"
+        )
     names: List[str] = []
     for opt in cfg["options"]:
         if set(opt) != set(OPTION_KEYS):
@@ -733,8 +748,16 @@ def firming_unit_prices(
     return out
 
 
+def dispatch_commercial_lp(spec: CommercialBessLpSpec) -> CommercialBessLpResult:
+    """Optimize hourly commercial capacity-charge + night-peak dispatch via HiGHS."""
+    return solve_commercial_bess_lp(spec)
+
+
 __all__ = [
+    "CommercialBessLpResult",
+    "CommercialBessLpSpec",
     "DispatchResult",
+    "PUCSL_REVENUE_BASES",
     "PeakRate",
     "REVENUE_BASES",
     "battery_pretax",
@@ -743,6 +766,7 @@ __all__ = [
     "calibrate_cp",
     "derive_rates",
     "dispatch",
+    "dispatch_commercial_lp",
     "down_ramp_firming",
     "firming_unit_prices",
     "generic_power_mw",
@@ -750,6 +774,7 @@ __all__ = [
     "one_time_adjustment_factor",
     "parameter_digest",
     "scenario_with_battery",
+    "solve_commercial_bess_lp",
     "stacked_rate",
     "validate_config",
     "whole_wind_peak_rate",
