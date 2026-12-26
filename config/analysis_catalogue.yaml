@@ -1,0 +1,425 @@
+schema: dutchbay.analysis_catalogue.v1
+entries:
+  - id: budget_2027_advisory
+    module: analytics.budget_2027_advisory
+    entrypoint: app.reports.held_advisory_preparation
+    family: intake_advisory_sensitivity
+    applicable_technologies: [wind, solar, bess]
+    required_inputs: [scenario_config, advisory_inputs]
+    optional_dependencies: []
+    output_contract: JSON advisory screening record (non-reliance, default-disconnected)
+    private_output_required: true
+  - id: cli_capital_structure_optimize_hydra
+    module: analytics.cli.cli_capital_structure_optimize_hydra
+    entrypoint: analytics.cli.cli_capital_structure_optimize_hydra
+    family: standalone_cli_ui_ci
+    applicable_technologies: [all]
+    required_inputs: [scenario_config, optimization_config]
+    optional_dependencies: [scipy]
+    output_contract: Hydra JSON capital-structure optimization output
+    private_output_required: false
+  - id: cli_monte_carlo_hydra
+    module: analytics.cli.cli_monte_carlo_hydra
+    entrypoint: analytics.cli.cli_monte_carlo_hydra
+    family: standalone_cli_ui_ci
+    applicable_technologies: [all]
+    required_inputs: [scenario_config, monte_carlo_seed]
+    optional_dependencies: [scipy]
+    output_contract: Hydra JSON Monte Carlo distribution summary
+    private_output_required: false
+  - id: cli_sensitivity
+    module: analytics.cli.cli_sensitivity
+    entrypoint: analytics.cli.cli_sensitivity
+    family: intake_advisory_sensitivity
+    applicable_technologies: [all]
+    required_inputs: [scenario_config]
+    optional_dependencies: []
+    output_contract: Legacy sensitivity wrapper output (superseded by Hydra CLI)
+    private_output_required: false
+  - id: cli_sensitivity_hydra
+    module: analytics.cli.cli_sensitivity_hydra
+    entrypoint: analytics.cli.cli_sensitivity_hydra
+    family: standalone_cli_ui_ci
+    applicable_technologies: [all]
+    required_inputs: [scenario_config, sensitivity_config]
+    optional_dependencies: [SALib]
+    output_contract: Hydra JSON sensitivity analysis output
+    private_output_required: false
+  - id: core_epc_helper
+    module: analytics.core.epc_helper
+    entrypoint: run_scenario_analytics_v14
+    family: standalone_cli_ui_ci
+    applicable_technologies: [all]
+    required_inputs: [scenario_config]
+    optional_dependencies: []
+    output_contract: Scenario EPC breakdown helper dictionary
+    private_output_required: false
+  - id: dashboard_streamlit_app
+    module: analytics.dashboard.streamlit_app
+    entrypoint: analytics.dashboard.streamlit_app
+    family: standalone_cli_ui_ci
+    applicable_technologies: [all]
+    required_inputs: [scenario_config]
+    optional_dependencies: [streamlit, plotly]
+    output_contract: Interactive Streamlit dashboard view
+    private_output_required: false
+  - id: dscr_sensitivity
+    module: analytics.dscr_sensitivity
+    entrypoint: analytics.dscr_sensitivity
+    family: intake_advisory_sensitivity
+    applicable_technologies: [all]
+    required_inputs: [scenario_config]
+    optional_dependencies: []
+    output_contract: Standalone DSCR sensitivity table JSON
+    private_output_required: false
+  - id: f5_exit_evidence
+    module: analytics.finance.f5_exit_evidence
+    entrypoint: scripts.ci.whale_f5_profile
+    family: runtime_qualification
+    applicable_technologies: [all]
+    required_inputs: [conf/f5_exit_evidence_1893.yaml]
+    optional_dependencies: []
+    output_contract: Exit evidence pack JSON (dutchbay.f5_exit_evidence)
+    private_output_required: false
+  - id: gis_boundary_clip
+    module: analytics.gis.boundary_clip
+    entrypoint: scripts.geo_native_ann_b
+    family: gis_terrain
+    applicable_technologies: [wind, solar]
+    required_inputs: [site_boundary_geojson]
+    optional_dependencies: [geopandas, shapely]
+    output_contract: Clipped site boundary vector geometry and manifest
+    private_output_required: false
+  - id: gis_dem_ingest
+    module: analytics.gis.dem_ingest
+    entrypoint: analytics.gis.dem_ingest
+    family: gis_terrain
+    applicable_technologies: [wind, solar]
+    required_inputs: [dem_raster_path, site_boundary]
+    optional_dependencies: [rasterio]
+    output_contract: Clipped DEM raster layers and provenance sidecar
+    private_output_required: false
+  - id: gis_export
+    module: analytics.gis.gis_export
+    entrypoint: analytics.gis.gis_export
+    family: gis_terrain
+    applicable_technologies: [wind, solar]
+    required_inputs: [scenario_config, layout_coords]
+    optional_dependencies: [geopandas, shapely]
+    output_contract: GeoJSON/GeoPackage spatial export bundle
+    private_output_required: false
+  - id: gis_gwa_ingest
+    module: analytics.gis.gwa_ingest
+    entrypoint: scripts.geo_native_ann_b
+    family: gis_terrain
+    applicable_technologies: [wind]
+    required_inputs: [gwa_raster_path, site_boundary]
+    optional_dependencies: [rasterio]
+    output_contract: Clipped Global Wind Atlas layers and provenance manifest
+    private_output_required: false
+  - id: gis_landcover_roughness
+    module: analytics.gis.landcover_roughness
+    entrypoint: scripts.geo_native_ann_b
+    family: gis_terrain
+    applicable_technologies: [wind]
+    required_inputs: [landcover_raster_path, lookup_table]
+    optional_dependencies: [rasterio]
+    output_contract: Surface roughness raster/summary with provenance
+    private_output_required: false
+  - id: gis_mcdm_suitability
+    module: analytics.gis.mcdm_suitability
+    entrypoint: scripts.geo_native_ann_b
+    family: gis_terrain
+    applicable_technologies: [wind, solar]
+    required_inputs: [constraint_layers, weighting_config]
+    optional_dependencies: [rasterio, shapely]
+    output_contract: MCDM suitability raster and constraint scorecard
+    private_output_required: false
+  - id: gis_rix
+    module: analytics.gis.rix
+    entrypoint: scripts.geo_native_ann_b
+    family: gis_terrain
+    applicable_technologies: [wind]
+    required_inputs: [dem_raster_path, turbine_coords]
+    optional_dependencies: [rasterio]
+    output_contract: Ruggedness index (RIX) terrain complexity summary
+    private_output_required: false
+  - id: grid_synthetic_aep_qsts_output_records
+    module: analytics.grid.synthetic_aep_qsts_output_records
+    entrypoint: scripts.run_synthetic_qsts_output_records_v14
+    family: synthetic_grid_qsts
+    applicable_technologies: [wind, solar, bess]
+    required_inputs: [synthetic_qsts_inputs]
+    optional_dependencies: [opendssdirect]
+    output_contract: Synthetic AEP/QSTS output record bundle JSON
+    private_output_required: false
+  - id: grid_synthetic_feeder_qsts_adapter
+    module: analytics.grid.synthetic_feeder_qsts_adapter
+    entrypoint: scripts.run_synthetic_input_records_v14
+    family: synthetic_grid_qsts
+    applicable_technologies: [wind, solar, bess]
+    required_inputs: [conf/synthetic_feeder_placeholder.yaml]
+    optional_dependencies: [opendssdirect]
+    output_contract: Synthetic OpenDSS feeder QSTS adapter package
+    private_output_required: false
+  - id: grid_synthetic_input_records
+    module: analytics.grid.synthetic_input_records
+    entrypoint: scripts.run_synthetic_input_records_v14
+    family: synthetic_grid_qsts
+    applicable_technologies: [wind, solar, bess]
+    required_inputs: [synthetic_grid_config]
+    optional_dependencies: []
+    output_contract: Typed synthetic grid input record JSON bundle
+    private_output_required: false
+  - id: hub_height_orchestration
+    module: analytics.hub_height_orchestration
+    entrypoint: analytics.hub_height_orchestration
+    family: resource_producer
+    applicable_technologies: [wind]
+    required_inputs: [scenario_config, hub_height_candidates]
+    optional_dependencies: [py_wake]
+    output_contract: Hub-height sensitivity orchestration receipt JSON
+    private_output_required: false
+  - id: pysam_sandbox_runner
+    module: analytics.pysam_sandbox.pysam_runner
+    entrypoint: scripts.validate_pysam_offline
+    family: runtime_qualification
+    applicable_technologies: [wind, solar]
+    required_inputs: [scenario_config]
+    optional_dependencies: [PySAM]
+    output_contract: Offline PySAM cross-validation summary JSON
+    private_output_required: false
+  - id: run_intake_server
+    module: analytics.run_intake_server
+    entrypoint: scripts.run_intake
+    family: intake_advisory_sensitivity
+    applicable_technologies: [all]
+    required_inputs: [scenario_dir]
+    optional_dependencies: []
+    output_contract: Loopback RFC-8252 intake wizard and signed record JSON
+    private_output_required: true
+  - id: scenario_analytics
+    module: analytics.scenario_analytics
+    entrypoint: run_scenario_analytics_v14
+    family: standalone_cli_ui_ci
+    applicable_technologies: [all]
+    required_inputs: [scenario_configs]
+    optional_dependencies: []
+    output_contract: Batch scenario analytics summary JSON/CSV
+    private_output_required: false
+  - id: scenario_coherence
+    module: analytics.scenario_coherence
+    entrypoint: scripts.scenario_coherence
+    family: runtime_qualification
+    applicable_technologies: [all]
+    required_inputs: [scenario_configs]
+    optional_dependencies: []
+    output_contract: Cross-scenario coherence check JSON report
+    private_output_required: false
+  - id: scenario_proposal
+    module: analytics.scenario_proposal
+    entrypoint: scripts.run_intake
+    family: intake_advisory_sensitivity
+    applicable_technologies: [all]
+    required_inputs: [signed_intake_record, scenario_yaml]
+    optional_dependencies: []
+    output_contract: Proposed scenario YAML and Markdown diff (outside repo)
+    private_output_required: true
+  - id: sensitivity_dscr
+    module: analytics.sensitivity.dscr
+    entrypoint: scripts.run_tornado_from_cli
+    family: intake_advisory_sensitivity
+    applicable_technologies: [all]
+    required_inputs: [scenario_config]
+    optional_dependencies: []
+    output_contract: DSCR sensitivity sweep table
+    private_output_required: false
+  - id: sensitivity_tax
+    module: analytics.sensitivity.tax
+    entrypoint: scripts.run_tornado_from_cli
+    family: intake_advisory_sensitivity
+    applicable_technologies: [all]
+    required_inputs: [scenario_config]
+    optional_dependencies: []
+    output_contract: Tax-regime sensitivity sweep table
+    private_output_required: false
+  - id: sensitivity_validation
+    module: analytics.sensitivity.validation
+    entrypoint: scripts.ci.model_guard
+    family: runtime_qualification
+    applicable_technologies: [all]
+    required_inputs: [scenario_config]
+    optional_dependencies: []
+    output_contract: CI model-guard sensitivity validation status
+    private_output_required: false
+  - id: storage_simses_adapter
+    module: analytics.storage_simses_adapter
+    entrypoint: analytics.storage_simses_adapter
+    family: runtime_qualification
+    applicable_technologies: [bess]
+    required_inputs: [simses_adapter_bounds_yaml]
+    optional_dependencies: [simses, blast-lite]
+    output_contract: Optional BESS physics/degradation screening profile YAML and availability receipt JSON
+    private_output_required: false
+  - id: synthetic_qsts_finance_counterfactual
+    module: analytics.synthetic_qsts_finance_counterfactual
+    entrypoint: scripts.run_synthetic_qsts_finance_report_v14
+    family: synthetic_grid_qsts
+    applicable_technologies: [wind, solar, bess]
+    required_inputs: [synthetic_qsts_records, scenario_config]
+    optional_dependencies: []
+    output_contract: Synthetic QSTS finance counterfactual summary JSON
+    private_output_required: false
+  - id: value_review
+    module: analytics.value_review
+    entrypoint: scripts.value_review
+    family: intake_advisory_sensitivity
+    applicable_technologies: [all]
+    required_inputs: [scenario_config]
+    optional_dependencies: []
+    output_contract: Assumption value-review questionnaire and findings JSON
+    private_output_required: true
+  - id: value_review_apply
+    module: analytics.value_review_apply
+    entrypoint: scripts.value_review
+    family: intake_advisory_sensitivity
+    applicable_technologies: [all]
+    required_inputs: [value_review_decisions, scenario_config]
+    optional_dependencies: []
+    output_contract: Proposed scenario patch from reviewed assumptions
+    private_output_required: true
+  - id: wind_met_mast_transfer
+    module: analytics.wind.met_mast_transfer
+    entrypoint: scripts.run_met_mast_transfer_v14
+    family: resource_producer
+    applicable_technologies: [wind]
+    required_inputs: [met_mast_transfer_config_yaml]
+    optional_dependencies: [scipy]
+    output_contract: Met-mast MCP transfer summary JSON
+    private_output_required: false
+  - id: report_bess_synthetic_annexure
+    module: app.reports.bess_synthetic_annexure
+    entrypoint: scripts.run_bess_synthetic_assessment
+    family: synthetic_grid_qsts
+    applicable_technologies: [bess]
+    required_inputs: [bess_synthetic_policy_yaml]
+    optional_dependencies: [weasyprint]
+    output_contract: Synthetic BESS non-reliance assessment annexure HTML/PDF
+    private_output_required: false
+  - id: report_held_advisory_preparation
+    module: app.reports.held_advisory_preparation
+    entrypoint: app.reports.held_advisory_preparation
+    family: intake_advisory_sensitivity
+    applicable_technologies: [wind, solar, bess]
+    required_inputs: [advisory_inputs]
+    optional_dependencies: [weasyprint]
+    output_contract: Held advisory preparation package (private non-reliance)
+    private_output_required: true
+  - id: report_independent_entity_accounting_emit
+    module: app.reports.independent_entity_accounting_emit
+    entrypoint: scripts.deliverable_code_register
+    family: standalone_cli_ui_ci
+    applicable_technologies: [all]
+    required_inputs: [entity_accounting_inputs]
+    optional_dependencies: [weasyprint]
+    output_contract: Independent entity accounting HTML/PDF annexure
+    private_output_required: true
+  - id: report_solar_assessment
+    module: app.reports.solar_assessment
+    entrypoint: scripts.generate_solar_assessment_report
+    family: resource_producer
+    applicable_technologies: [solar]
+    required_inputs: [solar_assessment_inputs]
+    optional_dependencies: [pvlib, weasyprint]
+    output_contract: Solar resource assessment HTML/PDF report
+    private_output_required: false
+  - id: report_synthetic_qsts_finance_report
+    module: app.reports.synthetic_qsts_finance_report
+    entrypoint: scripts.run_synthetic_qsts_finance_report_v14
+    family: synthetic_grid_qsts
+    applicable_technologies: [wind, solar, bess]
+    required_inputs: [synthetic_qsts_counterfactual_json]
+    optional_dependencies: [weasyprint]
+    output_contract: Synthetic QSTS finance report HTML/PDF
+    private_output_required: false
+  - id: finance_independent_entity_accounting
+    module: finance.independent_entity_accounting
+    entrypoint: scripts.deliverable_code_register
+    family: standalone_cli_ui_ci
+    applicable_technologies: [all]
+    required_inputs: [scenario_config, entity_structure]
+    optional_dependencies: []
+    output_contract: Independent entity accounting schedules JSON
+    private_output_required: true
+  - id: hydro_resource_contracts
+    module: hydro_resource.contracts
+    entrypoint: scripts.run_hydro_assessment_hydra
+    family: resource_producer
+    applicable_technologies: [hydro]
+    required_inputs: [hydro_site_config]
+    optional_dependencies: []
+    output_contract: Typed mini-hydro contracts and frozen-export schema
+    private_output_required: false
+  - id: hydro_resource_producer
+    module: hydro_resource.hydro_producer
+    entrypoint: scripts.run_hydro_assessment_hydra
+    family: resource_producer
+    applicable_technologies: [hydro]
+    required_inputs: [hydro_site_config, flow_duration_series]
+    optional_dependencies: []
+    output_contract: Mini-hydro energy & cashflow export JSON
+    private_output_required: false
+  - id: solar_resource_site_inputs
+    module: solar_resource.site_inputs
+    entrypoint: scripts.run_capex_solar_resource_v14
+    family: resource_producer
+    applicable_technologies: [solar]
+    required_inputs: [solar_site_config]
+    optional_dependencies: [pvlib]
+    output_contract: Solar site irradiance and input summary JSON
+    private_output_required: false
+  - id: wind_resource_arco_assessment
+    module: wind_resource.arco_assessment
+    entrypoint: scripts.geo_native_ann_b
+    family: resource_producer
+    applicable_technologies: [wind]
+    required_inputs: [era5_config, site_coordinates]
+    optional_dependencies: [xarray, netCDF4]
+    output_contract: ARCO ERA5 wind resource assessment summary JSON
+    private_output_required: false
+  - id: wind_resource_era5_grid
+    module: wind_resource.era5_grid
+    entrypoint: analytics.gis.gis_export
+    family: gis_terrain
+    applicable_technologies: [wind]
+    required_inputs: [era5_grid_config, site_boundary]
+    optional_dependencies: [xarray, netCDF4]
+    output_contract: Gridded ERA5 wind-field export table
+    private_output_required: false
+  - id: wind_resource_layout_optimizer
+    module: wind_resource.layout_optimizer
+    entrypoint: feasibility_reproduce.lib.synthetic_site
+    family: resource_producer
+    applicable_technologies: [wind]
+    required_inputs: [site_boundary, turbine_spec, wind_rose]
+    optional_dependencies: [py_wake, scipy]
+    output_contract: Optimized turbine pad layout JSON
+    private_output_required: false
+  - id: wind_resource_mcp
+    module: wind_resource.mcp
+    entrypoint: scripts.geo_native_ann_b
+    family: resource_producer
+    applicable_technologies: [wind]
+    required_inputs: [on_site_mast_series, reference_series]
+    optional_dependencies: [scipy]
+    output_contract: Measure-Correlate-Predict (MCP) correlation summary JSON
+    private_output_required: false
+  - id: wind_resource_synthetic_mcp_measurement
+    module: wind_resource.synthetic_mcp_measurement
+    entrypoint: scripts.geo_native_ann_b
+    family: resource_producer
+    applicable_technologies: [wind]
+    required_inputs: [synthetic_mcp_spec]
+    optional_dependencies: []
+    output_contract: Synthetic MCP measurement fixture JSON (non-bankable)
+    private_output_required: false

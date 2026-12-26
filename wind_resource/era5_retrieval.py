@@ -39,7 +39,7 @@ import os
 import zipfile
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Dict, Mapping, Optional, Tuple
+from typing import Any, Callable, Dict, Mapping, Optional, Tuple
 
 import numpy as np
 import pandas as pd
@@ -360,6 +360,28 @@ def _met_direction_deg(u: np.ndarray, v: np.ndarray) -> np.ndarray:
     return np.asarray((180.0 + np.rad2deg(np.arctan2(u, v))) % 360.0, dtype="float64")
 
 
+def _ensure_netcdf_abi_qualified(
+    *,
+    importer: Optional[Callable[[str], Any]] = None,
+    verify_roundtrip: bool = False,
+) -> Tuple[Any, Any]:
+    """Lazily verify NumPy/netCDF4/xarray import & ABI health before NetCDF reads (#2882)."""
+    from analytics.netcdf_abi_guard import qualify_netcdf_abi
+    from wind_resource.netcdf_import_qualify import qualify_numpy_netcdf4_imports
+
+    # Run the strict ABI RuntimeWarning guard FIRST on cold import before netCDF4
+    # can be cached in sys.modules by qualify_numpy_netcdf4_imports.
+    abi_receipt = qualify_netcdf_abi(
+        verify_roundtrip=verify_roundtrip,
+        importer=importer,
+    )
+    kwargs: Dict[str, Any] = {"require_xarray": True, "strict": True}
+    if importer is not None:
+        kwargs["importer"] = importer
+    import_receipt = qualify_numpy_netcdf4_imports(**kwargs)
+    return import_receipt, abi_receipt
+
+
 def build_hub_height_series(nc_path: Path, config: ERA5RequestConfig) -> pd.DataFrame:
     """Convert an ERA5 point NetCDF to an hourly hub-height wind series.
 
@@ -372,6 +394,7 @@ def build_hub_height_series(nc_path: Path, config: ERA5RequestConfig) -> pd.Data
     DataFrame indexed by timestamp with ``ws_<hub>m``, ``wind_shear_alpha``, ``wd_10m``
     and ``wd_100m`` columns.
     """
+    _ensure_netcdf_abi_qualified()
     import xarray as xr
 
     ds = xr.open_dataset(nc_path)

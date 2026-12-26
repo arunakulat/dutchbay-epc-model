@@ -163,6 +163,7 @@ def test_build_hub_height_series_missing_component_raises(
         coords={"valid_time": times},
     )
     fake_xr = types.ModuleType("xarray")
+    fake_xr.__version__ = "0.0.0-synthetic"  # type: ignore[attr-defined]
     fake_xr.open_dataset = lambda _path: fake  # type: ignore[attr-defined]
     monkeypatch.setitem(sys.modules, "xarray", fake_xr)
 
@@ -186,6 +187,7 @@ def test_build_hub_height_series_falls_back_to_time_coord(
         coords={"time": times},  # note: NOT valid_time
     )
     fake_xr = types.ModuleType("xarray")
+    fake_xr.__version__ = "0.0.0-synthetic"  # type: ignore[attr-defined]
     fake_xr.open_dataset = lambda _path: fake  # type: ignore[attr-defined]
     monkeypatch.setitem(sys.modules, "xarray", fake_xr)
 
@@ -213,6 +215,7 @@ def test_build_hub_height_series_fills_nan_alpha_with_default_not_floor(
         coords={"valid_time": times},
     )
     fake_xr = types.ModuleType("xarray")
+    fake_xr.__version__ = "0.0.0-synthetic"  # type: ignore[attr-defined]
     fake_xr.open_dataset = lambda _path: fake  # type: ignore[attr-defined]
     monkeypatch.setitem(sys.modules, "xarray", fake_xr)
 
