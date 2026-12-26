@@ -184,6 +184,64 @@ from wind_resource.cashflow_adapter import (
 
 logger = logging.getLogger(__name__)
 
+_PIPELINE_CONF_PATH = (
+    Path(__file__).resolve().parent / "conf" / "run_full_pipeline_v14.yaml"
+)
+
+
+def _load_pipeline_conf_defaults(
+    path: Path = _PIPELINE_CONF_PATH,
+) -> Mapping[str, Any]:
+    """Load governed pipeline CLI defaults from ``conf/run_full_pipeline_v14.yaml``."""
+    raw = yaml.safe_load(path.read_text(encoding="utf-8"))
+    if not isinstance(raw, Mapping):
+        raise ValueError(f"{path}: expected YAML mapping for pipeline defaults")
+    return raw
+
+
+def _resolve_pipeline_float_default(
+    cfg: Mapping[str, Any] | DictConfig,
+    key: str,
+    *,
+    conf_path: Path = _PIPELINE_CONF_PATH,
+) -> float:
+    raw = cfg.get(key)
+    if raw is None:
+        raw = _load_pipeline_conf_defaults(conf_path).get(key)
+    if raw is None or isinstance(raw, bool):
+        raise ValueError(
+            f"{conf_path}: missing required numeric default {key!r} (and not provided in config)"
+        )
+    return float(raw)
+
+
+def _resolve_ann_c_joint_run_params(
+    block: Mapping[str, Any] | DictConfig,
+    *,
+    conf_path: Path = _PIPELINE_CONF_PATH,
+) -> tuple[int, int]:
+    raw_trials = block.get("n_trials")
+    raw_seed = block.get("seed")
+    if raw_trials is None or raw_seed is None:
+        defaults = _load_pipeline_conf_defaults(conf_path).get("ann_c_joint")
+        if not isinstance(defaults, Mapping):
+            raise ValueError(
+                f"{conf_path}: missing required ann_c_joint defaults block"
+            )
+        if raw_trials is None:
+            raw_trials = defaults.get("n_trials")
+        if raw_seed is None:
+            raw_seed = defaults.get("seed")
+    if raw_trials is None or isinstance(raw_trials, bool):
+        raise ValueError(
+            f"{conf_path}: missing required integer default 'ann_c_joint.n_trials'"
+        )
+    if raw_seed is None or isinstance(raw_seed, bool):
+        raise ValueError(
+            f"{conf_path}: missing required integer default 'ann_c_joint.seed'"
+        )
+    return int(raw_trials), int(raw_seed)
+
 
 # ============================================================================
 # Artifact Writing Helpers (stdlib only - CI-safe)
@@ -839,7 +897,7 @@ def _run_ann_c_joint(
         raise ValueError("ann_c_joint.directory must be absolute and not exist yet")
     if directory.resolve().is_relative_to(export_dir.resolve()):
         raise ValueError("ann_c_joint.directory must be outside export_dir")
-    n_trials, seed = block.get("n_trials", 2), block.get("seed", 2249)
+    n_trials, seed = _resolve_ann_c_joint_run_params(block)
     module_name, func_name = spec.split(":")
     config, plan = getattr(importlib.import_module(module_name), func_name)()
     own_scenario = run_config is not None and dict(run_config) == dict(config)
@@ -1920,7 +1978,7 @@ def cli(cfg: DictConfig) -> None:
     wind_assessment_json = cfg.get("wind_assessment_json", None)
     wind_auto_orchestrate = bool(cfg.get("wind_auto_orchestrate", False))
     adapter_mode = str(cfg.get("adapter_mode", "fill_if_absent"))
-    wind_tolerance_pct = float(cfg.get("wind_tolerance_pct", 0.5))
+    wind_tolerance_pct = _resolve_pipeline_float_default(cfg, "wind_tolerance_pct")
     wind_export_scenario = str(cfg.get("wind_export_scenario", "P75"))
 
     # ------------------------------------------------------------------
@@ -1940,7 +1998,7 @@ def cli(cfg: DictConfig) -> None:
     # ------------------------------------------------------------------
     solar_assessment_json = cfg.get("solar_assessment_json", None)
     solar_adapter_mode = str(cfg.get("solar_adapter_mode", "fill_if_absent"))
-    solar_tolerance_pct = float(cfg.get("solar_tolerance_pct", 0.5))
+    solar_tolerance_pct = _resolve_pipeline_float_default(cfg, "solar_tolerance_pct")
     solar_export_scenario = str(cfg.get("solar_export_scenario", "P50"))
     solar_technology = str(cfg.get("solar_technology", "solar"))
 

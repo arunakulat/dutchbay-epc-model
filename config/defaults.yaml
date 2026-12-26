@@ -20,12 +20,15 @@
 # Consumed blocks (-> resolver):
 #   api.allowed_path_roots        -> api.path_safety.confined_path
 #   fx_reference                  -> analytics.fx.fx_fetch.default_fx_lkr_per_usd
-#   cost_reference                -> analytics.cost.{cost_basis,estimate_class,benchmark}
+#   cost_reference                -> analytics.cost.{cost_basis,estimate_class,benchmark,contingency}
+#   fx_calibration                -> analytics.fx.fx_calibration
+#   dscr_sensitivity              -> analytics.dscr_sensitivity
+#   global_sensitivity            -> scripts.run_global_sensitivity
 #   aep_reconciliation            -> analytics.aep_reconciliation
 #   aep_provenance                -> analytics.aep_provenance
 #   evidence_register             -> analytics.evidence_register
 #   development_readiness         -> analytics.development_readiness
-#   wind_resource.wake_model, wind_resource.aep_tornado
+#   wind_resource.{wake_model,aep_tornado,wind_rose}
 #                                 -> wind_resource.bankable_aep.shared_wind_figures
 #   wind_resource.loss_taxonomy   -> analytics.wind.losses_model
 #   wind_resource.uncertainty_sigma_pct, solar_resource.uncertainty_sigma_pct
@@ -109,6 +112,25 @@ defaults:
       "3": {low_pct: -15.0, high_pct: 22.0}   # budget authorization
       "2": {low_pct: -10.0, high_pct: 13.0}   # control / bid
       "1": {low_pct: -6.0,  high_pct: 9.0}    # check estimate
+    # Default one-sided QRA confidence level (P80) when capex.contingency.method == 'qra'
+    # omits confidence_level (analytics.cost.contingency.default_qra_confidence_level).
+    qra_confidence_level: 0.80
+
+  # ═══════════════════════════════════════════════════════════════════
+  # FX CALIBRATION & SENSITIVITY DEFAULTS (#2919, ARCH-01)
+  # ═══════════════════════════════════════════════════════════════════
+  fx_calibration:
+    horizon_years: 1.0                 # default calibration horizon when monte_carlo.fx_calibration omits it
+
+  dscr_sensitivity:
+    perturbation_range_pct: 20.0       # default +/- percentage sweep when sensitivity block omits it
+    n_steps: 9                         # default sweep points when sensitivity block omits it
+
+  global_sensitivity:
+    morris_trajectories: 16            # default Morris trajectories when --n is omitted
+    sobol_n: 256                       # default Sobol base sample N when --n is omitted
+    pawn_n: 256                        # default PAWN LHS sample N when --n is omitted
+    pawn_slices: 10                    # default PAWN conditioning slices S when --s is omitted
 
   # ═══════════════════════════════════════════════════════════════════
   # AEP ↔ CAPACITY-FACTOR RECONCILIATION
@@ -298,6 +320,10 @@ defaults:
       shear_delta: 0.04
       losses_rel_pct: 20.0
       wind_data_height_m: 100.0
+    # Sector count for directional wind-rose binning when resource.wake / wind_rose / ERA5
+    # download config omits wind_rose_sectors / n_sectors (12 x 30-degree compass sectors).
+    wind_rose:
+      n_sectors: 12
 
   # ═══════════════════════════════════════════════════════════════════
   # SOLAR RESOURCE — loss taxonomy and shared energy uncertainties

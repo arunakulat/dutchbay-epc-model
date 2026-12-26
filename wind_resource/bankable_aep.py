@@ -262,6 +262,17 @@ def default_turbulence_intensity() -> float:
     return value
 
 
+def default_wind_rose_sectors() -> int:
+    """Default wind-rose sector count from ``config/defaults.yaml`` (#2919, ARCH-01)."""
+    name = "n_sectors"
+    value = shared_wind_figures("wind_rose", (name,))[name]
+    if value != int(value):
+        raise ValueError(
+            f"defaults.wind_resource.wind_rose.{name} must be an integer, got {value!r}"
+        )
+    return int(value)
+
+
 def gaussian_k_star(turbulence_intensity: float) -> float:
     """Bastankhah-Porte-Agel Gaussian wake-growth rate ``k* = 0.38*TI + 0.004``.
 

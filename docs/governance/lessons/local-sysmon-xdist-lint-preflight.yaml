@@ -1,0 +1,22 @@
+title: Use GNU Make, sysmon coverage, and coverage-run NumPy fallback in local preflight
+theme: verification
+status: active
+recorded: '2026-12-26'
+applies_when: Running full tests/lint/, xdist suites, or targeted local coverage on macOS before push or review
+failure: Stock macOS BSD make fails test_pip_audit_allowlist.py in tests/lint/, un-parallelized lint or tracing coverage runs slowly, R3 PRs can miss regressions outside narrow tests, and dotted --cov=app... under pytest-cov can raise ImportError for duplicate numpy module loading.
+practice: Prepend /opt/homebrew/opt/make/libexec/gnubin:/opt/homebrew/bin so GNU Make 4.4.1 runs all 4,213 tests/lint/ tests, run pytest with COVERAGE_CORE=sysmon and -n auto (widening to tests/finance/ tests/api/ tests/contracts/ for R3 changes), and if pytest-cov --cov triggers duplicate numpy ImportError fall back to COVERAGE_CORE=sysmon "$DUTCHBAY_VENV/bin/coverage" run -m pytest followed by coverage report --include="<paths>" -m and clean .coverage afterward.
+rules:
+- VERIFY-01
+- R10
+- ENV-01
+- TEST-02
+coverage: partial
+check:
+  kind: review
+sources:
+- owner
+- gemini
+evidence:
+- '#2919'
+- .agents/skills/steward/SKILL.md
+- .claude/skills/steward/SKILL.md

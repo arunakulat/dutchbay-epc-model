@@ -2,7 +2,7 @@
  "schema": "dutchbay.arch01.baseline.v1",
  "rule": "ARCH-01",
  "note": "Hardcoded numeric literals in production code that predate the ARCH-01 guard (17 Dec 2026) or its wider scan (24 Dec 2026, #2697). Each must move to YAML config or be marked '# arch01: <reason>' as a technical constant. Counts may only fall.",
- "total": 732,
+ "total": 707,
  "entries": {
   "analytics/aep_reconciliation.py": {
    "constant:_GWH_PER_MW_AT_CF1=8.76": 1
@@ -24,9 +24,6 @@
   },
   "analytics/casper/casper_v14.py": {
    "argument:confidence=0.9": 1
-  },
-  "analytics/cli/cli_capital_structure_optimize_hydra.py": {
-   "default:n_steps=6": 1
   },
   "analytics/contracts/ann_c_multi_mc.py": {
    "rate:0.9": 1
@@ -90,9 +87,6 @@
    "constant:_BAND_HI=1.8": 1,
    "rate:0.6": 1
   },
-  "analytics/cost/contingency.py": {
-   "default:confidence_level=0.8": 1
-  },
   "analytics/cost/mc_capex.py": {
    "argument:n_samples=200": 1,
    "argument:percentiles=(10, 50, 90)": 1,
@@ -111,10 +105,6 @@
    "amount:1048576": 1,
    "amount:16384": 1,
    "constant:_EXCEL_MAX_SHEET_LEN=31": 1
-  },
-  "analytics/dscr_sensitivity.py": {
-   "default:n_steps=9": 1,
-   "default:perturbation_range_pct=20.0": 1
   },
   "analytics/evaluation_v14.py": {
    "argument:confidence=0.9": 1
@@ -189,7 +179,6 @@
   "analytics/fx/fx_calibration.py": {
    "argument:horizon_years=1.0": 1,
    "argument:z=1.959963984540054": 1,
-   "default:horizon_years=1.0": 1,
    "rate:0.01": 1,
    "rate:0.25": 1
   },
@@ -200,7 +189,6 @@
    "field:start_rate=1.0": 1
   },
   "analytics/fx/fx_fetch.py": {
-   "default:timeout_s=10.0": 1,
    "field:timeout_s=10.0": 1
   },
   "analytics/fx/fx_history.py": {
@@ -231,9 +219,6 @@
    "argument:z_factor=1.0": 1,
    "constant:DEFAULT_SUN_ALTITUDE_DEG=45.0": 1,
    "constant:DEFAULT_SUN_AZIMUTH_DEG=315.0": 1
-  },
-  "analytics/gis/gis_export.py": {
-   "default:n=3": 1
   },
   "analytics/gis/gwa_ingest.py": {
    "amount:111320.0": 1,
@@ -410,7 +395,6 @@
   "analytics/power_curves/oem_parser.py": {
    "constant:AIR_DENSITY_MAX_KGM3=1.4": 1,
    "constant:IEC_REFERENCE_AIR_DENSITY_KGM3=1.225": 1,
-   "default:or=[150.0]": 1,
    "rate:0.8": 1
   },
   "analytics/reproducible_workbook.py": {
@@ -425,9 +409,6 @@
   },
   "analytics/run_intake_editable_fields.py": {
    "constant:_MAX_LEAVES_PER_SECTION=500": 1
-  },
-  "analytics/run_intake_server.py": {
-   "argument:port=8765": 1
   },
   "analytics/scenario_yaml_view.py": {
    "constant:_DEFAULT_LINES_PER_PAGE=120": 1
@@ -725,8 +706,7 @@
    "constant:MAX_BRIDGE_MONTHS=11": 1,
    "constant:MAX_RECEIVABLE_DAYS=365": 1,
    "constant:MONTHS_PER_YEAR=12": 1,
-   "constant:QUARTERS_PER_YEAR=4": 1,
-   "default:or=1.0": 1
+   "constant:QUARTERS_PER_YEAR=4": 1
   },
   "finance/project_accounting_bridge.py": {
    "ratio:3/10": 2,
@@ -757,11 +737,7 @@
    "argument:over_attribution_tolerance_pct=1.0": 2
   },
   "run_full_pipeline_v14.py": {
-   "amount:65536": 1,
-   "default:n_trials=2": 1,
-   "default:seed=2249": 1,
-   "default:solar_tolerance_pct=0.5": 1,
-   "default:wind_tolerance_pct=0.5": 1
+   "amount:65536": 1
   },
   "scripts/01_github_repo_scanner.py": {
    "rate:0.2": 2,
@@ -887,10 +863,6 @@
   "scripts/pr_delivery_baseline.py": {
    "rate:0.9": 1
   },
-  "scripts/process_era5_wind_data.py": {
-   "rate:0.05": 1,
-   "rate:0.4": 1
-  },
   "scripts/provision_web_secrets.py": {
    "constant:_EXIT_MISSING_PASSWORD=2": 1,
    "constant:_JWT_SECRET_BYTES=48": 1
@@ -915,13 +887,6 @@
    "rate:0.9": 1,
    "rate:0.95": 1,
    "rate:0.99": 1
-  },
-  "scripts/run_global_sensitivity.py": {
-   "default:or=16": 1,
-   "default:or=256": 2
-  },
-  "scripts/run_intake.py": {
-   "field:port=8765": 1
   },
   "scripts/run_pysam_energy_crosscheck.py": {
    "constant:SAM_GRID_TOP_MS=40.0": 1,
@@ -1054,9 +1019,6 @@
    "rate:0.005": 1,
    "rate:0.01": 1
   },
-  "solar_resource/pv_bess_sizing_runner.py": {
-   "default:n_workers=1": 1
-  },
   "solar_resource/pv_producer.py": {
    "argument:tolerance_pct=10.0": 1,
    "year:2021": 1
@@ -1079,10 +1041,6 @@
   "wind_resource/aep_integral.py": {
    "rate:0.0001": 1,
    "rate:0.05": 1
-  },
-  "wind_resource/aep_summary.py": {
-   "default:n_sectors=12": 1,
-   "default:wind_rose_sectors=12": 1
   },
   "wind_resource/arco_assessment.py": {
    "constant:_DEFAULT_DRIFT_TOLERANCE_PCT=5.0": 1,
@@ -1111,12 +1069,10 @@
   "wind_resource/era5_grid.py": {
    "argument:deviation_tol_pct=8.0": 1,
    "argument:spread_tol_pct=15.0": 1,
-   "default:num_turbines=1": 1,
    "field:cell_deg=0.25": 1,
    "field:n=3": 1
   },
   "wind_resource/era5_retrieval.py": {
-   "default:wind_rose_sectors=12": 1,
    "field:reference_height_high_m=100.0": 1,
    "field:reference_height_low_m=10.0": 1,
    "field:wind_rose_sectors=12": 1

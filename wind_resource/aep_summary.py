@@ -62,6 +62,7 @@ from wind_resource.bankable_aep import (
     UncertaintyBudget,
     budget_from_mapping,
     default_turbulence_intensity,
+    default_wind_rose_sectors,
     density_velocity_factor,
     exceedance_levels,
     sigmas_from_shared_defaults,
@@ -481,7 +482,8 @@ def _resolve_live_wind_rose_freq(
             "an omnidirectional rose that would be LESS faithful than the frozen value."
         )
 
-    n_sectors = int(wake_cfg.get("wind_rose_sectors", 12))
+    raw_sectors = wake_cfg.get("wind_rose_sectors")
+    n_sectors = default_wind_rose_sectors() if raw_sectors is None else int(raw_sectors)
     rose = build_wind_rose(
         [float(v) for v in directions],
         n_sectors=n_sectors,
@@ -544,7 +546,10 @@ def _resolve_wind_rose(resource: Mapping[str, Any]) -> Optional[Dict[str, Any]]:
 
     directions = rose_cfg.get("direction_deg")
     if directions is not None:
-        n_sectors = int(rose_cfg.get("n_sectors", 12))
+        raw_sectors = rose_cfg.get("n_sectors")
+        n_sectors = (
+            default_wind_rose_sectors() if raw_sectors is None else int(raw_sectors)
+        )
         return build_wind_rose([float(v) for v in directions], n_sectors=n_sectors)
 
     sector_deg = rose_cfg.get("sector_deg")
