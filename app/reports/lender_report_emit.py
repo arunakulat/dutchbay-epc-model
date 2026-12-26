@@ -117,6 +117,7 @@ from app.reports.report_model import (
     CapitalStructureBlock,
     CostStorageBlock,
     LenderSensitivityBlock,
+    LimitationRow,
     ReportContext,
     SectionNotRun,
     TariffLegalStatusBlock,
@@ -143,6 +144,7 @@ from app.reports.what_if_lender_risk_section import (
 from app.reports.what_if_lender_risk_section import (
     settings_from_config as what_if_lender_risk_settings_from_config,
 )
+from wind_resource.resource_assurance import build_wake_provenance_summary
 
 logger = logging.getLogger(__name__)
 
@@ -213,6 +215,7 @@ class LenderReportOutput:
     mc_object_ids: tuple[str, ...] = field(default_factory=tuple)
     visuals: Optional[Dict[str, Any]] = None
     evidence_readiness: Optional[Dict[str, Any]] = None
+    wake_provenance: Optional[Dict[str, Any]] = None
 
     def as_dict(self) -> Dict[str, Any]:
         """Return a JSON-ready record for the run's ``summary.json``."""
@@ -232,6 +235,8 @@ class LenderReportOutput:
             out["visuals"] = self.visuals
         if self.evidence_readiness is not None:
             out["evidence_readiness"] = self.evidence_readiness
+        if self.wake_provenance is not None:
+            out["wake_provenance"] = self.wake_provenance
         return out
 
 
@@ -1327,6 +1332,25 @@ def emit_lender_report_from_pipeline(
         generated_at=generated_at
         or datetime.now(timezone.utc).isoformat(timespec="seconds"),
     )
+    wake_prov = build_wake_provenance_summary(scenario)
+    wake_limitations: list[LimitationRow] = []
+    if wake_prov["applicable"]:
+        if wake_prov["wake_basis_declared"]:
+            parts = [
+                f"Declared wake_basis study: {wake_prov['study_output'] or wake_prov['study_settings']}."
+            ]
+            if wake_prov["turbines"]:
+                parts.append(f"Turbines: {', '.join(wake_prov['turbines'])}.")
+            if wake_prov["min_spacing_d"] is not None:
+                parts.append(f"Min spacing: {float(wake_prov['min_spacing_d']):.2f} D.")
+            if wake_prov["tight_spacing_warning"]:
+                parts.append(str(wake_prov["tight_spacing_warning"]))
+            wake_detail = " ".join(parts)
+        else:
+            wake_detail = str(wake_prov["warning"])
+        wake_limitations.append(
+            LimitationRow(topic="Wake provenance", detail=wake_detail)
+        )
     context = build_report_context_from_case(
         case,
         sensitivity,
@@ -1347,6 +1371,12 @@ def emit_lender_report_from_pipeline(
             "recomputed_p90": p90_block,
         }
     )
+    if wake_limitations:
+        context = context.model_copy(
+            update={
+                "model_limitations": [*context.model_limitations, *wake_limitations]
+            }
+        )
     html = render_report_html(context)
     visual_receipt: Optional[Dict[str, Any]] = (
         {"status": "not_applicable", "reason": "no admitted visual policy configured"}
@@ -1450,6 +1480,7 @@ def emit_lender_report_from_pipeline(
             mc_object_ids=observed_mc_ids,
             visuals=visual_receipt,
             evidence_readiness=er_receipt,
+            wake_provenance=wake_prov,
         )
     return LenderReportOutput(
         html_path=html_path,
@@ -1460,6 +1491,7 @@ def emit_lender_report_from_pipeline(
         mc_object_ids=observed_mc_ids,
         visuals=visual_receipt,
         evidence_readiness=er_receipt,
+        wake_provenance=wake_prov,
     )
 
 
