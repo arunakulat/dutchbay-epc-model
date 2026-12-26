@@ -13,7 +13,7 @@ from typing import Any, Callable, List
 import pytest
 import yaml
 
-from analytics.wind.aep_tornado import run_aep_tornado
+from analytics.wind.aep_tornado import run_aep_tornado, tornado_ranges
 from wind_resource.bankable_aep import gross_aep_weibull
 from wind_resource.era5_fetcher import ERA5Fetcher
 from wind_resource.layout_optimizer import optimize_layout
@@ -109,5 +109,9 @@ def test_a_curve_that_shows_no_speed_is_refused(
 def test_the_tornado_refuses_a_project_without_a_hub_height() -> None:
     with pytest.raises(ValueError, match="hub_height_m"):
         run_aep_tornado(
-            weibull_a=8.0, weibull_k=2.2, losses={"wake_loss_pct": 5.0}, n_turbines=5
+            weibull_a=8.0,
+            weibull_k=2.2,
+            losses={"wake_loss_pct": 5.0},
+            n_turbines=5,
+            cfg=tornado_ranges({})[0],
         )

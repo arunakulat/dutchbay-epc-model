@@ -13,7 +13,7 @@ declared A=8.32/k=2.1 and 23 x EN-171/6.5 base, ~402.6 GWh, regenerate from thei
 
 Drivers:
     - ``wind_speed_bias``   ± on mean wind speed (scales Weibull A)
-    - ``shear_exponent``    ± on shear (re-extrapolates A from the reference height)
+    - ``shear_exponent``    ± on shear (re-extrapolates A from the wind data height)
     - ``losses``            ± relative on the loss stack
     - ``power_curve``       certified OEM curve vs an alternative store curve
 
@@ -43,7 +43,11 @@ from wind_resource.aep_integral import (  # noqa: F401  (re-exported, #1615)
     _weibull_pdf,
     gross_aep_farm_gwh,
 )
-from wind_resource.bankable_aep import density_velocity_factor
+from wind_resource.bankable_aep import (
+    density_velocity_factor,
+    positive_figure,
+    shared_wind_figures,
+)
 
 # The losses driver scales whatever the config-resolved taxonomy declares (see
 # _scaled_losses); there is no hardcoded reduction-key tuple here any more, so a
@@ -53,12 +57,16 @@ from wind_resource.bankable_aep import density_velocity_factor
 
 @dataclass(frozen=True)
 class AEPTornadoConfig:
-    """Sensitivity ranges for the AEP tornado (analysis parameters)."""
+    """Sensitivity ranges for the AEP tornado (analysis parameters).
 
-    wind_bias_pct: float = 5.0  # ± on mean wind speed (scales Weibull A)
-    shear_delta: float = 0.04  # ± on the shear exponent
-    losses_rel_pct: float = 20.0  # ± relative on the loss stack
-    reference_height_m: float = 100.0  # shear-extrapolation reference (ERA5 100 m)
+    None of them has a value here (#2697). :func:`tornado_ranges` takes each from the
+    scenario's ``resource.aep_tornado``, or from ``config/defaults.yaml`` where it is silent.
+    """
+
+    wind_bias_pct: float  # ± on mean wind speed (scales Weibull A)
+    shear_delta: float  # ± on the shear exponent
+    losses_rel_pct: float  # ± relative on the loss stack
+    wind_data_height_m: float  # the shear carries the wind from here to the hub
     # The project's own; tornado_from_config reads it. None refuses the shear driver.
     hub_height_m: float | None = None
     # No baked machine for the power-curve driver (a specific 5.5 MW curve would be a
@@ -67,10 +75,53 @@ class AEPTornadoConfig:
     alt_curve_key: str | None = None
 
 
-# Module-level singleton: shared read-only default built once at import time
-# (AEPTornadoConfig is frozen) — behaviour-identical to the old argument-default
-# `= AEPTornadoConfig()` calls but B008-compliant (#753).
-_DEFAULT_AEP_TORNADO_CONFIG = AEPTornadoConfig()
+#: The figures of ``resource.aep_tornado``, which a scenario may state one by one.
+RANGE_KEYS = ("wind_bias_pct", "shear_delta", "losses_rel_pct", "wind_data_height_m")
+
+
+def tornado_ranges(
+    resource: Mapping[str, Any],
+) -> Tuple[AEPTornadoConfig, Dict[str, float]]:
+    """The tornado's ranges for one scenario, and those that are shared defaults.
+
+    Args:
+        resource: The scenario's ``resource`` block.
+
+    Returns:
+        The ranges, and the figures of ``config/defaults.yaml`` that stand in for ones the
+        scenario does not state.
+
+    Raises:
+        ValueError: For an unknown key, a figure that is no finite number above zero, or a
+            percentage of 100 or more.
+    """
+    block = resource.get("aep_tornado")
+    where = "resource.aep_tornado"
+    if block is None:
+        block = {}
+    if not isinstance(block, Mapping):
+        raise ValueError(f"{where} must be a mapping, got {type(block).__name__}")
+    unknown = sorted(set(block) - set(RANGE_KEYS), key=str)
+    if unknown:
+        raise ValueError(
+            f"{where} has unknown key(s) {unknown}; it may state {sorted(RANGE_KEYS)}"
+        )
+    own = {k: positive_figure(v, f"{where}.{k}") for k, v in block.items()}
+    shared: Dict[str, float] = {}
+    if set(own) != set(RANGE_KEYS):
+        defaults = shared_wind_figures("aep_tornado", RANGE_KEYS)
+        shared = {k: defaults[k] for k in RANGE_KEYS if k not in own}
+    figures: Dict[str, float] = {**shared, **own}
+    for key in ("wind_bias_pct", "losses_rel_pct"):
+        if figures[key] >= 100.0:
+            raise ValueError(f"{where}.{key} must be below 100, got {figures[key]!r}")
+    ranges = AEPTornadoConfig(
+        wind_bias_pct=figures["wind_bias_pct"],
+        shear_delta=figures["shear_delta"],
+        losses_rel_pct=figures["losses_rel_pct"],
+        wind_data_height_m=figures["wind_data_height_m"],
+    )
+    return ranges, shared
 
 
 def _load_curve(
@@ -146,7 +197,7 @@ def run_aep_tornado(
     curve_key: str = CANONICAL_CURVE_KEY,
     density_factor: float = 1.0,
     alt_density_factor: float | None = None,
-    cfg: AEPTornadoConfig = _DEFAULT_AEP_TORNADO_CONFIG,
+    cfg: AEPTornadoConfig,
 ) -> pd.DataFrame:
     """Run the AEP tornado and return a DataFrame ranked by absolute swing.
 
@@ -188,8 +239,8 @@ def run_aep_tornado(
     fwb = cfg.wind_bias_pct / 100.0
     _row(
         "wind_speed_bias",
-        f"-{cfg.wind_bias_pct:.0f}%",
-        f"+{cfg.wind_bias_pct:.0f}%",
+        f"-{cfg.wind_bias_pct:g}%",
+        f"+{cfg.wind_bias_pct:g}%",
         _net_aep_gwh(
             weibull_a * (1.0 - fwb), weibull_k, base_ws, base_power, n_turbines, losses
         ),
@@ -198,12 +249,12 @@ def run_aep_tornado(
         ),
     )
 
-    # 2. Shear exponent (re-extrapolate A from the reference height).
+    # 2. Shear exponent (re-extrapolate A from the height of the wind data).
     if cfg.hub_height_m is None:
         raise ValueError(
             "the shear driver needs the project's hub_height_m, and none is stated"
         )
-    ratio = cfg.hub_height_m / cfg.reference_height_m
+    ratio = cfg.hub_height_m / cfg.wind_data_height_m
     _row(
         "shear_exponent",
         f"-{cfg.shear_delta:g}",
@@ -230,8 +281,8 @@ def run_aep_tornado(
     frl = cfg.losses_rel_pct / 100.0
     _row(
         "losses",
-        f"-{cfg.losses_rel_pct:.0f}%",
-        f"+{cfg.losses_rel_pct:.0f}%",
+        f"-{cfg.losses_rel_pct:g}%",
+        f"+{cfg.losses_rel_pct:g}%",
         _net_aep_gwh(
             weibull_a,
             weibull_k,
@@ -275,7 +326,6 @@ def run_aep_tornado(
 
 def tornado_from_config(
     config: Mapping[str, Any],
-    cfg: AEPTornadoConfig = _DEFAULT_AEP_TORNADO_CONFIG,
 ) -> pd.DataFrame:
     """Build and run the AEP tornado from a parsed v14 scenario config.
 
@@ -283,7 +333,7 @@ def tornado_from_config(
     ``resource.power_curve``. ``curve_key`` is REQUIRED (ARCH-01 / CESSPIT — no
     silent fallback to the legacy EN-171 curve, which would tornado the wrong
     turbine class); the air-density correction is skipped only when both density
-    fields are genuinely absent.
+    fields are genuinely absent. The ranges come from :func:`tornado_ranges`.
 
     Raises:
         KeyError: if ``resource.power_curve.curve_key`` is missing.
@@ -312,7 +362,8 @@ def tornado_from_config(
             "resource.turbines.hub_height_m is required for the AEP tornado "
             "(config-driven; no silent 150 m default)."
         )
-    cfg = replace(cfg, hub_height_m=float(turbines["hub_height_m"]))
+    ranges, _ = tornado_ranges(resource)
+    cfg = replace(ranges, hub_height_m=float(turbines["hub_height_m"]))
     # Use a comparable alternative machine for the power-curve sensitivity driver
     # when the scenario names one (e.g. the other 10 MW reference), so the driver
     # measures curve choice rather than a turbine-class mismatch. Skipped if absent.
@@ -356,5 +407,6 @@ __all__ = [
     "gross_aep_farm_gwh",
     "run_aep_tornado",
     "tornado_from_config",
+    "tornado_ranges",
     "write_tornado_csv",
 ]

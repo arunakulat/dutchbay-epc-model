@@ -129,6 +129,7 @@ def test_a_lone_turbine_has_no_wake_loss() -> None:
         weibull_a=res["weibull_a_ms"],
         weibull_k=res["weibull_k"],
         wind_rose_freq=[float(r["frequency"]) for r in rose],
+        turbulence_intensity=0.10,
     )
     assert out.wake_loss_pct == pytest.approx(0.0, abs=1e-9)
     assert _summary()["primary"]["wake_loss_pct"] > 0.0
