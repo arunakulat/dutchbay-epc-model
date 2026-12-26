@@ -122,6 +122,7 @@ def test_planner_vs_actual_reconciliation_captures_failures_and_skips(
         "emit_fx_report",
         "emit_feasibility_annexures",
         "emit_bankability_pack",
+        "emit_gis_visual_plates",
     ):
         assert receipt.outcomes[flag].actual_status == STATUS_NOT_RUN
     assert receipt.all_planned_succeeded is False
