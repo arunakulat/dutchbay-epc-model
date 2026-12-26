@@ -94,6 +94,8 @@ def test_manual_and_library_curves_require_external_store(
         rated_capacity_kw=5000.0,
         wind_speeds_ms=[3.0, 12.0, 25.0],
         power_kw=[0.0, 5000.0, 0.0],
+        cut_in_ms=3.0,
+        cut_out_ms=25.0,
         hub_heights_m=[120.0],
     )
     monkeypatch.setattr(
@@ -128,6 +130,8 @@ def test_import_en206_requires_external_store_and_redacts_host_path(
         rated_capacity_kw=10500.0,
         wind_speeds_ms=[3.0, 8.0, 12.0, 25.0],
         power_kw=[0.0, 5000.0, 10500.0, 10500.0],
+        cut_in_ms=3.0,
+        cut_out_ms=25.0,
         source="envision_oem_csv",
         provenance={"handling_id": "TEST-HANDLING"},
     )

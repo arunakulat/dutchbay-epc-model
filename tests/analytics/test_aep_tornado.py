@@ -113,7 +113,7 @@ def test_run_with_explicit_args() -> None:
         },
         n_turbines=23,
         cfg=AEPTornadoConfig(
-            alt_curve_key="ge_cypress_5p5"
+            hub_height_m=150.0, alt_curve_key="ge_cypress_5p5"
         ),  # name an alt -> power_curve driver
     )
     assert set(df["driver"]) == EXPECTED_DRIVERS
@@ -127,6 +127,7 @@ def test_power_curve_driver_skipped_without_alt() -> None:
         weibull_k=2.1,
         losses={"wake_loss_pct": 5.0, "availability_pct": 97.0},
         n_turbines=15,
+        cfg=AEPTornadoConfig(hub_height_m=120.0),
     )
     assert "power_curve" not in set(df["driver"])  # alt_curve_key defaults to None
 

@@ -122,8 +122,8 @@ def add_manual_curve(
         ws,
         power,
         hub_heights_m=list(payload.get("hub_heights_m") or []),
-        cut_in_ms=3.0 if cut_in is None else cut_in,
-        cut_out_ms=25.0 if cut_out is None else cut_out,
+        cut_in_ms=cut_in,
+        cut_out_ms=cut_out,
         certificate=certificate,
     )
     raw_ct = payload.get("thrust_coeffs")

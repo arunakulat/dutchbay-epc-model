@@ -117,8 +117,8 @@ def gross_aep_weibull(
     weibull_k: float,
     rated_power_kw: float,
     n_turbines: int,
-    cut_in_ms: float = 3.0,
-    cut_out_ms: float = 25.0,
+    cut_in_ms: float,
+    cut_out_ms: float,
     rho_site_kgm3: Optional[float] = None,
     rho_ref_kgm3: float = IEC_REFERENCE_AIR_DENSITY_KGM3,
 ) -> GrossAEPResult:
