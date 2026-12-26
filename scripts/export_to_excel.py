@@ -352,11 +352,16 @@ def add_kpi_summary_sheet(wb: openpyxl.Workbook, results: dict[str, Any]) -> Non
 
     row = 4
     total_interest = sum(debt["interest"] or 0.0 for debt in debt_by_year(results))
-    irr = kpis["project_irr"]
+    # The engine leaves an IRR that no rate solves out of its KPIs and names the status.
+    irr = (
+        "undefined"
+        if kpis["project_irr_status"] == "undefined"
+        else _figure(kpis, "project_irr", "kpis")
+    )
 
     metrics = [
         ("Project NPV", _figure(kpis, "project_npv", "kpis"), "USD"),
-        ("Project IRR", "undefined" if irr is None else irr, "% p.a."),
+        ("Project IRR", irr, "% p.a."),
         ("Min DSCR", _figure(debt_result, "min_dscr", "debt_result"), "ratio"),
         ("Max Debt", _figure(kpis, "max_debt_usd", "kpis"), "USD"),
         ("Total Interest on Scheduled Service", total_interest, "USD"),

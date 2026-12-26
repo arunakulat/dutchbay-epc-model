@@ -110,7 +110,8 @@ def test_an_undefined_irr_is_named(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     results = _results(PROJECTS[0])
-    results["kpis"]["project_irr"] = None
+    del results["kpis"]["project_irr"]
+    results["kpis"]["project_irr_status"] = "undefined"
     sheet = _workbook(results, tmp_path / "a.xlsx", monkeypatch)["KPI Summary"]
     assert sheet["B5"].value == "undefined"
 
