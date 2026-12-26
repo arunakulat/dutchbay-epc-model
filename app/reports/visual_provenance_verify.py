@@ -19,6 +19,7 @@ from pydantic import ValidationError
 from app.reports.visual_augmentation import (
     MAX_FILE_BYTES,
     MAX_POLICY_BYTES,
+    Catalogue,
     VisualAugmentationError,
     VisualManifest,
     canonical_json,
@@ -26,6 +27,7 @@ from app.reports.visual_augmentation import (
 )
 
 _UNREPLACED_ANCHOR_RE = re.compile(r"<!--VIS-01:[A-Za-z0-9_.-]+-->")
+_SHA256_HEX_RE = re.compile(r"\A[a-f0-9]{64}\Z")
 _EXPECTED_EXT = {
     "image/png": ".png",
     "image/svg+xml": ".svg",
@@ -48,6 +50,19 @@ class VisualProvenanceReceipt:
     decision_count: int
     verified_assets: tuple[str, ...]
     documents_verified: bool
+    report_qa_required: bool = True
+    lender_acceptance_granted: bool = False
+
+
+@dataclass(frozen=True)
+class GisVisualBundleVerificationReceipt:
+    """Read-only verification receipt for a sealed GIS VIS-01 catalogue bundle."""
+
+    manifest_sha256: str
+    catalogue_name: str
+    catalogue_sha256: str
+    verified_assets: tuple[str, ...]
+    asset_count: int
     report_qa_required: bool = True
     lender_acceptance_granted: bool = False
 
@@ -264,6 +279,177 @@ def verify_visual_bundle(
             decision_count=len(manifest.decisions),
             verified_assets=tuple(verified_assets),
             documents_verified=documents_verified,
+            report_qa_required=True,
+            lender_acceptance_granted=False,
+        )
+    finally:
+        os.close(dir_fd)
+
+
+def _open_dir_for_manifest(
+    bundle_or_manifest: Path, manifest_filename: str
+) -> tuple[Path, int]:
+    """Resolve a bundle dir or manifest file path to a non-symlink dir_fd."""
+    if not isinstance(bundle_or_manifest, Path):
+        raise VisualProvenanceError("bundle_path must be a Path")
+    if bundle_or_manifest.is_symlink():
+        raise VisualProvenanceError("bundle or manifest path must not be a symlink")
+    if bundle_or_manifest.name == manifest_filename:
+        bundle_dir = bundle_or_manifest.parent
+        if bundle_dir.is_symlink():
+            raise VisualProvenanceError("bundle directory must not be a symlink")
+    else:
+        bundle_dir = bundle_or_manifest
+    open_flags = (
+        os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
+    )
+    try:
+        dir_fd = os.open(bundle_dir, open_flags)
+    except OSError as exc:
+        raise VisualProvenanceError(
+            f"cannot open non-symlink bundle directory: {bundle_dir}"
+        ) from exc
+    return bundle_dir, dir_fd
+
+
+def verify_gis_visual_bundle(
+    bundle_path: Path,
+    *,
+    manifest_filename: str = "MANIFEST.sha256",
+    catalogue_filename: str = "admitted-gis-catalogue.json",
+) -> GisVisualBundleVerificationReceipt:
+    """Verify a sealed GIS plate bundle (``Catalogue`` + ``MANIFEST.sha256``) fail-closed.
+
+    Unlike :func:`verify_visual_bundle` — which checks ``VisualManifest`` bundles
+    keyed by ``visuals/<assembly_id>/manifest.json`` — this verifier checks the
+    directory emitted by ``analytics.gis.visual_emitter.emit_gis_visual_plates``
+    while applying the same ``O_NOFOLLOW`` / ``dir_fd`` confinement, strict JSON
+    parsing, exact directory inventory, and SHA-256 verification guarantees.
+    """
+    _validate_child_name(manifest_filename)
+    _validate_child_name(catalogue_filename)
+    if manifest_filename == catalogue_filename:
+        raise VisualProvenanceError(
+            "manifest_filename and catalogue_filename must differ"
+        )
+    _bundle_dir, dir_fd = _open_dir_for_manifest(bundle_path, manifest_filename)
+    try:
+        raw_manifest = _read_regular_child(
+            dir_fd, manifest_filename, limit=MAX_POLICY_BYTES
+        )
+        try:
+            manifest_text = raw_manifest.decode("utf-8")
+        except UnicodeDecodeError as exc:
+            raise VisualProvenanceError(
+                f"{manifest_filename} must be valid UTF-8"
+            ) from exc
+        if not manifest_text.endswith("\n"):
+            raise VisualProvenanceError(
+                f"{manifest_filename} must terminate with a newline"
+            )
+        lines = manifest_text[:-1].split("\n")
+        if not lines:
+            raise VisualProvenanceError(f"{manifest_filename} must not be empty")
+
+        manifest_entries: dict[str, str] = {}
+        entry_order: list[str] = []
+        for line in lines:
+            parts = line.split("  ")
+            if len(parts) != 2:  # arch01: sha256sum double-space delimiter pair
+                raise VisualProvenanceError(
+                    f"malformed {manifest_filename} line: {line!r}"
+                )
+            digest, name = parts
+            if not _SHA256_HEX_RE.fullmatch(digest):
+                raise VisualProvenanceError(
+                    f"invalid SHA-256 digest in {manifest_filename}: {digest!r}"
+                )
+            _validate_child_name(name)
+            if name == manifest_filename:
+                raise VisualProvenanceError(
+                    f"{manifest_filename} must not self-reference"
+                )
+            if name in manifest_entries:
+                raise VisualProvenanceError(
+                    f"duplicate entry in {manifest_filename}: {name}"
+                )
+            manifest_entries[name] = digest
+            entry_order.append(name)
+
+        if entry_order != sorted(entry_order):
+            raise VisualProvenanceError(
+                f"{manifest_filename} entries must be in sorted order"
+            )
+
+        actual_entries = set(os.listdir(dir_fd))
+        expected_entries = {manifest_filename} | set(manifest_entries)
+        if actual_entries != expected_entries:
+            missing = sorted(expected_entries - actual_entries)
+            extra = sorted(actual_entries - expected_entries)
+            raise VisualProvenanceError(
+                f"GIS visual bundle inventory mismatch (missing={missing}, extra={extra})"
+            )
+
+        if catalogue_filename not in manifest_entries:
+            raise VisualProvenanceError(
+                f"{manifest_filename} missing catalogue entry: {catalogue_filename}"
+            )
+        raw_catalogue = _read_regular_child(
+            dir_fd, catalogue_filename, limit=MAX_POLICY_BYTES
+        )
+        catalogue_sha256 = sha(raw_catalogue)
+        if catalogue_sha256 != manifest_entries[catalogue_filename]:
+            raise VisualProvenanceError(f"SHA-256 mismatch for {catalogue_filename}")
+        try:
+            decoded_cat = raw_catalogue.decode("utf-8")
+            json.loads(
+                decoded_cat,
+                object_pairs_hook=_strict_object_pairs,
+                parse_constant=_reject_nonfinite,
+            )
+            catalogue = Catalogue.model_validate_json(decoded_cat)
+        except (UnicodeDecodeError, json.JSONDecodeError, ValidationError) as exc:
+            raise VisualProvenanceError(
+                f"invalid VIS-01 catalogue JSON or schema: {catalogue_filename}"
+            ) from exc
+
+        catalogued_files: set[str] = set()
+        for asset in catalogue.assets:
+            for ref in (asset.asset, asset.original):
+                _validate_child_name(ref.path)
+                if ref.path not in manifest_entries:
+                    raise VisualProvenanceError(
+                        f"catalogue asset {ref.path!r} absent from {manifest_filename}"
+                    )
+                if ref.sha256 != manifest_entries[ref.path]:
+                    raise VisualProvenanceError(
+                        f"catalogue digest mismatch for {ref.path!r}"
+                    )
+                catalogued_files.add(ref.path)
+
+        manifest_assets = set(manifest_entries) - {catalogue_filename}
+        if catalogued_files != manifest_assets:
+            raise VisualProvenanceError(
+                f"catalogue/manifest asset mismatch: "
+                f"catalogued={sorted(catalogued_files)}, "
+                f"manifest={sorted(manifest_assets)}"
+            )
+
+        verified_assets: list[str] = []
+        for asset_name in sorted(manifest_assets):
+            payload = _read_regular_child(dir_fd, asset_name, limit=MAX_FILE_BYTES)
+            if sha(payload) != manifest_entries[asset_name]:
+                raise VisualProvenanceError(
+                    f"GIS visual asset SHA-256 mismatch for {asset_name}"
+                )
+            verified_assets.append(asset_name)
+
+        return GisVisualBundleVerificationReceipt(
+            manifest_sha256=sha(raw_manifest),
+            catalogue_name=catalogue_filename,
+            catalogue_sha256=catalogue_sha256,
+            verified_assets=tuple(verified_assets),
+            asset_count=len(catalogue.assets),
             report_qa_required=True,
             lender_acceptance_granted=False,
         )
