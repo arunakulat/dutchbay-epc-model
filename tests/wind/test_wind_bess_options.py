@@ -24,11 +24,9 @@ from __future__ import annotations
 
 import copy
 import hashlib
-import importlib.util
 import json
 import math
 from pathlib import Path
-from types import ModuleType
 from typing import Any, Dict, List, Optional
 
 import numpy as np
@@ -652,7 +650,8 @@ def test_cli_runs_end_to_end_on_a_synthetic_profile(
     assert row["fits_reading_A_turbine_plus_battery_le_limit"] is True
     for reading in ("B", "C"):
         bases = row["readings"][reading]["bases"]
-        assert set(bases) == set(wbo.REVENUE_BASES)
+        # Opt-in commercial_capacity_plus_night_peak basis runs via commercial_bess_lp.
+        assert set(bases) == set(wbo.PUCSL_REVENUE_BASES)
         assert (
             bases["whole_wind_peak_rate"]["delta_project_npv_vs_wind_only"]
             > bases["stacked"]["delta_project_npv_vs_wind_only"]

@@ -33,6 +33,7 @@ import numpy as np
 import yaml
 from scipy.stats import norm, qmc
 
+from analytics.aep_reconciliation import study_figures
 from analytics.evaluation_v14 import evaluate_with_overrides, evaluated_scenario_config
 from analytics.storage_headline import strip_headline_option
 from analytics.wind import wind_bess_options as wbo
@@ -173,10 +174,31 @@ def build_profile(
     gross_cf = float(summary["yield"]["gross_capacity_factor"])
     total_loss = float(summary["yield"]["total_loss_pct"]) / 100.0
     wind = scenario["generation"]["technologies"]["wind"]
-    if abs(gross_cf * (1.0 - total_loss) - float(wind["capacity_factor"])) > 5e-6:
-        raise ValueError(
-            "the transfer summary does not reproduce the scenario's wind CF"
-        )
+    scenario_net_cf = float(wind["capacity_factor"])
+    unwaked_net_cf = gross_cf * (1.0 - total_loss)
+    wake_figs = study_figures(scenario)
+    if wake_figs:
+        wake_cf = wake_figs.get("generation.technologies.wind.capacity_factor")
+        if (
+            wake_cf is None
+            or not math.isfinite(float(wake_cf))
+            or abs(float(wake_cf) - scenario_net_cf) > 5e-6
+        ):
+            raise ValueError(
+                "wake_basis study CF does not reproduce the scenario's wind CF"
+            )
+        if not 0.0 <= total_loss < 1.0:
+            raise ValueError("transfer summary total_loss_pct must lie in [0, 100)")
+        target_gross_cf = scenario_net_cf / (1.0 - total_loss)
+    else:
+        if (
+            not math.isfinite(unwaked_net_cf)
+            or abs(unwaked_net_cf - scenario_net_cf) > 5e-6
+        ):
+            raise ValueError(
+                "the transfer summary does not reproduce the scenario's wind CF"
+            )
+        target_gross_cf = gross_cf
     if float(wind["capacity_mw"]) != float(pcfg["rated_mw"]):
         raise ValueError("profile.rated_mw differs from the scenario's wind capacity")
     hub = (
@@ -190,33 +212,37 @@ def build_profile(
         "cut_in_ms": float(pcfg["cut_in_ms"]),
         "cut_out_ms": float(pcfg["cut_out_ms"]),
     }
-    cp = wbo.calibrate_cp(hub, gross_cf, **curve)
+    cp = wbo.calibrate_cp(hub, target_gross_cf, **curve)
     gross = wbo.generic_power_mw(hub, cp=cp, **curve)
     poi = gross * float(np.prod([1.0 - f for f in pcfg["power_loss_fractions"]]))
     hours = np.array([int(s[8:10]) for s in stamps])
     window = np.isin(hours, np.asarray(cfg["window"]["utc_hours"]))
     n_years = len({s[:4] for s in stamps})
+    checks: Dict[str, Any] = {
+        "hours": len(stamps),
+        "first_utc": stamps[0],
+        "last_utc": stamps[-1],
+        "shear_alpha": alpha,
+        "hub_mean_speed_ms": float(hub.mean()),
+        "generic_cp": cp,
+        "gross_cf": float(gross.mean()) / curve["rated_mw"],
+        "target_gross_cf": target_gross_cf,
+        "net_cf_scenario": scenario_net_cf,
+        "poi_peak_mw": float(poi.max()),
+        "window_share_of_net_energy": float(gross[window].sum() / gross.sum()),
+        "window_mean_poi_mw": float(poi[window].mean()),
+        f"window_hours_poi_above_{high_output_check_mw:g}_mw_share": float(
+            (poi[window] > high_output_check_mw).mean()
+        ),
+    }
+    if wake_figs:
+        checks["unwaked_transfer_gross_cf"] = gross_cf
+        checks["wake_basis_applied"] = True
     return {
         "stamps": stamps,
         "poi_mw": poi,
         "window_wind_mwh": float((gross[window] * (1.0 - total_loss)).sum()) / n_years,
-        "checks": {
-            "hours": len(stamps),
-            "first_utc": stamps[0],
-            "last_utc": stamps[-1],
-            "shear_alpha": alpha,
-            "hub_mean_speed_ms": float(hub.mean()),
-            "generic_cp": cp,
-            "gross_cf": float(gross.mean()) / curve["rated_mw"],
-            "target_gross_cf": gross_cf,
-            "net_cf_scenario": float(wind["capacity_factor"]),
-            "poi_peak_mw": float(poi.max()),
-            "window_share_of_net_energy": float(gross[window].sum() / gross.sum()),
-            "window_mean_poi_mw": float(poi[window].mean()),
-            f"window_hours_poi_above_{high_output_check_mw:g}_mw_share": float(
-                (poi[window] > high_output_check_mw).mean()
-            ),
-        },
+        "checks": checks,
     }
 
 
