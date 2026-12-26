@@ -1,0 +1,30 @@
+# Config-first physics guardrails and export defaults for analytics/storage_simses_adapter.py (#2880).
+schema_id: dutchbay.bess.simses_adapter_bounds.v1
+
+# Timestep gate: upstream hourly stepping can produce impossible >100% RTE; cap at 60 s.
+min_timestep_seconds: 0.0
+max_timestep_seconds: 60.0
+
+# Efficiency and SoH validity bounds.
+min_rte: 0.0
+max_rte: 1.0
+min_soh: 0.0
+max_soh: 1.0
+
+# Unit conversions and calendar bounds.
+kw_per_mw: 1000.0
+kwh_per_mwh: 1000.0
+pct_scale: 100.0
+hours_per_year: 8760.0
+
+# BLAST-Lite cross-check divergence threshold (percentage points of SoH).
+default_divergence_warn_pct: 5.0
+
+# Export schema metadata aligned with BESS-1 dutchbay.bess_profile.v1.
+output_schema: dutchbay.bess_profile.v1
+output_status: simses_screening_profile
+default_disclaimer: >-
+  SCREENING PHYSICS PROFILE ONLY — derived from optional open-source SimSES
+  simulation with explicit idle converter and HVAC standby overlay. NOT an OEM
+  warranty, tender compliance certificate, or lender-grade certification; active
+  HOLD gates apply.
