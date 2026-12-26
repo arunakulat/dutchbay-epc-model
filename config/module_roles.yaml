@@ -1744,6 +1744,10 @@ modules:
   pipeline_stage: reporting_delivery
   role_description: "Unified opt-in bankability pack emitter orchestrating seven 2026 bankability surfaces into a sealed receipt (#2659)."
   excel_representation: non_model_adapter
+- module_path: app.reports.feasibility_contract_emit
+  pipeline_stage: reporting_delivery
+  role_description: "Opt-in read-only emitter orchestrating Dolphin 3C/3D projection/binding, editorial knowledge register verification, and quarantined LiteParse shadow checks (#2899)."
+  excel_representation: non_model_adapter
 - module_path: app.reports.feasibility_annexure_inputs
   pipeline_stage: reporting_delivery
   role_description: Strict scenario-YAML input contracts, evidence tiers and labels
