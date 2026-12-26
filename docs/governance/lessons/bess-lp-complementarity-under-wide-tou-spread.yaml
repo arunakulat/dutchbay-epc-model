@@ -1,0 +1,24 @@
+title: Re-solve relaxed BESS dispatch LPs with binary complementarity when overlap occurs
+theme: finance-and-energy
+status: active
+recorded: '2026-12-26'
+applies_when: Formulating or reviewing a linear-program BESS charge/discharge dispatch optimizer
+failure: A relaxed LP charges and discharges in the same timestep whenever the same-timestep
+  sell-to-charge tariff ratio exceeds the reciprocal of round-trip efficiency
+  (tou_tariff * rte > charge_cost), burning excess energy to create phantom arbitrage profit.
+practice: Measure simultaneous charge-and-discharge overlap after every relaxed LP solve; whenever
+  overlap exceeds numerical tolerance, automatically re-solve with binary complementarity
+  constraints (MILP) and fail loudly if the integer solve fails or still overlaps.
+rules:
+- FIN-01
+- VAL-01
+- TEST-01
+coverage: partial
+check:
+  kind: review
+sources:
+- agy
+evidence:
+- '#2872'
+- '#2887'
+- analytics/wind/commercial_bess_lp.py

@@ -1,0 +1,25 @@
+title: Separate stale draft-deferred checks and cancelled runs from real CI shard failures
+theme: ci-and-dependencies
+status: active
+recorded: '2026-12-26'
+applies_when: Polling GitHub Actions checks after converting a draft pull request to ready
+failure: GitHub retains earlier draft-deferred Test Summary stubs as FAILURE and prior aborted
+  runs as CANCELLED; polling logic that treats every non-success check as a failure misdiagnoses
+  healthy ready runs or stalls on superseded stubs.
+practice: Filter out stale draft-deferred stubs and CANCELLED runs when polling, inspect failing
+  individual shard job logs directly via the Actions jobs API while sibling jobs finish, and
+  require mergeStateStatus == CLEAN with zero pending or failed required checks.
+rules:
+- MERGE-01
+- REVIEW-01
+- VERIFY-01
+coverage: partial
+check:
+  kind: review
+sources:
+- agy
+evidence:
+- '#2887'
+- '#2888'
+- '#2889'
+- .github/workflows/test-suite.yml

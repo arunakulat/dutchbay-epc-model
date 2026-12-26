@@ -1,0 +1,26 @@
+title: Pre-audit queued worktrees during CI windows and match PR template fields verbatim
+theme: review-and-authority
+status: active
+recorded: '2026-12-26'
+applies_when: Preparing a draft pull request while earlier pull requests run hosted CI
+failure: Paraphrasing INTAKE-01 headers (such as bulleted Work item lines or omitting the issue
+  number on Recorded before edits) or omitting the receipts table fails CI intake and receipt
+  gates unnecessarily, while waiting for merge slots before reviewing queued branches leaves
+  review capacity idle.
+practice: Pre-audit queued worktrees during hosted CI windows so defects are remediated before
+  opening drafts, and copy the exact field syntax from .github/pull_request_template.md on the
+  first submission.
+rules:
+- INTAKE-01
+- VERIFY-01
+- RECRUIT-01
+- REVIEW-01
+coverage: partial
+check:
+  kind: review
+sources:
+- agy
+evidence:
+- '#2888'
+- '#2889'
+- .github/pull_request_template.md

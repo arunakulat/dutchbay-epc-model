@@ -1,0 +1,25 @@
+title: Do not substitute Weibull parameter uncertainty or decimal fractions for net-AEP sigma
+theme: finance-and-energy
+status: active
+recorded: '2026-12-26'
+applies_when: Deriving P90/P50 exceedance ratios from scenario-declared uncertainty fields
+failure: Treating Weibull (A, k) parameter uncertainty as net-AEP yield uncertainty conflates
+  distinct statistical quantities, and reading decimal fractions in (0, 1] as percentage points
+  on *_pct fields understates P90 downside risk by a factor of 100.
+practice: Restrict net-AEP P90 derivation to genuine net-AEP yield uncertainty fields, refuse
+  ambiguous (0, 1] values on *_pct fields with an actionable unit error, validate P90/P50 > 0,
+  and fail loudly when co-declared uncertainty sources disagree beyond tolerance.
+rules:
+- FIN-01
+- FIN-02
+- VAL-01
+- TEST-01
+coverage: partial
+check:
+  kind: review
+sources:
+- agy
+evidence:
+- '#2873'
+- '#2889'
+- analytics/finance/p90_recomputed_downside.py

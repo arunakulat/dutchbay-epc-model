@@ -1,0 +1,26 @@
+title: Run the strict ABI guard on cold import and keep OmegaConf CLI parsing unresolved
+theme: ci-and-dependencies
+status: active
+recorded: '2026-12-26'
+applies_when: Guarding optional native libraries (NumPy/netCDF4/xarray) or parsing OmegaConf CLI overrides
+failure: Calling a looser import check before a RuntimeWarning-trapping ABI guard caches the
+  module in sys.modules and masks cold-import ABI warnings. Accessing or converting
+  OmegaConf.from_cli() output without OmegaConf.to_container(..., resolve=False) and without
+  rejecting ${ interpolation tokens first can evaluate env interpolations and leak secrets into
+  error output.
+practice: Invoke the strict RuntimeWarning-trapping ABI guard first before any other importer
+  runs, and extract CLI overrides via OmegaConf.to_container(..., resolve=False), wrapping parse
+  errors and rejecting any token containing interpolation syntax.
+rules:
+- ENV-01
+- CLI-01
+- VAL-01
+coverage: gap
+check:
+  kind: review
+sources:
+- agy
+evidence:
+- '#2882'
+- analytics/netcdf_abi_guard.py
+- wind_resource/era5_retrieval.py

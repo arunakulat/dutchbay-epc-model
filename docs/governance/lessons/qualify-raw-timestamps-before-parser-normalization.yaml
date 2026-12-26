@@ -1,0 +1,24 @@
+title: Qualify raw timestamp strings before contract parser normalization
+theme: verification
+status: active
+recorded: '2026-12-26'
+applies_when: Attaching strict timestamp precision qualification in front of a mapping parser
+failure: Calling a contract parser (from_mapping) before raw timestamp qualification normalizes
+  trailing-zero sub-microsecond strings and turns qualification errors into generic ValueError
+  exceptions, weakening replay checks.
+practice: Run raw timestamp qualification directly on the unparsed mapping before invoking
+  from_mapping (while keeping post-parse input qualification), and assert the specific
+  qualification exception class in tests including trailing-zero sub-microsecond cases.
+rules:
+- VAL-01
+- TEST-01
+- TYPE-01
+coverage: partial
+check:
+  kind: review
+sources:
+- agy
+evidence:
+- '#2883'
+- analytics/storage_dispatch_qualification.py
+- app/reports/shared_bess_emit.py
