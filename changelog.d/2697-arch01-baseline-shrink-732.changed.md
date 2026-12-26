@@ -1,0 +1,1 @@
+- Shrink the `ARCH-01` baseline (`config/arch01/baseline.json`) and inventory (`docs/governance/arch01_inventory.md`) from `794` to `732` literals, retiring the 62 stale entries removed by `#2848`–`#2854` with zero new or stale entries remaining (#2697, #2865).
