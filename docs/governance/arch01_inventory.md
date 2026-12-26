@@ -6,43 +6,38 @@ parameter. Each must either move to YAML config or be marked
 `# arch01: <reason>` as a technical constant (a unit conversion, a numerical
 tolerance, a fixed calendar or a presentation choice).
 
-Total: **794** in **255** files (amount 72, argument 166, constant 210, default 33, field 76, rate 202, ratio 12, year 23).
+Total: **732** in **245** files (amount 66, argument 159, constant 205, default 31, field 45, rate 191, ratio 12, year 23).
 
 | File | Hits |
 |---|---|
 | `analytics/grid/synthetic_feeder_placeholder.py` | 24 |
 | `analytics/core/parameter_solvers.py` | 22 |
-| `wind_resource/bankable_aep.py` | 18 |
-| `analytics/grid/ride_through.py` | 15 |
 | `solar_resource/source_quality.py` | 15 |
+| `analytics/grid/ride_through.py` | 14 |
 | `app/reports/solar_assessment.py` | 14 |
 | `analytics/operational/normalization.py` | 12 |
 | `analytics/fx_sensitivity_real.py` | 11 |
 | `analytics/gis/landcover_roughness.py` | 11 |
-| `wind_resource/layout_optimizer.py` | 11 |
 | `analytics/contracts_v14.py` | 10 |
-| `solar_resource/pv_producer.py` | 10 |
+| `wind_resource/layout_optimizer.py` | 10 |
 | `app/reports/lender_sensitivity_section.py` | 9 |
 | `scripts/camp_ops_observability.py` | 9 |
 | `constants.py` | 8 |
 | `scripts/run_fx_calibration.py` | 8 |
 | `scripts/steward_dispatch.py` | 8 |
-| `solar_resource/exceedance.py` | 8 |
-| `wind_resource/power_curve_sourcing.py` | 8 |
+| `wind_resource/bankable_aep.py` | 8 |
 | `analytics/gis/rix.py` | 7 |
 | `app/reports/capital_structure_section.py` | 7 |
-| `finance/equity_distribution_v14_hydra.py` | 7 |
 | `scripts/camp_ops_gateway.py` | 7 |
 | `scripts/camp_ops_supervisor.py` | 7 |
 | `scripts/steward_recovery/watchdog.py` | 7 |
 | `analytics/feasibility_report_contract/context_binding.py` | 6 |
 | `analytics/sensitivity/global_sa.py` | 6 |
-| `analytics/wind/aep_tornado.py` | 6 |
 | `app/jobs/models.py` | 6 |
 | `app/reports/visual_augmentation.py` | 6 |
+| `finance/equity_distribution_v14_hydra.py` | 6 |
 | `finance/irr.py` | 6 |
 | `finance/monthly_cascade_v14.py` | 6 |
-| `scripts/analysis/gen_scenario_yaml.py` | 6 |
 | `scripts/camp_action_queue.py` | 6 |
 | `analytics/capital_structure_optimizer_v14.py` | 5 |
 | `analytics/feasibility_report_contract/result_facade.py` | 5 |
@@ -61,7 +56,6 @@ Total: **794** in **255** files (amount 72, argument 166, constant 210, default 
 | `analytics/contracts/liteparse_shadow_adapter.py` | 4 |
 | `analytics/fx/fx_contracts.py` | 4 |
 | `analytics/fx/fx_history.py` | 4 |
-| `analytics/grid/frequency_response.py` | 4 |
 | `analytics/mc/convergence.py` | 4 |
 | `analytics/operational/aep.py` | 4 |
 | `analytics/optimization_v14.py` | 4 |
@@ -75,7 +69,6 @@ Total: **794** in **255** files (amount 72, argument 166, constant 210, default 
 | `scripts/01_github_repo_scanner.py` | 4 |
 | `scripts/analysis/extract_oem_dynamic_models.py` | 4 |
 | `scripts/ann_b_finance_parity.py` | 4 |
-| `scripts/run_full_pipeline_sprint12.py` | 4 |
 | `scripts/run_pysam_energy_crosscheck.py` | 4 |
 | `scripts/spectrum_context_receipt.py` | 4 |
 | `scripts/transcript_store.py` | 4 |
@@ -111,6 +104,7 @@ Total: **794** in **255** files (amount 72, argument 166, constant 210, default 
 | `wind_resource/arco_assessment.py` | 3 |
 | `wind_resource/long_term_trend.py` | 3 |
 | `wind_resource/mcp.py` | 3 |
+| `wind_resource/power_curve_sourcing.py` | 3 |
 | `analytics/contracts/ann_c_real_register_producer.py` | 2 |
 | `analytics/contracts/ann_c_tower_mc.py` | 2 |
 | `analytics/core/metrics.py` | 2 |
@@ -129,9 +123,7 @@ Total: **794** in **255** files (amount 72, argument 166, constant 210, default 
 | `analytics/grid/capabilities/shared_bess_ledger.py` | 2 |
 | `analytics/grid/capabilities/wind.py` | 2 |
 | `analytics/grid/curtailment_qsts.py` | 2 |
-| `analytics/grid/harmonics.py` | 2 |
 | `analytics/grid/hybrid/poc_aggregation.py` | 2 |
-| `analytics/grid/reactive_screen.py` | 2 |
 | `analytics/grid/synthetic_aep_qsts_output_records.py` | 2 |
 | `analytics/grid/synthetic_input_records.py` | 2 |
 | `analytics/hub_height_joint_risk.py` | 2 |
@@ -163,7 +155,6 @@ Total: **794** in **255** files (amount 72, argument 166, constant 210, default 
 | `scripts/ci/check_pr_review_pair.py` | 2 |
 | `scripts/ci/hosted_test_timing.py` | 2 |
 | `scripts/ci/whale_cohort.py` | 2 |
-| `scripts/export_to_excel.py` | 2 |
 | `scripts/gwtf_checkpoint_receipt.py` | 2 |
 | `scripts/process_era5_wind_data.py` | 2 |
 | `scripts/provision_web_secrets.py` | 2 |
@@ -171,6 +162,7 @@ Total: **794** in **255** files (amount 72, argument 166, constant 210, default 
 | `scripts/steward_dispositions.py` | 2 |
 | `scripts/transcript_extract.py` | 2 |
 | `scripts/transcript_ingest.py` | 2 |
+| `solar_resource/pv_producer.py` | 2 |
 | `wind_resource/aep_integral.py` | 2 |
 | `wind_resource/aep_summary.py` | 2 |
 | `wind_resource/crossval.py` | 2 |
@@ -193,12 +185,11 @@ Total: **794** in **255** files (amount 72, argument 166, constant 210, default 
 | `analytics/gis/gis_export.py` | 1 |
 | `analytics/gis/shadow_flicker.py` | 1 |
 | `analytics/grid/_pandapower_worker.py` | 1 |
-| `analytics/grid/capabilities/solar.py` | 1 |
 | `analytics/grid/curtailment_finance_case.py` | 1 |
-| `analytics/grid/hybrid/frequency_response.py` | 1 |
 | `analytics/grid/qsts_chronological_absorption.py` | 1 |
 | `analytics/grid/qsts_engineering_validation_guard.py` | 1 |
 | `analytics/grid/qsts_evidence.py` | 1 |
+| `analytics/grid/reactive_screen.py` | 1 |
 | `analytics/mc/engine.py` | 1 |
 | `analytics/portfolio/multi_tech_tornado.py` | 1 |
 | `analytics/portfolio/poi_curtailment.py` | 1 |
@@ -211,6 +202,7 @@ Total: **794** in **255** files (amount 72, argument 166, constant 210, default 
 | `analytics/storage_sizing.py` | 1 |
 | `analytics/three_statement.py` | 1 |
 | `analytics/what_if_cases.py` | 1 |
+| `analytics/wind/aep_tornado.py` | 1 |
 | `analytics/wind/wind_interface_schema.py` | 1 |
 | `app/jobs/analysis_runner.py` | 1 |
 | `app/ops/steward_endpoint_guard.py` | 1 |
@@ -221,7 +213,6 @@ Total: **794** in **255** files (amount 72, argument 166, constant 210, default 
 | `app/reports/synthetic_qsts_finance_report.py` | 1 |
 | `app/web/routes.py` | 1 |
 | `dutchbay_environment.py` | 1 |
-| `finance/bess_project_economics.py` | 1 |
 | `finance/bess_revenue.py` | 1 |
 | `finance/cashflow_v14_params.py` | 1 |
 | `finance/cashflow_v14_production.py` | 1 |
@@ -263,7 +254,6 @@ Total: **794** in **255** files (amount 72, argument 166, constant 210, default 
 | `solar_resource/pv_bess_sizing_runner.py` | 1 |
 | `wind_resource/cashflow_adapter.py` | 1 |
 | `wind_resource/energy_calculator.py` | 1 |
-| `wind_resource/era5_fetcher.py` | 1 |
 | `wind_resource/synthetic_mcp_measurement.py` | 1 |
 
 ## `analytics/aep_reconciliation.py`
@@ -357,7 +347,7 @@ Total: **794** in **255** files (amount 72, argument 166, constant 210, default 
 
 | Line | Kind | Literal | Source |
 |---|---|---|---|
-| 31 | rate | `0.6745` | 75: 0.6745, |
+| 40 | rate | `0.6745` | 75: 0.6745, |
 
 ## `analytics/core/metrics.py`
 
@@ -729,12 +719,6 @@ Total: **794** in **255** files (amount 72, argument 166, constant 210, default 
 | 76 | amount | `86400000000` | delta.days * 86400000000 + delta.seconds * 1000000 + delta.microseconds, |
 | 77 | amount | `3600000000` | 3600000000, |
 
-## `analytics/grid/capabilities/solar.py`
-
-| Line | Kind | Literal | Source |
-|---|---|---|---|
-| 69 | constant | `DEFAULT_FAULT_CURRENT_PU=1.1` | DEFAULT_FAULT_CURRENT_PU = 1.1 |
-
 ## `analytics/grid/capabilities/wind.py`
 
 | Line | Kind | Literal | Source |
@@ -754,28 +738,6 @@ Total: **794** in **255** files (amount 72, argument 166, constant 210, default 
 |---|---|---|---|
 | 498 | argument | `mw_to_value=1.0` | mw_to_value: float = 1.0, |
 | 635 | argument | `timestep_hours=1.0` | timestep_hours: float = 1.0, |
-
-## `analytics/grid/frequency_response.py`
-
-| Line | Kind | Literal | Source |
-|---|---|---|---|
-| 30 | constant | `NOMINAL_FREQ_HZ=50.0` | NOMINAL_FREQ_HZ = 50.0 |
-| 43 | rate | `0.04` | DEFAULT_DROOP = 0.04 |
-| 47 | rate | `0.15` | DEFAULT_DEADBAND_HZ = 0.15 |
-| 54 | rate | `0.2` | DEFAULT_RESPONSE_BAND_HZ = 0.2 |
-
-## `analytics/grid/harmonics.py`
-
-| Line | Kind | Literal | Source |
-|---|---|---|---|
-| 100 | rate | `0.35` | DEFAULT_FLICKER_PST_LIMIT = 0.35 |
-| 105 | constant | `DEFAULT_FLICKER_COEFFICIENT=4.0` | DEFAULT_FLICKER_COEFFICIENT = 4.0 |
-
-## `analytics/grid/hybrid/frequency_response.py`
-
-| Line | Kind | Literal | Source |
-|---|---|---|---|
-| 126 | constant | `_DEFAULT_SUSTAIN_S=15.0` | _DEFAULT_SUSTAIN_S = 15.0 |
 
 ## `analytics/grid/hybrid/poc_aggregation.py`
 
@@ -806,14 +768,12 @@ Total: **794** in **255** files (amount 72, argument 166, constant 210, default 
 
 | Line | Kind | Literal | Source |
 |---|---|---|---|
-| 48 | rate | `0.9` | DEFAULT_GRID_VOLTAGE_WINDOW_PU: tuple[float, float] = (0.9, 1.1) |
-| 51 | constant | `_DEFAULT_P_STEPS=5` | _DEFAULT_P_STEPS = 5 |
+| 55 | constant | `_DEFAULT_P_STEPS=5` | _DEFAULT_P_STEPS = 5 |
 
 ## `analytics/grid/ride_through.py`
 
 | Line | Kind | Literal | Source |
 |---|---|---|---|
-| 184 | constant | `_NOMINAL_FREQ_HZ=50.0` | _NOMINAL_FREQ_HZ = 50.0 |
 | 605 | argument | `fault_bus=4` | fault_bus: int = 4, |
 | 606 | argument | `fault_start_s=1.0` | fault_start_s: float = 1.0, |
 | 607 | argument | `fault_clear_s=1.1` | fault_clear_s: float = 1.1, |
@@ -965,8 +925,8 @@ Total: **794** in **255** files (amount 72, argument 166, constant 210, default 
 
 | Line | Kind | Literal | Source |
 |---|---|---|---|
-| 556 | constant | `_CFADS_FIXED_POINT_MAX_ITERATIONS=200` | _CFADS_FIXED_POINT_MAX_ITERATIONS = 200 |
-| 691 | constant | `_SWEEP_CASH_MAX_PASSES=100` | _SWEEP_CASH_MAX_PASSES = 100 |
+| 557 | constant | `_CFADS_FIXED_POINT_MAX_ITERATIONS=200` | _CFADS_FIXED_POINT_MAX_ITERATIONS = 200 |
+| 692 | constant | `_SWEEP_CASH_MAX_PASSES=100` | _SWEEP_CASH_MAX_PASSES = 100 |
 
 ## `analytics/portfolio/multi_tech_tornado.py`
 
@@ -1104,12 +1064,7 @@ Total: **794** in **255** files (amount 72, argument 166, constant 210, default 
 
 | Line | Kind | Literal | Source |
 |---|---|---|---|
-| 58 | field | `wind_bias_pct=5.0` | wind_bias_pct: float = 5.0  # ± on mean wind speed (scales Weibull A) |
-| 59 | field | `shear_delta=0.04` | shear_delta: float = 0.04  # ± on the shear exponent |
-| 60 | field | `losses_rel_pct=20.0` | losses_rel_pct: float = 20.0  # ± relative on the loss stack |
-| 61 | field | `reference_height_m=100.0` | reference_height_m: float = 100.0  # shear-extrapolation reference (ERA5 100 m) |
-| 63 | field | `hub_height_m=150.0` | 150.0  # low-level default; tornado_from_config overrides from config |
-| 148 | argument | `density_factor=1.0` | density_factor: float = 1.0, |
+| 198 | argument | `density_factor=1.0` | density_factor: float = 1.0, |
 
 ## `analytics/wind/equipment_parity.py`
 
@@ -1233,7 +1188,7 @@ Total: **794** in **255** files (amount 72, argument 166, constant 210, default 
 
 | Line | Kind | Literal | Source |
 |---|---|---|---|
-| 54 | constant | `AEP_MC_N_SAMPLES=2000` | AEP_MC_N_SAMPLES = 2000 |
+| 55 | constant | `AEP_MC_N_SAMPLES=2000` | AEP_MC_N_SAMPLES = 2000 |
 
 ## `app/reports/ann_c_lifecycle_emit.py`
 
@@ -1313,12 +1268,12 @@ Total: **794** in **255** files (amount 72, argument 166, constant 210, default 
 | 47 | rate | `0.75` | GEARING_RANGE = (0.30, 0.75) |
 | 50 | constant | `MAP_HALF_WIDTH_DEG=1.5` | MAP_HALF_WIDTH_DEG = 1.5 |
 | 51 | constant | `MAP_STEP_DEG=0.5` | MAP_STEP_DEG = 0.5 |
-| 418 | rate | `0.0001` | CEILING_BIND_TOLERANCE = 1e-4 |
-| 663 | rate | `0.04` | fig.colorbar(im, ax=ax, fraction=0.04, pad=0.02).set_label("Annual GHI (kWh/m2/yr)") |
-| 681 | rate | `0.018` | half = 0.018  # about 2 km either side |
-| 752 | rate | `0.3` | "grid.alpha": 0.3, |
-| 921 | argument | `dp=1` | def fmt_pct(x: Any, dp: int = 1) -> str: |
-| 938 | argument | `dp=2` | def fmt_num(x: Any, dp: int = 2) -> str: |
+| 419 | rate | `0.0001` | CEILING_BIND_TOLERANCE = 1e-4 |
+| 664 | rate | `0.04` | fig.colorbar(im, ax=ax, fraction=0.04, pad=0.02).set_label("Annual GHI (kWh/m2/yr)") |
+| 682 | rate | `0.018` | half = 0.018  # about 2 km either side |
+| 753 | rate | `0.3` | "grid.alpha": 0.3, |
+| 922 | argument | `dp=1` | def fmt_pct(x: Any, dp: int = 1) -> str: |
+| 939 | argument | `dp=2` | def fmt_num(x: Any, dp: int = 2) -> str: |
 
 ## `app/reports/synthetic_qsts_finance_report.py`
 
@@ -1400,12 +1355,6 @@ Total: **794** in **255** files (amount 72, argument 166, constant 210, default 
 | Line | Kind | Literal | Source |
 |---|---|---|---|
 | 497 | argument | `timeout_seconds=30` | timeout_seconds: int = 30, |
-
-## `finance/bess_project_economics.py`
-
-| Line | Kind | Literal | Source |
-|---|---|---|---|
-| 505 | rate | `0.85` | default=0.85, |
 
 ## `finance/bess_revenue.py`
 
@@ -1510,9 +1459,8 @@ Total: **794** in **255** files (amount 72, argument 166, constant 210, default 
 | 79 | constant | `MAX_MMRA_FUNDING_YEARS=30` | MAX_MMRA_FUNDING_YEARS = 30 |
 | 87 | constant | `DEFAULT_LOCKUP_CURE_PERIODS=1` | DEFAULT_LOCKUP_CURE_PERIODS = 1 |
 | 88 | constant | `MAX_LOCKUP_CURE_PERIODS=10` | MAX_LOCKUP_CURE_PERIODS = 10 |
-| 106 | field | `min_reserve_months=6.0` | min_reserve_months: float = Field(default=6.0, ge=0.0, le=24.0) |
-| 117 | rate | `0.2` | dsra_lc_fee_rate: float = Field(default=0.0, ge=0.0, le=0.2) |
-| 138 | field | `distribution_sweep_pct=100.0` | distribution_sweep_pct: float = Field(default=100.0, ge=0.0, le=100.0) |
+| 118 | rate | `0.2` | dsra_lc_fee_rate: float = Field(default=0.0, ge=0.0, le=0.2) |
+| 139 | field | `distribution_sweep_pct=100.0` | distribution_sweep_pct: float = Field(default=100.0, ge=0.0, le=100.0) |
 
 ## `finance/group_financial_statements.py`
 
@@ -1635,17 +1583,6 @@ Total: **794** in **255** files (amount 72, argument 166, constant 210, default 
 | 167 | argument | `window=12000` | path: Path, definition: str, window: int = 12000 |
 | 183 | argument | `minimum=6` | def compiled_strings(path: Path, minimum: int = 6, limit: int = 4000) -> list[str]: |
 | 183 | argument | `limit=4000` | def compiled_strings(path: Path, minimum: int = 6, limit: int = 4000) -> list[str]: |
-
-## `scripts/analysis/gen_scenario_yaml.py`
-
-| Line | Kind | Literal | Source |
-|---|---|---|---|
-| 20 | rate | `0.36` | "capacity_factor": prompt_float("Capacity factor (0-1)", 0.36), |
-| 21 | rate | `0.005` | "degradation": prompt_float("Degradation per year (0-1)", 0.005), |
-| 27 | amount | `1150000` | "usd_per_year": prompt_float("Annual Opex USD", 1150000), |
-| 30 | amount | `128000000` | "usd_total": prompt_float("CAPEX total USD", 128000000), |
-| 33 | rate | `0.75` | ft["debt_ratio"] = prompt_float("Debt ratio", 0.75) |
-| 58 | rate | `0.08` | ft["rates"] = {"usd_nominal": prompt_float("USD nominal rate", 0.08)} |
 
 ## `scripts/ann_b_consumer_parity.py`
 
@@ -1809,13 +1746,6 @@ Total: **794** in **255** files (amount 72, argument 166, constant 210, default 
 |---|---|---|---|
 | 92 | argument | `start=1` | def row(sheet: str, index: int, values: Sequence[Any], start: int = 1) -> None: |
 
-## `scripts/export_to_excel.py`
-
-| Line | Kind | Literal | Source |
-|---|---|---|---|
-| 238 | default | `tenor_years=15` | tenor_years = int(debt_result.get("tenor_years", 15)) |
-| 239 | default | `construction_years=2` | construction_years = int(debt_result.get("construction_years", 2)) |
-
 ## `scripts/github/gh_tools.py`
 
 | Line | Kind | Literal | Source |
@@ -1886,15 +1816,6 @@ Total: **794** in **255** files (amount 72, argument 166, constant 210, default 
 | Line | Kind | Literal | Source |
 |---|---|---|---|
 | 73 | constant | `DAYS_PER_YEAR=365.0` | DAYS_PER_YEAR = 365.0 |
-
-## `scripts/run_full_pipeline_sprint12.py`
-
-| Line | Kind | Literal | Source |
-|---|---|---|---|
-| 109 | amount | `2500000.0` | "npv_benefit_usd": 2.5e6, |
-| 163 | amount | `45200000.0` | "npv_mean_usd": 45.2e6, |
-| 164 | amount | `35100000.0` | "npv_p10_usd": 35.1e6, |
-| 165 | amount | `55800000.0` | "npv_p90_usd": 55.8e6, |
 
 ## `scripts/run_fx_calibration.py`
 
@@ -1999,8 +1920,8 @@ Total: **794** in **255** files (amount 72, argument 166, constant 210, default 
 
 | Line | Kind | Literal | Source |
 |---|---|---|---|
-| 60 | constant | `LOCK_WAIT=20.0` | LOCK_WAIT = 20.0  # seconds; ingest holds the lock for a moment on each cycle |
-| 61 | constant | `BATCH=100` | BATCH = 100  # the recorder takes at most this many in one transaction |
+| 77 | constant | `LOCK_WAIT=20.0` | LOCK_WAIT = 20.0  # seconds; ingest holds the lock for a moment on each cycle |
+| 78 | constant | `BATCH=100` | BATCH = 100  # the recorder takes at most this many in one transaction |
 
 ## `scripts/steward_ops_connect.py`
 
@@ -2109,19 +2030,6 @@ Total: **794** in **255** files (amount 72, argument 166, constant 210, default 
 |---|---|---|---|
 | 103 | constant | `DEFAULT_TOLERANCE_PCT=0.5` | DEFAULT_TOLERANCE_PCT: float = 0.5 |
 
-## `solar_resource/exceedance.py`
-
-| Line | Kind | Literal | Source |
-|---|---|---|---|
-| 67 | field | `interannual_ghi_variability_pct=3.0` | interannual_ghi_variability_pct: float = 3.0 |
-| 68 | field | `ghi_dataset_pct=4.0` | ghi_dataset_pct: float = 4.0 |
-| 69 | field | `transposition_pct=2.5` | transposition_pct: float = 2.5 |
-| 70 | field | `pv_simulation_pct=4.0` | pv_simulation_pct: float = 4.0 |
-| 71 | field | `soiling_pct=2.0` | soiling_pct: float = 2.0 |
-| 72 | field | `module_power_tolerance_pct=2.0` | module_power_tolerance_pct: float = 2.0 |
-| 73 | field | `thermal_model_pct=1.5` | thermal_model_pct: float = 1.5 |
-| 74 | field | `availability_pct=1.0` | availability_pct: float = 1.0 |
-
 ## `solar_resource/long_term_trend.py`
 
 | Line | Kind | Literal | Source |
@@ -2140,9 +2048,9 @@ Total: **794** in **255** files (amount 72, argument 166, constant 210, default 
 
 | Line | Kind | Literal | Source |
 |---|---|---|---|
-| 497 | argument | `step_h=1.0` | timestamps_utc: Any, windows: Sequence[Window], timezone: str, step_h: float = 1.0 |
-| 668 | argument | `year=1` | year: int = 1, |
-| 669 | argument | `pv_factor=1.0` | pv_factor: float = 1.0, |
+| 506 | argument | `step_h=1.0` | timestamps_utc: Any, windows: Sequence[Window], timezone: str, step_h: float = 1.0 |
+| 677 | argument | `year=1` | year: int = 1, |
+| 678 | argument | `pv_factor=1.0` | pv_factor: float = 1.0, |
 
 ## `solar_resource/pv_bess_sizing.py`
 
@@ -2164,16 +2072,8 @@ Total: **794** in **255** files (amount 72, argument 166, constant 210, default 
 
 | Line | Kind | Literal | Source |
 |---|---|---|---|
-| 86 | year | `2021` | _REFERENCE_YEAR = 2021 |
-| 143 | field | `tilt_deg=10.0` | tilt_deg: float = 10.0 |
-| 144 | field | `azimuth_deg=180.0` | azimuth_deg: float = 180.0 |
-| 145 | field | `dc_ac_ratio=1.2` | dc_ac_ratio: float = 1.2 |
-| 146 | field | `gamma_pdc_per_c=-0.0035` | gamma_pdc_per_c: float = -0.0035 |
-| 147 | field | `system_loss_pct=14.0` | system_loss_pct: float = 14.0 |
-| 148 | field | `ambient_temp_c=25.0` | ambient_temp_c: float = 25.0 |
-| 149 | field | `wind_speed_ms=2.0` | wind_speed_ms: float = 2.0 |
-| 150 | field | `inverter_eff_nom=0.96` | inverter_eff_nom: float = 0.96 |
-| 590 | argument | `tolerance_pct=10.0` | tolerance_pct: float = 10.0, |
+| 90 | year | `2021` | _REFERENCE_YEAR = 2021 |
+| 703 | argument | `tolerance_pct=10.0` | tolerance_pct: float = 10.0, |
 
 ## `solar_resource/source_quality.py`
 
@@ -2206,8 +2106,8 @@ Total: **794** in **255** files (amount 72, argument 166, constant 210, default 
 
 | Line | Kind | Literal | Source |
 |---|---|---|---|
-| 474 | default | `wind_rose_sectors=12` | n_sectors = int(wake_cfg.get("wind_rose_sectors", 12)) |
-| 530 | default | `n_sectors=12` | n_sectors = int(rose_cfg.get("n_sectors", 12)) |
+| 484 | default | `wind_rose_sectors=12` | n_sectors = int(wake_cfg.get("wind_rose_sectors", 12)) |
+| 547 | default | `n_sectors=12` | n_sectors = int(rose_cfg.get("n_sectors", 12)) |
 
 ## `wind_resource/arco_assessment.py`
 
@@ -2221,24 +2121,14 @@ Total: **794** in **255** files (amount 72, argument 166, constant 210, default 
 
 | Line | Kind | Literal | Source |
 |---|---|---|---|
-| 55 | constant | `IEC_REFERENCE_AIR_DENSITY_KGM3=1.225` | IEC_REFERENCE_AIR_DENSITY_KGM3 = 1.225 |
-| 120 | argument | `cut_in_ms=3.0` | cut_in_ms: float = 3.0, |
-| 121 | argument | `cut_out_ms=25.0` | cut_out_ms: float = 25.0, |
-| 154 | rate | `0.01` | v = np.linspace(0.01, 30.0, 3000) |
-| 192 | rate | `0.38` | _K_STAR_SLOPE = 0.38 |
-| 193 | rate | `0.004` | _K_STAR_INTERCEPT = 0.004 |
-| 199 | rate | `0.1` | DEFAULT_TURBULENCE_INTENSITY = 0.10 |
-| 439 | rate | `0.01` | return (hi.wake_loss_pct - lo.wake_loss_pct) / d_ti * 0.01 |
-| 454 | argument | `ti_grid=(0.06, 0.08, 0.1, 0.12, 0.14)` | ti_grid: Sequence[float] = (0.06, 0.08, 0.10, 0.12, 0.14), |
-| 538 | field | `wind_measurement_pct=4.5` | wind_measurement_pct: float = 4.5 |
-| 539 | field | `long_term_pct=4.0` | long_term_pct: float = 4.0 |
-| 540 | field | `vertical_extrapolation_pct=3.0` | vertical_extrapolation_pct: float = 3.0 |
-| 541 | field | `horizontal_flow_pct=2.5` | horizontal_flow_pct: float = 2.5 |
-| 542 | field | `power_curve_pct=5.0` | power_curve_pct: float = 5.0 |
-| 543 | field | `wake_model_pct=3.0` | wake_model_pct: float = 3.0 |
-| 544 | field | `interannual_variability_pct=4.0` | interannual_variability_pct: float = 4.0 |
-| 652 | argument | `tolerance_pct=1.5` | tolerance_pct: float = 1.5, |
-| 705 | constant | `RECOMMENDED_P50_HAIRCUT_PCT=5.0` | RECOMMENDED_P50_HAIRCUT_PCT = 5.0 |
+| 56 | constant | `IEC_REFERENCE_AIR_DENSITY_KGM3=1.225` | IEC_REFERENCE_AIR_DENSITY_KGM3 = 1.225 |
+| 155 | rate | `0.01` | v = np.linspace(0.01, 30.0, 3000) |
+| 193 | rate | `0.38` | _K_STAR_SLOPE = 0.38 |
+| 194 | rate | `0.004` | _K_STAR_INTERCEPT = 0.004 |
+| 500 | rate | `0.01` | return (hi.wake_loss_pct - lo.wake_loss_pct) / d_ti * 0.01 |
+| 516 | argument | `ti_grid=(0.06, 0.08, 0.1, 0.12, 0.14)` | ti_grid: Sequence[float] = (0.06, 0.08, 0.10, 0.12, 0.14), |
+| 706 | argument | `tolerance_pct=1.5` | tolerance_pct: float = 1.5, |
+| 759 | constant | `RECOMMENDED_P50_HAIRCUT_PCT=5.0` | RECOMMENDED_P50_HAIRCUT_PCT = 5.0 |
 
 ## `wind_resource/cashflow_adapter.py`
 
@@ -2258,12 +2148,6 @@ Total: **794** in **255** files (amount 72, argument 166, constant 210, default 
 | Line | Kind | Literal | Source |
 |---|---|---|---|
 | 488 | default | `or=1` | life_years=life_years or 1, |
-
-## `wind_resource/era5_fetcher.py`
-
-| Line | Kind | Literal | Source |
-|---|---|---|---|
-| 393 | argument | `hub_height=150.0` | self, df: pd.DataFrame, hub_height: float = 150.0 |
 
 ## `wind_resource/era5_grid.py`
 
@@ -2296,7 +2180,6 @@ Total: **794** in **255** files (amount 72, argument 166, constant 210, default 
 | 541 | rate | `0.02` | fill_ratio = max(0.02, min(1.0, buildable_area / max(bbox_area, 1e-9))) |
 | 544 | rate | `0.1` | aspect = max(0.1, min(10.0, dx / dy)) |
 | 565 | default | `or=1` | min_needed = max(1, int(n_turbines or 1)) |
-| 778 | argument | `turbulence_intensity=0.1` | turbulence_intensity: float = 0.10, |
 | 779 | argument | `max_iterations=200` | max_iterations: int = 200, |
 | 781 | argument | `default_sectors=12` | default_sectors: int = 12, |
 
@@ -2321,13 +2204,8 @@ Total: **794** in **255** files (amount 72, argument 166, constant 210, default 
 | Line | Kind | Literal | Source |
 |---|---|---|---|
 | 50 | rate | `0.99` | if rated_kw > 0 and p >= 0.99 * rated_kw: |
-| 96 | field | `cut_in_ms=3.0` | cut_in_ms: float = 3.0 |
-| 98 | field | `cut_out_ms=25.0` | cut_out_ms: float = 25.0 |
-| 166 | argument | `hub_height_m=100.0` | hub_height_m: float = 100.0, |
-| 219 | argument | `cut_in_ms=3.0` | cut_in_ms: float = 3.0, |
-| 220 | argument | `cut_out_ms=25.0` | cut_out_ms: float = 25.0, |
-| 245 | argument | `rated_tol_pct=5.0` | def validate_power_curve(pc: PowerCurve, *, rated_tol_pct: float = 5.0) -> List[str]: |
-| 470 | argument | `air_density_kgm3=1.225` | air_density_kgm3: float = 1.225, |
+| 276 | argument | `rated_tol_pct=5.0` | def validate_power_curve(pc: PowerCurve, *, rated_tol_pct: float = 5.0) -> List[str]: |
+| 503 | argument | `air_density_kgm3=1.225` | air_density_kgm3: float = 1.225, |
 
 ## `wind_resource/synthetic_mcp_measurement.py`
 
