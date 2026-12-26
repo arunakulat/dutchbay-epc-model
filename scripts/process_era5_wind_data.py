@@ -31,6 +31,15 @@ import numpy as np
 import pandas as pd
 import yaml
 
+from wind_resource.era5_retrieval import (
+    assert_unique_timestamps,
+    compute_bounded_wind_shear,
+    is_bool_like,
+    load_shear_defaults,
+    select_nearest_era5_cell,
+    validate_lat_lon,
+)
+
 if TYPE_CHECKING:
     import xarray as xr
 
@@ -82,9 +91,16 @@ def load_era5_netcdf(filepath: str) -> Tuple["xr.Dataset", str]:
     elif "valid_time" in ds.coords:
         time_dim = "valid_time"
     else:
+        ds.close()
         raise ValueError(
             f"Cannot find time dimension. Available coords: {list(ds.coords)}"
         )
+
+    try:
+        assert_unique_timestamps(ds[time_dim].values, where=f"ERA5 NetCDF {filepath}")
+    except Exception:
+        ds.close()
+        raise
 
     print(f"✓ Time dimension: {time_dim}")
     print(f"✓ Time range: {ds[time_dim].values[0]} to {ds[time_dim].values[-1]}")
@@ -105,22 +121,33 @@ def extrapolate_to_hub_height(
     h_high: float,
     h_target: float,
 ) -> Tuple[np.ndarray, np.ndarray]:
+    """Extrapolate wind speed to target height using config-bounded power-law shear.
+
+    Non-finite ratios (0/0 NaN and single-level calm +/-inf) fall back to
+    ``alpha_default`` from ``wind_resource/config/era5_config.yaml`` before clipping to
+    ``[alpha_min, alpha_max]`` (#2912, ARCH-01).
     """
-    Extrapolate wind speed to target height using power law.
-
-    Power law: ws(h) = ws(href) * (h/href)^alpha
-    Alpha (wind shear coefficient) calculated from two known heights.
-    """
-    # Calculate alpha from two known heights
-    with np.errstate(divide="ignore", invalid="ignore"):
-        alpha = np.log(ws_high / ws_low) / np.log(h_high / h_low)
-
-    # Constrain alpha to reasonable range (0.05 to 0.40 for coastal areas)
-    alpha = np.clip(alpha, 0.05, 0.40)
-
-    # Extrapolate to target height
-    ws_target = ws_high * (h_target / h_high) ** alpha
-
+    if (
+        is_bool_like(h_target)
+        or not isinstance(h_target, (int, float, np.number))
+        or not np.isfinite(float(h_target))
+        or float(h_target) <= 0.0
+    ):
+        raise ValueError(f"h_target must be a positive finite number, got {h_target!r}")
+    shear = load_shear_defaults()
+    alpha = compute_bounded_wind_shear(
+        ws_low,
+        ws_high,
+        h_low=h_low,
+        h_high=h_high,
+        alpha_min=shear["alpha_min"],
+        alpha_max=shear["alpha_max"],
+        alpha_default=shear["alpha_default"],
+    )
+    ws_target = (
+        np.asarray(ws_high, dtype="float64")
+        * (float(h_target) / float(h_high)) ** alpha
+    )
     return ws_target, alpha
 
 
@@ -132,12 +159,15 @@ def process_turbine_location(
     lon: float,
     hub_height_m: float,
 ) -> Tuple[pd.DataFrame, WindStats]:
-    """Process wind data for a single turbine location."""
-    print(f"Processing {turbine_id} at ({lat:.6f}, {lon:.6f})")
+    """Process wind data for a single turbine location at its nearest ERA5 grid cell."""
+    lat_f, lon_f = validate_lat_lon(lat, lon, where=f"turbine {turbine_id}")
+    print(f"Processing {turbine_id} at ({lat_f:.6f}, {lon_f:.6f})")
 
-    # Select nearest grid point
-    # ERA5 timeseries data is already extracted for a single point
-    location_data = ds
+    # Select nearest (latitude, longitude) grid cell for multi-cell ERA5 NetCDFs (#2912).
+    location_data = select_nearest_era5_cell(ds, lat_f, lon_f)
+    timestamps = assert_unique_timestamps(
+        location_data[time_dim].values, where=f"turbine {turbine_id}"
+    )
 
     # Check available variables
     available_vars = list(location_data.data_vars)
@@ -160,11 +190,27 @@ def process_turbine_location(
             f"Cannot find required wind variables. Available: {available_vars}"
         )
 
-    # Extract wind components
-    u100 = location_data[u100_var].values
-    v100 = location_data[v100_var].values
-    u10 = location_data[u10_var].values
-    v10 = location_data[v10_var].values
+    assert u100_var is not None and v100_var is not None
+    assert u10_var is not None and v10_var is not None
+
+    def _extract_1d(var_name: str) -> np.ndarray:
+        arr = np.asarray(location_data[var_name].values, dtype="float64")
+        if arr.ndim != 1 or len(arr) != len(timestamps):
+            raise ValueError(
+                f"Variable {var_name!r} for {turbine_id} has shape {arr.shape}; "
+                f"expected 1-D ({len(timestamps)},)"
+            )
+        if not np.all(np.isfinite(arr)):
+            raise ValueError(
+                f"Variable {var_name!r} for {turbine_id} contains non-finite values"
+            )
+        return arr
+
+    # Extract 1-D wind components
+    u100 = _extract_1d(u100_var)
+    v100 = _extract_1d(v100_var)
+    u10 = _extract_1d(u10_var)
+    v10 = _extract_1d(v10_var)
 
     # Calculate wind speeds
     ws100 = calculate_wind_speed(u100, v100)
@@ -176,10 +222,10 @@ def process_turbine_location(
     # Create dataframe
     df = pd.DataFrame(
         {
-            "timestamp": location_data[time_dim].values,
+            "timestamp": timestamps,
             "turbine_id": turbine_id,
-            "latitude": lat,
-            "longitude": lon,
+            "latitude": lat_f,
+            "longitude": lon_f,
             "ws_10m": ws10,
             "ws_100m": ws100,
             "ws_hub": ws_hub,
@@ -192,8 +238,8 @@ def process_turbine_location(
     # Calculate statistics
     stats = WindStats(
         turbine_id=turbine_id,
-        latitude=lat,
-        longitude=lon,
+        latitude=lat_f,
+        longitude=lon_f,
         hub_height_m=float(hub_height_m),
         mean_ws_hub=float(np.mean(ws_hub)),
         std_ws_hub=float(np.std(ws_hub)),
@@ -247,7 +293,12 @@ def load_hub_height(layout_file: str) -> float:
     """
     turbine = _layout_holder(layout_file).get("turbine")
     raw = turbine.get("hub_height_m") if isinstance(turbine, Mapping) else None
-    if isinstance(raw, bool) or not isinstance(raw, (int, float)) or raw <= 0:
+    if (
+        is_bool_like(raw)
+        or not isinstance(raw, (int, float, np.number))
+        or not np.isfinite(float(raw))
+        or float(raw) <= 0.0
+    ):
         raise ValueError(
             f"{layout_file}: turbine.hub_height_m must be a positive number beside the "
             f"layout (got {raw!r}); no hub height is assumed"
@@ -282,12 +333,20 @@ def load_turbine_layout(
             raise ValueError(
                 f"{layout_file}: layout.turbines[{i}] needs id, lat_deg and lon_deg"
             )
-        tid = str(t["id"])
+        raw_id = t["id"]
+        if is_bool_like(raw_id) or raw_id is None or not str(raw_id).strip():
+            raise ValueError(
+                f"{layout_file}: layout.turbines[{i}] id must be non-empty, got {raw_id!r}"
+            )
+        tid = str(raw_id).strip()
         if tid in counted or tid in skipped:
             raise ValueError(f"{layout_file}: turbine id {tid!r} repeats")
+        lat_f, lon_f = validate_lat_lon(
+            t["lat_deg"], t["lon_deg"], where=f"{layout_file}: turbine {tid}"
+        )
         role = str(t.get("role", COUNTED_ROLE))
         if role == COUNTED_ROLE:
-            counted[tid] = (float(t["lat_deg"]), float(t["lon_deg"]))
+            counted[tid] = (lat_f, lon_f)
         elif role == "external_waker":
             skipped.append(tid)
         else:
