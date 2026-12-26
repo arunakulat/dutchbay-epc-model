@@ -393,3 +393,46 @@ def test_lifecycle_markdown_binary_skip_symlink_and_remote_guard(
                 delete_remote_branches=True,
             )
     assert calls == []
+
+
+def test_scenario_lifecycle_cli_refuses_omegaconf_interpolation_without_leaking_env_secret(
+    tmp_path: Path,
+) -> None:
+    """#2909: scripts/scenario_lifecycle.py blocks ${...} interpolation and never leaks env secrets."""
+    import os
+
+    sentinel = "SENTINEL_LIFECYCLE_JWT_SECRET_DO_NOT_LEAK_2909"
+    env = {**os.environ, "DUTCHBAY_JWT_SECRET": sentinel}
+    cmd = [sys.executable, str(REPO / "scripts" / "scenario_lifecycle.py")]
+
+    payloads = [
+        [
+            "plan",
+            "--scenarios",
+            "a.yaml",
+            "--out",
+            str(tmp_path / "${oc.env:DUTCHBAY_JWT_SECRET}.json"),
+        ],
+        [
+            "command=plan",
+            "scenarios=a.yaml",
+            f"out={tmp_path}/${{oc.env:DUTCHBAY_JWT_SECRET}}.json",
+        ],
+        ["apply", "--plan", "p.json", "--approve", "${oc.env:DUTCHBAY_JWT_SECRET}"],
+        ["command=${oc.env:DUTCHBAY_JWT_SECRET}"],
+    ]
+    for cli_args in payloads:
+        res = subprocess.run(
+            [*cmd, *cli_args],
+            cwd=tmp_path,
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert res.returncode != 0
+        assert sentinel not in res.stdout
+        assert sentinel not in res.stderr
+        assert "interpolation syntax" in res.stderr
+    for created in tmp_path.rglob("*"):
+        assert sentinel not in str(created)

@@ -17,7 +17,7 @@ import json
 import sys
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Dict, List, Optional, Sequence
+from typing import Any, Dict, List, Mapping, Optional, Sequence
 
 from omegaconf import OmegaConf
 from omegaconf.errors import OmegaConfBaseException
@@ -121,16 +121,50 @@ def _plan_from_cfg(cfg: LifecycleCliConfig) -> DeletionPlan:
     return plan_scenario_deletion(files, repo_root=Path(cfg.repo_root))
 
 
+def _reject_interpolation_values(value: Any) -> None:
+    """Refuse OmegaConf ``${...}`` interpolation tokens across raw/unmerged containers (#2909)."""
+    if isinstance(value, str):
+        if "${" in value:
+            raise ScenarioLifecycleError(
+                "interpolation syntax is not allowed in CLI arguments"
+            )
+    elif isinstance(value, Mapping):
+        for k, v in value.items():
+            _reject_interpolation_values(k)
+            _reject_interpolation_values(v)
+    elif isinstance(value, (list, tuple)):
+        for item in value:
+            _reject_interpolation_values(item)
+
+
+def _parse_cli_config(raw_args: Sequence[str]) -> LifecycleCliConfig:
+    """Parse CLI args into :class:`LifecycleCliConfig` with ``resolve=False`` (#2909)."""
+    for token in raw_args:
+        if "${" in token:
+            raise ScenarioLifecycleError(
+                "interpolation syntax is not allowed in CLI arguments"
+            )
+    overrides = _normalize_argv(raw_args)
+    for override in overrides:
+        if "${" in override:
+            raise ScenarioLifecycleError(
+                "interpolation syntax is not allowed in CLI arguments"
+            )
+    cli_conf = OmegaConf.from_dotlist(overrides)
+    _reject_interpolation_values(OmegaConf.to_container(cli_conf, resolve=False))
+    merged = OmegaConf.merge(OmegaConf.structured(LifecycleCliConfig), cli_conf)
+    raw_container = OmegaConf.to_container(merged, resolve=False)
+    if not isinstance(raw_container, dict):
+        raise ScenarioLifecycleError("CLI arguments must form a configuration mapping")
+    _reject_interpolation_values(raw_container)
+    return LifecycleCliConfig(**{str(k): v for k, v in raw_container.items()})
+
+
 def main(argv: Optional[Sequence[str]] = None) -> int:
     """Execute ``plan`` or ``apply`` using OmegaConf with JSON-first stdout."""
     raw = list(sys.argv[1:] if argv is None else argv)
     try:
-        overrides = _normalize_argv(raw)
-        base = OmegaConf.structured(LifecycleCliConfig)
-        cfg = OmegaConf.to_object(
-            OmegaConf.merge(base, OmegaConf.from_dotlist(overrides))
-        )
-        assert isinstance(cfg, LifecycleCliConfig)
+        cfg = _parse_cli_config(raw)
 
         if cfg.command == "plan":
             plan = _plan_from_cfg(cfg)
@@ -180,9 +214,14 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         raise ScenarioLifecycleError(
             f"command must be plan or apply (got {cfg.command!r})"
         )
+    except OmegaConfBaseException as exc:
+        print(
+            f"error: invalid CLI arguments ({type(exc).__name__})",
+            file=sys.stderr,
+        )
+        return 2
     except (
         ScenarioLifecycleError,
-        OmegaConfBaseException,
         json.JSONDecodeError,
         OSError,
         ValueError,
