@@ -439,8 +439,24 @@ def test_covenant_without_a_usable_target_is_refused(target: Any) -> None:
         "min_dscr": 1.5,
         "balloon_remaining": 0.0,
     }
-    with pytest.raises(PipelineValidationError, match="Financing_Terms.target_dscr"):
+    with pytest.raises(PipelineValidationError, match="own target_dscr"):
         _build_debt_covenant_snapshot(config, _with_covenant_sources(debt_result))
+
+
+@pytest.mark.parametrize("block", ["Financing_Terms", "financing", "debt"])
+def test_the_covenant_is_the_target_that_the_debt_was_sized_on(block: str) -> None:
+    """The short blocks used to be judged against 1.30, whatever they stated (#2697)."""
+    terms = {"target_dscr": 1.4, "debt_ratio": 0.6, "tenor_years": 12}
+    debt_result: dict[str, Any] = {
+        "dscr_periods": [_covenant_period(0, 1.35, 1, 0, 1.35)],
+        "min_dscr": 1.35,
+        "balloon_remaining": 0.0,
+    }
+    snap = _build_debt_covenant_snapshot(
+        {block: terms, "capex": {"usd_total": 1.0e8}},
+        _with_covenant_sources(debt_result),
+    )
+    assert snap.dscr_threshold == 1.4 and snap.years_below_threshold == 1
 
 
 def test_covenant_skips_none_and_nonnumeric_and_inf() -> None:
