@@ -1,0 +1,14 @@
+# @package _global_
+# Run-level Hydra technology comparison preset (#2033, #2881).
+# Compares the canonical 2032 14-pad waked wind scenarios against hybrid/BESS baselines
+# without mutating any single-scenario schema.
+tech_comparison:
+  scenarios:
+    - label: "DutchBay T15 Representative SPV (9.5 MW Wind + 0.5 MW Held BESS, 2032 waked)"
+      config: scenarios/dutchbay_spv_t15_10mw_2032.yaml
+    - label: "Standalone Wind SPV (9.5 MW Wind + 0.5 MW Held BESS, 2032 waked)"
+      config: scenarios/blue_whale_wind_10mw_2032.yaml
+    - label: "DutchBay Hybrid Wind + BESS (2025Q4 baseline)"
+      config: scenarios/dutchbay_hybrid_bess_2025Q4.yaml
+    - label: "CEB BESS 10 MW Capacity Charge (standalone reference)"
+      config: scenarios/ceb_bess_10mw_capacity_charge.yaml

@@ -1,5 +1,12 @@
 # ═══════════════════════════════════════════════════════════════════════════════
-# DutchBay Wind SPV — Representative 1 of 13 SPVs (Turbine 15, Option A basis)
+# DutchBay Wind SPV — Standalone Unwaked 130 m Lot 5B Basis (T15, 0.48756 CF)
+# ═══════════════════════════════════════════════════════════════════════════════
+# OWNER DECISION #4 (25 Dec 2026, #2881):
+#   This file preserves the historical Standalone Unwaked 130 m Lot 5B Basis
+#   (capacity_factor: 0.48756). For contiguous 14-pad array modelling, it is
+#   superseded by canonical scenarios/dutchbay_spv_t15_10mw_2032.yaml
+#   (capacity_factor: 0.454035, 150 m 14-pad PyWake waked Edit-01 basis).
+#   Numeric inputs and KPIs below are intentionally preserved unchanged.
 # ═══════════════════════════════════════════════════════════════════════════════
 # Aligned to scenarios/blue_whale_wind_lot5b_2026.yaml (19/20 Dec 2026, #2541):
 # 9.5 MW wind + 0.5 MW / 0.5 MWh held BESS = 10.0 MW SPV export cap, 2032-04-01 COD,

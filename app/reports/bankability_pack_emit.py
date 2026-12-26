@@ -42,6 +42,7 @@ from datetime import date, datetime
 from pathlib import Path
 from typing import Any, Literal
 
+import numpy as np
 from pydantic import (
     BaseModel,
     ConfigDict,
@@ -90,11 +91,17 @@ from finance.debt_v14 import (
     recorded_facilities_block,
     solve_seasonal_sculpted_debt,
 )
+from finance.event_calendar_v14 import resolve_event_calendar
+from finance.period_grid_v14 import PeriodGrid
 from finance.pillar_two_globe import (
     PillarTwoAnnualInput,
     PillarTwoGlobeOverlaySpec,
     PillarTwoOverlayError,
     evaluate_pillar_two_overlay,
+)
+from finance.subperiod_coverage_v14 import COVENANT_USE as SUBPERIOD_COVENANT_USE
+from finance.subperiod_coverage_v14 import (
+    build_subperiod_coverage,
 )
 
 PACK_SCHEMA_ID: Literal["dutchbay.bankability_pack.v1"] = "dutchbay.bankability_pack.v1"
@@ -110,8 +117,16 @@ _ALLOWED_SECTIONS: frozenset[str] = frozenset(
         "mrm_pma_register",
         "pillar_two_globe",
         "seasonal_sculpting",
+        "subperiod_coverage",
     }
 )
+_SUBPERIOD_CONSERVATION_TOL_USD = (
+    1e-6  # arch01: annual-to-subperiod cashflow conservation tolerance (USD)
+)
+_SUBPERIOD_CONSERVATION_REL_TOL = (
+    1e-9  # arch01: IEEE-754 relative conservation scaling factor
+)
+_VALID_SUBPERIOD_RESOLUTIONS: frozenset[str] = frozenset({"quarterly", "annual"})
 _BENCHMARK_KPI_KEYS: tuple[str, ...] = (
     "project_irr_pct",
     "equity_irr_pct",
@@ -511,6 +526,302 @@ def _eval_benchmark_qualification(
     return verified.model_dump(mode="json")
 
 
+def _require_real_float(value: Any, *, label: str) -> float:
+    if isinstance(value, (bool, np.bool_)) or not isinstance(
+        value, (int, float, np.integer, np.floating)
+    ):
+        raise BankabilityPackError(
+            f"{label} must be a finite real number; got {value!r}"
+        )
+    out = float(value)
+    if not math.isfinite(out):
+        raise BankabilityPackError(
+            f"{label} must be a finite real number; got {value!r}"
+        )
+    return out
+
+
+def _require_real_int(value: Any, *, label: str) -> int:
+    if isinstance(value, (bool, np.bool_)) or not isinstance(value, (int, np.integer)):
+        raise BankabilityPackError(f"{label} must be an integer; got {value!r}")
+    return int(value)
+
+
+def _require_year_int(value: Any, *, label: str) -> int:
+    num = _require_real_float(value, label=label)
+    if not num.is_integer():
+        raise BankabilityPackError(f"{label} must be an integer year; got {value!r}")
+    return int(round(num))
+
+
+def _subperiod_tol_usd(reference_abs_scale: float) -> float:
+    return max(
+        _SUBPERIOD_CONSERVATION_TOL_USD,
+        _SUBPERIOD_CONSERVATION_REL_TOL * max(abs(reference_abs_scale), 1.0),
+    )
+
+
+def _eval_subperiod_coverage(
+    pack: Mapping[str, Any],
+    scenario: Mapping[str, Any],
+    pipeline_result: Mapping[str, Any] | None,
+    *,
+    enabled_override: bool = False,
+) -> dict[str, Any] | None:
+    if not isinstance(enabled_override, bool):
+        raise BankabilityPackError(
+            "subperiod_coverage_enabled must be a boolean; " f"got {enabled_override!r}"
+        )
+    raw_block = _lookup_block(pack, scenario, "subperiod_coverage")
+    if enabled_override:
+        block_map = (
+            _require_mapping(raw_block, label="subperiod_coverage")
+            if raw_block is not None
+            else {}
+        )
+    else:
+        opt_block = _check_required_enabled(raw_block, label="subperiod_coverage")
+        if opt_block is None:
+            return None
+        block_map = dict(opt_block)
+
+    res_nested = (
+        pipeline_result.get("scenario_result")
+        if isinstance(pipeline_result, Mapping)
+        and isinstance(pipeline_result.get("scenario_result"), Mapping)
+        else None
+    )
+    debt_raw = block_map.get("debt_result")
+    if debt_raw is None and pipeline_result is not None:
+        debt_raw = pipeline_result.get("debt_result")
+    if debt_raw is None and res_nested is not None:
+        debt_raw = res_nested.get("debt_result")
+    if not isinstance(debt_raw, Mapping):
+        raise BankabilityPackError(
+            "subperiod_coverage requires a debt_result mapping from the pipeline or config"
+        )
+
+    rows_raw = block_map.get("coverage_rows")
+    if rows_raw is None and pipeline_result is not None:
+        rows_raw = pipeline_result.get("coverage_rows")
+    if rows_raw is None and isinstance(debt_raw, Mapping):
+        rows_raw = debt_raw.get("coverage_rows")
+    if rows_raw is None and pipeline_result is not None:
+        rows_raw = pipeline_result.get("annual_rows")
+    if rows_raw is None and res_nested is not None:
+        rows_raw = res_nested.get("annual_rows")
+    if isinstance(rows_raw, (str, bytes, bytearray, Mapping)) or not isinstance(
+        rows_raw, Sequence
+    ):
+        raise BankabilityPackError(
+            "subperiod_coverage requires levered coverage_rows matching debt_result"
+        )
+
+    raw_resolution = block_map.get("resolution", "quarterly")
+    if not isinstance(raw_resolution, str):
+        raise BankabilityPackError(
+            "subperiod_coverage.resolution must be a string ('quarterly' or 'annual'); "
+            f"got {raw_resolution!r}"
+        )
+    resolution = raw_resolution.strip().lower()
+    if resolution not in _VALID_SUBPERIOD_RESOLUTIONS:
+        raise BankabilityPackError(
+            f"subperiod_coverage.resolution must be 'quarterly' or 'annual'; got {resolution!r}"
+        )
+    periods_per_year = (
+        4  # arch01: calendar quarters per year
+        if resolution == "quarterly"
+        else 1  # arch01: annual period count per year
+    )
+    grid = PeriodGrid(resolution=resolution, periods_per_year=periods_per_year)
+    cal_cfg: Mapping[str, Any] = (
+        {
+            "cashflow": {
+                "resolution": resolution,
+                "event_calendar": block_map["event_calendar"],
+            }
+        }
+        if "event_calendar" in block_map and block_map["event_calendar"] is not None
+        else {"cashflow": {"resolution": resolution}}
+    )
+    try:
+        calendar = resolve_event_calendar(dict(cal_cfg), grid)
+        if calendar is None:
+            raise BankabilityPackError(
+                "subperiod_coverage could not resolve an event calendar"
+            )
+        cov = build_subperiod_coverage(
+            rows_raw,
+            debt_raw,
+            calendar,
+            profile=block_map.get("profile"),
+        )
+    except (ValueError, KeyError, TypeError, IndexError) as exc:
+        raise BankabilityPackError(f"subperiod_coverage failed: {exc}") from exc
+
+    try:
+        cfads_by_year: dict[int, float] = {}
+        ds_by_year: dict[int, float] = {}
+        for idx, p in enumerate(cov.periods):
+            if not isinstance(p, Mapping):
+                raise BankabilityPackError(
+                    f"subperiod_coverage period[{idx}] must be a mapping"
+                )
+            yr_raw = p.get("year")
+            if yr_raw is None:
+                raise BankabilityPackError(
+                    f"subperiod_coverage period[{idx}] is missing required 'year'"
+                )
+            yr = _require_year_int(
+                yr_raw, label=f"subperiod_coverage.periods[{idx}].year"
+            )
+            raw_cfads = p.get("cfads_usd")
+            cfads_val = (
+                0.0
+                if raw_cfads is None
+                else _require_real_float(
+                    raw_cfads, label=f"subperiod_coverage.periods[{idx}].cfads_usd"
+                )
+            )
+            raw_ds = p.get("scheduled_service_usd")
+            ds_val = (
+                0.0
+                if raw_ds is None
+                else _require_real_float(
+                    raw_ds,
+                    label=f"subperiod_coverage.periods[{idx}].scheduled_service_usd",
+                )
+            )
+            cfads_sum = cfads_by_year.get(yr, 0.0) + cfads_val
+            ds_sum = ds_by_year.get(yr, 0.0) + ds_val
+            if not math.isfinite(cfads_sum) or not math.isfinite(ds_sum):
+                raise BankabilityPackError(
+                    f"subperiod_coverage accumulated non-finite totals for year {yr}"
+                )
+            cfads_by_year[yr] = cfads_sum
+            ds_by_year[yr] = ds_sum
+
+        period_map_raw = debt_raw.get("annual_row_debt_period_map")
+        if (
+            isinstance(period_map_raw, (str, bytes, bytearray, Mapping))
+            or not isinstance(period_map_raw, Sequence)
+            or not period_map_raw
+        ):
+            raise BankabilityPackError(
+                "subperiod_coverage requires a non-empty annual_row_debt_period_map"
+            )
+        service_total_raw = debt_raw.get("debt_service_total")
+        if service_total_raw is None:
+            service_total: list[Any] = []
+        elif isinstance(
+            service_total_raw, (str, bytes, bytearray, Mapping)
+        ) or not isinstance(service_total_raw, Sequence):
+            raise BankabilityPackError(
+                "subperiod_coverage debt_service_total must be a sequence"
+            )
+        else:
+            service_total = list(service_total_raw)
+
+        covered_years: set[int] = set()
+        max_cfads_err = 0.0
+        max_ds_err = 0.0
+        for map_idx, entry in enumerate(period_map_raw):
+            if not isinstance(entry, Mapping):
+                raise BankabilityPackError(
+                    f"annual_row_debt_period_map[{map_idx}] must be a mapping"
+                )
+            row_idx = _require_real_int(
+                entry.get("annual_row_index"),
+                label=f"annual_row_debt_period_map[{map_idx}].annual_row_index",
+            )
+            if not (0 <= row_idx < len(rows_raw)):
+                raise BankabilityPackError(
+                    f"annual_row_debt_period_map[{map_idx}].annual_row_index={row_idx} "
+                    f"is out of bounds for coverage_rows length {len(rows_raw)}"
+                )
+            row = rows_raw[row_idx]
+            if not isinstance(row, Mapping):
+                raise BankabilityPackError(
+                    f"coverage_rows[{row_idx}] must be a mapping"
+                )
+            row_yr_raw = row.get("year", row_idx + 1)
+            if row_yr_raw is None:
+                raise BankabilityPackError(
+                    f"coverage_rows[{row_idx}].year must not be None"
+                )
+            yr = _require_year_int(row_yr_raw, label=f"coverage_rows[{row_idx}].year")
+            if yr not in cfads_by_year:
+                raise BankabilityPackError(
+                    f"subperiod_coverage is missing sub-period records for year {yr}"
+                )
+            covered_years.add(yr)
+            want_cfads = _require_real_float(
+                entry.get("cfads_usd"),
+                label=f"annual_row_debt_period_map[{map_idx}].cfads_usd",
+            )
+            cfads_err = abs(cfads_by_year[yr] - want_cfads)
+            cfads_tol = _subperiod_tol_usd(want_cfads)
+            if not math.isfinite(cfads_err) or cfads_err >= cfads_tol:
+                raise BankabilityPackError(
+                    f"subperiod_coverage annual CFADS conservation failed for year {yr} "
+                    f"(err={cfads_err:.3e}, tol={cfads_tol:.3e})"
+                )
+            max_cfads_err = max(max_cfads_err, cfads_err)
+
+            debt_period = _require_real_int(
+                entry.get("debt_period"),
+                label=f"annual_row_debt_period_map[{map_idx}].debt_period",
+            )
+            if 0 <= debt_period < len(service_total):
+                raw_want_ds = service_total[debt_period]
+                want_ds = (
+                    0.0
+                    if raw_want_ds is None
+                    else _require_real_float(
+                        raw_want_ds, label=f"debt_service_total[{debt_period}]"
+                    )
+                )
+                ds_err = abs(ds_by_year[yr] - want_ds)
+                ds_tol = _subperiod_tol_usd(want_ds)
+                if not math.isfinite(ds_err) or ds_err >= ds_tol:
+                    raise BankabilityPackError(
+                        "subperiod_coverage annual debt-service conservation failed "
+                        f"for year {yr} (err={ds_err:.3e}, tol={ds_tol:.3e})"
+                    )
+                max_ds_err = max(max_ds_err, ds_err)
+
+        uncovered = sorted(set(cfads_by_year) - covered_years)
+        if uncovered:
+            raise BankabilityPackError(
+                "subperiod_coverage annual_row_debt_period_map does not cover "
+                f"period year(s): {uncovered}"
+            )
+    except BankabilityPackError:
+        raise
+    except (ValueError, KeyError, TypeError, IndexError) as exc:
+        raise BankabilityPackError(
+            f"subperiod_coverage conservation check failed: {exc}"
+        ) from exc
+
+    assumptions_dict = dict(cov.assumptions)
+    warnings = [SUBPERIOD_COVENANT_USE]
+    for kind in sorted(assumptions_dict):
+        warnings.append(f"assumed_dates:{kind}: {assumptions_dict[kind]}")
+    return {
+        "covenant_use": cov.covenant_use,
+        "replaces_annual_min_dscr": False,
+        "resolution": grid.resolution,
+        "periods_per_year": grid.periods_per_year,
+        "period_count": len(cov.periods),
+        "min_subperiod_dscr": cov.min_subperiod_dscr,
+        "assumptions": assumptions_dict,
+        "warnings": warnings,
+        "max_cfads_conservation_err_usd": max_cfads_err,
+        "max_debt_service_conservation_err_usd": max_ds_err,
+        "periods": [dict(p) for p in cov.periods],
+    }
+
+
 class BankabilityPackReceipt(BaseModel):
     """Tamper-evident sealed receipt bundling evaluated 2026 bankability surfaces."""
 
@@ -580,8 +891,14 @@ def build_bankability_pack(
     pipeline_result: Mapping[str, Any] | None = None,
     config_sha256_hex: str | None = None,
     engine_ver: str | None = None,
+    subperiod_coverage_enabled: bool = False,
 ) -> BankabilityPackReceipt:
     """Build and SHA-256 seal a ``BankabilityPackReceipt`` across active surfaces."""
+    if not isinstance(subperiod_coverage_enabled, bool):
+        raise BankabilityPackError(
+            "subperiod_coverage_enabled must be a boolean; "
+            f"got {subperiod_coverage_enabled!r}"
+        )
     scenario = _require_mapping(
         _to_plain_container(scenario_config), label="scenario_config"
     )
@@ -686,6 +1003,15 @@ def build_bankability_pack(
     if bm_out is not None:
         sections["benchmark_qualification"] = bm_out
 
+    subperiod_out = _eval_subperiod_coverage(
+        pack,
+        scenario,
+        res,
+        enabled_override=subperiod_coverage_enabled,
+    )
+    if subperiod_out is not None:
+        sections["subperiod_coverage"] = subperiod_out
+
     included = tuple(sorted(sections.keys()))
     unsigned: dict[str, Any] = {
         "schema_id": PACK_SCHEMA_ID,
@@ -721,6 +1047,7 @@ def emit_bankability_pack(
     pipeline_result: Mapping[str, Any] | None = None,
     config_sha256_hex: str | None = None,
     engine_ver: str | None = None,
+    subperiod_coverage_enabled: bool = False,
 ) -> BankabilityPackReceipt:
     """Build and atomically write ``bankability_pack.json`` to a regular non-symlink path."""
     target = _validate_target_file(output_path, label="bankability pack path")
@@ -733,6 +1060,7 @@ def emit_bankability_pack(
         pipeline_result=pipeline_result,
         config_sha256_hex=config_sha256_hex,
         engine_ver=engine_ver,
+        subperiod_coverage_enabled=subperiod_coverage_enabled,
     )
     payload = (
         json.dumps(
@@ -870,6 +1198,69 @@ def _verify_nested_sections(sections: Mapping[str, dict[str, Any]]) -> None:
                 "facility_inputs must keep authenticated_lender_commitment=False, "
                 "finance_eligible=False and used_by_model=False"
             )
+    if "subperiod_coverage" in sections:
+        sub = sections["subperiod_coverage"]
+        if (
+            sub.get("covenant_use") != SUBPERIOD_COVENANT_USE
+            or sub.get("replaces_annual_min_dscr") is not False
+        ):
+            raise BankabilityPackError(
+                "subperiod_coverage must preserve non-covenant COVENANT_USE "
+                "and replaces_annual_min_dscr=False"
+            )
+        resolution = sub.get("resolution")
+        if (
+            type(resolution) is not str
+            or resolution not in _VALID_SUBPERIOD_RESOLUTIONS
+        ):
+            raise BankabilityPackError(
+                "subperiod_coverage.resolution must be 'quarterly' or 'annual'; "
+                f"got {resolution!r}"
+            )
+        periods = sub.get("periods")
+        if not isinstance(periods, list):
+            raise BankabilityPackError("subperiod_coverage.periods must be a list")
+        period_count = sub.get("period_count")
+        if (
+            isinstance(period_count, (bool, np.bool_))
+            or type(period_count) is not int
+            or period_count != len(periods)
+        ):
+            raise BankabilityPackError(
+                "subperiod_coverage.period_count must equal len(periods)"
+            )
+        cfads_scale = 1.0
+        ds_scale = 1.0
+        for p in periods:
+            if not isinstance(p, Mapping):
+                continue
+            raw_c = p.get("cfads_usd")
+            if (
+                not isinstance(raw_c, (bool, np.bool_))
+                and isinstance(raw_c, (int, float, np.integer, np.floating))
+                and math.isfinite(float(raw_c))
+            ):
+                cfads_scale += abs(float(raw_c))
+            raw_d = p.get("scheduled_service_usd")
+            if (
+                not isinstance(raw_d, (bool, np.bool_))
+                and isinstance(raw_d, (int, float, np.integer, np.floating))
+                and math.isfinite(float(raw_d))
+            ):
+                ds_scale += abs(float(raw_d))
+        for err_key, scale in (
+            ("max_cfads_conservation_err_usd", cfads_scale),
+            ("max_debt_service_conservation_err_usd", ds_scale),
+        ):
+            err_val = _require_real_float(
+                sub.get(err_key), label=f"subperiod_coverage.{err_key}"
+            )
+            tol = _subperiod_tol_usd(scale)
+            if err_val < 0.0 or err_val >= tol:
+                raise BankabilityPackError(
+                    f"subperiod_coverage.{err_key}={err_val!r} is out of bounds "
+                    f"[0, {tol:.3e})"
+                )
 
 
 def verify_bankability_pack_receipt(
