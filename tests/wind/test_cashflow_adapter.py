@@ -17,6 +17,7 @@ from __future__ import annotations
 import copy
 
 import pytest
+from pydantic import ValidationError
 
 from wind_resource.cashflow_adapter import (
     DEFAULT_TOLERANCE_PCT,
@@ -80,7 +81,7 @@ class TestAdapterContract:
     def test_missing_field_rejected(self, p75_export):
         bad = dict(p75_export)
         del bad["tariff_lkr_per_kwh"]
-        with pytest.raises(Exception):  # pydantic.ValidationError
+        with pytest.raises(ValidationError):
             wind_export_to_scenario_patch(bad, {}, adapter_mode="overwrite")
 
     def test_cf_as_decimal_rejected(self, p75_export):
@@ -88,17 +89,17 @@ class TestAdapterContract:
         # producer wrote a decimal — must refuse to avoid silently halving
         # economics.
         bad = dict(p75_export, capacity_factor_percent=0.428)
-        with pytest.raises(Exception):
+        with pytest.raises(ValidationError):
             wind_export_to_scenario_patch(bad, {}, adapter_mode="overwrite")
 
     def test_negative_capacity_rejected(self, p75_export):
         bad = dict(p75_export, project_capacity_mw=-1.0)
-        with pytest.raises(Exception):
+        with pytest.raises(ValidationError):
             wind_export_to_scenario_patch(bad, {}, adapter_mode="overwrite")
 
     def test_cf_above_100_rejected(self, p75_export):
         bad = dict(p75_export, capacity_factor_percent=101.0)
-        with pytest.raises(Exception):
+        with pytest.raises(ValidationError):
             wind_export_to_scenario_patch(bad, {}, adapter_mode="overwrite")
 
     # -- P-level selector --------------------------------------------------
@@ -312,7 +313,9 @@ class TestAdapterContract:
     def test_bogus_adapter_mode_rejected(self, p75_export):
         with pytest.raises(ValueError, match="adapter_mode"):
             wind_export_to_scenario_patch(
-                p75_export, {}, adapter_mode="bogus"  # type: ignore[arg-type]
+                p75_export,
+                {},
+                adapter_mode="bogus",  # type: ignore[arg-type]
             )
 
     def test_drift_boundary_inclusive(self, p75_export):
@@ -361,7 +364,7 @@ class TestRoundTrip:
         within floating-point tolerance. The 0.5% drift band accommodates
         any rounding inside the wind AEP synthesis.
         """
-        from finance.cashflow_v14 import build_annual_rows  # noqa: WPS433
+        from finance.cashflow_v14 import build_annual_rows
 
         # Minimal scenario: adapter fills wind-derived fields; remaining
         # fields are v14 cashflow schema requirements unrelated to wind.
@@ -392,6 +395,7 @@ class TestRoundTrip:
                 "wht_gross_up": False,
             },
             "tariff": {"tariff_type": "fixed", "ppa_term_years": 20},
+            "fx": {"annual_depr": 0.0},
             "opex": {"usd_per_year": 0.0},  # opex zero — we only care about net_kwh
             # Required since #1429: no code default for the build time (was 2 periods).
             "timeline": {"construction_years": 2},
@@ -428,7 +432,7 @@ class TestRoundTrip:
         adapter's chosen write target (project.capacity_factor) wins the
         priority-order resolution inside finance.cashflow_v14_params.
         """
-        from finance.cashflow_v14_params import (  # noqa: WPS433
+        from finance.cashflow_v14_params import (
             _build_cashflow_params,
         )
 

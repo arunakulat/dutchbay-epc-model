@@ -71,7 +71,7 @@ def _base_config() -> Dict[str, Any]:
         },
         "tariff": {"lkr_per_kwh": 20.0},
         "opex": {"usd_per_year": 1_000_000.0},
-        "fx": {"start_lkr_per_usd": 300.0},
+        "fx": {"start_lkr_per_usd": 300.0, "annual_depr": 0.0},
         "tax": dict(_FULL_TAX),
         # Required since #1429: no code default for the build time (was 2 periods).
         "timeline": {"construction_years": 2},

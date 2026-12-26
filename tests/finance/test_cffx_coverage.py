@@ -93,11 +93,28 @@ def test_parametric_pct_depreciation_via_depr_pct_alias() -> None:
     _approx_eq(result, _geom_curve(start, pct / 100.0, years))
 
 
-def test_parametric_start_with_no_depreciation_is_flat() -> None:
-    """A start value with no depreciation produces a flat curve at `start`."""
+def test_parametric_start_without_depreciation_raises_unless_explicit() -> None:
+    """FIN-6 (#2906): start without depreciation fails loud unless opted in or explicit 0.0."""
     start, years = 250.0, 4
-    result = _fx_curve({"fx": {"base_rate": start}}, years)
-    assert result == [start] * years
+    for alias in ("start_lkr_per_usd", "start", "base", "base_rate"):
+        with pytest.raises(ValueError, match="FX depreciation missing"):
+            _fx_curve({"fx": {alias: start}}, years)
+    assert (
+        _fx_curve({"fx": {"base_rate": start, "annual_depr": 0.0}}, years)
+        == [start] * years
+    )
+    assert (
+        _fx_curve({"fx": {"base_rate": start, "annual_depr_pct": 0.0}}, years)
+        == [start] * years
+    )
+    assert (
+        _fx_curve({"fx": {"base_rate": start, "depr_pct": 0.0}}, years)
+        == [start] * years
+    )
+    assert (
+        _fx_curve({"fx": {"base_rate": start}}, years, allow_flat_fx=True)
+        == [start] * years
+    )
 
 
 def test_zero_period_offset_preserves_parametric_curve() -> None:
@@ -282,11 +299,19 @@ def test_nested_start_with_peryear_depr_list() -> None:
     _approx_eq(result, expected)
 
 
-def test_nested_start_with_no_depreciation_is_flat() -> None:
-    """Nested path: start without any depreciation key yields a flat curve."""
+def test_nested_start_without_depreciation_raises_unless_explicit() -> None:
+    """Nested path (#2906): start without depreciation fails loud unless explicit 0.0 or opt-in."""
     start, years = 320.0, 3
-    result = _fx_curve({"Fx": {"start_lkr_per_usd": start}}, years)
-    assert result == [start] * years
+    with pytest.raises(ValueError, match="FX depreciation missing"):
+        _fx_curve({"Fx": {"start_lkr_per_usd": start}}, years)
+    assert (
+        _fx_curve({"Fx": {"start_lkr_per_usd": start, "annual_depr": 0.0}}, years)
+        == [start] * years
+    )
+    assert (
+        _fx_curve({"Fx": {"start_lkr_per_usd": start}}, years, allow_flat_fx=True)
+        == [start] * years
+    )
 
 
 def test_nested_peryear_empty_depr_list_raises() -> None:
@@ -334,3 +359,112 @@ def test_non_dict_fx_block_raises_unless_flat_fx_opt_in() -> None:
     expected_rate = default_fx_lkr_per_usd()
     result = _fx_curve(config, years, allow_flat_fx=True)
     assert result == [expected_rate] * years
+
+
+@pytest.mark.parametrize(
+    "bad_fx",
+    [
+        {"start_lkr_per_usd": 0.0, "annual_depr": 0.03},
+        {"start_lkr_per_usd": -100.0, "annual_depr": 0.03},
+        {"start_lkr_per_usd": True, "annual_depr": 0.03},
+        {"start_lkr_per_usd": float("nan"), "annual_depr": 0.03},
+        {"start_lkr_per_usd": 333.79, "annual_depr": True},
+        {"start_lkr_per_usd": 333.79, "annual_depr": float("nan")},
+        {"start_lkr_per_usd": 333.79, "annual_depr": float("inf")},
+        {"start_lkr_per_usd": 333.79, "annual_depr": "not-a-number"},
+        {"start_lkr_per_usd": 333.79, "annual_depr": -1.0},
+        {"start_lkr_per_usd": 333.79, "annual_depr": [0.03, -1.2]},
+        {"start_lkr_per_usd": 333.79, "annual_depr_pct": "not-a-number"},
+        {"start_lkr_per_usd": 333.79, "annual_depr_pct": True},
+        {"start_lkr_per_usd": 333.79, "annual_depr_pct": float("nan")},
+        {"curve": [333.79, 0.0]},
+        {"curve": [333.79, float("nan")]},
+    ],
+)
+def test_hostile_non_finite_bool_or_non_positive_fx_inputs_raise(
+    bad_fx: Dict[str, Any],
+) -> None:
+    """Hostile bool, non-numeric, NaN/inf, <=0 spot, or <=-100% depr values fail loud (#2906)."""
+    with pytest.raises(ValueError):
+        _fx_curve({"fx": bad_fx}, 3)
+
+
+def test_numpy_bool_and_non_bool_allow_flat_fx_rejected_2906() -> None:
+    """A2921-01 / A2921-R2 / N-2921-03: np.bool_ scalars and truthy non-bool allow_flat_fx fail loud."""
+    import numpy as np
+
+    from finance.cashflow_v14_fx import _financial_close_spot
+
+    for bad_bool in (np.bool_(True), np.bool_(False), True, False):
+        with pytest.raises(ValueError, match="bool|finite numeric"):
+            _fx_curve(
+                {"fx": {"start_lkr_per_usd": 333.79, "annual_depr": bad_bool}},
+                3,
+            )
+        with pytest.raises(ValueError, match="bool|finite numeric"):
+            _fx_curve(
+                {"fx": {"start_lkr_per_usd": 333.79, "annual_depr_pct": bad_bool}},
+                3,
+            )
+        with pytest.raises(ValueError, match="bool|finite numeric"):
+            _fx_curve(
+                {"fx": {"start_lkr_per_usd": bad_bool, "annual_depr": 0.03}},
+                3,
+            )
+        with pytest.raises(ValueError, match="bool|finite numeric"):
+            _fx_curve(
+                {"fx": {"start_lkr_per_usd": 333.79, "annual_depr": [0.03, bad_bool]}},
+                3,
+            )
+        with pytest.raises(ValueError, match="bool|finite numeric"):
+            _fx_curve({"fx": {"curve": [333.79, bad_bool]}}, 3)
+        with pytest.raises(ValueError, match="financial-close spot"):
+            _financial_close_spot({"fx": {"start_lkr_per_usd": bad_bool}})
+
+    for bad_flag in (1, 0, "yes", np.bool_(True)):
+        with pytest.raises(ValueError, match="allow_flat_fx must be a bool"):
+            _fx_curve(
+                {"fx": {"start_lkr_per_usd": 333.79}},
+                3,
+                allow_flat_fx=bad_flag,  # type: ignore[arg-type]
+            )
+        with pytest.raises(ValueError, match="allow_flat_fx must be a bool"):
+            _fx_curve({}, 3, allow_flat_fx=bad_flag)  # type: ignore[arg-type]
+
+
+def test_closed_form_geometric_oracle_and_cfads_responsiveness() -> None:
+    """TEST-01 independent closed-form oracle S_t = S_0 * (1 + d)^(t + offset) + 1% driver guard."""
+    from pathlib import Path
+
+    from analytics.scenario_loader import load_scenario_config
+    from finance.cashflow_v14 import build_annual_rows
+
+    s0 = 333.79
+    depr = 0.0589
+    offset = 2
+    years = 20
+    curve = _fx_curve(
+        {"fx": {"start_lkr_per_usd": s0, "annual_depr": depr}},
+        years,
+        period_offset=offset,
+    )
+    closed_form = [s0 * ((1.0 + depr) ** (t + offset)) for t in range(years)]
+    _approx_eq(curve, closed_form)
+
+    lender_path = (
+        Path(__file__).resolve().parents[2]
+        / "scenarios"
+        / "dutchbay_lendercase_2025Q4.yaml"
+    )
+    base_cfg = dict(load_scenario_config(str(lender_path)))
+    stressed_cfg = dict(base_cfg)
+    stressed_fx = dict(base_cfg["fx"])
+    stressed_fx["annual_depr"] = float(base_cfg["fx"]["annual_depr"]) + 0.01
+    stressed_cfg["fx"] = stressed_fx
+
+    base_rows = build_annual_rows(base_cfg)
+    stressed_rows = build_annual_rows(stressed_cfg)
+    base_cfads_usd = sum(float(r["cfads_usd"]) for r in base_rows)
+    stressed_cfads_usd = sum(float(r["cfads_usd"]) for r in stressed_rows)
+    assert float(stressed_rows[0]["fx_rate"]) > float(base_rows[0]["fx_rate"])
+    assert stressed_cfads_usd < base_cfads_usd

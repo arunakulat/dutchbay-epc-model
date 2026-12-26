@@ -85,6 +85,7 @@ def _make_simple_financing_config() -> Dict[str, Any]:
         },
         "fx": {
             "start_lkr_per_usd": 375.0,
+            "annual_depr": 0.0,
         },
         "capex": {
             "usd_total": 150_000_000.0,

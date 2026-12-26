@@ -219,10 +219,12 @@ def test_gateway_refuses_a_percent_form_stress_beside_annual_depr() -> None:
 
 def test_percent_form_stress_runs_at_the_stated_drift_when_it_is_read() -> None:
     """Without annual_depr, fx.annual_depr_pct = 3 is the same stress as 3%/yr."""
-    base = _cfg()
-    del base["fx"]["annual_depr"]
-    curve_pct, path_pct = _paths(_with_fx(base, annual_depr_pct=3.0))
-    curve_dec, path_dec = _paths(_with_fx(base, annual_depr=0.03))
+    base_pct = _cfg()
+    del base_pct["fx"]["annual_depr"]
+    base_pct["fx"]["annual_depr_pct"] = 0.0
+    base_dec = _cfg()
+    curve_pct, path_pct = _paths(_with_fx(base_pct, annual_depr_pct=3.0))
+    curve_dec, path_dec = _paths(_with_fx(base_dec, annual_depr=0.03))
     assert path_pct == curve_pct
     for i, (a, b) in enumerate(zip(path_pct, path_dec, strict=True)):
         assert a == pytest.approx(b, rel=1e-12), i
