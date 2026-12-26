@@ -275,6 +275,7 @@ def _resource(cfg: Mapping[str, Any]) -> Dict[str, Any]:
         "specific_yield_kwh_per_kwp": float(pv.specific_yield_kwh_per_kwp),
         "annual_energy_gwh": float(pv.annual_energy_gwh),
         "declared_cf": declared_capacity_factor(cfg),
+        "figures_from_shared_defaults": list(pv.figures_from_shared_defaults),
     }
 
 
@@ -1115,6 +1116,12 @@ def as_dbpl_document(
                 source="solar_resource.compute_solar_aep on the scenario's resource.solar block.",
             ),
         }
+        shared = res["figures_from_shared_defaults"]
+        if shared:
+            section["points"] = [
+                f"The scenario does not state {' or '.join(shared)}. The producer used the "
+                "shared defaults of config/defaults.yaml, which belong to no project."
+            ]
         if "location" in figures:
             section["exhibit"] = {
                 "title": "Regional annual GHI around the site",
