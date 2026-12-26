@@ -186,6 +186,13 @@ def _synthetic_valid_fields(ns: str = "synth_north_50mw") -> List[ScenarioFieldS
             project_namespace=ns,
         ),
         ScenarioFieldSpec(
+            path="tax.interest_deductibility",
+            value=True,
+            unit="bool",
+            status="assumption",
+            project_namespace=ns,
+        ),
+        ScenarioFieldSpec(
             path="risk.haircut_pct",
             value=5.0,
             unit="pct",

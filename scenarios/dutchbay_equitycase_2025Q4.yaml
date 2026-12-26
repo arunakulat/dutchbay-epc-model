@@ -32,6 +32,7 @@ tax:
   wht_on_interest_to_nonresidents: 0.10
   wht_on_interest_enabled: true
   wht_gross_up: false
+  interest_deductibility: true
   # SL statutory dividend WHT 15% (#81) + capitalize debt IDC into the
   # depreciable tax base (#36/#75). Both bite the equity path only.
   wht_on_dividends: 0.15

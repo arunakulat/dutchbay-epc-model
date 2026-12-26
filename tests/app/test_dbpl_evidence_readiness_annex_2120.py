@@ -219,6 +219,7 @@ def _synthetic_scenario_dict() -> dict[str, Any]:
             "wht_on_interest_to_nonresidents": 0.0,
             "wht_on_interest_enabled": False,
             "wht_gross_up": False,
+            "interest_deductibility": True,
             "pack_overrides": {
                 "corporate_tax_rate": "synthetic_fixture: unit-test scenario (#2120)",
                 "loss_carryforward_years": "synthetic_fixture: unit-test scenario (#2120)",

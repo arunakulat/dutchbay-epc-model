@@ -180,6 +180,7 @@ from finance.debt.terms import (  # noqa: F401
     placeholder_construction_schedule,
     placeholder_debt_drawdown_pct,
     resolve_bridge_period_treatment,
+    resolve_funded_debt_tranche_rates,
     resolve_sizing_dscr_basis,
 )
 from finance.debt.tranche_currency import (  # noqa: F401

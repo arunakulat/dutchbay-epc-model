@@ -20,7 +20,7 @@ from analytics.contracts.ann_c_multi_pipeline import (
 from analytics.contracts.ann_c_tower_boq import TowerBoqRequest, execute_tower_boq
 from analytics.run_manifest import config_sha256
 
-FIXTURE_SHA256 = "a512c2ff77d08c2f58d356f16cf1781104b0b76f636850115b613c4b3b1f1822"
+FIXTURE_SHA256 = "bc4f21dbeae161d682c61b3105e650ddc725b73bd7ff1e4e77dc105446d77e29"
 BINDING_KEY = "ann_c_synthetic_binding"
 
 

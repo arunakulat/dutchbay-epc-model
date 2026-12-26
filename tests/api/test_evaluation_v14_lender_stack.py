@@ -155,6 +155,7 @@ def test_evaluate_scenario_from_dict_returns_lender_kpis():
             "wht_on_interest_to_nonresidents": 0.0,
             "wht_on_interest_enabled": False,
             "wht_gross_up": False,
+            "interest_deductibility": True,
         },
         "fx": {
             "start_lkr_per_usd": 300.0,  # Initial LKR/USD exchange rate
@@ -238,6 +239,7 @@ def test_evaluation_can_apply_parameter_overrides():
             "wht_on_interest_to_nonresidents": 0.0,
             "wht_on_interest_enabled": False,
             "wht_gross_up": False,
+            "interest_deductibility": True,
         },
         "fx": {
             "start_lkr_per_usd": 300.0,

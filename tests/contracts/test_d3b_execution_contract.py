@@ -693,6 +693,7 @@ def _authored_config(
             "wht_on_interest_to_nonresidents": 0,
             "wht_on_interest_enabled": False,
             "wht_gross_up": False,
+            "interest_deductibility": True,
         },
         "fx": {
             "jurisdiction_code": "FIC",

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import math
+import numbers
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from finance.debt.constants import (
@@ -30,6 +31,36 @@ logger = logging.getLogger("finance.debt_v14")
 # redundant block cannot silently drift from the engine's actual schedule. Tests reset
 # this flag to assert the warning.
 _warned_decorative_tranches = False
+
+_DEBT_SECTION_SCALAR_RATE_KEYS: Tuple[str, ...] = (
+    "interest_rate_pct",
+    "interest_rate",
+    "interest_rate_nominal",
+    "usd_nominal",
+    "coupon",
+)
+_TRANCHE_RATE_KEYS: Tuple[str, ...] = (
+    "lkr_nominal",
+    "lkr_min",
+    "usd_nominal",
+    "usd_commercial_min",
+    "dfi_nominal",
+    "dfi_min",
+)
+_FUNDED_GEARING_KEYS: Dict[str, Tuple[str, ...]] = {
+    "Financing_Terms.": ("debt_ratio", "debt_pct", "leverage_pct"),
+    "financing.": ("debt_ratio",),
+    "debt.": ("debt_ratio", "debt_ratio_pct", "leverage_pct", "gearing"),
+    "": ("debt_ratio",),
+}
+
+
+def _is_boolean_scalar(value: Any) -> bool:
+    """Return True for Python ``bool`` and NumPy ``bool`` / ``bool_`` scalars."""
+    return isinstance(value, bool) or (
+        type(value).__name__ in ("bool", "bool_")
+        and type(value).__module__.startswith("numpy")
+    )
 
 
 def _financing_key_prefix(params: Mapping[str, Any]) -> str:
@@ -165,10 +196,11 @@ def _extract_financing_terms(params: Dict[str, Any]) -> Dict[str, Any]:
                 debt_ratio_value /= 100.0
 
         tenor_value = debt_cfg.get("tenor_years", debt_cfg.get("term_years"))
-        rate_value = debt_cfg.get(
-            "interest_rate_pct",
-            debt_cfg.get("interest_rate", debt_cfg.get("usd_nominal", 0.0)),
-        )
+        rate_value: Any = 0.0
+        for rate_key in _DEBT_SECTION_SCALAR_RATE_KEYS:
+            if debt_cfg.get(rate_key) is not None:
+                rate_value = debt_cfg.get(rate_key)
+                break
         usd_rate = _rate_decimal(rate_value, 0.0)
 
         # #585: the compact ``debt:`` schema must emit the SAME placeholder-
@@ -603,3 +635,201 @@ def resolve_sizing_dscr_basis(config: Mapping[str, Any]) -> str:
             f"Financing_Terms.sizing_dscr_basis={raw!r} is not one of {SIZING_DSCR_BASES}"
         )
     return basis
+
+
+def _validate_rate_scalar(value: Any, path: str) -> float:
+    """Validate an interest-rate scalar in ``[0, 100]`` and normalize to decimal."""
+    if _is_boolean_scalar(value):
+        raise ValueError(
+            f"{path} must be a finite non-negative interest rate; got bool {value!r}."
+        )
+    if not isinstance(value, numbers.Real):
+        raise ValueError(
+            f"{path} must be a finite non-negative real numeric interest rate; "
+            f"got {value!r}."
+        )
+    numeric = float(value)
+    if not math.isfinite(numeric) or numeric < 0.0 or numeric > 100.0:
+        raise ValueError(
+            f"{path} must be a finite interest rate in [0, 100] (decimal or percent); "
+            f"got {value!r}."
+        )
+    return numeric / 100.0 if numeric > 1.0 else numeric
+
+
+def _validate_mix_cap(value: Any, path: str) -> float:
+    """Validate an optional non-negative tranche mix share."""
+    if value is None:
+        return 0.0
+    if _is_boolean_scalar(value):
+        raise ValueError(
+            f"{path} must be a finite non-negative fraction; got bool {value!r}."
+        )
+    try:
+        numeric = float(value)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(
+            f"{path} must be a finite non-negative fraction; got {value!r}."
+        ) from exc
+    if not math.isfinite(numeric) or numeric < 0.0:
+        raise ValueError(
+            f"{path} must be a finite non-negative fraction; got {value!r}."
+        )
+    return numeric
+
+
+def _resolve_tranche_pair_rate(
+    rates_map: Mapping[str, Any],
+    keys: Tuple[str, str],
+    prefix: str,
+) -> float:
+    """Resolve a tranche's rate using ``_solve_mix``'s ``nominal or min`` precedence."""
+    primary, fallback = keys
+    p_raw = rates_map.get(primary)
+    f_raw = rates_map.get(fallback)
+    p_val = (
+        _validate_rate_scalar(p_raw, f"{prefix}rates.{primary}")
+        if p_raw is not None
+        else 0.0
+    )
+    f_val = (
+        _validate_rate_scalar(f_raw, f"{prefix}rates.{fallback}")
+        if f_raw is not None
+        else 0.0
+    )
+    return p_val if p_val > 0.0 else f_val
+
+
+def resolve_funded_debt_tranche_rates(config: Mapping[str, Any]) -> Dict[str, float]:
+    """Validate declared debt tranche rates and require a positive funded rate (#2910).
+
+    Side-effect-free pre-flight mirror of :func:`_extract_financing_terms`,
+    :func:`finance.debt.schedules._solve_mix`, and the cost-free-debt refusal in
+    :func:`finance.debt.layer.apply_debt_layer`:
+
+    * EPC-only scenarios (:func:`finance.epc_margin.is_epc_only_scenario`) have no
+      operating debt facility and return ``{}``.
+    * Any declared ``rates`` / ``mix`` mapping or legacy ``debt.*`` rate scalar is
+      validated strictly (rejecting booleans, ``NaN``/``inf``, negatives, and ``> 100``)
+      regardless of leverage.
+    * When funded debt is active (``debt_ratio > 0``) and ``allow_toy_fallback`` is not
+      enabled, at least one funded tranche (``principal_share > 0`` under ``mix``) must
+      resolve to an explicit positive interest rate. Unlevered runs (``debt_ratio == 0``)
+      and explicit ``allow_toy_fallback`` runs return without requiring positive rates.
+
+    Args:
+        config: Scenario configuration mapping.
+
+    Returns:
+        Mapping of funded tranche names (``"LKR"``, ``"USD"``, ``"DFI"``) to their
+        resolved decimal interest rates when funded debt is active, else ``{}``.
+
+    Raises:
+        ValueError: If a declared rate/mix value is malformed or every funded tranche
+            resolves to a zero interest rate without ``allow_toy_fallback``.
+    """
+    if not isinstance(config, Mapping):
+        return {}
+
+    from finance.debt.placeholders import _allow_toy_capex_fallback
+    from finance.epc_margin import is_epc_only_scenario
+
+    if is_epc_only_scenario(config):
+        return {}
+
+    prefix = _financing_key_prefix(config)
+    section: Mapping[str, Any] = (
+        (_section_case_insensitive(config, prefix[:-1]) or {}) if prefix else config
+    )
+
+    if "mix" in section:
+        mix_raw = section["mix"]
+        if not isinstance(mix_raw, Mapping):
+            raise ValueError(f"{prefix}mix must be a mapping; got {mix_raw!r}.")
+        mix_map: Mapping[str, Any] = mix_raw
+    else:
+        mix_map = {}
+    lkr_max = _validate_mix_cap(mix_map.get("lkr_max"), f"{prefix}mix.lkr_max")
+    dfi_max = _validate_mix_cap(mix_map.get("dfi_max"), f"{prefix}mix.dfi_max")
+
+    if "rates" in section:
+        rates_raw = section["rates"]
+        if not isinstance(rates_raw, Mapping):
+            raise ValueError(f"{prefix}rates must be a mapping; got {rates_raw!r}.")
+        for rate_key in _TRANCHE_RATE_KEYS:
+            if rates_raw.get(rate_key) is not None:
+                _validate_rate_scalar(rates_raw[rate_key], f"{prefix}rates.{rate_key}")
+    else:
+        rates_raw = None
+
+    debt_scalar_rate = 0.0
+    if prefix == "debt.":
+        found_debt_scalar = False
+        for scalar_key in _DEBT_SECTION_SCALAR_RATE_KEYS:
+            raw_scalar = section.get(scalar_key)
+            if raw_scalar is not None:
+                norm_val = _validate_rate_scalar(raw_scalar, f"debt.{scalar_key}")
+                if not found_debt_scalar:
+                    debt_scalar_rate = norm_val
+                    found_debt_scalar = True
+
+    gearing_keys = _FUNDED_GEARING_KEYS[prefix]
+    gearing_key = next(
+        (k for k in gearing_keys if section.get(k) is not None), gearing_keys[0]
+    )
+    gearing_raw = section.get(gearing_key)
+    if gearing_raw is None or _is_boolean_scalar(gearing_raw):
+        return {}
+    try:
+        debt_ratio = float(gearing_raw)
+    except (TypeError, ValueError):
+        return {}
+    if not math.isfinite(debt_ratio):
+        return {}
+    if gearing_key != "debt_ratio" and debt_ratio > 1.0:
+        debt_ratio /= 100.0
+
+    if debt_ratio <= 0.0 or _allow_toy_capex_fallback(config):
+        return {}
+
+    lkr_share = min(lkr_max, 1.0)
+    dfi_share = min(dfi_max, max(0.0, 1.0 - lkr_share))
+    usd_share = max(0.0, 1.0 - lkr_share - dfi_share)
+
+    if isinstance(rates_raw, Mapping):
+        r_lkr = _resolve_tranche_pair_rate(
+            rates_raw, ("lkr_nominal", "lkr_min"), prefix
+        )
+        r_usd = _resolve_tranche_pair_rate(
+            rates_raw, ("usd_nominal", "usd_commercial_min"), prefix
+        )
+        r_dfi = _resolve_tranche_pair_rate(
+            rates_raw, ("dfi_nominal", "dfi_min"), prefix
+        )
+    else:
+        r_lkr = 0.0
+        r_usd = debt_scalar_rate if prefix == "debt." else 0.0
+        r_dfi = 0.0
+
+    funded: Dict[str, float] = {}
+    for tranche_name, share, rate in (
+        ("LKR", lkr_share, r_lkr),
+        ("USD", usd_share, r_usd),
+        ("DFI", dfi_share, r_dfi),
+    ):
+        if share > 0.0:
+            funded[tranche_name] = rate
+
+    if not funded or all(rate <= 0.0 for rate in funded.values()):
+        rate_hint = (
+            f"{prefix}rates (lkr_nominal / usd_nominal / dfi_nominal)"
+            if prefix != "debt."
+            else "debt.rates (or debt.interest_rate / debt.interest_rate_pct)"
+        )
+        raise ValueError(
+            f"Funded debt is active ({prefix}{gearing_key}={gearing_raw!r} > 0), but "
+            f"every funded tranche ({sorted(funded)}) resolves to a 0.0 interest rate. "
+            f"Refusing cost-free debt at pre-flight; declare explicit positive tranche "
+            f"rate(s) under {rate_hint} or set allow_toy_fallback=true (#2910)."
+        )
+    return funded
