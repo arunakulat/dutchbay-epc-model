@@ -77,6 +77,9 @@ _MODULE = Path(
     )
 ).resolve()
 _UTC = timezone.utc
+# #2910 (D-05 explicit boolean tax.interest_deductibility preflight): D3B fixture declares
+# tax.interest_deductibility True (the figure the tax engine used to fill in); echoed into
+# the config snapshot with zero computed value change.
 # 15.39.6 (#2876 BESS-3 monthly reconciliation & quarterly CFADS, DOC-02): repinned for the engine identity.
 # 15.39.5 (#2870 BESS tabular_curve SoH, held/combined models, standby load, BOL diagnostics, DOC-02): repinned for the engine identity.
 # 15.39.4 (#2697 stated equity rate, DOC-02): repinned for the engine identity.
@@ -146,7 +149,7 @@ _UTC = timezone.utc
 # #1510 (post-maturity balloon carry, 15.9.0: the engine identity moved) and by #1396
 # part B (refinance canon, 15.8.0).
 _KNOWN_D3B_SUCCESS_DIGEST = (
-    "31ca101b9df61b166cf7eed43412fdb6663122c2e3b489248863fc2c21a9dedf"
+    "98d318e802b24ba6e63251c3986497c1b506f63e6550fecf06696082e25c1fa8"
 )
 _FX_RATE_INPUT_ID = (
     "input:project_case.currency_conversion.fx:lkr-to-usd:2026-08-29.rate"

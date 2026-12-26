@@ -64,6 +64,7 @@ def _valid_config() -> dict:
             "wht_on_interest_to_nonresidents": 0.0,
             "wht_on_interest_enabled": False,
             "wht_gross_up": False,
+            "interest_deductibility": True,
         },
         "fx": {"start_lkr_per_usd": 300.0, "annual_depr": 0.02},
         "returns": {"project_discount_rate": 0.10},  # required since #1429
@@ -237,6 +238,9 @@ def test_strict_validation_accepts_config_with_no_debt_block() -> None:
     with pytest.raises(ConfigValidationError, match=r"construction_periods \(or"):
         validate_config_for_v14(cfg, "<test>", ["cashflow", "debt"])
     cfg.update(construction_periods=2)
+    with pytest.raises(ConfigValidationError, match=r"Funded debt is active"):
+        validate_config_for_v14(cfg, "<test>", ["cashflow", "debt"])
+    cfg.update(rates={"usd_nominal": 0.06})
     with pytest.raises(
         ConfigValidationError, match=r"'<test>'.*: dsra_months is required"
     ):

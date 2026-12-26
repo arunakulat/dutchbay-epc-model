@@ -80,6 +80,7 @@ def _valid_config() -> dict[str, Any]:
             "wht_on_interest_to_nonresidents": 0.0,
             "wht_on_interest_enabled": False,
             "wht_gross_up": False,
+            "interest_deductibility": True,
         },
         "fx": {"start_lkr_per_usd": 300.0, "annual_depr": 0.02},
         "returns": {"project_discount_rate": 0.10},  # required since #1429

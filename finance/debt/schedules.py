@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Mapping, Optional, Tuple
 
 from finance.debt.helpers import _as_float, _pmt, _rate_decimal
 
@@ -17,9 +17,21 @@ class Tranche:
         self.years_io = int(years_io)
 
 
+def _resolve_tranche_rate(
+    rates: Mapping[str, Any], nominal_key: str, min_key: str
+) -> float:
+    """Resolve ``nominal_key`` if strictly positive, else fall back to ``min_key``."""
+    nominal = _rate_decimal(rates.get(nominal_key), 0.0)
+    if nominal > 0.0:
+        return nominal
+    return _rate_decimal(rates.get(min_key), 0.0)
+
+
 def _solve_mix(p: Dict[str, Any], debt_total: float) -> Dict[str, Tranche]:
-    mix = p.get("mix", {})
-    rates = p.get("rates", {})
+    mix_raw = p.get("mix")
+    mix: Mapping[str, Any] = mix_raw if isinstance(mix_raw, Mapping) else {}
+    rates_raw = p.get("rates")
+    rates: Mapping[str, Any] = rates_raw if isinstance(rates_raw, Mapping) else {}
     # Normalize each tranche rate through _rate_decimal (percent-form -> decimal for any
     # value > 1.0), matching the sibling `debt`-block path (see _extract_financing_terms,
     # which already routes interest_rate_pct through _rate_decimal). Previously these read
@@ -29,11 +41,9 @@ def _solve_mix(p: Dict[str, Any], debt_total: float) -> Dict[str, Tranche]:
     # catches rate <= 0. Every committed scenario declares decimal rates (< 1.0), so this is
     # byte-identical for them; it only rescues a mis-scaled percent-form input, and closes the
     # config-shape asymmetry between the two debt paths (round-2 audit, FIN-02).
-    r_lkr = _rate_decimal(rates.get("lkr_nominal") or rates.get("lkr_min"), 0.0)
-    r_usd = _rate_decimal(
-        rates.get("usd_nominal") or rates.get("usd_commercial_min"), 0.0
-    )
-    r_dfi = _rate_decimal(rates.get("dfi_nominal") or rates.get("dfi_min"), 0.0)
+    r_lkr = _resolve_tranche_rate(rates, "lkr_nominal", "lkr_min")
+    r_usd = _resolve_tranche_rate(rates, "usd_nominal", "usd_commercial_min")
+    r_dfi = _resolve_tranche_rate(rates, "dfi_nominal", "dfi_min")
     lkr = min(debt_total * _as_float(mix.get("lkr_max"), 0.0), debt_total)
     dfi = min(
         debt_total * _as_float(mix.get("dfi_max"), 0.0), max(0.0, debt_total - lkr)

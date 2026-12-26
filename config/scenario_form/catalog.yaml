@@ -399,6 +399,13 @@ fields:
     kind: bool
     help: Whether the loan agreement makes the borrower gross up interest for withholding tax.
     example: false
+  - path: tax.interest_deductibility
+    section: tax
+    label: Interest expense is tax-deductible
+    unit: bool
+    kind: bool
+    help: Whether debt interest expense is deductible against taxable corporate income.
+    example: true
 
   - path: Financing_Terms.debt_ratio
     section: financing

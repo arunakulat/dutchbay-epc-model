@@ -24,6 +24,8 @@ PathSpec = tuple[str, ...]
 # Constants
 FX_START_KEY = "start_lkr_per_usd"
 FX_DEPR_KEY = "annual_depr"
+FX_DEPR_PCT_KEY = "annual_depr_pct"
+FX_LEGACY_DEPR_PCT_KEY = "depr_pct"
 FX_REQUIRED_KEYS: tuple[str, ...] = (FX_START_KEY, FX_DEPR_KEY)
 SEVERITY_ERROR = "error"
 
@@ -141,29 +143,91 @@ def _first_resolved_value(
     return None
 
 
+def _is_boolean_scalar(value: Any) -> bool:
+    """Return True for Python ``bool`` and NumPy ``bool`` / ``bool_`` scalars."""
+    return isinstance(value, bool) or (
+        type(value).__name__ in ("bool", "bool_")
+        and type(value).__module__.startswith("numpy")
+    )
+
+
+def _validate_fx_pct_field(
+    raw_value: Any,
+    key_name: str,
+    errors: list[str],
+) -> float | None:
+    """Validate an FX ``*_pct`` depreciation rate and return its resolved decimal rate.
+
+    Mirrors :func:`finance.cashflow_v14_fx._build_parametric_fx_curve` and
+    :func:`finance.cashflow_v14_utils.pct_to_decimal` while guarding the ambiguous
+    ``(0.0, 1.0]`` band (and negative values) where ``pct_to_decimal`` does not divide
+    by 100 and would cause 100x scale corruption (#2910).
+    """
+    if not _is_finite_number(raw_value):
+        errors.append(
+            f"FX `{key_name}` must be a finite number (percentage, e.g. 0.0 or 3.0 for 3%/yr), "
+            f"got {raw_value!r}."
+        )
+        return None
+    pct_val = float(raw_value)
+    if 0.0 < pct_val <= 1.0:
+        errors.append(
+            f"FX `{key_name}`={raw_value!r} lies in the ambiguous (0.0, 1.0] band where "
+            "`pct_to_decimal` treats values as decimal ratios (100x scale corruption). "
+            f"Use `fx.{FX_DEPR_KEY}` for decimal fractions (e.g. 0.005 for 0.5%/yr) or "
+            f"supply a percentage > 1.0 (or 0.0) on `fx.{key_name}` (#2910)."
+        )
+        return None
+    if pct_val < 0.0:
+        errors.append(
+            f"FX `{key_name}`={raw_value!r} cannot be negative because `pct_to_decimal` "
+            "does not divide negative values by 100; declare currency appreciation as a "
+            f"decimal in (-1.0, 0.0) under `fx.{FX_DEPR_KEY}` (#2910)."
+        )
+        return None
+    if pct_val > 100.0:
+        errors.append(
+            f"FX `{key_name}`={raw_value!r} is out of range (must be <= 100.0%) (#2910)."
+        )
+        return None
+    return pct_val / 100.0 if pct_val > 1.0 else 0.0
+
+
 def _validate_fx_section(
     raw_config: Mapping[str, Any],
     errors: list[str],
+    *,
+    allow_flat_fx: bool = False,
 ) -> None:
     """
     Validate the FX section structure.
 
-    v14 requires an `fx` mapping with `start_lkr_per_usd` and
-    `annual_depr`. Scalar `fx` configs are explicitly rejected.
+    v14 requires an `fx` mapping with `start_lkr_per_usd` and either `annual_depr`
+    (decimal scalar or per-year decimal list) or `annual_depr_pct` (percentage, with
+    the `(0.0, 1.0]` scale guard), unless `allow_flat_fx=True` is explicitly passed by
+    a unit-test caller (#2906, #2910). Scalar `fx` configs are explicitly rejected.
     """
-    fx_cfg = raw_config.get("fx")
-
-    if fx_cfg is None:
+    if type(allow_flat_fx) is not bool:
         errors.append(
-            "Missing `fx` section. Expected mapping with keys: "
-            f"`{FX_START_KEY}`, `{FX_DEPR_KEY}`."
+            f"FX `allow_flat_fx` must be a bool (True or False), got {allow_flat_fx!r}."
         )
         return
 
-    if isinstance(fx_cfg, (int, float, str)):
+    fx_cfg = raw_config.get("fx")
+
+    if fx_cfg is None:
+        if allow_flat_fx:
+            return
+        errors.append(
+            "Missing `fx` section. Expected mapping with keys: "
+            f"`{FX_START_KEY}`, `{FX_DEPR_KEY}` (or `{FX_DEPR_PCT_KEY}`)."
+        )
+        return
+
+    if _is_boolean_scalar(fx_cfg) or isinstance(fx_cfg, (int, float, str)):
         errors.append(
             "Invalid FX config: scalar `fx` is no longer supported in v14. "
-            f"Use a mapping with `{FX_START_KEY}` and `{FX_DEPR_KEY}`."
+            f"Use a mapping with `{FX_START_KEY}` and `{FX_DEPR_KEY}` (or `{FX_DEPR_PCT_KEY}`)."
         )
         return
 
@@ -173,18 +237,23 @@ def _validate_fx_section(
         )
         return
 
-    missing = [key for key in FX_REQUIRED_KEYS if key not in fx_cfg]
+    has_start = fx_cfg.get(FX_START_KEY) is not None
+    has_depr = (
+        fx_cfg.get(FX_DEPR_KEY) is not None or fx_cfg.get(FX_DEPR_PCT_KEY) is not None
+    )
+    missing: list[str] = []
+    if not has_start:
+        missing.append(FX_START_KEY)
+    if not has_depr and not allow_flat_fx:
+        missing.append(FX_DEPR_KEY)
     if missing:
         missing_keys = ", ".join(missing)
         errors.append(
             f"FX config missing required key(s): {missing_keys}. "
-            f"Expected `{FX_START_KEY}` and `{FX_DEPR_KEY}`."
+            f"Expected `{FX_START_KEY}` and `{FX_DEPR_KEY}` (or `{FX_DEPR_PCT_KEY}`)."
         )
 
-    # Numeric validation of present keys (audit D14, #581). Key-presence alone let a
-    # non-numeric value (e.g. 'not-a-number') through the pre-flight gate — the loader
-    # would raise later, but CESSPIT wants the gatekeeper to name the field. `float()`
-    # semantics mirror `scenario_loader._resolve_fx`, so numeric strings still pass.
+    # Numeric validation of present keys (audit D14, #581; aligned with cashflow_v14_fx in #2910).
     start = fx_cfg.get(FX_START_KEY)
     if start is not None:
         if not _is_finite_number(start):
@@ -197,11 +266,90 @@ def _validate_fx_section(
             )
 
     depr = fx_cfg.get(FX_DEPR_KEY)
-    if depr is not None and not _is_finite_number(depr):
-        errors.append(
-            f"FX `{FX_DEPR_KEY}` must be a finite number "
-            f"(annual FX depreciation), got {depr!r}."
+    resolved_depr_scalar: float | None = None
+    depr_is_list = False
+    if depr is not None:
+        if isinstance(depr, (list, tuple)):
+            depr_is_list = True
+            if not depr:
+                errors.append(f"FX `{FX_DEPR_KEY}` list must not be empty.")
+            else:
+                for idx, item in enumerate(depr):
+                    if not _is_finite_number(item):
+                        errors.append(
+                            f"FX `{FX_DEPR_KEY}[{idx}]` must be a finite number "
+                            f"(annual FX depreciation), got {item!r}."
+                        )
+                    elif 1.0 + float(item) <= 0.0:
+                        errors.append(
+                            f"FX `{FX_DEPR_KEY}[{idx}]` must exceed -1.0 (-100%) so FX "
+                            f"rates stay positive, got {item!r}."
+                        )
+        elif not _is_finite_number(depr):
+            errors.append(
+                f"FX `{FX_DEPR_KEY}` must be a finite number "
+                f"(annual FX depreciation), got {depr!r}."
+            )
+        elif 1.0 + float(depr) <= 0.0:
+            errors.append(
+                f"FX `{FX_DEPR_KEY}` must exceed -1.0 (-100%) so FX rates stay "
+                f"positive, got {depr!r}."
+            )
+        else:
+            resolved_depr_scalar = float(depr)
+
+    depr_pct = fx_cfg.get(FX_DEPR_PCT_KEY)
+    resolved_depr_pct: float | None = None
+    if depr_pct is not None:
+        resolved_depr_pct = _validate_fx_pct_field(depr_pct, FX_DEPR_PCT_KEY, errors)
+
+    legacy_depr_pct = fx_cfg.get(FX_LEGACY_DEPR_PCT_KEY)
+    resolved_legacy_pct: float | None = None
+    if legacy_depr_pct is not None:
+        resolved_legacy_pct = _validate_fx_pct_field(
+            legacy_depr_pct, FX_LEGACY_DEPR_PCT_KEY, errors
         )
+
+    if depr is not None and depr_pct is not None:
+        if depr_is_list:
+            errors.append(
+                f"FX config co-declares per-year list `fx.{FX_DEPR_KEY}` alongside "
+                f"scalar `fx.{FX_DEPR_PCT_KEY}`={depr_pct!r}, which `fx.{FX_DEPR_KEY}` "
+                "shadows; declare only one (#2910)."
+            )
+        elif (
+            resolved_depr_scalar is not None
+            and resolved_depr_pct is not None
+            and not math.isclose(
+                resolved_depr_scalar, resolved_depr_pct, rel_tol=1e-9, abs_tol=1e-12
+            )
+        ):
+            errors.append(
+                f"FX config declares contradictory `fx.{FX_DEPR_KEY}`={depr!r} and "
+                f"`fx.{FX_DEPR_PCT_KEY}`={depr_pct!r} (resolved decimal "
+                f"{resolved_depr_pct!r}); declare only one or make them agree (#2910)."
+            )
+
+    if resolved_legacy_pct is not None:
+        if depr_is_list:
+            errors.append(
+                f"FX config co-declares per-year list `fx.{FX_DEPR_KEY}` alongside "
+                f"`fx.{FX_LEGACY_DEPR_PCT_KEY}`={legacy_depr_pct!r}; declare only one (#2910)."
+            )
+        elif resolved_depr_scalar is not None and not math.isclose(
+            resolved_depr_scalar, resolved_legacy_pct, rel_tol=1e-9, abs_tol=1e-12
+        ):
+            errors.append(
+                f"FX config declares contradictory `fx.{FX_DEPR_KEY}`={depr!r} and "
+                f"`fx.{FX_LEGACY_DEPR_PCT_KEY}`={legacy_depr_pct!r}; declare only one (#2910)."
+            )
+        elif resolved_depr_pct is not None and not math.isclose(
+            resolved_depr_pct, resolved_legacy_pct, rel_tol=1e-9, abs_tol=1e-12
+        ):
+            errors.append(
+                f"FX config declares contradictory `fx.{FX_DEPR_PCT_KEY}`={depr_pct!r} and "
+                f"`fx.{FX_LEGACY_DEPR_PCT_KEY}`={legacy_depr_pct!r}; declare only one (#2910)."
+            )
 
     # FX-forward hedge levers (both optional; default 0.0 -> pure-spot, byte-identical).
     # Mirrors finance.cashflow_v14_params.validate_parameters so the strict CLI pre-flight
@@ -230,8 +378,8 @@ def _validate_fx_section(
 
 
 def _is_finite_number(value: Any) -> bool:
-    """True when ``value`` coerces to a finite float (``bool`` excluded)."""
-    if isinstance(value, bool):
+    """True when ``value`` coerces to a finite float (Python/NumPy ``bool`` excluded)."""
+    if _is_boolean_scalar(value):
         return False
     try:
         return math.isfinite(float(value))
@@ -876,10 +1024,111 @@ def _validate_spv_commercial_structure(
     validate_spv_commercial_structure_block(raw_config, errors)
 
 
+def _validate_funded_debt_tranche_rates(
+    raw_config: Mapping[str, Any], errors: list[str]
+) -> None:
+    """Require at least one explicit positive funded debt tranche rate (#2910).
+
+    Delegates to :func:`finance.debt_v14.resolve_funded_debt_tranche_rates`, so pre-flight
+    and :func:`finance.debt_v14.apply_debt_layer` agree on every config shape while keeping
+    unlevered (``debt_ratio == 0``), ``allow_toy_fallback``, and EPC-only scenarios clean.
+    """
+    from finance.debt_v14 import resolve_funded_debt_tranche_rates
+
+    try:
+        resolve_funded_debt_tranche_rates(raw_config)
+    except ValueError as exc:
+        errors.append(str(exc))
+
+
+def _validate_tax_interest_deductibility(
+    raw_config: Mapping[str, Any],
+    errors: list[str],
+    *,
+    require_tax: bool,
+) -> None:
+    """Require an explicit Python ``bool`` ``tax.interest_deductibility`` (#2910).
+
+    Operating scenarios where ``tax`` is active (or ``"cashflow"`` validation is requested)
+    must declare ``tax.interest_deductibility`` as a strict boolean (``True`` or ``False``),
+    never ``int`` ``0``/``1``, ``np.bool_``, ``None``, or string ``"true"``. EPC-only
+    scenarios (:func:`finance.epc_margin.is_epc_only_scenario`) have no operating tax block
+    and are skipped.
+    """
+    if not isinstance(raw_config, Mapping):
+        return
+
+    from finance.epc_margin import is_epc_only_scenario
+
+    if is_epc_only_scenario(raw_config):
+        return
+
+    tax_keys = [k for k in raw_config if isinstance(k, str) and k.lower() == "tax"]
+    if len(tax_keys) > 1:
+        errors.append(
+            f"Conflicting case-variant tax sections declared: {sorted(tax_keys)} (#2910)."
+        )
+        return
+
+    if not tax_keys:
+        if require_tax:
+            errors.append(
+                "Missing `tax` section: operating scenarios must declare "
+                "`tax.interest_deductibility` as an explicit boolean (true or false) (#2910)."
+            )
+        return
+
+    tax_section_key = tax_keys[0]
+    tax_cfg = raw_config[tax_section_key]
+    if not isinstance(tax_cfg, Mapping):
+        errors.append(
+            f"Invalid `{tax_section_key}` section: expected mapping/dict, got {tax_cfg!r} (#2910)."
+        )
+        return
+
+    if not require_tax and not tax_cfg:
+        return
+
+    id_keys = [
+        k
+        for k in tax_cfg
+        if isinstance(k, str) and k.lower() == "interest_deductibility"
+    ]
+    if len(id_keys) > 1:
+        errors.append(
+            f"Conflicting case-variant keys under `{tax_section_key}`: {sorted(id_keys)} (#2910)."
+        )
+        return
+
+    if not id_keys:
+        errors.append(
+            "tax.interest_deductibility is required on operating scenarios and must be "
+            "an explicit boolean (true or false) (#2910)."
+        )
+        return
+
+    id_key = id_keys[0]
+    if id_key != "interest_deductibility":
+        errors.append(
+            f"{tax_section_key}.{id_key} must be spelled `tax.interest_deductibility` "
+            "with an explicit boolean (true or false) (#2910)."
+        )
+        return
+
+    val = tax_cfg["interest_deductibility"]
+    if not isinstance(val, bool):
+        errors.append(
+            "tax.interest_deductibility must be an explicit boolean (true or false), "
+            f"got {val!r} ({type(val).__name__}) (#2910)."
+        )
+
+
 def validate_config_for_v14(
     raw_config: Mapping[str, Any],
     config_path: str | None,
     modules: Sequence[str] | None,
+    *,
+    allow_flat_fx: bool = False,
 ) -> None:
     """
     Validate raw config against registered field specs for v14.
@@ -915,8 +1164,8 @@ def validate_config_for_v14(
     except ValueError as exc:
         errors.append(str(exc))
 
-    # 1. Validate FX section (always required for v14)
-    _validate_fx_section(raw_config, errors)
+    # 1. Validate FX section (always required for v14 unless allow_flat_fx=True)
+    _validate_fx_section(raw_config, errors, allow_flat_fx=allow_flat_fx)
 
     # 1b. Validate any declared technology `type` against the enum (ARCH-6, #488).
     _validate_technology_types(raw_config, errors)
@@ -1000,15 +1249,21 @@ def validate_config_for_v14(
     # 2b. A run that computes cashflows discounts them, so it must declare its project
     # discount rate; there is no code default (#1429). Every pipeline caller passes
     # "cashflow". Narrower validations (an FX-only or grid-only check) do not discount
-    # and are not asked for one.
+    # and are not asked for one. Operating scenarios with active tax must also declare
+    # explicit boolean tax.interest_deductibility (#2910).
     if "cashflow" in module_list:
         _validate_project_discount_rate(raw_config, errors)
+    _validate_tax_interest_deductibility(
+        raw_config, errors, require_tax=("cashflow" in module_list)
+    )
 
     # 2c. A run that sizes debt reads its gearing, target DSCR and (under DSCR sizing)
     # downside factor from YAML; none has a code default (#1429). Every strict pipeline
-    # run validates "debt".
+    # run validates "debt". When funded debt is active, an explicit positive tranche
+    # rate is also required at pre-flight (#2910).
     if "debt" in module_list:
         _validate_debt_sizing_terms(raw_config, errors)
+        _validate_funded_debt_tranche_rates(raw_config, errors)
         _validate_debt_covenant_terms(raw_config, errors)
         _validate_equity_lockup_threshold(raw_config, errors)
         _validate_equity_reserve_months(raw_config, errors)
@@ -1035,6 +1290,14 @@ def validate_config_for_v14(
 
         # Only hard-enforce error-level fields here.
         if severity != SEVERITY_ERROR:
+            continue
+
+        if (
+            logical_name == "fx_start_lkr_per_usd"
+            and allow_flat_fx is True
+            and isinstance(raw_config, Mapping)
+            and raw_config.get("fx") is None
+        ):
             continue
 
         # The EPC scalar path list cannot express a bottom-up cost contract.
