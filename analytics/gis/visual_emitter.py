@@ -3,18 +3,20 @@
 Generates four deterministic, single-panel RGB PNG maps from an explicit
 :class:`GisVisualEmitSpec` without embedding any site coordinates or names:
 
-1. ``pad_layout_and_jetty.png`` — turbine pads grouped by entity plus jetty marker.
+1. ``pad_layout.png`` (or ``pad_layout_and_jetty.png`` when optional jetty coordinates
+   are supplied) — turbine pads grouped by entity, plus optional jetty marker.
 2. ``pywake_deficit_map.png`` — monochromatic wake-loss and net P50 yield map (or an
    honest placeholder annotation when wake inputs are omitted).
 3. ``transmission_corridor_map.png`` — ordered corridor polyline and waypoints with
-   subordinate pad/jetty context.
+   subordinate pad context (and optional jetty marker when supplied).
 4. ``safety_and_buffer_map.png`` — geodesic-scaled safety-radius rings around each pad.
 
 Outputs are sealed with a schema-validated ``VIS-01`` ``Catalogue`` JSON whose entries
 default to ``admission="candidate"``, ``visual_review="unreviewed"``,
 ``rights="unknown"``, ``confidentiality="private"``, and ``sensitivity="unknown"`` so
 automated generation never self-admits visuals without independent review, alongside a
-``MANIFEST.sha256`` digest file covering every emitted artifact.
+``MANIFEST.sha256`` digest file verified fail-closed via
+``app.reports.visual_provenance_verify.verify_gis_visual_bundle``.
 
 Optional plotting and reporting libraries (``matplotlib``, ``Pillow``,
 ``app.reports.dbpl.style``, and ``app.reports.visual_augmentation``) are imported lazily
@@ -55,7 +57,7 @@ _ZERO = 0.0  # arch01: mathematical zero boundary
 _HALF = 0.5  # arch01: midpoint interpolation constant
 _METRES_PER_KM = 1000.0  # arch01: SI unit conversion (m per km)
 
-_PLATE_SPECS: tuple[tuple[str, str, str, str], ...] = (
+_PLATE_SPECS_WITH_JETTY: tuple[tuple[str, str, str, str], ...] = (
     (
         "pad_layout_and_jetty",
         "pad_layout_and_jetty.png",
@@ -81,6 +83,41 @@ _PLATE_SPECS: tuple[tuple[str, str, str, str], ...] = (
         "Single-panel map showing scaled circular safety-radius buffers around every declared turbine pad.",
     ),
 )
+
+_PLATE_SPECS_INLAND: tuple[tuple[str, str, str, str], ...] = (
+    (
+        "pad_layout",
+        "pad_layout.png",
+        "Turbine pad layout",
+        "Single-panel site layout showing declared turbine pads grouped by entity.",
+    ),
+    (
+        "pywake_deficit_map",
+        "pywake_deficit_map.png",
+        "Spatial wake deficit and net P50 yield",
+        "Single-panel spatial map of turbine wake loss percentage and net P50 energy yield.",
+    ),
+    (
+        "transmission_corridor_map",
+        "transmission_corridor_map.png",
+        "Transmission corridor alignment and waypoints",
+        "Single-panel map plotting ordered transmission corridor waypoints with turbine pad context.",
+    ),
+    (
+        "safety_and_buffer_map",
+        "safety_and_buffer_map.png",
+        "Turbine pad safety-radius buffers",
+        "Single-panel map showing scaled circular safety-radius buffers around every declared turbine pad.",
+    ),
+)
+
+
+def _plate_specs_for(
+    spec: GisVisualEmitSpec,
+) -> tuple[tuple[str, str, str, str], ...]:
+    if spec.jetty_lat_deg is not None and spec.jetty_lon_deg is not None:
+        return _PLATE_SPECS_WITH_JETTY
+    return _PLATE_SPECS_INLAND
 
 
 class _UniqueSafeLoader(yaml.SafeLoader):
@@ -286,8 +323,8 @@ class GisVisualEmitSpec(BaseModel):
 
     scenario_name: str
     pads: tuple[GisPadPoint, ...]
-    jetty_lat_deg: float
-    jetty_lon_deg: float
+    jetty_lat_deg: float | None = None
+    jetty_lon_deg: float | None = None
     corridor_waypoints: tuple[GisCorridorWaypoint, ...] = ()
     safety_radius_m: float = Field(default=_DEFAULTS.default_safety_radius_m)
     width_px: int = Field(default=_DEFAULTS.plate_width_px)
@@ -302,12 +339,16 @@ class GisVisualEmitSpec(BaseModel):
 
     @field_validator("jetty_lat_deg")
     @classmethod
-    def _check_jetty_lat(cls, value: float) -> float:
+    def _check_jetty_lat(cls, value: float | None) -> float | None:
+        if value is None:
+            return None
         return _validate_lat(value)
 
     @field_validator("jetty_lon_deg")
     @classmethod
-    def _check_jetty_lon(cls, value: float) -> float:
+    def _check_jetty_lon(cls, value: float | None) -> float | None:
+        if value is None:
+            return None
         return _validate_lon(value)
 
     @field_validator("safety_radius_m")
@@ -339,6 +380,10 @@ class GisVisualEmitSpec(BaseModel):
 
     @model_validator(mode="after")
     def _check_bundle_invariants(self) -> GisVisualEmitSpec:
+        if (self.jetty_lat_deg is None) != (self.jetty_lon_deg is None):
+            raise ValueError(
+                "jetty_lat_deg and jetty_lon_deg must either both be provided or both be omitted"
+            )
         if not self.pads:
             raise ValueError("pads must contain at least one turbine pad")
         seen_ids: set[str] = set()
@@ -703,22 +748,33 @@ def _draw_pad_layout_plate(
     deps: tuple[Any, Any, Any, Mapping[str, str]],
 ) -> tuple[bytes, tuple[int, int]]:
     figure_cls, canvas_cls, image_mod, palette = deps
-    lons = [p.lon_deg for p in spec.pads] + [spec.jetty_lon_deg]
-    lats = [p.lat_deg for p in spec.pads] + [spec.jetty_lat_deg]
+    jetty_lat = spec.jetty_lat_deg
+    jetty_lon = spec.jetty_lon_deg
+    has_jetty = jetty_lat is not None and jetty_lon is not None
+    lons = [p.lon_deg for p in spec.pads]
+    lats = [p.lat_deg for p in spec.pads]
+    if jetty_lat is not None and jetty_lon is not None:
+        lons.append(jetty_lon)
+        lats.append(jetty_lat)
     mean_lat = sum(lats) / len(lats)
     bounds = _compute_bounds(lons, lats)
-    subtitle = (
+    plate_title = _plate_specs_for(spec)[0][2]
+    dims_note = (
         f"{spec.width_px} x {spec.height_px} px "
         f"({spec.width_px / spec.dpi * _DEFAULTS.mm_per_inch:.0f} mm x "
-        f"{spec.height_px / spec.dpi * _DEFAULTS.mm_per_inch:.0f} mm @ {spec.dpi} DPI) | "
-        f"{len(spec.pads)} declared pads and jetty reference"
+        f"{spec.height_px / spec.dpi * _DEFAULTS.mm_per_inch:.0f} mm @ {spec.dpi} DPI)"
+    )
+    subtitle = (
+        f"{dims_note} | {len(spec.pads)} declared pads and jetty reference"
+        if has_jetty
+        else f"{dims_note} | {len(spec.pads)} declared pads"
     )
     fig, canvas, ax = _prepare_figure(
         spec,
         figure_cls=figure_cls,
         canvas_cls=canvas_cls,
         palette=palette,
-        title=_PLATE_SPECS[0][2],
+        title=plate_title,
         subtitle=subtitle,
         mean_lat_deg=mean_lat,
         bounds=bounds,
@@ -754,28 +810,29 @@ def _draw_pad_layout_plate(
                 zorder=5,  # arch01: matplotlib draw order for direct labels
             )
 
-    ax.scatter(
-        [spec.jetty_lon_deg],
-        [spec.jetty_lat_deg],
-        s=_DEFAULTS.marker_sizes["jetty"],
-        marker="D",
-        color=palette["warn_rule"],
-        edgecolors=palette["paper"],
-        linewidths=0.9,  # arch01: marker outline width in points
-        label="Jetty",
-        zorder=5,  # arch01: matplotlib draw order for jetty marker
-    )
-    ax.annotate(
-        "Jetty",
-        (spec.jetty_lon_deg, spec.jetty_lat_deg),
-        xytext=(6, -9),  # arch01: marker label offset in points
-        textcoords="offset points",
-        fontsize=_DEFAULTS.typography_pt["label"],
-        fontweight="bold",
-        color=palette["warn_rule"],
-        fontfamily=font_list,
-        zorder=5,  # arch01: matplotlib draw order for direct labels
-    )
+    if jetty_lat is not None and jetty_lon is not None:
+        ax.scatter(
+            [jetty_lon],
+            [jetty_lat],
+            s=_DEFAULTS.marker_sizes["jetty"],
+            marker="D",
+            color=palette["warn_rule"],
+            edgecolors=palette["paper"],
+            linewidths=0.9,  # arch01: marker outline width in points
+            label="Jetty",
+            zorder=5,  # arch01: matplotlib draw order for jetty marker
+        )
+        ax.annotate(
+            "Jetty",
+            (jetty_lon, jetty_lat),
+            xytext=(6, -9),  # arch01: marker label offset in points
+            textcoords="offset points",
+            fontsize=_DEFAULTS.typography_pt["label"],
+            fontweight="bold",
+            color=palette["warn_rule"],
+            fontfamily=font_list,
+            zorder=5,  # arch01: matplotlib draw order for direct labels
+        )
     ax.legend(
         loc="upper left",
         frameon=True,
@@ -812,7 +869,7 @@ def _draw_wake_deficit_plate(
         figure_cls=figure_cls,
         canvas_cls=canvas_cls,
         palette=palette,
-        title=_PLATE_SPECS[1][2],
+        title=_plate_specs_for(spec)[1][2],
         subtitle=subtitle,
         mean_lat_deg=mean_lat,
         bounds=bounds,
@@ -916,29 +973,31 @@ def _draw_transmission_corridor_plate(
     deps: tuple[Any, Any, Any, Mapping[str, str]],
 ) -> tuple[bytes, tuple[int, int]]:
     figure_cls, canvas_cls, image_mod, palette = deps
-    lons = (
-        [p.lon_deg for p in spec.pads]
-        + [spec.jetty_lon_deg]
-        + [w.lon_deg for w in spec.corridor_waypoints]
-    )
-    lats = (
-        [p.lat_deg for p in spec.pads]
-        + [spec.jetty_lat_deg]
-        + [w.lat_deg for w in spec.corridor_waypoints]
-    )
+    jetty_lat = spec.jetty_lat_deg
+    jetty_lon = spec.jetty_lon_deg
+    has_jetty = jetty_lat is not None and jetty_lon is not None
+    lons = [p.lon_deg for p in spec.pads] + [w.lon_deg for w in spec.corridor_waypoints]
+    lats = [p.lat_deg for p in spec.pads] + [w.lat_deg for w in spec.corridor_waypoints]
+    if jetty_lat is not None and jetty_lon is not None:
+        lons.append(jetty_lon)
+        lats.append(jetty_lat)
     mean_lat = sum(lats) / len(lats)
     bounds = _compute_bounds(lons, lats)
     wp_count = len(spec.corridor_waypoints)
-    subtitle = (
-        f"Ordered corridor polyline across {wp_count} declared waypoints "
+    context_note = (
         "(turbine pads and jetty shown for spatial context)"
+        if has_jetty
+        else "(turbine pads shown for spatial context)"
+    )
+    subtitle = (
+        f"Ordered corridor polyline across {wp_count} declared waypoints {context_note}"
     )
     fig, canvas, ax = _prepare_figure(
         spec,
         figure_cls=figure_cls,
         canvas_cls=canvas_cls,
         palette=palette,
-        title=_PLATE_SPECS[2][2],
+        title=_plate_specs_for(spec)[2][2],
         subtitle=subtitle,
         mean_lat_deg=mean_lat,
         bounds=bounds,
@@ -956,17 +1015,18 @@ def _draw_transmission_corridor_plate(
         label="Turbine pads (context)",
         zorder=2,  # arch01: matplotlib draw order for background context
     )
-    ax.scatter(
-        [spec.jetty_lon_deg],
-        [spec.jetty_lat_deg],
-        s=_DEFAULTS.marker_sizes["jetty"],
-        marker="D",
-        color=palette["warn_rule"],
-        edgecolors=palette["paper"],
-        linewidths=0.8,  # arch01: marker outline width in points
-        label="Jetty",
-        zorder=3,  # arch01: matplotlib draw order for jetty reference
-    )
+    if jetty_lat is not None and jetty_lon is not None:
+        ax.scatter(
+            [jetty_lon],
+            [jetty_lat],
+            s=_DEFAULTS.marker_sizes["jetty"],
+            marker="D",
+            color=palette["warn_rule"],
+            edgecolors=palette["paper"],
+            linewidths=0.8,  # arch01: marker outline width in points
+            label="Jetty",
+            zorder=3,  # arch01: matplotlib draw order for jetty reference
+        )
 
     if wp_count >= 2:  # arch01: minimum vertices required to draw a polyline
         wp_lons = [w.lon_deg for w in spec.corridor_waypoints]
@@ -1051,7 +1111,7 @@ def _draw_safety_buffer_plate(
         figure_cls=figure_cls,
         canvas_cls=canvas_cls,
         palette=palette,
-        title=_PLATE_SPECS[3][2],
+        title=_plate_specs_for(spec)[3][2],
         subtitle=subtitle,
         mean_lat_deg=mean_lat,
         bounds=bounds,
@@ -1155,9 +1215,10 @@ def emit_gis_visual_plates(
     clean_version = _validate_non_empty_text(source_version, "source_version")
     resolved_out = _validate_output_dir(Path(output_dir))
 
+    plate_specs = _plate_specs_for(spec)
     catalogue_filename = _DEFAULTS.catalogue_filename
     manifest_filename = _DEFAULTS.manifest_filename
-    all_filenames = tuple(filename for _, filename, _, _ in _PLATE_SPECS) + (
+    all_filenames = tuple(filename for _, filename, _, _ in plate_specs) + (
         catalogue_filename,
         manifest_filename,
     )
@@ -1179,8 +1240,16 @@ def emit_gis_visual_plates(
         raise ImportError(
             "analytics.gis.visual_emitter requires app.reports.visual_augmentation.Catalogue"
         ) from exc
+    try:
+        from app.reports.visual_provenance_verify import verify_gis_visual_bundle
+    except ImportError as exc:
+        raise ImportError(
+            "analytics.gis.visual_emitter requires "
+            "app.reports.visual_provenance_verify.verify_gis_visual_bundle"
+        ) from exc
 
     drawers = {
+        "pad_layout": _draw_pad_layout_plate,
         "pad_layout_and_jetty": _draw_pad_layout_plate,
         "pywake_deficit_map": _draw_wake_deficit_plate,
         "transmission_corridor_map": _draw_transmission_corridor_plate,
@@ -1195,7 +1264,7 @@ def emit_gis_visual_plates(
     pending_writes: list[tuple[str, bytes]] = []
     applicability = "current" if spec.config_sha256 is not None else "illustrative"
 
-    for plate_key, filename, title, alt_text in _PLATE_SPECS:
+    for plate_key, filename, title, alt_text in plate_specs:
         png_bytes, dims = drawers[plate_key](spec, deps)
         digest = _sha256_hex(png_bytes)
         pending_writes.append((filename, png_bytes))
@@ -1259,13 +1328,19 @@ def emit_gis_visual_plates(
             _atomic_write_regular_file(resolved_out, fname, payload)
         )
 
+    verify_gis_visual_bundle(
+        Path(written_paths[manifest_filename]),
+        manifest_filename=manifest_filename,
+        catalogue_filename=catalogue_filename,
+    )
+
     return GisVisualBundleReceipt(
         catalogue_path=written_paths[catalogue_filename],
         catalogue_sha256=catalogue_sha256,
         manifest_path=written_paths[manifest_filename],
         manifest_sha256=manifest_sha256,
         plate_paths={
-            key: written_paths[filename] for key, filename, _, _ in _PLATE_SPECS
+            key: written_paths[filename] for key, filename, _, _ in plate_specs
         },
         plate_sha256=plate_sha256,
         plate_dimensions_px=plate_dimensions_px,
