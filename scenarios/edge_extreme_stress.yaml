@@ -215,27 +215,6 @@ constraints:
   fail_on_large_balloon: false
 
 # ──────────────────────────────────────────────────────────────────────────────
-# IRR Validation Bounds (Extreme Stress Case)
-# ──────────────────────────────────────────────────────────────────────────────
-
-irr_validation:
-  irr_lower_bound: -0.99                   # Very low bound for extreme stress
-  irr_upper_bound: 0.15                    # Low upper bound
-  irr_lower_bound_rationale: "Extreme stress P99 wind + 10% curtailment - project may be unviable"
-  irr_upper_bound_rationale: "Upper bound capped at 15% for worst-case scenario"
-
-  equity_irr_lower_bound: -0.90
-  equity_irr_upper_bound: 0.25
-  equity_bounds_rationale: "Equity may be wiped out in extreme stress conditions"
-
-  debt_irr_lower_bound: -0.50
-  debt_irr_upper_bound: 0.10
-  debt_bounds_rationale: "Debt may not be fully serviced"
-
-  xirr_lower_bound: -0.99
-  xirr_upper_bound: 0.12
-
-# ──────────────────────────────────────────────────────────────────────────────
 # Monte Carlo Configuration (Extreme variance)
 # ──────────────────────────────────────────────────────────────────────────────
 

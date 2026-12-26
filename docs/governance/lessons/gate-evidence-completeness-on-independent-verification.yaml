@@ -25,4 +25,4 @@ evidence:
 - '#2883'
 - '#2898'
 - '#2904'
-- finance/irr_config.py
+- tests/finance/test_w7b_retire_irr_config_2904.py

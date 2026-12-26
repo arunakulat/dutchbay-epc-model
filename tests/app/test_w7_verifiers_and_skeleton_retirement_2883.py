@@ -253,12 +253,11 @@ def test_skeletons_retired_and_coverage_map_verifiers_reached() -> None:
     for rel in (
         "finance/timeline_v14.py",
         "finance/errors.py",
+        "finance/irr_config.py",
         "tests/finance/test_timeline_and_errors.py",
+        "tests/finance/test_irr_config.py",
     ):
         assert not (REPO_ROOT / rel).exists(), f"expected {rel} to be retired"
-    # finance/irr_config.py retirement is deferred to its own separate PR per Owner directive.
-    assert (REPO_ROOT / "finance/irr_config.py").exists()
-    assert (REPO_ROOT / "tests/finance/test_irr_config.py").exists()
 
     roles = yaml.safe_load(
         (REPO_ROOT / "config" / "module_roles.yaml").read_text(encoding="utf-8")
@@ -267,9 +266,8 @@ def test_skeletons_retired_and_coverage_map_verifiers_reached() -> None:
         roles["modules"] if isinstance(roles, dict) and "modules" in roles else roles
     )
     role_paths = {e["module_path"] for e in entries}
-    for retired_mod in ("finance.timeline_v14", "finance.errors"):
+    for retired_mod in ("finance.timeline_v14", "finance.errors", "finance.irr_config"):
         assert retired_mod not in role_paths
-    assert "finance.irr_config" in role_paths
 
     cov_text = (REPO_ROOT / "docs" / "MODULE_COVERAGE_MAP.md").read_text(
         encoding="utf-8"

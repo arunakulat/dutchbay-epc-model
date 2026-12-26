@@ -59,23 +59,6 @@ constraints:
 fx:
   annual_depr: 0.0589  # data-derived LKR depreciation (BIS 2005-2026 long-run, analytics.fx.fx_calibration; was hand-set 3%)
   start_lkr_per_usd: 300.0
-irr_validation:
-  debt_bounds_rationale: Debt IRR bounds reflect lender covenant requirements and
-    DFI policy limits
-  debt_irr_lower_bound: -0.2
-  debt_irr_upper_bound: 0.15
-  equity_bounds_rationale: Equity IRR bounds reflect higher risk tolerance and return
-    expectations per sponsor investment committee
-  equity_irr_lower_bound: -0.5
-  equity_irr_upper_bound: 0.5
-  irr_lower_bound: -0.7
-  irr_lower_bound_rationale: Based on worst-case wind resource assessment (P90) with
-    30% grid curtailment scenario
-  irr_upper_bound: 0.35
-  irr_upper_bound_rationale: Conservative cap per ADB financing guidelines for renewable
-    energy projects in Sri Lanka
-  xirr_lower_bound: -0.7
-  xirr_upper_bound: 0.25
 metadata:
   assumptions_source: 'BOI Agreement Ref: BOI/2025/REN/001234'
   author: DutchBay V14 Financial Modeling Team
