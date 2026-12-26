@@ -1,0 +1,80 @@
+# GWTF ARCH-01 (#2697): the grid-code and equipment figures that the grid screens use for what
+# a scenario does not declare (analytics/grid/screening_defaults.py).
+#
+# SHARED DEFAULTS, not a project's figures. Each value applies ONLY when the scenario does not
+# declare the key named in `scenario_key`; a scenario value always wins, and a result names the
+# shared figures that it used. They describe no utility's requirement and no plant's equipment.
+schema: dutchbay.grid.screening_defaults.v1
+defaults:
+  nominal_frequency_hz:
+    value: 50.0
+    unit: Hz
+    scenario_key: grid.nominal_frequency_hz
+    source: >-
+      ASSUMPTION. System frequency of Sri Lanka and of most of Asia, Africa and Europe. A 60 Hz project must state its own.
+  continuous_frequency_low_hz:
+    value: 47.5
+    unit: Hz
+    scenario_key: grid.gridcode.freq_ride_through
+    source: >-
+      ASSUMPTION. Conventional continuous band of 50 Hz grid codes. Not this project's grid code.
+  continuous_frequency_high_hz:
+    value: 51.5
+    unit: Hz
+    scenario_key: grid.gridcode.freq_ride_through
+    source: >-
+      ASSUMPTION. Conventional continuous band of 50 Hz grid codes. Not this project's grid code.
+  governor_droop:
+    value: 0.04
+    unit: fraction
+    scenario_key: grid.droop
+    source: >-
+      ASSUMPTION. Conventional governor droop for primary frequency response.
+  droop_deadband_hz:
+    value: 0.15
+    unit: Hz
+    scenario_key: grid.gridcode.droop_deadband_hz
+    source: >-
+      ASSUMPTION. Conventional over-frequency dead band below which no reduction is demanded.
+  droop_response_band_hz:
+    value: 0.2
+    unit: Hz
+    scenario_key: grid.gridcode.droop_response_band_hz
+    source: >-
+      ASSUMPTION. Conventional primary-response band: the deviation beyond the dead band at which the full droop response is reached.
+  frequency_response_sustain_s:
+    value: 15.0
+    unit: s
+    scenario_key: grid.freq_response_sustain_s
+    source: >-
+      ASSUMPTION. Conventional floor for the time a primary frequency response is held.
+  flicker_pst_limit:
+    value: 0.35
+    unit: Pst
+    scenario_key: grid.flicker_pst_limit
+    source: >-
+      ASSUMPTION. Conventional short-term flicker planning level at high voltage (IEC 61000-3-7).
+  flicker_coefficient:
+    value: 4.0
+    unit: c(psi_k, v_a)
+    scenario_key: grid.flicker_coefficient
+    source: >-
+      ASSUMPTION. Conservative IEC 61400-21 flicker coefficient of a converter-connected plant in continuous operation.
+  grid_voltage_low_pu:
+    value: 0.9
+    unit: pu
+    scenario_key: grid.gridcode.voltage_window_pu
+    source: >-
+      ASSUMPTION. Conventional steady-state window of 10% at high-voltage connection points.
+  grid_voltage_high_pu:
+    value: 1.1
+    unit: pu
+    scenario_key: grid.gridcode.voltage_window_pu
+    source: >-
+      ASSUMPTION. Conventional steady-state window of 10% at high-voltage connection points.
+  pv_fault_current_pu:
+    value: 1.1
+    unit: pu of rated current
+    scenario_key: the fault_current_pu argument of the PV screen
+    source: >-
+      ASSUMPTION. Current limit of a grid-following PV inverter; real firmware limits lie near 1.1 to 1.2. Not a synchronous machine.

@@ -118,6 +118,28 @@ stands for it; a table with the immediate trip points alone does not. `freq_ride
 one continuous band, as in `47.5-51.5Hz continuous`. `tender_reference` must name a
 tender in `config/grid/tender_evidence.yaml`.
 
+### System frequency and other screening figures (#2697)
+
+A project states its own figures; the screens use the shared ones of
+`config/grid/screening_defaults.yaml` for what is missing, and their notes name each one used.
+
+```yaml
+grid:
+  nominal_frequency_hz: 60.0      # else the shared 50 Hz
+  droop: <fraction>
+  flicker_coefficient: <c>
+  flicker_pst_limit: <Pst>
+  freq_response_sustain_s: <s>
+  gridcode:
+    freq_ride_through: "58.5-61.5Hz continuous"
+    droop_deadband_hz: <Hz>
+    droop_response_band_hz: <Hz>
+    voltage_window_pu: [<low>, <high>]
+```
+
+The continuous band must hold the system frequency, so a 60 Hz project states both. Its trip
+limits stand under `ride_through.freq_trip_hz`, as above.
+
 ### Provenance gate (`assumption_basis` + `allow_unvalidated_grid`)
 
 - `assumption_basis: utility_provided` — a fault level issued by the utility (CEB/NSCC

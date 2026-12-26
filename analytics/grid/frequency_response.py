@@ -26,12 +26,21 @@ import re
 from dataclasses import dataclass
 from typing import Any, Mapping, Sequence
 
-#: Nominal system frequency (Hz) for Sri Lanka / the modelled grid.
-NOMINAL_FREQ_HZ = 50.0
+from analytics.grid.screening_defaults import (
+    SCREENING_DEFAULTS,
+    refuse_band_without_nominal,
+)
+
+#: Shared nominal system frequency (Hz), for a grid block that states none
+#: (:func:`analytics.grid.screening_defaults.nominal_frequency_hz` reads a scenario's own).
+NOMINAL_FREQ_HZ = SCREENING_DEFAULTS["nominal_frequency_hz"]
 
 #: Default conventional continuous over/under-frequency band (Hz) when the grid code does
 #: not declare one — the conventional 47.5–51.5 Hz continuous-operation window.
-DEFAULT_FREQ_BAND_HZ: tuple[float, float] = (47.5, 51.5)
+DEFAULT_FREQ_BAND_HZ: tuple[float, float] = (
+    SCREENING_DEFAULTS["continuous_frequency_low_hz"],
+    SCREENING_DEFAULTS["continuous_frequency_high_hz"],
+)
 #: A continuous band written as text in ``gridcode.freq_ride_through``.
 _BAND_TEXT = re.compile(
     r"\s*(\d+(?:\.\d+)?)\s*[-\u2013\u2014]\s*(\d+(?:\.\d+)?)\s*Hz\s+continuous\s*",
@@ -40,18 +49,18 @@ _BAND_TEXT = re.compile(
 
 #: Default governor droop (fraction, e.g. 0.04 = 4 %) — the conventional primary-frequency
 #: -response droop when the grid code / config does not declare one.
-DEFAULT_DROOP = 0.04
+DEFAULT_DROOP = SCREENING_DEFAULTS["governor_droop"]
 
 #: Default over-frequency dead-band (Hz): the frequency deviation below which no
 #: down-regulation (de-load) is demanded. 0.15 Hz is a conventional continental value.
-DEFAULT_DEADBAND_HZ = 0.15
+DEFAULT_DEADBAND_HZ = SCREENING_DEFAULTS["droop_deadband_hz"]
 
 #: Default primary-frequency-response band (Hz): the over-frequency deviation (beyond the
 #: dead-band) at which FULL droop de-load is reached — the plant de-loads proportionally
 #: across this band, so the reserve it must carry is sized on THIS deviation, not the far
 #: continuous-operation trip edge (which is tens of times wider). 0.2 Hz is a conventional
 #: primary-response band; the effective de-load deviation is capped to it.
-DEFAULT_RESPONSE_BAND_HZ = 0.2
+DEFAULT_RESPONSE_BAND_HZ = SCREENING_DEFAULTS["droop_response_band_hz"]
 
 #: Hours in a (non-leap) year — the horizon the energy-foregone figure is annualised over.
 HOURS_PER_YEAR = 8760.0
@@ -248,7 +257,8 @@ def size_frequency_response_headroom(
 
     Raises:
         ValueError: for a non-positive ``rated_mw`` or a capacity factor / mandated
-            reserve fraction outside [0, 1] (CESSPIT — no silent clamp of bad inputs).
+            reserve fraction outside [0, 1] (CESSPIT — no silent clamp of bad inputs), or
+            a continuous band that does not hold ``nominal_hz``.
     """
     if rated_mw <= 0.0:
         raise ValueError(f"rated_mw must be > 0, got {rated_mw!r}.")
@@ -261,6 +271,7 @@ def size_frequency_response_headroom(
         )
     r = DEFAULT_DROOP if droop is None else float(droop)
     under_hz, over_hz, source = freq_band_from_gridcode(gridcode)
+    refuse_band_without_nominal(under_hz, over_hz, nominal_hz)
     droop_frac = droop_reserve_fraction(
         over_freq_edge_hz=over_hz,
         droop=r,
