@@ -13,6 +13,10 @@ fixed order and stops at the first failed check:
 
 ``undo`` puts the register back as it was before one run. ``check`` writes nothing.
 
+``--lane restricted`` takes a ledger for the restricted tracker instead. That ledger stays
+private: it must be an owner-only file outside every Git folder. ``read-restricted`` brings
+that tracker's comments into the register, and step 3 does the same.
+
 A verdict sorts a comment. It accepts no work, closes no issue and changes no HOLD.
 """
 
@@ -41,21 +45,34 @@ if TYPE_CHECKING:  # mypy names scripts/ modules by basename (no __init__.py)
     import camp_runtime
     import steward_persist
     import steward_registry
+    import steward_restricted
     import steward_semantic_ingest as ingest
     import steward_volume
     from steward_recovery.config import Config
 else:
     if not __package__:  # run as a file: make ``scripts`` importable
         sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-    from scripts import camp_runtime, steward_persist, steward_registry
+    from scripts import (
+        camp_runtime,
+        steward_persist,
+        steward_registry,
+        steward_restricted,
+    )
     from scripts import steward_semantic_ingest as ingest
-    from scripts import steward_volume
+    from scripts import (
+        steward_volume,
+    )
     from scripts.steward_recovery.config import Config
 
 JOURNAL = "events.sqlite3"
 LOCK = "historical-work.lock"
 RECORDER = "camp_history_work.py"
 RECEIPT = "receipt.json"
+PUBLIC, RESTRICTED = "public", "restricted"
+LANES = {
+    PUBLIC: steward_registry.PUBLIC_TRACKERS,
+    RESTRICTED: steward_registry.PRIVATE_TRACKERS,
+}
 CURSOR = "semantic_event_cursor_v1"
 LOCK_WAIT = 20.0  # seconds; ingest holds the lock for a moment on each cycle
 BATCH = 100  # the recorder takes at most this many in one transaction
@@ -161,15 +178,18 @@ def is_reference(value: Any) -> bool:
     )
 
 
-def fault(item: Any) -> str | None:
-    """What is wrong with one record, as far as the record alone can show."""
+def fault(item: Any, lane: str = PUBLIC) -> str | None:
+    """What is wrong with one record, as far as the record alone can show.
+
+    A record cites evidence from its own lane only. The recorder has the same rule.
+    """
     if not isinstance(item, dict) or set(item) != FIELDS:
         return "must have exactly the ledger fields"
     own = {name: item[name] for name in REFERENCE}
     if not is_reference(own):
         return "needs a tracker, a comment number and a SHA-256, all as text"
-    if own["tracker"] not in steward_registry.PUBLIC_TRACKERS:
-        return "is not on a public tracker"
+    if own["tracker"] not in LANES[lane]:
+        return f"is not on a {lane} tracker"
     if item["state"] not in STATES:
         return "has an unknown verdict"
     for name, least in (("reason", MIN_REASON), ("next_action", MIN_ACTION)):
@@ -188,8 +208,8 @@ def fault(item: Any) -> str | None:
         or not all(is_reference(ref) for ref in evidence)
     ):
         return "needs evidence, each with only a tracker, a number and a SHA-256"
-    if any(r["tracker"] not in steward_registry.PUBLIC_TRACKERS for r in evidence):
-        return "cites evidence that is not on a public tracker"
+    if any(ref["tracker"] not in LANES[lane] for ref in evidence):
+        return f"cites evidence that is not on a {lane} tracker"
     if item["state"] == SUPERSEDED and all(ref == own for ref in evidence):
         return "is superseded but cites no other record"
     try:
@@ -201,18 +221,30 @@ def fault(item: Any) -> str | None:
     return None
 
 
-def load_ledger(paths: Sequence[Path]) -> list[dict[str, Any]]:
-    """Read JSON-lines ledgers; refuse malformed, restricted or repeated records."""
+def require_private(path: Path) -> None:
+    """Refuse a restricted ledger that others could read or that Git could publish."""
+    real = path.resolve(strict=True)
+    if any((folder / ".git").exists() for folder in real.parents):
+        raise Stopped(f"{path.name} is inside a Git folder; a restricted ledger is not")
+    info = real.stat()
+    if info.st_uid != os.getuid() or info.st_mode & 0o077:
+        raise Stopped(f"{path.name} must be readable by its owner only (chmod 600)")
+
+
+def load_ledger(paths: Sequence[Path], lane: str = PUBLIC) -> list[dict[str, Any]]:
+    """Read JSON-lines ledgers; refuse malformed, repeated or wrong-lane records."""
     items: list[dict[str, Any]] = []
     seen: set[tuple[str, str, str]] = set()
     for path in paths:
+        if lane == RESTRICTED:
+            require_private(path)
         for number, line in enumerate(path.read_text("utf-8").splitlines(), 1):
             where = f"{path.name}:{number}"
             try:
                 item = json.loads(line)
             except ValueError as exc:
                 raise Stopped(f"{where} is not JSON") from exc
-            if problem := fault(item):
+            if problem := fault(item, lane):
                 raise Stopped(f"{where} {problem}")
             if key(item) in seen:
                 raise Stopped(f"{where} repeats an earlier record")
@@ -324,6 +356,21 @@ def collect(journal_dir: Path, history: Path, registry: Path, api: Any) -> None:
             f"collection did not finish (gap={gap}, projection={health['status']}); "
             "no verdict was written"
         )
+
+
+def read_restricted(history: Path, api: Any) -> dict[str, dict[str, int]]:
+    """Bring every restricted tracker's comments into the register."""
+    done = {}
+    for tracker in LANES[RESTRICTED]:
+        try:
+            rows = steward_restricted.read(api.request, tracker)
+        except (steward_persist.PollError, steward_restricted.ReadError) as exc:
+            raise Stopped(
+                f"the restricted tracker was not read: {exc}. Nothing was stored"
+            ) from exc
+        with history_lock(history.parent):
+            done[tracker] = steward_restricted.store(history, tracker, rows)
+    return done
 
 
 def load_recorder(path: Path, pin: str) -> Any:
@@ -473,15 +520,15 @@ def counts(history: Path) -> dict[str, int]:
         )
 
 
-def undecided(history: Path) -> list[str]:
-    """Current comments on public trackers that still have no verdict."""
-    marks = ",".join("?" * len(steward_registry.PUBLIC_TRACKERS))
+def undecided(history: Path, lane: str = PUBLIC) -> list[str]:
+    """Current comments on one lane's trackers that still have no verdict."""
+    marks = ",".join("?" * len(LANES[lane]))
     with readonly(history) as db:
         rows = db.execute(
             "SELECT s.tracker,s.id FROM sources s LEFT JOIN dispositions d "
             "USING(tracker,id,sha) WHERE d.id IS NULL AND s.current_version=1 "
             f"AND s.tracker IN ({marks}) ORDER BY 1,2",
-            steward_registry.PUBLIC_TRACKERS,
+            LANES[lane],
         ).fetchall()
     return [f"{tracker}/{ident}" for tracker, ident in rows]
 
@@ -494,10 +541,11 @@ def apply(
     api: Any = None,
     replace: Collection[str] = (),
     pin: str | None = None,
+    lane: str = PUBLIC,
     say: Callable[[str], None] = print,
 ) -> dict[str, Any]:
     """Run every step. ``api=None`` skips collection."""
-    items = load_ledger(ledger)
+    items = load_ledger(ledger, lane)
     journal, history, registry = places.files()
     journal_dir, history_dir = journal.parent, history.parent
     for path in (*places.files(), places.recorder):
@@ -513,6 +561,8 @@ def apply(
             say(f"2/5 journal link: {relink(journal, history, backup)}")
         if api is None:
             say("3/5 collection skipped")
+        elif lane == RESTRICTED:
+            say(f"3/5 restricted tracker read: {read_restricted(history, api)}")
         else:
             collect(journal_dir, history, registry, api)
             say("3/5 trackers collected")
@@ -543,8 +593,32 @@ def apply(
             if "result" in receipt:
                 receipt["after"] = counts(history)
                 receipt["verdicts_sha256"] = verdicts_sha(history)
-                receipt["undecided_public"] = undecided(history)
+                receipt[f"undecided_{lane}"] = undecided(history, lane)
                 (backup / RECEIPT).write_text(json.dumps(receipt, indent=1), "utf-8")
+    return receipt
+
+
+def bring_in_restricted(
+    places: Places,
+    backup_root: Path,
+    api: Any,
+    say: Callable[[str], None] = print,
+) -> dict[str, Any]:
+    """Read the restricted tracker before it is judged. Records no verdict.
+
+    The collector may keep running: the register's lock gives each program its turn.
+    """
+    history = places.history
+    if not history.is_file():
+        raise Stopped(f"missing {history.name}")
+    backup = back_up(places.files(), backup_root, "before-restricted-read", utc_stamp())
+    say(f"1/2 backup checked: {backup}")
+    receipt: dict[str, Any] = {"backup": str(backup)}
+    receipt["result"] = read_restricted(history, api)
+    say("2/2 restricted tracker read")
+    receipt["verdicts_sha256"] = verdicts_sha(history)
+    receipt[f"undecided_{RESTRICTED}"] = undecided(history, RESTRICTED)
+    (backup / RECEIPT).write_text(json.dumps(receipt, indent=1), "utf-8")
     return receipt
 
 
@@ -622,6 +696,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     check = sub.add_parser("check", help="validate ledger files; writes nothing")
     run = sub.add_parser("apply", help="back up, ingest and record a ledger")
     back = sub.add_parser("undo", help="put the register back as one run found it")
+    bring = sub.add_parser(
+        "read-restricted",
+        help="bring the restricted tracker's comments into the register",
+    )
     for command in (check, run):
         command.add_argument("ledger", type=Path, nargs="+")
         command.add_argument(
@@ -631,23 +709,32 @@ def main(argv: Sequence[str] | None = None) -> int:
             metavar="TRACKER/COMMENT",
             help="overwrite this closed or newer verdict; repeat for each one",
         )
+        command.add_argument(
+            "--lane",
+            choices=tuple(LANES),
+            default=PUBLIC,
+            help="restricted: a private ledger for the restricted tracker",
+        )
     check.add_argument(
         "--config", type=Path, help="also rehearse on a copy of this setup's register"
     )
     back.add_argument("backup", type=Path, help="the run's before-dispositions folder")
     back.add_argument("--discard-later", action="store_true")
-    for command in (run, back):
+    for command in (run, back, bring):
         command.add_argument(
             "--config", type=Path, required=True, help="the STEWARD settings file"
         )
         command.add_argument("--backup-root", type=Path, required=True)
-    run.add_argument("--gh", default="gh", help="GitHub CLI used for collection")
+    for command in (run, bring):
+        command.add_argument(
+            "--gh", default="gh", help="GitHub CLI used for collection"
+        )
     run.add_argument("--no-collect", action="store_true")
     args = parser.parse_args(argv)
     os.umask(0o077)
     try:
         if args.command == "check":
-            items = load_ledger(args.ledger)
+            items = load_ledger(args.ledger, args.lane)
             print(f"{len(items)} verdicts, all well formed")
             if args.config:
                 places = Places.load(args.config)
@@ -661,10 +748,18 @@ def main(argv: Sequence[str] | None = None) -> int:
             receipt = undo(
                 args.backup, places, args.backup_root, discard_later=args.discard_later
             )
+        elif args.command == "read-restricted":
+            api = steward_persist.GitHub(args.gh)
+            receipt = bring_in_restricted(places, args.backup_root, api)
         else:
-            api = None if args.no_collect else steward_persist.GitHub(args.gh)
+            collect_api = None if args.no_collect else steward_persist.GitHub(args.gh)
             receipt = apply(
-                args.ledger, places, args.backup_root, api=api, replace=args.replace
+                args.ledger,
+                places,
+                args.backup_root,
+                api=collect_api,
+                replace=args.replace,
+                lane=args.lane,
             )
     except FAULTS as exc:
         print(f"STOPPED: {describe(exc)}", file=sys.stderr)

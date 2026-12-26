@@ -88,6 +88,7 @@ def save(
     issue: int,
     row: dict[str, Any],
     obligations: Sequence[sqlite3.Row],
+    origin: str = "STEWARD_EVENT",
 ) -> int:
     body, ident = row["body"], str(row["id"])
     sha = digest(body)
@@ -129,7 +130,7 @@ def save(
             body,
             encode(candidates),
             encode(flags),
-            "STEWARD_EVENT",
+            origin,
         ),
     )
     return 1
