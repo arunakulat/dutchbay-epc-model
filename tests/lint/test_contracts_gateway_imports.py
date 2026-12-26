@@ -7,11 +7,12 @@ depend on the evaluation gateway's PUBLIC surface only — importing an undersco
 (implementation-detail) name from ``analytics.evaluation_v14`` couples the consumer to
 internals that can change without notice.
 
-This guard scans every module-level import under ``analytics/`` and fails if any imports a
-private (single-``_``-prefixed) name FROM ``analytics.evaluation_v14``. It passes today: the
-sole prior breach — ``evaluate_scenario.py`` importing the private
-``_expand_dotted_overrides`` — was fixed by promoting that helper to the public
-``expand_dotted_overrides``. So it is a pure regression guard.
+This guard scans every import across all scopes (module-level, class, and
+function/method bodies) under ``analytics/`` and fails if any imports a private
+(single-``_``-prefixed) name FROM ``analytics.evaluation_v14``. It passes today:
+``evaluate_scenario.py``'s ``_expand_dotted_overrides`` was promoted to
+``expand_dotted_overrides``, and ``analytics/mc/engine.py``'s function-scoped
+``_deep_merge_config`` was promoted to public ``deep_merge_config``.
 
 GWTF / CCCDIR:
     - CCCDIR: import relationships explicit; analytics depends on the gateway's public API.
@@ -37,14 +38,10 @@ EXEMPT_FILES = {"analytics/evaluation_v14.py"}
 
 
 class _PrivateGatewayImportCollector(cst.CSTVisitor):
-    """Collect module-level ``from analytics.evaluation_v14 import _name`` symbols."""
+    """Collect all ``from analytics.evaluation_v14 import _name`` symbols across all scopes."""
 
     def __init__(self) -> None:
         self.private_names: List[Tuple[str, str]] = []
-
-    # Do not descend into function/method bodies: keep scope to module level.
-    def visit_FunctionDef(self, node: cst.FunctionDef) -> bool:
-        return False
 
     @staticmethod
     def _dotted_name(node: cst.BaseExpression) -> str:
@@ -79,6 +76,14 @@ def _analytics_py_files() -> List[Path]:
     )
 
 
+def _collect_private_gateway_imports_from_source(source: str) -> List[str]:
+    """Return private ``analytics.evaluation_v14`` symbols imported anywhere in ``source``."""
+    module = cst.parse_module(source)
+    collector = _PrivateGatewayImportCollector()
+    module.visit(collector)
+    return [name for _, name in collector.private_names]
+
+
 def _scan_private_gateway_imports() -> dict[str, List[str]]:
     """Map repo-relative path -> list of private evaluation_v14 symbols it imports."""
     violations: dict[str, List[str]] = {}
@@ -88,13 +93,11 @@ def _scan_private_gateway_imports() -> dict[str, List[str]]:
             continue
         source = path.read_text(encoding="utf-8")
         try:
-            module = cst.parse_module(source)
+            private_names = _collect_private_gateway_imports_from_source(source)
         except Exception as exc:  # pragma: no cover - parse failure is a hard error
             pytest.fail(f"LibCST failed to parse {rel}: {exc}")
-        collector = _PrivateGatewayImportCollector()
-        module.visit(collector)
-        if collector.private_names:
-            violations[rel] = [name for _, name in collector.private_names]
+        if private_names:
+            violations[rel] = private_names
     return violations
 
 
@@ -104,6 +107,33 @@ def test_no_private_gateway_imports_in_analytics() -> None:
     assert not violations, (
         "CCCDIR breach — analytics modules must import only the PUBLIC surface of "
         f"{GATEWAY_MODULE}, not underscore-prefixed internals. Promote the symbol (as "
-        "was done for expand_dotted_overrides) instead of importing the private name:\n"
+        "was done for expand_dotted_overrides and deep_merge_config) instead of "
+        "importing the private name:\n"
         + "\n".join(f"  {rel}: {names}" for rel, names in sorted(violations.items()))
     )
+
+
+def test_function_scoped_private_gateway_import_is_rejected() -> None:
+    """Negative control: function- and async-function-scoped private imports are caught."""
+    sync_src = (
+        "def helper():\n"
+        "    from analytics.evaluation_v14 import _deep_merge_config\n"
+        "    return _deep_merge_config\n"
+    )
+    async_src = (
+        "async def async_helper():\n"
+        "    from analytics.evaluation_v14 import _copy_config_tree\n"
+        "    return _copy_config_tree\n"
+    )
+    public_src = (
+        "def helper():\n"
+        "    from analytics.evaluation_v14 import deep_merge_config\n"
+        "    return deep_merge_config\n"
+    )
+    assert _collect_private_gateway_imports_from_source(sync_src) == [
+        "_deep_merge_config"
+    ]
+    assert _collect_private_gateway_imports_from_source(async_src) == [
+        "_copy_config_tree"
+    ]
+    assert _collect_private_gateway_imports_from_source(public_src) == []

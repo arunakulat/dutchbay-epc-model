@@ -46,6 +46,7 @@ from analytics.contracts_v14 import (
     ReactiveCapabilityResult,
 )
 from analytics.grid.reactive_screen import screen_reactive_capability
+from analytics.grid.screening_defaults import nominal_frequency_hz
 from analytics.grid.short_circuit import screen_grid_strength
 
 _STUDY_PROVENANCE = (
@@ -71,6 +72,7 @@ def _run_strength_screen(
         connection_r_ohm=float(grid["connection_r_ohm"]),
         connection_x_ohm=float(grid["connection_x_ohm"]),
         plant_rating_mva=float(grid["plant_rating_mva"]),
+        nominal_frequency_hz=nominal_frequency_hz(grid),
         use_pandapower=use_pandapower,
     )
 

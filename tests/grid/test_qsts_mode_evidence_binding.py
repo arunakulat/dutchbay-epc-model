@@ -55,6 +55,7 @@ def _write_evidence_package(
         "feeder/Master.dss": master_payload
         or (
             b"Clear\n"
+            b"Set DefaultBaseFrequency=50\n"
             b"New Circuit.dutchbay basekv=33 pu=1 phases=3 bus1=source\n"
             b'Redirect "Lines.dss"\n'
         ),

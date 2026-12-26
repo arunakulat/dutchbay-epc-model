@@ -33,7 +33,7 @@ import yaml
 
 from analytics.contracts_v14 import PowerFlowResult, ReactiveCapabilityResult
 from analytics.grid.pandapower_screening import in_screening_worker, run_screening
-from analytics.grid.screening_defaults import SCREENING_DEFAULTS
+from analytics.grid.screening_defaults import SCREENING_DEFAULTS, nominal_frequency_hz
 
 #: Provenance stamped on the reactive/power-flow screen results. Mirrors the string the
 #: contract dataclasses default to; kept here so the screen module owns its own provenance.
@@ -321,6 +321,23 @@ def _iter_resources(grid: Mapping[str, Any]) -> list[Mapping[str, Any]]:
     )
 
 
+def _resolve_grid_frequency_hz(grid: Mapping[str, Any]) -> float:
+    """Resolve system frequency (Hz) from ``grid`` or governed screening defaults."""
+    if grid.get("nominal_frequency_hz") is not None or "frequency_hz" not in grid:
+        return nominal_frequency_hz(grid)
+    freq = grid.get("frequency_hz")
+    if freq is None:
+        return nominal_frequency_hz(grid)
+    if (
+        isinstance(freq, bool)
+        or not isinstance(freq, (int, float))
+        or not math.isfinite(float(freq))
+        or float(freq) <= 0.0
+    ):
+        raise ValueError(f"grid.frequency_hz must be a number above zero, got {freq!r}")
+    return float(freq)
+
+
 def _build_network(  # pragma: no cover - requires [grid] extra
     pp: Any,
     *,
@@ -330,6 +347,7 @@ def _build_network(  # pragma: no cover - requires [grid] extra
     grid_v_pu: float,
     poc_transformer: Mapping[str, Any] | None,
     collector: Mapping[str, Any] | None,
+    f_hz: float | None = None,
 ) -> tuple[Any, int, int]:
     """Build ext_grid → POC transformer → collector bus network with the plant injection.
 
@@ -339,7 +357,12 @@ def _build_network(  # pragma: no cover - requires [grid] extra
     when present, else from ``config/grid/reactive_screen_defaults.yaml`` (labelled
     assumptions, screening-grade).
     """
-    net = pp.create_empty_network(sn_mva=max(abs(p_mw), 1.0))
+    resolved_f_hz = (
+        SCREENING_DEFAULTS["nominal_frequency_hz"]
+        if f_hz is None
+        else nominal_frequency_hz({"nominal_frequency_hz": f_hz})
+    )
+    net = pp.create_empty_network(f_hz=resolved_f_hz, sn_mva=max(abs(p_mw), 1.0))
     b_grid = pp.create_bus(net, vn_kv=poc_kv, name="GRID")
     b_poc = pp.create_bus(net, vn_kv=poc_kv, name="POC")
 
@@ -449,6 +472,7 @@ def screen_reactive_capability(
         )
     poc_kv = float(poc_kv)
     plant_mva = float(plant_mva)
+    f_hz = _resolve_grid_frequency_hz(grid)
 
     pf_required, pf_min, pf_max = _required_pf_magnitude(grid)
     v_lo, v_hi = _grid_voltage_window(grid)
@@ -516,6 +540,7 @@ def screen_reactive_capability(
                         else None
                     ),
                     collector=collector if isinstance(collector, Mapping) else None,
+                    f_hz=f_hz,
                 )
                 converged, poc_v, p_poc, q_poc = _poc_pf_and_voltage(pp, net, poc_bus)
                 pf_poc = _pf_from_pq(p_poc, q_poc)

@@ -1016,7 +1016,7 @@ class MonteCarloEngine:
         behave exactly as before. The FX-calibrated driver samples a unit draw, not a
         config value, so it is not dry-run.
         """
-        from analytics.evaluation_v14 import _deep_merge_config
+        from analytics.evaluation_v14 import deep_merge_config
         from analytics.schema_guard import validate_config_for_v14
         from finance.capex_price_basis import apply_capex_price_basis
         from finance.debt_v14 import _extract_capex_usd
@@ -1045,7 +1045,7 @@ class MonteCarloEngine:
                     self._base_config, overrides, self._ann_multi_plan
                 )
             else:
-                projected = _deep_merge_config(self._base_config, overrides)
+                projected = deep_merge_config(self._base_config, overrides)
             cfg = apply_capex_price_basis(normalize_native_capex(projected))
             validate_config_for_v14(
                 raw_config=cfg,

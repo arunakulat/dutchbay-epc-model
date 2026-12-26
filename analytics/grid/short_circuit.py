@@ -29,6 +29,7 @@ from analytics.contracts_v14 import (
     GridStrengthResult,
 )
 from analytics.grid.pandapower_screening import in_screening_worker, run_screening
+from analytics.grid.screening_defaults import SCREENING_DEFAULTS
 
 _SCREENING_PROVENANCE = (
     "In-house Python design-stage screen (pandapower IEC 60909; SCR@POC). "
@@ -50,6 +51,23 @@ def _require_pandapower() -> Any:
             "pip install -e '.[grid]'). It is an OPTIONAL dependency — the base finance "
             "install never needs it (a closed-form fallback is used instead)."
         ) from exc
+
+
+def _resolve_frequency_hz(nominal_frequency_hz: float | None) -> float:
+    """Resolve and validate positive finite non-bool system frequency (Hz)."""
+    if nominal_frequency_hz is None:
+        return SCREENING_DEFAULTS["nominal_frequency_hz"]
+    if (
+        isinstance(nominal_frequency_hz, bool)
+        or not isinstance(nominal_frequency_hz, (int, float))
+        or not math.isfinite(float(nominal_frequency_hz))
+        or float(nominal_frequency_hz) <= 0.0
+    ):
+        raise ValueError(
+            "nominal_frequency_hz must be a finite positive number, "
+            f"got {nominal_frequency_hz!r}."
+        )
+    return float(nominal_frequency_hz)
 
 
 def _closed_form_fault_level_mva(
@@ -87,11 +105,13 @@ def _pandapower_fault_level_mva(
     connection_x_ohm: float,
     plant_rating_mva: float,
     case: str,
+    f_hz: float | None = None,
 ) -> float:
     """Fault level at the POC (MVA) via pandapower IEC 60909, for ``case`` in {min,max}."""
     import pandapower.shortcircuit as sc
 
-    net = pp.create_empty_network(sn_mva=max(plant_rating_mva, 1.0))
+    resolved_f_hz = _resolve_frequency_hz(f_hz)
+    net = pp.create_empty_network(f_hz=resolved_f_hz, sn_mva=max(plant_rating_mva, 1.0))
     b_src = pp.create_bus(net, vn_kv=poc_voltage_kv, name="SRC")
     b_poc = pp.create_bus(net, vn_kv=poc_voltage_kv, name="POC")
     # Upstream grid Thevenin equivalent (its own short-circuit level). For the MIN
@@ -138,6 +158,7 @@ def screen_grid_strength(
     scr_weak_below: float = GRID_SCR_WEAK_BELOW,
     scr_strong_above: float = GRID_SCR_STRONG_ABOVE,
     emt_confirmation_scr: float = GRID_EMT_CONFIRMATION_SCR,
+    nominal_frequency_hz: float | None = None,
     use_pandapower: bool = True,
     provenance: str = _SCREENING_PROVENANCE,
 ) -> GridStrengthResult:
@@ -157,6 +178,8 @@ def screen_grid_strength(
         plant_rating_mva: Aggregate plant rating (MVA) — the SCR denominator.
         scr_weak_below / scr_strong_above: SCR band thresholds (config-overridable).
         emt_confirmation_scr: SCR below which an EMT confirmation is mandated.
+        nominal_frequency_hz: System nominal frequency (Hz); defaults to the governed
+            ``screening_defaults.yaml`` value when omitted.
         use_pandapower: When True (default) use pandapower IEC 60909; when False (or when
             pandapower is absent) use the closed-form Thevenin fallback.
 
@@ -165,6 +188,7 @@ def screen_grid_strength(
     """
     if plant_rating_mva <= 0.0:
         raise ValueError("plant_rating_mva must be > 0 to compute an SCR.")
+    resolved_f_hz = _resolve_frequency_hz(nominal_frequency_hz)
 
     method = "closed_form"
     fault_min_mva: float
@@ -191,6 +215,7 @@ def screen_grid_strength(
                             "scr_weak_below": scr_weak_below,
                             "scr_strong_above": scr_strong_above,
                             "emt_confirmation_scr": emt_confirmation_scr,
+                            "nominal_frequency_hz": resolved_f_hz,
                             "provenance": provenance,
                         },
                     ),
@@ -204,6 +229,7 @@ def screen_grid_strength(
                 connection_x_ohm=connection_x_ohm,
                 plant_rating_mva=plant_rating_mva,
                 case="min",
+                f_hz=resolved_f_hz,
             )
             fault_max_mva = _pandapower_fault_level_mva(
                 pp,
@@ -214,6 +240,7 @@ def screen_grid_strength(
                 connection_x_ohm=connection_x_ohm,
                 plant_rating_mva=plant_rating_mva,
                 case="max",
+                f_hz=resolved_f_hz,
             )
             method = "pandapower_iec60909"
         else:

@@ -56,6 +56,7 @@ _DEMO_FEEDER_DSS = """\
 ! DEMO-ONLY synthetic 3-bus radial feeder (#923 real-solver e2e evidence).
 ! NOT the Kalpitiya / Puttalam CEB 33 kV distribution feeder — carries NO site physics.
 Clear
+Set DefaultBaseFrequency=50
 New Circuit.demo923rs basekv=33 pu=1.0 phases=3 bus1=sourcebus mvasc3=900
 New Line.l1 bus1=sourcebus bus2=poc phases=3 r1=0.6 x1=6.0 length=1
 New Generator.plant bus1=poc phases=3 kv=33 kw=1.0 pf=1.0

@@ -177,8 +177,13 @@ def test_at_one_kilometre_the_made_up_connection_cannot_carry_the_plant(
         _connection_voltage(raw, 90.0)  # no voltage satisfies the equation
 
 
+_CIRCUIT_PARAM_HINT = re.compile(
+    r"(?i)\b(?:basekv|bus1|pu|phases|mvasc3|isc3|r1|x1|angle|frequency)\s*="
+)
+
+
 def _circuits_without_a_base_frequency(text: str) -> list[str]:
-    """Circuits that state a source frequency which the solver was not told of."""
+    """Circuits that omit DefaultBaseFrequency (with frequency= or omitting both)."""
     found = []
     told = False
     # A source file may join adjacent string literals, so read a circuit to its end.
@@ -187,7 +192,23 @@ def _circuits_without_a_base_frequency(text: str) -> list[str]:
             told = True
         elif part.lower().startswith("new circuit."):
             command = re.split(r"(?i)New (?!Circuit)", part)[0]
-            if re.search(r"(?i)\bfrequency\s*=", command) and not told:
+            has_freq = bool(re.search(r"(?i)\bfrequency\s*=", command))
+            if not told and (has_freq or _CIRCUIT_PARAM_HINT.search(command)):
+                found.append(command.split()[1])
+    return found
+
+
+def _circuits_omitting_frequency_and_base(text: str) -> list[str]:
+    """Circuits declaring New Circuit that omit BOTH DefaultBaseFrequency and frequency=."""
+    found = []
+    told = False
+    for part in re.split(r"(?i)(?=New Circuit\.|DefaultBaseFrequency\s*=)", text):
+        if part.lower().startswith("defaultbasefrequency"):
+            told = True
+        elif part.lower().startswith("new circuit."):
+            command = re.split(r"(?i)New (?!Circuit)", part)[0]
+            has_freq = bool(re.search(r"(?i)\bfrequency\s*=", command))
+            if not told and not has_freq and _CIRCUIT_PARAM_HINT.search(command):
                 found.append(command.split()[1])
     return found
 
@@ -222,3 +243,16 @@ def test_the_repository_check_sees_the_fault() -> None:
         _circuits_without_a_base_frequency(f"Set DefaultBaseFrequency=50\n{circuit}")
         == []
     )
+
+
+def test_circuit_omitting_both_default_base_frequency_and_frequency_is_caught() -> None:
+    omits_both = "New Circuit.a bus1=b basekv=220\nNew Line.l bus1=b"
+    with_default = f"Set DefaultBaseFrequency=50\n{omits_both}"
+    with_freq = "New Circuit.a bus1=b basekv=220 frequency=50\nNew Line.l bus1=b"
+
+    assert _circuits_without_a_base_frequency(omits_both) == ["Circuit.a"]
+    assert _circuits_without_a_base_frequency(with_default) == []
+
+    assert _circuits_omitting_frequency_and_base(omits_both) == ["Circuit.a"]
+    assert _circuits_omitting_frequency_and_base(with_default) == []
+    assert _circuits_omitting_frequency_and_base(with_freq) == []

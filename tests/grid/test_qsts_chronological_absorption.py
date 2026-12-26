@@ -509,6 +509,7 @@ def test_live_qsts_solver_telemetry_with_chronological_bess(settings, tmp_path):
 
     master_with_gen = (
         b"Clear\n"
+        b"Set DefaultBaseFrequency=50\n"
         b"New Circuit.dutchbay basekv=33 pu=1 phases=3 bus1=source\n"
         b'Redirect "Lines.dss"\n'
         b"New Generator.plant bus1=poc phases=3 kv=33 kw=1000 pf=1\n"

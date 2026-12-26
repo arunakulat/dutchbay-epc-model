@@ -31,6 +31,8 @@ from numpy.typing import NDArray
 from scipy import sparse
 from scipy.optimize import Bounds, LinearConstraint, linprog, milp
 
+from analytics.run_identity import HOLD_UNION
+
 FloatArray = NDArray[np.float64]
 
 _KWH_PER_MWH = 1000.0  # arch01: SI kWh per MWh unit conversion
@@ -154,6 +156,41 @@ class CommercialBessLpResult:
     energy_conservation_residual_mwh: float
     max_simultaneous_mw: float
     solver_mode: Literal["highs_lp", "highs_milp"]
+    bankable: Literal[False] = False
+    lender_reliance_granted: Literal[False] = False
+    screening_only: Literal[True] = True
+    hold_union: tuple[str, ...] = HOLD_UNION
+
+    def __post_init__(self) -> None:
+        if self.bankable is not False:
+            raise ValueError(
+                f"CommercialBessLpResult.bankable must remain False; got {self.bankable!r}"
+            )
+        if self.lender_reliance_granted is not False:
+            raise ValueError(
+                "CommercialBessLpResult.lender_reliance_granted must remain False; "
+                f"got {self.lender_reliance_granted!r}"
+            )
+        if self.screening_only is not True:
+            raise ValueError(
+                "CommercialBessLpResult.screening_only must remain True; "
+                f"got {self.screening_only!r}"
+            )
+        if not isinstance(self.hold_union, (tuple, list)) or any(
+            type(item) is not str for item in self.hold_union
+        ):
+            raise ValueError(
+                f"CommercialBessLpResult.hold_union must equal active HOLD_UNION {HOLD_UNION!r}; "
+                f"got {self.hold_union!r}"
+            )
+        normalized_holds = tuple(self.hold_union)
+        if normalized_holds != HOLD_UNION:
+            raise ValueError(
+                f"CommercialBessLpResult.hold_union must equal active HOLD_UNION {HOLD_UNION!r}; "
+                f"got {self.hold_union!r}"
+            )
+        if type(self.hold_union) is not tuple:
+            object.__setattr__(self, "hold_union", normalized_holds)
 
 
 def _resolve_efficiencies(spec: CommercialBessLpSpec) -> Tuple[float, float, float]:
@@ -603,6 +640,10 @@ def solve_commercial_bess_lp(spec: CommercialBessLpSpec) -> CommercialBessLpResu
         energy_conservation_residual_mwh=residual,
         max_simultaneous_mw=max_overlap,
         solver_mode=solver_mode,
+        bankable=False,
+        lender_reliance_granted=False,
+        screening_only=True,
+        hold_union=HOLD_UNION,
     )
 
 
