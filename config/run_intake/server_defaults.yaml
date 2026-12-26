@@ -1,0 +1,7 @@
+# Config-first defaults for analytics/run_intake_server.py and scripts/run_intake.py (#2877).
+schema: dutchbay.run_intake.server_defaults.v1
+defaults:
+  default_port: 8765
+  ephemeral_port: 0
+  oneshot_idle_timeout_seconds: 900.0
+  idle_poll_interval_seconds: 0.05

@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import subprocess
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -54,10 +55,14 @@ class RunIntakeCliConfig:
     scenario_dir: str = str(SCENARIO_DIR)
     selected: Optional[str] = None
     host: str = "127.0.0.1"
-    port: int = 8765
+    port: Optional[int] = None
     open: bool = False
     allow_non_loopback: bool = False
     runtime_dir: Optional[str] = None
+    once: bool = False
+    timeout_seconds: Optional[float] = None
+    allow_non_tty: bool = False
+    run_pipeline: bool = False
 
 
 _VALUE_FLAGS: Dict[str, str] = {
@@ -70,10 +75,14 @@ _VALUE_FLAGS: Dict[str, str] = {
     "--port": "port",
     "--submission": "submission",
     "--runtime-dir": "runtime_dir",
+    "--timeout-seconds": "timeout_seconds",
 }
 _BOOL_FLAGS: Dict[str, str] = {
     "--open": "open",
     "--allow-non-loopback": "allow_non_loopback",
+    "--once": "once",
+    "--allow-non-tty": "allow_non_tty",
+    "--run-pipeline": "run_pipeline",
 }
 
 
@@ -207,17 +216,82 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             return 0
 
         if cfg.command == "serve":
-            from analytics.run_intake_server import serve_intake
+            from analytics.run_intake_server import load_server_defaults, serve_intake
 
-            serve_intake(
+            if cfg.run_pipeline and not cfg.once:
+                raise RunIntakeError("--run-pipeline requires --once")
+            if cfg.once and not sys.stdin.isatty() and not cfg.allow_non_tty:
+                raise RunIntakeError(
+                    "serve --once requires an interactive TTY "
+                    "(pass --allow-non-tty for headless/automated runs)"
+                )
+            defaults = load_server_defaults()
+            bind_port = (
+                int(cfg.port)
+                if cfg.port is not None
+                else int(
+                    defaults["ephemeral_port"] if cfg.once else defaults["default_port"]
+                )
+            )
+            idle_timeout = (
+                float(cfg.timeout_seconds)
+                if cfg.timeout_seconds is not None
+                else (
+                    float(defaults["oneshot_idle_timeout_seconds"])
+                    if cfg.once
+                    else None
+                )
+            )
+            serve_result = serve_intake(
                 host=cfg.host,
-                port=int(cfg.port),
+                port=bind_port,
                 selected=cfg.selected,
                 scenario_dir=scenario_dir,
                 runtime_dir=Path(cfg.runtime_dir) if cfg.runtime_dir else None,
                 open_browser=bool(cfg.open),
                 allow_non_loopback=bool(cfg.allow_non_loopback),
+                exit_on_finish=bool(cfg.once),
+                idle_timeout_seconds=idle_timeout,
             )
+            if cfg.once:
+                if serve_result.timed_out and not (
+                    serve_result.finished and serve_result.record is not None
+                ):
+                    raise RunIntakeError(
+                        f"intake server timed out after {idle_timeout:g}s "
+                        "without receiving a completed submission"
+                    )
+                if not serve_result.finished or serve_result.record is None:
+                    raise RunIntakeError(
+                        "intake server exited before receiving a completed submission"
+                    )
+                record_src_raw = str(
+                    serve_result.record.get("record_stamped")
+                    or serve_result.record.get("record_latest")
+                    or ""
+                )
+                if not record_src_raw:
+                    raise RunIntakeError(
+                        "completed intake response did not include a saved record path"
+                    )
+                record_path = Path(record_src_raw)
+                if cfg.out:
+                    out_path = Path(cfg.out)
+                    out_path.parent.mkdir(parents=True, exist_ok=True)
+                    out_path.write_text(
+                        record_path.read_text(encoding="utf-8"), encoding="utf-8"
+                    )
+                    record_path = out_path
+                if cfg.run_pipeline:
+                    proc = subprocess.run(
+                        [
+                            sys.executable,
+                            str(ROOT / "run_full_pipeline_v14.py"),
+                            f"run_intake.path={record_path}",
+                        ],
+                        check=False,
+                    )
+                    return int(proc.returncode)
             return 0
 
         if cfg.command == "build":
