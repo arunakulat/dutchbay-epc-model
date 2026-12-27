@@ -22,8 +22,15 @@ import re
 from dataclasses import dataclass
 from typing import Any, Literal, Mapping, Sequence
 
+from analytics.audit_evidence_admission import (
+    BoundEvidence,
+    check_evidence_record,
+    refuse_lifted_hold,
+    refuse_unbound,
+)
 from analytics.run_identity import HOLD_UNION, check_no_hold_withdrawal
 
+AUDIT_GATE_ID = "#2226"
 GATE_IDS: tuple[str, ...] = ("RT-02", "RT-03", "RT-04", "RT-06")
 
 GATE_ISSUE_MAP: Mapping[str, str] = {
@@ -65,6 +72,15 @@ _GUARD_KEYS = frozenset(
 
 class EvidenceSubmissionGateError(ValueError):
     """Raised when the fail-closed runtime evidence-submission guard blocks execution."""
+
+
+def gate_evidence_key(gate_id: str) -> str:
+    """Return the normalized ``audit_evidence_admissions`` key for an ``RT-*`` gate."""
+    if gate_id not in GATE_IDS:
+        raise ValueError(
+            f"unknown gate_id {gate_id!r}; expected one of {list(GATE_IDS)}"
+        )
+    return gate_id.lower().replace("-", "_")
 
 
 @dataclass(frozen=True, slots=True)
@@ -136,6 +152,79 @@ class EvidenceSubmissionDecision:
     owner_questions: tuple[OwnerEvidenceQuestion, ...]
     hold_union: tuple[str, ...]
     non_reliance_notice: str
+    bound_evidence: tuple[BoundEvidence, ...] = ()
+
+    def __post_init__(self) -> None:
+        if type(self.enabled) is not bool or type(self.bankable) is not bool:
+            raise EvidenceSubmissionGateError(
+                "enabled and bankable must be strict bools"
+            )
+        if self.enabled is not True:
+            raise EvidenceSubmissionGateError(
+                "EvidenceSubmissionDecision.enabled must be True"
+            )
+        lifted = refuse_lifted_hold(
+            bankable=self.bankable,
+            holds=self.hold_union,
+            notice=self.non_reliance_notice,
+        )
+        if lifted is not None:
+            raise EvidenceSubmissionGateError(
+                f"EvidenceSubmissionDecision lifts a HOLD (#2679): {lifted}"
+            )
+        req = _normalize_gates(self.required_gates)
+        if self.required_gates != req:
+            raise EvidenceSubmissionGateError(
+                "required_gates must be normalized GATE_IDS"
+            )
+        expected_auth = tuple(
+            g for g in self.required_gates if g in self.authenticated_gates
+        )
+        expected_missing = tuple(
+            g for g in self.required_gates if g not in self.authenticated_gates
+        )
+        if (
+            self.authenticated_gates != expected_auth
+            or self.missing_gates != expected_missing
+        ):
+            raise EvidenceSubmissionGateError(
+                "authenticated_gates and missing_gates must partition required_gates"
+            )
+        expected_keys = tuple(gate_evidence_key(g) for g in self.authenticated_gates)
+        if len(self.bound_evidence) != len(expected_keys):
+            raise EvidenceSubmissionGateError(
+                "decision counts authenticated gates without matching bound_evidence (#2679)"
+            )
+        if expected_keys:
+            refusal = refuse_unbound(
+                self.bound_evidence,
+                gate=AUDIT_GATE_ID,
+                evidence_keys=expected_keys,
+                facts={},
+            )
+            if refusal is not None:
+                raise EvidenceSubmissionGateError(
+                    f"decision carries unbound #2226 RT-* evidence (#2679): {refusal}"
+                )
+        expected_status: Literal[
+            "HELD_UNAUTHENTICATED", "EVIDENCE_ADMITTED_HOLD_ACTIVE"
+        ] = (
+            "HELD_UNAUTHENTICATED"
+            if self.missing_gates
+            else "EVIDENCE_ADMITTED_HOLD_ACTIVE"
+        )
+        if self.status != expected_status:
+            raise EvidenceSubmissionGateError(
+                f"status {self.status!r} disagrees with missing_gates {self.missing_gates!r}"
+            )
+        if not self.missing_gates and self.owner_questions:
+            raise EvidenceSubmissionGateError(
+                "admitted decision must not carry open owner_questions"
+            )
+        if self.missing_gates and len(self.owner_questions) != len(self.missing_gates):
+            raise EvidenceSubmissionGateError(
+                "missing_gates must surface one owner question per missing gate"
+            )
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize decision metadata for runtime payloads and reports."""
@@ -332,9 +421,14 @@ def evaluate_evidence_submission_gate(
     """Evaluate the runtime ANN Q&A and evidence-submission gate.
 
     A gate is considered authenticated only if it appears in ``authenticated_gates``
-    AND has at least one ``CandidateEvidenceReference`` with ``authenticated=True``.
+    AND has at least one ``CandidateEvidenceReference`` with ``authenticated=True``
+    whose bytes and claims are registered in ``audit_evidence_admissions.yaml`` (#2679).
     ``bankable`` is always ``False`` under the active ``HOLD_UNION``.
     """
+    if type(fail_closed) is not bool:
+        raise ValueError(
+            f"ann_c_evidence_submission_guard.fail_closed must be a bool, got {fail_closed!r}"
+        )
     notice = _validate_notice(non_reliance_notice)
     gates = _normalize_gates(required_gates)
     refs = collect_candidate_evidence_references(candidate_references)
@@ -349,8 +443,32 @@ def evaluate_evidence_submission_gate(
             )
         declared_auth.add(gate)
 
-    refs_auth = {r.gate_id for r in refs if r.authenticated}
-    effective_auth = tuple(g for g in gates if g in declared_auth and g in refs_auth)
+    bound_by_gate: dict[str, BoundEvidence] = {}
+    for r in refs:
+        if (
+            not r.authenticated
+            or r.gate_id not in declared_auth
+            or r.gate_id not in gates
+        ):
+            continue
+        if r.gate_id in bound_by_gate:
+            continue
+        decision = check_evidence_record(
+            gate=AUDIT_GATE_ID,
+            evidence_key=gate_evidence_key(r.gate_id),
+            path=r.path,
+            sha256=r.sha256,
+            claims={
+                "gate_id": r.gate_id,
+                "issue_ref": GATE_ISSUE_MAP[r.gate_id],
+                "locator": r.locator,
+            },
+        )
+        if decision.evidence is not None:
+            bound_by_gate[r.gate_id] = decision.evidence
+
+    effective_auth = tuple(g for g in gates if g in bound_by_gate)
+    bound_tuple = tuple(bound_by_gate[g] for g in effective_auth)
     missing = tuple(g for g in gates if g not in effective_auth)
     questions = build_owner_evidence_questions(
         missing_gates=missing,
@@ -361,7 +479,7 @@ def evaluate_evidence_submission_gate(
     if fail_closed and missing:
         question_ids = ", ".join(q.decision_id for q in questions)
         raise EvidenceSubmissionGateError(
-            f"ANN-C evidence-submission gate blocked (bankable=False, "
+            f"ANN-C evidence-submission gate blocked / refused (#2679, bankable=False, "
             f"HOLD_UNION={list(HOLD_UNION)}): unauthenticated gate(s) "
             f"{list(missing)}; owner question(s): [{question_ids}]"
         )
@@ -380,6 +498,7 @@ def evaluate_evidence_submission_gate(
         owner_questions=questions,
         hold_union=HOLD_UNION,
         non_reliance_notice=notice,
+        bound_evidence=bound_tuple,
     )
 
 
@@ -447,6 +566,7 @@ def evaluate_ann_c_evidence_submission_guard(
 
 
 __all__ = [
+    "AUDIT_GATE_ID",
     "CandidateEvidenceReference",
     "DEFAULT_NON_RELIANCE_NOTICE",
     "DEFAULT_OWNER_ROLE",
@@ -460,4 +580,5 @@ __all__ = [
     "collect_candidate_evidence_references",
     "evaluate_ann_c_evidence_submission_guard",
     "evaluate_evidence_submission_gate",
+    "gate_evidence_key",
 ]

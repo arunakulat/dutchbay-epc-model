@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
 from analytics.ann_residual_harness_guard import (
     DEFAULT_NON_RELIANCE_NOTICE,
+    GATE_ID,
     HARNESS_LOT_IDS,
     HarnessEvidenceReference,
     ResidualHarnessGateError,
@@ -13,9 +16,11 @@ from analytics.ann_residual_harness_guard import (
     collect_harness_evidence_references,
     evaluate_ann_residual_harness_guard,
     evaluate_residual_harness_gate,
+    lot_evidence_key,
 )
 from analytics.feasibility_report_contract.assessment_scope import IntendedDecision
 from analytics.run_identity import HOLD_UNION
+from tests._audit_evidence import EvidenceRepository, use_evidence_repository
 
 _SHA_A = "a" * 64
 _SHA_B = "b" * 64
@@ -280,27 +285,57 @@ def test_owner_questions_refuses_bad_role_or_lot() -> None:
         )
 
 
-def test_fail_closed_blocks_and_advisory_mode_emits_qa() -> None:
+def _registered_auth_refs(
+    repo: EvidenceRepository,
+    *,
+    lots: tuple[str, ...] = HARNESS_LOT_IDS,
+    execution_kind: str = "live_execution",
+) -> list[dict[str, object]]:
+    out: list[dict[str, object]] = []
+    for lot_id in lots:
+        h_name = f"harness_{lot_id.lower()}"
+        locator = "manifest:entry-1"
+        path, digest = repo.add_record(
+            gate=GATE_ID,
+            evidence_key=lot_evidence_key(lot_id),
+            claims={
+                "lot_id": lot_id,
+                "harness_name": h_name,
+                "locator": locator,
+                "execution_kind": execution_kind,
+            },
+        )
+        out.append(
+            {
+                "lot_id": lot_id,
+                "harness_name": h_name,
+                "path": path,
+                "locator": locator,
+                "sha256": digest,
+                "execution_kind": execution_kind,
+                "authenticated": True,
+            }
+        )
+    return out
+
+
+def test_fail_closed_blocks_and_advisory_mode_emits_qa(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     with pytest.raises(ResidualHarnessGateError, match="bankable=False"):
         evaluate_residual_harness_gate(fail_closed=True)
 
+    repo = use_evidence_repository(monkeypatch, tmp_path)
+    lot01_refs = _registered_auth_refs(
+        repo, lots=("LOT-01",), execution_kind="retrospective_receipt"
+    )
     decision = evaluate_ann_residual_harness_guard(
         {
             "ann_residual_harness_guard": {
                 "enabled": True,
                 "fail_closed": False,
                 "required_lots": ["LOT-01", "LOT-02"],
-                "candidate_references": [
-                    {
-                        "lot_id": "LOT-01",
-                        "harness_name": "ann_b_native_ledger",
-                        "path": "scripts/ann_b_native_ledger.py",
-                        "locator": "manifest:1",
-                        "sha256": _SHA_A,
-                        "execution_kind": "retrospective_receipt",
-                        "authenticated": True,
-                    }
-                ],
+                "candidate_references": lot01_refs,
                 "authenticated_lots": ["LOT-01"],
             }
         }
@@ -318,16 +353,32 @@ def test_fail_closed_blocks_and_advisory_mode_emits_qa() -> None:
     assert payload["owner_questions"][0]["lot_id"] == "LOT-02"
 
 
-def test_retrospective_receipt_grants_no_execution_credit_and_hold_stays_active() -> (
-    None
-):
+def test_retrospective_receipt_grants_no_execution_credit_and_hold_stays_active(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # Unregistered caller-asserted DTOs fail closed (#2679).
+    with pytest.raises(ResidualHarnessGateError, match="bankable=False"):
+        evaluate_ann_residual_harness_guard(
+            {
+                "ann_residual_harness_guard": {
+                    "enabled": True,
+                    "fail_closed": True,
+                    "candidate_references": _all_auth_refs(
+                        execution_kind="live_execution"
+                    ),
+                    "authenticated_lots": list(HARNESS_LOT_IDS),
+                }
+            }
+        )
+
+    repo_retro = use_evidence_repository(monkeypatch, tmp_path / "retro")
     retro = evaluate_ann_residual_harness_guard(
         {
             "ann_residual_harness_guard": {
                 "enabled": True,
                 "fail_closed": True,
-                "candidate_references": _all_auth_refs(
-                    execution_kind="retrospective_receipt"
+                "candidate_references": _registered_auth_refs(
+                    repo_retro, execution_kind="retrospective_receipt"
                 ),
                 "authenticated_lots": list(HARNESS_LOT_IDS),
             }
@@ -340,12 +391,15 @@ def test_retrospective_receipt_grants_no_execution_credit_and_hold_stays_active(
     assert retro.custody_deletion_authorized is False
     assert retro.non_reliance_notice == DEFAULT_NON_RELIANCE_NOTICE
 
+    repo_live = use_evidence_repository(monkeypatch, tmp_path / "live")
     live = evaluate_ann_residual_harness_guard(
         {
             "ann_residual_harness_guard": {
                 "enabled": True,
                 "fail_closed": True,
-                "candidate_references": _all_auth_refs(execution_kind="live_execution"),
+                "candidate_references": _registered_auth_refs(
+                    repo_live, execution_kind="live_execution"
+                ),
                 "authenticated_lots": list(HARNESS_LOT_IDS),
             }
         }
@@ -396,7 +450,7 @@ def test_refuses_hold_withdrawal_and_invalid_gate_args() -> None:
         )
     with pytest.raises(ValueError, match="not a string"):
         evaluate_residual_harness_gate(
-            required_lots="LOT-01",  # type: ignore[arg-type]
+            required_lots="LOT-01",
             fail_closed=False,
         )
     with pytest.raises(ValueError, match="must not be empty"):
@@ -411,7 +465,7 @@ def test_refuses_hold_withdrawal_and_invalid_gate_args() -> None:
         )
     with pytest.raises(ValueError, match="not a string"):
         evaluate_residual_harness_gate(
-            authenticated_lots="LOT-01",  # type: ignore[arg-type]
+            authenticated_lots="LOT-01",
             fail_closed=False,
         )
     with pytest.raises(ValueError, match="unknown authenticated lot"):

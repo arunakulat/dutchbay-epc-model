@@ -12,10 +12,12 @@ open contractual-resolution gates on the CEB 2025 / NSO 2026 BESS profiles:
 4. ``grte_source_precedence`` (Q-BESS-04): NSO Volume I 85% monthly RTE vs.
    ESA FEC-band GRTE precedence.
 
-Disabled by default (``enabled=False``). When enabled, ``bankable`` and
-``settlement_qualified`` remain ``False`` until every required category has an
-authenticated, owner-approved runtime evidence submission and no active HOLD is
-withdrawn. Preserves ``HOLD-79-80``, ``HOLD-1110``, and ``TEST-02``.
+Disabled by default (``enabled=False``). Caller-supplied booleans never satisfy
+any category on their own (#2679): ``settlement_qualified`` remains ``False``
+unless every required category is bound to a registered, hash-verified record in
+``config/qualification/audit_evidence_admissions.yaml``, and ``bankable``
+remains permanently ``False`` while ``HOLD_UNION`` is active. Preserves
+``HOLD-79-80``, ``HOLD-1110``, and ``TEST-02``.
 """
 
 from __future__ import annotations
@@ -25,6 +27,13 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Final, Literal
 
+from analytics.audit_evidence_admission import (
+    BoundEvidence,
+    check_evidence_record,
+    refuse_lifted_hold,
+    refuse_unbound,
+)
+from analytics.core.strict_validation import require_strict_bool
 from analytics.run_identity import HOLD_UNION, check_no_hold_withdrawal
 from finance.bess_contract_profiles import (
     BessContractProfile,
@@ -38,6 +47,7 @@ BessEvidenceCategory = Literal[
     "grte_source_precedence",
 ]
 
+GATE_ID: Final[str] = "#2062"
 _HEX64_RE: Final[re.Pattern[str]] = re.compile(r"^[0-9a-f]{64}$")
 
 _CATEGORY_SPECS: Final[tuple[tuple[BessEvidenceCategory, str, str], ...]] = (
@@ -89,19 +99,39 @@ class BessContractEvidenceSubmission:
     )
 
     def __post_init__(self) -> None:
-        if not self.resolution_summary.strip():
+        if (
+            type(self.category) is not str
+            or self.category not in REQUIRED_BESS_EVIDENCE_CATEGORIES
+        ):
+            raise ValueError(f"Unsupported BESS evidence category: {self.category!r}")
+        if (
+            type(self.resolution_summary) is not str
+            or not self.resolution_summary.strip()
+        ):
             raise ValueError("resolution_summary must be a non-empty string")
-        if not self.authority_source.strip():
+        if type(self.authority_source) is not str or not self.authority_source.strip():
             raise ValueError("authority_source must be a non-empty string")
-        if not self.path.strip() or not self.locator.strip():
+        if (
+            type(self.path) is not str
+            or type(self.locator) is not str
+            or not self.path.strip()
+            or not self.locator.strip()
+        ):
             raise ValueError("path and locator must be non-empty strings")
-        if _HEX64_RE.fullmatch(self.sha256) is None:
+        if type(self.sha256) is not str or _HEX64_RE.fullmatch(self.sha256) is None:
             raise ValueError("sha256 must be a 64-char lowercase hex digest")
-        if not self.hold_notice.strip():
+        require_strict_bool(self.authenticated, name="authenticated")
+        require_strict_bool(self.owner_approved, name="owner_approved")
+        if type(self.hold_notice) is not str or not self.hold_notice.strip():
             raise ValueError("hold_notice must be a non-empty string")
         check_no_hold_withdrawal(
             self.hold_notice, f"bess_contract_evidence.{self.category}"
         )
+        missing_tokens = [tok for tok in HOLD_UNION if tok not in self.hold_notice]
+        if missing_tokens:
+            raise ValueError(
+                f"hold_notice missing active HOLD_UNION tokens: {', '.join(missing_tokens)}"
+            )
 
 
 @dataclass(frozen=True, slots=True)
@@ -129,6 +159,78 @@ class BessContractEvidenceAssessment:
     missing_categories: tuple[BessEvidenceCategory, ...]
     owner_questions: tuple[BessContractOwnerQuestion, ...]
     holds_preserved: tuple[str, ...] = HOLD_UNION
+    bound_evidence: tuple[BoundEvidence, ...] = ()
+
+    def __post_init__(self) -> None:
+        require_strict_bool(self.enabled, name="enabled")
+        require_strict_bool(self.bankable, name="bankable")
+        require_strict_bool(self.settlement_qualified, name="settlement_qualified")
+        require_strict_bool(
+            self.independent_r3_approved, name="independent_r3_approved"
+        )
+        lifted = refuse_lifted_hold(
+            bankable=self.bankable,
+            holds=self.holds_preserved,
+        )
+        if lifted is None and self.independent_r3_approved is not False:
+            lifted = "result_claims_independent_r3_approved"
+        if lifted is not None:
+            raise ValueError(f"assessment lifts a HOLD or authority gate: {lifted}")
+
+        if not self.enabled:
+            if (
+                self.settlement_qualified
+                or self.verified_categories
+                or self.bound_evidence
+                or tuple(self.missing_categories) != REQUIRED_BESS_EVIDENCE_CATEGORIES
+            ):
+                raise ValueError(
+                    "disabled BESS contract assessment cannot verify categories"
+                )
+            return
+
+        verified_list = list(self.verified_categories)
+        missing_list = list(self.missing_categories)
+        if (
+            len(set(verified_list)) != len(verified_list)
+            or len(set(missing_list)) != len(missing_list)
+            or set(verified_list) & set(missing_list)
+            or set(verified_list) | set(missing_list)
+            != set(REQUIRED_BESS_EVIDENCE_CATEGORIES)
+        ):
+            raise ValueError(
+                "assessment verified_categories and missing_categories do not partition required categories"
+            )
+        bound_keys = [item.evidence_key for item in self.bound_evidence]
+        if bound_keys != verified_list:
+            raise ValueError(
+                "assessment counts BESS contract evidence that it does not carry"
+            )
+        if self.bound_evidence:
+            refusal = refuse_unbound(
+                self.bound_evidence,
+                gate=GATE_ID,
+                evidence_keys=bound_keys,
+                facts={
+                    "profile_id": self.profile_id,
+                    "tender_number": self.tender_number,
+                },
+            )
+            if refusal is not None:
+                raise ValueError(
+                    f"assessment carries unbound BESS contract evidence: {refusal}"
+                )
+        expected_qualified = len(verified_list) == len(
+            REQUIRED_BESS_EVIDENCE_CATEGORIES
+        )
+        asked_categories = [q.category for q in self.owner_questions]
+        if (
+            self.settlement_qualified is not expected_qualified
+            or asked_categories != missing_list
+        ):
+            raise ValueError(
+                "assessment settlement_qualified or owner_questions disagrees with bound evidence"
+            )
 
 
 def evaluate_bess_contract_evidence(
@@ -138,24 +240,8 @@ def evaluate_bess_contract_evidence(
     enabled: bool = False,
     profile_id: Literal["ceb_2025_addendum2", "nso_2026_250mw"] = "ceb_2025_addendum2",
 ) -> BessContractEvidenceAssessment:
-    """Evaluate runtime BESS contractual evidence submissions (default-off).
-
-    Args:
-        profile: Optional pre-loaded ``BessContractProfile``. When ``None``,
-            loads ``profile_id`` via ``load_bess_contract_profile``.
-        submissions: Runtime evidence submissions keyed by ``category``.
-        enabled: Explicit opt-in switch (default ``False``). When ``False``,
-            returns a non-bankable default-off assessment without prompting.
-        profile_id: Profile identifier to load when ``profile`` is ``None``.
-
-    Returns:
-        ``BessContractEvidenceAssessment`` with ``bankable=False`` and
-        ``settlement_qualified=False`` unless ``enabled=True`` and all four
-        categories have authenticated, owner-approved submissions.
-
-    Raises:
-        ValueError: On duplicate submission categories or HOLD withdrawal attempts.
-    """
+    """Evaluate runtime BESS contractual evidence submissions (default-off)."""
+    require_strict_bool(enabled, name="enabled")
     resolved_profile = (
         profile if profile is not None else load_bess_contract_profile(profile_id)
     )
@@ -174,10 +260,15 @@ def evaluate_bess_contract_evidence(
             missing_categories=REQUIRED_BESS_EVIDENCE_CATEGORIES,
             owner_questions=(),
             holds_preserved=HOLD_UNION,
+            bound_evidence=(),
         )
 
     by_category: dict[BessEvidenceCategory, BessContractEvidenceSubmission] = {}
     for submission in submissions:
+        if not isinstance(submission, BessContractEvidenceSubmission):
+            raise ValueError(
+                "submissions entries must be BessContractEvidenceSubmission instances"
+            )
         if submission.category in by_category:
             raise ValueError(
                 f"Duplicate evidence submission category: {submission.category}"
@@ -187,6 +278,7 @@ def evaluate_bess_contract_evidence(
     verified: list[BessEvidenceCategory] = []
     missing: list[BessEvidenceCategory] = []
     questions: list[BessContractOwnerQuestion] = []
+    bound: list[BoundEvidence] = []
 
     for category, qid, prompt in _CATEGORY_SPECS:
         sub = by_category.get(category)
@@ -226,18 +318,46 @@ def evaluate_bess_contract_evidence(
                 )
             )
             continue
+
+        decision = check_evidence_record(
+            gate=GATE_ID,
+            evidence_key=category,
+            path=sub.path,
+            sha256=sub.sha256,
+            claims={
+                "profile_id": resolved_profile.profile_id,
+                "tender_number": resolved_profile.tender_number,
+                "locator": sub.locator,
+                "authority_source": sub.authority_source.strip(),
+                "resolution_summary": sub.resolution_summary.strip(),
+            },
+        )
+        if decision.evidence is None:
+            missing.append(category)
+            questions.append(
+                BessContractOwnerQuestion(
+                    question_id=qid,
+                    category=category,
+                    profile_id=resolved_profile.profile_id,
+                    prompt=prompt,
+                    blocking_reason=f"unverified_evidence_record:{decision.reason}",
+                )
+            )
+            continue
         verified.append(category)
+        bound.append(decision.evidence)
 
     all_verified = len(verified) == len(REQUIRED_BESS_EVIDENCE_CATEGORIES)
     return BessContractEvidenceAssessment(
         enabled=True,
         profile_id=resolved_profile.profile_id,
         tender_number=resolved_profile.tender_number,
-        bankable=all_verified,
+        bankable=False,
         settlement_qualified=all_verified,
         independent_r3_approved=False,
         verified_categories=tuple(verified),
         missing_categories=tuple(missing),
         owner_questions=tuple(questions),
         holds_preserved=HOLD_UNION,
+        bound_evidence=tuple(bound),
     )

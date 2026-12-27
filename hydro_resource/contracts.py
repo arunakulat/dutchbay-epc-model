@@ -13,6 +13,7 @@ from collections.abc import Mapping
 from functools import lru_cache
 from pathlib import Path
 from typing import Any, Literal
+from urllib.parse import unquote, urlparse
 
 import yaml
 from pydantic import (
@@ -42,7 +43,47 @@ _MONTH_COUNT: int = 12  # arch01: calendar months per year
 _DAYS_COMMON: int = 365  # arch01: days in a standard calendar year
 _DAYS_LEAP: int = 366  # arch01: days in a leap calendar year
 _HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
+_EMPTY_SHA256 = hashlib.sha256(b"").hexdigest()
 _FDC_KEY_RE = re.compile(r"^Q([1-9]|[1-9][0-9])$")
+
+
+def is_placeholder_digest(digest: str) -> bool:
+    """Return True when ``digest`` is a repeated-character or empty-bytes SHA-256."""
+    return len(set(digest)) == 1 or digest == _EMPTY_SHA256
+
+
+def resolve_gauge_source_path(source_locator: str) -> Path:
+    """Resolve a local path or ``file://`` URI for authenticated gauge verification."""
+    raw = source_locator.strip()
+    if not raw:
+        raise HydroError("authenticated_gauge source_locator must be non-empty")
+    lower = raw.lower()
+    if lower.startswith("synthetic://") or "synthetic" in lower:
+        raise HydroError(
+            "data_mode='authenticated_gauge' refuses synthetic source_locator: "
+            f"{source_locator!r}"
+        )
+    if "://" in raw:
+        parsed = urlparse(raw)
+        if parsed.scheme != "file" or parsed.netloc not in ("", "localhost"):
+            raise HydroError(
+                "authenticated_gauge source_locator must be a local filesystem path "
+                f"or file:// URI; got {source_locator!r}"
+            )
+        resolved_str = unquote(parsed.path)
+        if not resolved_str:
+            raise HydroError(
+                f"authenticated_gauge file:// URI lacks a path: {source_locator!r}"
+            )
+        candidate = Path(resolved_str)
+    else:
+        candidate = Path(raw)
+    if candidate.is_symlink():
+        raise HydroError(
+            f"authenticated_gauge source_locator must not be a symlink: {candidate}"
+        )
+    return candidate
+
 
 _REQUIRED_DEFAULT_KEYS = frozenset(
     {
@@ -579,6 +620,8 @@ class HydroAssessmentExport(BaseModel):
     rated_capacity_mw: float
     scheme_type: SchemeType
     net_head_m: float
+    pondage_active_storage_m3: float | None = None
+    initial_pondage_storage_m3: float = 0.0
     monthly_results: tuple[HydroMonthlyResult, ...]
     net_aep_p50_gwh: float
     net_aep_p75_gwh: float
@@ -597,6 +640,7 @@ class HydroAssessmentExport(BaseModel):
     transformer_availability_pct: float
     max_mass_balance_residual_m3: float
     data_mode: DataMode
+    source_locator: StrictStr = ""
     hydrology_sha256: StrictStr
     config_sha256: StrictStr
     export_sha256: StrictStr
@@ -605,9 +649,20 @@ class HydroAssessmentExport(BaseModel):
     bankable: StrictBool
     release_authorized: Literal[False] = False
 
+    @field_validator("pondage_active_storage_m3", mode="before")
+    @classmethod
+    def _validate_opt_export_storage(cls, value: Any) -> float | None:
+        if value is None:
+            return None
+        num = _as_strict_float(value, "pondage_active_storage_m3")
+        if num <= 0:
+            raise ValueError("pondage_active_storage_m3 must be > 0")
+        return num
+
     @field_validator(
         "rated_capacity_mw",
         "net_head_m",
+        "initial_pondage_storage_m3",
         "net_aep_p50_gwh",
         "net_aep_p75_gwh",
         "net_aep_p90_gwh",
@@ -672,10 +727,27 @@ class HydroAssessmentExport(BaseModel):
             months = tuple(r.month for r in self.monthly_results)
             if months != tuple(range(1, _MONTH_COUNT + 1)):
                 raise ValueError("monthly_results must cover consecutive months 1..12")
-        if self.scheme_type == "pondage" and len(self.monthly_results) != _MONTH_COUNT:
-            raise ValueError(
-                "pondage export requires a complete 12-month chronological schedule"
-            )
+        if self.scheme_type == "run_of_river":
+            if self.pondage_active_storage_m3 is not None:
+                raise ValueError(
+                    "pondage_active_storage_m3 must be null for run_of_river export"
+                )
+            if self.initial_pondage_storage_m3 != 0.0:
+                raise ValueError(
+                    "initial_pondage_storage_m3 must be 0.0 for run_of_river export"
+                )
+        else:
+            if len(self.monthly_results) != _MONTH_COUNT:
+                raise ValueError(
+                    "pondage export requires a complete 12-month chronological schedule"
+                )
+            if (
+                self.pondage_active_storage_m3 is not None
+                and self.initial_pondage_storage_m3 > self.pondage_active_storage_m3
+            ):
+                raise ValueError(
+                    "initial_pondage_storage_m3 exceeds pondage_active_storage_m3"
+                )
         common_hours = int(defaults.hours_per_year)
         leap_hours = int(defaults.hours_per_year + defaults.hours_per_day)
         if self.annual_hours not in (common_hours, leap_hours):
@@ -691,11 +763,11 @@ class HydroAssessmentExport(BaseModel):
             raise ValueError(
                 "non_reliance_notice disagrees with F5_NON_RELIANCE_NOTICE"
             )
-        expected_bankable = self.data_mode == "authenticated_gauge"
-        if self.bankable is not expected_bankable:
+        if self.hold_union and self.bankable:
+            raise ValueError("bankable must remain False while HOLD_UNION is active")
+        if self.data_mode != "authenticated_gauge" and self.bankable:
             raise ValueError(
-                f"bankable must equal (data_mode == 'authenticated_gauge') "
-                f"({expected_bankable}); got {self.bankable}"
+                "bankable must be False when data_mode != 'authenticated_gauge'"
             )
         return self
 
@@ -715,8 +787,10 @@ __all__ = [
     "SeriesMode",
     "canonical_json_bytes",
     "compute_hydro_export_sha256",
+    "is_placeholder_digest",
     "load_hydro_physical_defaults",
     "parse_strict_json_object",
     "read_regular_file_bytes",
+    "resolve_gauge_source_path",
     "write_regular_file_bytes",
 ]
