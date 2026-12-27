@@ -104,7 +104,12 @@ def test_questionnaire_asks_for_every_quotation_and_all_its_terms() -> None:
     assert {c: {s.name for s in t} for c, t in specs.items()} == {
         c: set(t) for c, t in TERMS.items()
     }
-    provenance = {"evidence_ref", "evidence_kind", "eligibility_verified"}
+    provenance = {
+        "evidence_ref",
+        "evidence_kind",
+        "eligibility_verified",
+        "verification_receipt",
+    }
     derived = {"settlement_day", "release_day"}
     assert (
         set(asked) - {"release_days_after_expiry"}

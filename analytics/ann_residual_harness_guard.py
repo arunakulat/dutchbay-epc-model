@@ -23,8 +23,15 @@ import re
 from dataclasses import dataclass
 from typing import Any, Literal, Mapping, Sequence
 
+from analytics.audit_evidence_admission import (
+    BoundEvidence,
+    check_evidence_record,
+    refuse_lifted_hold,
+    refuse_unbound,
+)
 from analytics.run_identity import HOLD_UNION, check_no_hold_withdrawal
 
+GATE_ID = "#2403"
 HARNESS_LOT_IDS: tuple[str, ...] = ("LOT-01", "LOT-02", "LOT-03", "LOT-04")
 
 HARNESS_LOT_SUBJECTS: Mapping[str, str] = {
@@ -77,6 +84,15 @@ _GUARD_KEYS = frozenset(
 
 class ResidualHarnessGateError(ValueError):
     """Raised when the fail-closed residual ANN harness guard blocks execution."""
+
+
+def lot_evidence_key(lot_id: str) -> str:
+    """Return the normalized ``audit_evidence_admissions`` key for a harness lot."""
+    if lot_id not in HARNESS_LOT_IDS:
+        raise ValueError(
+            f"unknown lot_id {lot_id!r}; expected one of {list(HARNESS_LOT_IDS)}"
+        )
+    return lot_id.lower().replace("-", "_")
 
 
 @dataclass(frozen=True, slots=True)
@@ -159,6 +175,101 @@ class ResidualHarnessDecision:
     owner_questions: tuple[OwnerHarnessQuestion, ...]
     hold_union: tuple[str, ...]
     non_reliance_notice: str
+    bound_evidence: tuple[BoundEvidence, ...] = ()
+
+    def __post_init__(self) -> None:
+        for bname, bval in (
+            ("enabled", self.enabled),
+            ("bankable", self.bankable),
+            ("execution_credit_granted", self.execution_credit_granted),
+            ("custody_deletion_authorized", self.custody_deletion_authorized),
+        ):
+            if type(bval) is not bool:
+                raise ResidualHarnessGateError(
+                    f"{bname} must be a strict bool, got {type(bval).__name__}"
+                )
+        if self.enabled is not True:
+            raise ResidualHarnessGateError(
+                "ResidualHarnessDecision.enabled must be True"
+            )
+        if self.custody_deletion_authorized is not False:
+            raise ResidualHarnessGateError(
+                "custody_deletion_authorized must remain False (#2403)"
+            )
+        lifted = refuse_lifted_hold(
+            bankable=self.bankable,
+            holds=self.hold_union,
+            notice=self.non_reliance_notice,
+        )
+        if lifted is not None:
+            raise ResidualHarnessGateError(
+                f"ResidualHarnessDecision lifts a HOLD (#2679): {lifted}"
+            )
+        req = _normalize_lots(self.required_lots)
+        if self.required_lots != req:
+            raise ResidualHarnessGateError(
+                "required_lots must be normalized HARNESS_LOT_IDS"
+            )
+        expected_missing = tuple(
+            lot for lot in self.required_lots if lot not in self.authenticated_lots
+        )
+        expected_auth = tuple(
+            lot for lot in self.required_lots if lot in self.authenticated_lots
+        )
+        if (
+            self.authenticated_lots != expected_auth
+            or self.missing_lots != expected_missing
+        ):
+            raise ResidualHarnessGateError(
+                "authenticated_lots and missing_lots must partition required_lots"
+            )
+        expected_keys = tuple(lot_evidence_key(lot) for lot in self.authenticated_lots)
+        if len(self.bound_evidence) != len(expected_keys):
+            raise ResidualHarnessGateError(
+                "decision counts authenticated lots without matching bound_evidence (#2679)"
+            )
+        if expected_keys:
+            refusal = refuse_unbound(
+                self.bound_evidence,
+                gate=GATE_ID,
+                evidence_keys=expected_keys,
+                facts={},
+            )
+            if refusal is not None:
+                raise ResidualHarnessGateError(
+                    f"decision carries unbound #2403 evidence (#2679): {refusal}"
+                )
+        expected_status: Literal[
+            "HELD_UNAUTHENTICATED", "EVIDENCE_ADMITTED_HOLD_ACTIVE"
+        ] = (
+            "HELD_UNAUTHENTICATED"
+            if self.missing_lots
+            else "EVIDENCE_ADMITTED_HOLD_ACTIVE"
+        )
+        if self.status != expected_status:
+            raise ResidualHarnessGateError(
+                f"status {self.status!r} disagrees with missing_lots {self.missing_lots!r}"
+            )
+        if not self.missing_lots and self.owner_questions:
+            raise ResidualHarnessGateError(
+                "admitted decision must not carry open owner_questions"
+            )
+        if self.missing_lots and len(self.owner_questions) != len(self.missing_lots):
+            raise ResidualHarnessGateError(
+                "missing_lots must surface one owner question per missing lot"
+            )
+        live_ok = (
+            not self.missing_lots
+            and bool(self.bound_evidence)
+            and all(
+                dict(item.claims).get("execution_kind") == "live_execution"
+                for item in self.bound_evidence
+            )
+        )
+        if self.execution_credit_granted is not live_ok:
+            raise ResidualHarnessGateError(
+                "execution_credit_granted disagrees with bound live_execution claims (#2679)"
+            )
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize decision metadata for runtime payloads and reports."""
@@ -374,6 +485,13 @@ def evaluate_residual_harness_gate(
     owner_role: str = DEFAULT_OWNER_ROLE,
 ) -> ResidualHarnessDecision:
     """Evaluate the runtime ``LOT-01..LOT-04`` clean-room verification gate."""
+    for bname, bval in (
+        ("fail_closed", fail_closed),
+        ("allow_retrospective_execution_credit", allow_retrospective_execution_credit),
+        ("allow_custody_deletion_authority", allow_custody_deletion_authority),
+    ):
+        if type(bval) is not bool:
+            raise ValueError(f"ann_residual_harness_guard.{bname} must be a bool")
     if allow_retrospective_execution_credit:
         raise ValueError(
             "ann_residual_harness_guard: retrospective execution credit is "
@@ -400,10 +518,33 @@ def evaluate_residual_harness_gate(
             )
         declared_auth.add(lot)
 
-    refs_auth = {r.lot_id for r in refs if r.authenticated}
-    effective_auth = tuple(
-        lot for lot in required if lot in declared_auth and lot in refs_auth
-    )
+    bound_by_lot: dict[str, BoundEvidence] = {}
+    for r in refs:
+        if (
+            not r.authenticated
+            or r.lot_id not in declared_auth
+            or r.lot_id not in required
+        ):
+            continue
+        if r.lot_id in bound_by_lot:
+            continue
+        decision = check_evidence_record(
+            gate=GATE_ID,
+            evidence_key=lot_evidence_key(r.lot_id),
+            path=r.path,
+            sha256=r.sha256,
+            claims={
+                "lot_id": r.lot_id,
+                "harness_name": r.harness_name,
+                "locator": r.locator,
+                "execution_kind": r.execution_kind,
+            },
+        )
+        if decision.evidence is not None:
+            bound_by_lot[r.lot_id] = decision.evidence
+
+    effective_auth = tuple(lot for lot in required if lot in bound_by_lot)
+    bound_tuple = tuple(bound_by_lot[lot] for lot in effective_auth)
     missing = tuple(lot for lot in required if lot not in effective_auth)
     questions = build_owner_harness_questions(
         missing_lots=missing,
@@ -414,17 +555,18 @@ def evaluate_residual_harness_gate(
     if fail_closed and missing:
         q_ids = ", ".join(q.decision_id for q in questions)
         raise ResidualHarnessGateError(
-            f"ANN residual harness gate blocked (bankable=False, "
+            f"ANN residual harness gate blocked / refused (#2679, bankable=False, "
             f"HOLD_UNION={list(HOLD_UNION)}): unauthenticated lot(s) "
             f"{list(missing)}; owner question(s): [{q_ids}]"
         )
 
-    has_live_exec = bool(effective_auth) and all(
-        any(
-            r.lot_id == lot and r.authenticated and r.execution_kind == "live_execution"
-            for r in refs
+    has_live_exec = (
+        bool(bound_tuple)
+        and not missing
+        and all(
+            dict(item.claims).get("execution_kind") == "live_execution"
+            for item in bound_tuple
         )
-        for lot in effective_auth
     )
     status: Literal["HELD_UNAUTHENTICATED", "EVIDENCE_ADMITTED_HOLD_ACTIVE"] = (
         "HELD_UNAUTHENTICATED" if missing else "EVIDENCE_ADMITTED_HOLD_ACTIVE"
@@ -433,7 +575,7 @@ def evaluate_residual_harness_gate(
         enabled=True,
         status=status,
         bankable=False,
-        execution_credit_granted=has_live_exec and not missing,
+        execution_credit_granted=has_live_exec,
         custody_deletion_authorized=False,
         required_lots=required,
         authenticated_lots=effective_auth,
@@ -442,6 +584,7 @@ def evaluate_residual_harness_gate(
         owner_questions=questions,
         hold_union=HOLD_UNION,
         non_reliance_notice=notice,
+        bound_evidence=bound_tuple,
     )
 
 
@@ -512,6 +655,7 @@ __all__ = [
     "DEFAULT_NON_RELIANCE_NOTICE",
     "DEFAULT_OWNER_ROLE",
     "EXECUTION_KINDS",
+    "GATE_ID",
     "HARNESS_LOT_IDS",
     "HARNESS_LOT_SUBJECTS",
     "HarnessEvidenceReference",
@@ -522,4 +666,5 @@ __all__ = [
     "collect_harness_evidence_references",
     "evaluate_ann_residual_harness_guard",
     "evaluate_residual_harness_gate",
+    "lot_evidence_key",
 ]

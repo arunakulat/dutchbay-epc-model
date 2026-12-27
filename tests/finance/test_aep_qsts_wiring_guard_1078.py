@@ -2,12 +2,17 @@
 
 from __future__ import annotations
 
+import hashlib
+from pathlib import Path
+
 import pytest
 
 from analytics.feasibility_report_contract.assessment_scope import IntendedDecision
 from analytics.run_identity import HOLD_UNION
 from finance.aep_qsts_wiring_guard import (
     DEFAULT_NON_RELIANCE_NOTICE,
+    GATE_ID,
+    OUTCOME_EVIDENCE_KEY,
     AepQstsOutcomeReference,
     AepQstsWiringGateError,
     build_owner_wiring_questions,
@@ -15,9 +20,10 @@ from finance.aep_qsts_wiring_guard import (
     evaluate_aep_qsts_wiring_gate,
     evaluate_aep_qsts_wiring_guard,
 )
+from tests._audit_evidence import use_evidence_repository
 
 _SHA_A = "a" * 64
-_SHA_B = "b" * 64
+_SHA_B = hashlib.sha256(b"before-after-oracle-1078").hexdigest()
 
 
 def test_default_off_returns_none() -> None:
@@ -205,7 +211,48 @@ def test_fail_closed_blocks_and_advisory_mode_emits_qa() -> None:
     assert len(payload["owner_questions"]) == 4
 
 
-def test_admitted_wiring_still_enforces_bankable_false_and_hold_union() -> None:
+def test_admitted_wiring_still_enforces_bankable_false_and_hold_union(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # Caller-asserted outcome without registered #1078 record fails closed (#2679).
+    with pytest.raises(AepQstsWiringGateError, match="bankable=False"):
+        evaluate_aep_qsts_wiring_guard(
+            {
+                "aep_qsts_wiring_guard": {
+                    "enabled": True,
+                    "fail_closed": True,
+                    "finance_wiring_mode": "wired_with_owner_signoff",
+                    "upstream_1075_accepted": True,
+                    "upstream_1076_accepted": True,
+                    "outcome_references": [
+                        {
+                            "run_id": "qsts-run-01",
+                            "path": "private/qsts/outcome.json",
+                            "locator": "summary.aep_mwh",
+                            "sha256": _SHA_A,
+                            "authenticated": True,
+                        }
+                    ],
+                    "before_after_oracle_sha256": _SHA_B,
+                    "owner_signoff_id": "ak-signoff-2026-12-16",
+                }
+            }
+        )
+
+    repo = use_evidence_repository(monkeypatch, tmp_path)
+    out_path, out_sha = repo.add_record(
+        gate=GATE_ID,
+        evidence_key=OUTCOME_EVIDENCE_KEY,
+        claims={
+            "run_id": "qsts-run-01",
+            "locator": "summary.aep_mwh",
+            "finance_wiring_mode": "wired_with_owner_signoff",
+            "upstream_1075_accepted": 1,
+            "upstream_1076_accepted": 1,
+            "before_after_oracle_sha256": _SHA_B,
+            "owner_signoff_id": "ak-signoff-2026-12-16",
+        },
+    )
     decision = evaluate_aep_qsts_wiring_guard(
         {
             "aep_qsts_wiring_guard": {
@@ -217,9 +264,9 @@ def test_admitted_wiring_still_enforces_bankable_false_and_hold_union() -> None:
                 "outcome_references": [
                     {
                         "run_id": "qsts-run-01",
-                        "path": "private/qsts/outcome.json",
+                        "path": out_path,
                         "locator": "summary.aep_mwh",
-                        "sha256": _SHA_A,
+                        "sha256": out_sha,
                         "authenticated": True,
                     }
                 ],

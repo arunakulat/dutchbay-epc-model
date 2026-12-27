@@ -2,18 +2,24 @@
 
 from __future__ import annotations
 
+import hashlib
+from pathlib import Path
+
 import pytest
 
 from analytics.grid.qsts_engineering_validation_guard import (
+    EVIDENCE_KEY,
+    GATE_ID,
     QstsEngineeringValidationGuardError,
     QstsEngineeringValidationRequest,
     QstsTelemetrySummary,
     evaluate_qsts_engineering_validation,
 )
 from analytics.run_identity import HOLD_UNION
+from tests._audit_evidence import use_evidence_repository
 
-_SHA_64 = "a" * 64
-_SHA_40 = "b" * 40
+_SHA_64 = hashlib.sha256(b"qsts-manifest-1076").hexdigest()
+_SHA_40 = hashlib.sha1(b"qsts-code-1076").hexdigest()  # nosec B324
 
 
 def _telemetry() -> QstsTelemetrySummary:
@@ -50,10 +56,12 @@ def test_default_off_without_telemetry_surfaces_all_three_questions() -> None:
     assert len(receipt.receipt_sha256) == 64
 
 
-def test_enabled_and_validated_with_telemetry_and_signoff_keeps_bankable_false() -> (
-    None
-):
-    req = QstsEngineeringValidationRequest(
+def test_enabled_and_validated_with_telemetry_and_signoff_keeps_bankable_false(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    tel = _telemetry()
+    # Unbound caller DTO without registered #1076 record stays unverified (#2679).
+    unreg_req = QstsEngineeringValidationRequest(
         evidence_manifest_sha256=_SHA_64,
         code_sha=_SHA_40,
         model_classification="engineer_prepared_site_model",
@@ -62,7 +70,40 @@ def test_enabled_and_validated_with_telemetry_and_signoff_keeps_bankable_false()
         engineering_review_attested=True,
         owner_approved=True,
     )
-    receipt = evaluate_qsts_engineering_validation(req, _telemetry())
+    unreg_receipt = evaluate_qsts_engineering_validation(unreg_req, tel)
+    assert unreg_receipt.telemetry_verified is False
+    assert unreg_receipt.engineering_validated is False
+    assert [q.question_id for q in unreg_receipt.owner_questions] == ["Q-1076-04"]
+
+    repo = use_evidence_repository(monkeypatch, tmp_path)
+    ev_path, ev_sha = repo.add_record(
+        gate=GATE_ID,
+        evidence_key=EVIDENCE_KEY,
+        claims={
+            "evidence_manifest_sha256": _SHA_64,
+            "code_sha": _SHA_40,
+            "model_classification": "engineer_prepared_site_model",
+            "engineer_reviewer_id": "eng-rev-01",
+            "locator": "study:#1076-B",
+            "attempted_steps": tel.attempted_steps,
+            "converged_steps": tel.converged_steps,
+            "non_converged_steps": tel.non_converged_steps,
+            "telemetry_sha256": tel.telemetry_sha256(),
+        },
+    )
+    req = QstsEngineeringValidationRequest(
+        evidence_manifest_sha256=_SHA_64,
+        code_sha=_SHA_40,
+        model_classification="engineer_prepared_site_model",
+        enabled=True,
+        engineer_reviewer_id="eng-rev-01",
+        engineering_review_attested=True,
+        owner_approved=True,
+        evidence_record_path=ev_path,
+        evidence_record_locator="study:#1076-B",
+        evidence_record_sha256=ev_sha,
+    )
+    receipt = evaluate_qsts_engineering_validation(req, tel)
     assert receipt.enabled is True
     assert receipt.telemetry_verified is True
     assert receipt.engineering_validated is True

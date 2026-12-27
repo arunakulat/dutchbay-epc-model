@@ -2,20 +2,26 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
 from analytics.ann_c_evidence_submission_guard import (
+    AUDIT_GATE_ID,
     DEFAULT_NON_RELIANCE_NOTICE,
     GATE_IDS,
+    GATE_ISSUE_MAP,
     CandidateEvidenceReference,
     EvidenceSubmissionGateError,
     build_owner_evidence_questions,
     collect_candidate_evidence_references,
     evaluate_ann_c_evidence_submission_guard,
     evaluate_evidence_submission_gate,
+    gate_evidence_key,
 )
 from analytics.feasibility_report_contract.assessment_scope import IntendedDecision
 from analytics.run_identity import HOLD_UNION
+from tests._audit_evidence import EvidenceRepository, use_evidence_repository
 
 _SHA_A = "a" * 64
 _SHA_B = "b" * 64
@@ -302,21 +308,45 @@ def test_fail_closed_blocks_missing_or_unauthenticated_gates() -> None:
         )
 
 
-def test_advisory_mode_emits_structured_qa_and_enforces_hold_union() -> None:
+def _registered_gate_refs(
+    repo: EvidenceRepository,
+    *,
+    gates: tuple[str, ...] = GATE_IDS,
+) -> list[dict[str, object]]:
+    out: list[dict[str, object]] = []
+    for gate_id in gates:
+        locator = f"section:{gate_id.lower()}"
+        path, digest = repo.add_record(
+            gate=AUDIT_GATE_ID,
+            evidence_key=gate_evidence_key(gate_id),
+            claims={
+                "gate_id": gate_id,
+                "issue_ref": GATE_ISSUE_MAP[gate_id],
+                "locator": locator,
+            },
+        )
+        out.append(
+            {
+                "gate_id": gate_id,
+                "path": path,
+                "locator": locator,
+                "sha256": digest,
+                "authenticated": True,
+            }
+        )
+    return out
+
+
+def test_advisory_mode_emits_structured_qa_and_enforces_hold_union(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    repo = use_evidence_repository(monkeypatch, tmp_path)
     decision = evaluate_ann_c_evidence_submission_guard(
         {
             "ann_c_evidence_submission_guard": {
                 "enabled": True,
                 "fail_closed": False,
-                "candidate_references": [
-                    {
-                        "gate_id": "RT-02",
-                        "path": "docs/source_materials/wbs/cost_basis.pdf",
-                        "locator": "page:3",
-                        "sha256": _SHA_A,
-                        "authenticated": True,
-                    }
-                ],
+                "candidate_references": _registered_gate_refs(repo, gates=("RT-02",)),
                 "authenticated_gates": ["RT-02"],
             }
         }
@@ -338,13 +368,29 @@ def test_advisory_mode_emits_structured_qa_and_enforces_hold_union() -> None:
     ]
 
 
-def test_all_gates_authenticated_still_enforces_bankable_false_and_hold_union() -> None:
+def test_all_gates_authenticated_still_enforces_bankable_false_and_hold_union(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # Unregistered caller-asserted references fail closed (#2679).
+    with pytest.raises(EvidenceSubmissionGateError, match="bankable=False"):
+        evaluate_ann_c_evidence_submission_guard(
+            {
+                "ann_c_evidence_submission_guard": {
+                    "enabled": True,
+                    "fail_closed": True,
+                    "candidate_references": _all_auth_refs(),
+                    "authenticated_gates": list(GATE_IDS),
+                }
+            }
+        )
+
+    repo = use_evidence_repository(monkeypatch, tmp_path)
     decision = evaluate_ann_c_evidence_submission_guard(
         {
             "ann_c_evidence_submission_guard": {
                 "enabled": True,
                 "fail_closed": True,
-                "candidate_references": _all_auth_refs(),
+                "candidate_references": _registered_gate_refs(repo),
                 "authenticated_gates": list(GATE_IDS),
             }
         }

@@ -16,6 +16,14 @@ from finance.trade_finance import (
     load_synthetic_quote,
     sensitivity,
 )
+from finance.trade_finance_evidence_guard import GATE_ID as TF_GATE_ID
+from finance.trade_finance_evidence_guard import (
+    REQUIRED_QUOTE_CATEGORIES,
+    BankQuotationEvidence,
+    TradeFinanceCandidateInput,
+    evaluate_trade_finance_evidence_guard,
+)
+from tests._audit_evidence import use_evidence_repository
 
 
 def reference() -> Terms:
@@ -86,12 +94,58 @@ def test_supplier_credit() -> None:
     assert sum(event.cash_usd for event in result.events) == pytest.approx(-21_000_000)
 
 
-def test_sensitivity_and_evidence() -> None:
+def test_sensitivity_and_evidence(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # Unverified mock evidence_ref string without bound TradeFinanceEvidenceReceipt fails closed (#2679).
+    with pytest.raises(ValueError, match="TradeFinanceEvidenceReceipt"):
+        replace(
+            reference(),
+            eligibility_verified=True,
+            evidence_ref="mock-external-assertion-test-only",
+            evidence_kind=EvidenceKind.EXTERNAL_BANK_AUTHENTICATED,
+        )
+
+    repo = use_evidence_repository(monkeypatch, tmp_path)
+    quotes: list[BankQuotationEvidence] = []
+    for cat in REQUIRED_QUOTE_CATEGORIES:
+        path, digest = repo.add_record(
+            gate=TF_GATE_ID,
+            evidence_key=cat,
+            claims={
+                "category": cat,
+                "institution_name": "Bank A",
+                "locator": "clause_1",
+            },
+        )
+        quotes.append(
+            BankQuotationEvidence(
+                category=cat,  # type: ignore[arg-type]
+                institution_name="Bank A",
+                path=path,
+                locator="clause_1",
+                sha256=digest,
+                authenticated=True,
+                owner_approved=True,
+            )
+        )
+    tf_receipt = evaluate_trade_finance_evidence_guard(
+        TradeFinanceCandidateInput(
+            confirming_bank_name="Bank A",
+            lc_tenor_days=180,
+            lc_confirmation_fee_bps=200.0,
+            procurement_security_pct=20.0,
+            synthetic_only=False,
+        ),
+        tuple(quotes),
+    )
+
     terms = replace(
         reference(),
         eligibility_verified=True,
-        evidence_ref="mock-external-assertion-test-only",
+        evidence_ref=tf_receipt.guard_sha256,
         evidence_kind=EvidenceKind.EXTERNAL_BANK_AUTHENTICATED,
+        verification_receipt=tf_receipt,
     )
     assert evaluate(terms, require_verified=True).eligibility_verified
     grid = sensitivity(terms, [1, 2], [0, 20], [180, 365])

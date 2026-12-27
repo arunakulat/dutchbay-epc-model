@@ -146,9 +146,12 @@ def test_positive_controls_and_tamper_detection() -> None:
     args["artifact_bytes"] = {"summary.json": b"tampered"}
     with pytest.raises(FeasibilitySectionsError, match="stale_artifact"):
         bind_feasibility_completeness_to_artifacts(**args)
-    # None retains the pre-existing metadata-only contract, unlike a supplied map.
+    # None retains metadata-only cleanliness without upgrading to is_complete_bound (#2958).
     args["artifact_bytes"] = None
-    assert bind_feasibility_completeness_to_artifacts(**args).is_complete_bound
+    meta_only = bind_feasibility_completeness_to_artifacts(**args)
+    assert meta_only.is_clean
+    assert not meta_only.artifact_bytes_verified
+    assert not meta_only.is_complete_bound
 
 
 @pytest.mark.parametrize("enforce", [True, False])

@@ -12,8 +12,23 @@ from typing import Any, Iterator
 
 import pytest
 
-from analytics.ann_residual_harness_guard import HARNESS_LOT_IDS
-from analytics.cfads_evidence_submission_guard import REQUIRED_CFADS_CATEGORIES
+from analytics.ann_pipeline_execution_guard import GATE_ID as ANN_PIPE_GATE_ID
+from analytics.ann_pipeline_execution_guard import (
+    package_evidence_key,
+)
+from analytics.ann_residual_harness_guard import GATE_ID as HARNESS_GATE_ID
+from analytics.ann_residual_harness_guard import (
+    HARNESS_LOT_IDS,
+    lot_evidence_key,
+)
+from analytics.cfads_evidence_submission_guard import (
+    REQUIRED_CFADS_CATEGORIES,
+)
+from analytics.grid.qsts_engineering_validation_guard import EVIDENCE_KEY as QSTS_EV_KEY
+from analytics.grid.qsts_engineering_validation_guard import GATE_ID as QSTS_GATE_ID
+from analytics.grid.qsts_engineering_validation_guard import (
+    QstsTelemetrySummary,
+)
 from analytics.run_identity import HOLD_UNION
 from analytics.run_intake import (
     load_intake_catalog,
@@ -30,10 +45,20 @@ from analytics.run_intake_evidence_guards import (
 )
 from analytics.run_intake_server import CSRF_HEADER, make_handler
 from analytics.run_intake_wizard_script import RUN_INTAKE_WIZARD_SCRIPT
+from finance.aep_qsts_wiring_guard import GATE_ID as WIRING_GATE_ID
+from finance.aep_qsts_wiring_guard import OUTCOME_EVIDENCE_KEY as WIRING_EV_KEY
 from finance.lender_terms_intake_guard import REQUIRED_TERM_KEYS
+from finance.mmra_lockup_evidence_guard import GATE_ID as MMRA_GATE_ID
+from finance.mmra_lockup_evidence_guard import REVIEW_EVIDENCE_KEY as MMRA_EV_KEY
 from finance.native_currency_fx_guard import REQUIRED_FX_EVIDENCE_KEYS
-from finance.r10_settlement_intake_guard import REQUIRED_R10_EVIDENCE_KEYS
-from finance.wbs_lifecycle_evidence_guard import REQUIRED_WBS_COST_CATEGORIES
+from finance.r10_settlement_intake_guard import GATE_ID as R10_GATE_ID
+from finance.r10_settlement_intake_guard import (
+    REQUIRED_R10_EVIDENCE_KEYS,
+)
+from finance.wbs_lifecycle_evidence_guard import GATE_ID as WBS_GATE_ID
+from finance.wbs_lifecycle_evidence_guard import (
+    REQUIRED_WBS_COST_CATEGORIES,
+)
 from tests.analytics.test_p03_claim_object_guard_1162 import _block as _p03_block
 from tests.analytics.test_p03_claim_object_guard_1162 import (
     _plan_claims as _p03_plan_claims,
@@ -58,17 +83,182 @@ def _build_all_13_valid_submissions(
     feeder_file.write_bytes(b"New Circuit.utility")
     feeder_sha = hashlib.sha256(feeder_file.read_bytes()).hexdigest()
 
+    mmra_file = tmp_path / "mmra_term_sheet.pdf"
+    mmra_file.write_bytes(b"Signed MMRA Term Sheet Clause 14")
+    mmra_sha = hashlib.sha256(mmra_file.read_bytes()).hexdigest()
+
+    real_sha_a = hashlib.sha256(b"w9-engine-sha").hexdigest()
+    real_sha_b = hashlib.sha256(b"w9-config-sha").hexdigest()
+    real_sha_c = hashlib.sha256(b"w9-a01-register-sha").hexdigest()
+    real_code_sha = hashlib.sha1(b"w9-qsts-code-sha").hexdigest()  # nosec B324
+
     repo = use_evidence_repository(monkeypatch, tmp_path / "p03_repo")
     p03_res = _p03_register_result(repo, _p03_plan_claims())
     p03_cfg = _p03_block(fail_closed=True, **p03_res)["p03_claim_object_guard"]
+
+    ann_pkg_path, ann_pkg_sha = repo.add_record(
+        gate=ANN_PIPE_GATE_ID,
+        evidence_key=package_evidence_key("ANN-C-A01"),
+        claims={
+            "package_id": "ANN-C-A01",
+            "scenario_id": "synth_w9_01",
+            "engine_sha256": real_sha_a,
+            "resolved_config_sha256": real_sha_b,
+            "a01_register_sha256": real_sha_c,
+            "output_sha256": real_sha_b,
+        },
+    )
+
+    harness_refs = []
+    for lot_id in HARNESS_LOT_IDS:
+        h_name = f"harness_{lot_id.lower()}"
+        h_path, h_sha = repo.add_record(
+            gate=HARNESS_GATE_ID,
+            evidence_key=lot_evidence_key(lot_id),
+            claims={
+                "lot_id": lot_id,
+                "harness_name": h_name,
+                "locator": "manifest:entry-1",
+                "execution_kind": "retrospective_receipt",
+            },
+        )
+        harness_refs.append(
+            {
+                "lot_id": lot_id,
+                "harness_name": h_name,
+                "path": h_path,
+                "locator": "manifest:entry-1",
+                "sha256": h_sha,
+                "execution_kind": "retrospective_receipt",
+                "authenticated": True,
+            }
+        )
+
+    qsts_tel = QstsTelemetrySummary(
+        attempted_steps=8760,
+        converged_steps=8760,
+        non_converged_steps=0,
+        gross_mwh=30000.0,
+        delivered_mwh=29500.0,
+        self_curtailed_mwh=300.0,
+        deemed_paid_mwh=200.0,
+        energy_balance_residual_mwh=0.0,
+    )
+    qsts_ev_path, qsts_ev_sha = repo.add_record(
+        gate=QSTS_GATE_ID,
+        evidence_key=QSTS_EV_KEY,
+        claims={
+            "evidence_manifest_sha256": real_sha_a,
+            "code_sha": real_code_sha,
+            "model_classification": "engineer_prepared_site_model",
+            "engineer_reviewer_id": "eng-rev-01",
+            "locator": "#1076",
+            "attempted_steps": 8760,
+            "converged_steps": 8760,
+            "non_converged_steps": 0,
+            "telemetry_sha256": qsts_tel.telemetry_sha256(),
+        },
+    )
+
+    wiring_path, wiring_sha = repo.add_record(
+        gate=WIRING_GATE_ID,
+        evidence_key=WIRING_EV_KEY,
+        claims={
+            "run_id": "qsts-run-01",
+            "locator": "summary.aep_mwh",
+            "finance_wiring_mode": "wired_with_owner_signoff",
+            "upstream_1075_accepted": 1,
+            "upstream_1076_accepted": 1,
+            "before_after_oracle_sha256": real_sha_b,
+            "owner_signoff_id": "owner-signoff-01",
+        },
+    )
+
+    mmra_rev_path, mmra_rev_sha = repo.add_record(
+        gate=MMRA_GATE_ID,
+        evidence_key=MMRA_EV_KEY,
+        claims={
+            "run_id": "run-mmra-01",
+            "facility_name": "Facility_A",
+            "mmra_funding_source": "cash_at_close",
+            "multi_year_cure_years": 2,
+            "verified_term_sheet_sha256s": mmra_sha,
+        },
+    )
+
+    r10_refs = []
+    for key in REQUIRED_R10_EVIDENCE_KEYS:
+        r10_claims: dict[str, str | int] = {
+            "locator": "table_2",
+            "external_storage_asset_id": "BESS-01",
+            "spv_count": 2,
+        }
+        if key == "covenant_replay_ledger":
+            r10_claims["ledger_sha256"] = real_sha_c
+            r10_claims["scenario_id"] = "r10-w9-scen"
+        r10_path, r10_sha = repo.add_record(
+            gate=R10_GATE_ID,
+            evidence_key=key,
+            claims=r10_claims,
+        )
+        r10_refs.append(
+            {
+                "evidence_key": key,
+                "evidenced": True,
+                "path": r10_path,
+                "locator": "table_2",
+                "sha256": r10_sha,
+                "owner_approved": True,
+            }
+        )
+
+    wbs_subs = []
+    for cat in REQUIRED_WBS_COST_CATEGORIES:
+        ev_id = f"ev-{cat}"
+        wbs_path, wbs_sha = repo.add_record(
+            gate=WBS_GATE_ID,
+            evidence_key=f"wbs_{cat}",
+            claims={
+                "category": cat,
+                "evidence_id": ev_id,
+                "vendor_or_source": "Independent_QS",
+                "locator": "sheet1!A1",
+            },
+        )
+        wbs_subs.append(
+            {
+                "category": cat,
+                "evidence_id": ev_id,
+                "vendor_or_source": "Independent_QS",
+                "path": wbs_path,
+                "locator": "sheet1!A1",
+                "sha256": wbs_sha,
+                "authenticated": True,
+                "owner_approved": True,
+            }
+        )
+
+    r10_replay = {
+        "schema_version": "r10-covenant-replay-v1",
+        "scenario_id": "r10-w9-scen",
+        "period_count": 10,
+        "lockup_dscr_threshold": 1.15,
+        "default_dscr_threshold": 1.05,
+        "min_dscr": 1.25,
+        "lockup_period_count": 0,
+        "default_breach_count": 0,
+        "ledger_sha256": real_sha_c,
+        "lender_covenant_waiver_granted": False,
+        "independent_r3_approved": False,
+    }
 
     return {
         "ann_pipeline_execution": {
             "request": {
                 "scenario_id": "synth_w9_01",
-                "engine_sha256": _SHA_64,
-                "resolved_config_sha256": _SHA_64_B,
-                "a01_register_sha256": _SHA_64,
+                "engine_sha256": real_sha_a,
+                "resolved_config_sha256": real_sha_b,
+                "a01_register_sha256": real_sha_c,
                 "enabled": True,
                 "synthetic_only": False,
             },
@@ -76,9 +266,9 @@ def _build_all_13_valid_submissions(
                 {
                     "package_id": "ANN-C-A01",
                     "status": "EXECUTED",
-                    "source_path": "evidence/ann_c_a01.json",
-                    "source_sha256": _SHA_64,
-                    "output_sha256": _SHA_64_B,
+                    "source_path": ann_pkg_path,
+                    "source_sha256": ann_pkg_sha,
+                    "output_sha256": real_sha_b,
                     "owner_approved": True,
                 }
             ],
@@ -87,18 +277,7 @@ def _build_all_13_valid_submissions(
         "ann_residual_harness": {
             "enabled": True,
             "fail_closed": True,
-            "candidate_references": [
-                {
-                    "lot_id": lot_id,
-                    "harness_name": f"harness_{lot_id.lower()}",
-                    "path": f"scripts/cleanroom/{lot_id.lower()}.py",
-                    "locator": "manifest:entry-1",
-                    "sha256": _SHA_64,
-                    "execution_kind": "retrospective_receipt",
-                    "authenticated": True,
-                }
-                for lot_id in HARNESS_LOT_IDS
-            ],
+            "candidate_references": harness_refs,
             "authenticated_lots": list(HARNESS_LOT_IDS),
         },
         "cfads_evidence_submission": {
@@ -162,13 +341,16 @@ def _build_all_13_valid_submissions(
         },
         "qsts_engineering_validation": {
             "request": {
-                "evidence_manifest_sha256": _SHA_64,
-                "code_sha": _SHA_40,
+                "evidence_manifest_sha256": real_sha_a,
+                "code_sha": real_code_sha,
                 "model_classification": "engineer_prepared_site_model",
                 "enabled": True,
                 "engineer_reviewer_id": "eng-rev-01",
                 "engineering_review_attested": True,
                 "owner_approved": True,
+                "evidence_record_path": qsts_ev_path,
+                "evidence_record_locator": "#1076",
+                "evidence_record_sha256": qsts_ev_sha,
             },
             "telemetry": {
                 "attempted_steps": 8760,
@@ -191,13 +373,13 @@ def _build_all_13_valid_submissions(
             "outcome_references": [
                 {
                     "run_id": "qsts-run-01",
-                    "path": "private/qsts/outcome.json",
+                    "path": wiring_path,
                     "locator": "summary.aep_mwh",
-                    "sha256": _SHA_64,
+                    "sha256": wiring_sha,
                     "authenticated": True,
                 }
             ],
-            "before_after_oracle_sha256": _SHA_64_B,
+            "before_after_oracle_sha256": real_sha_b,
             "owner_signoff_id": "owner-signoff-01",
         },
         "lender_terms_intake": {
@@ -234,11 +416,13 @@ def _build_all_13_valid_submissions(
             "hard_lockup_dscr": 1.15,
             "multi_year_cure_years": 2,
             "enabled": True,
+            "review_record_path": mmra_rev_path,
+            "review_record_sha256": mmra_rev_sha,
             "evidence_refs": [
                 {
-                    "path": "evidence/mmra_term_sheet.pdf",
+                    "path": str(mmra_file),
                     "locator": "clause_14",
-                    "sha256": _SHA_64_B,
+                    "sha256": mmra_sha,
                     "run_id": "run-mmra-01",
                     "evidence_class": "authenticated_lender_term_sheet",
                     "authenticated_by_lender": True,
@@ -281,34 +465,13 @@ def _build_all_13_valid_submissions(
                 "allocated_lkr_operating_income": 100_000_000.0,
                 "allocated_lkr_operating_cost": 40_000_000.0,
                 "spv_count": 2,
+                "covenant_replay_receipt": r10_replay,
             },
-            "evidence_refs": [
-                {
-                    "evidence_key": key,
-                    "evidenced": True,
-                    "path": f"evidence/r10_{key}.pdf",
-                    "locator": "table_2",
-                    "sha256": _SHA_64,
-                    "owner_approved": True,
-                }
-                for key in REQUIRED_R10_EVIDENCE_KEYS
-            ],
+            "evidence_refs": r10_refs,
         },
         "wbs_lifecycle_evidence": {
             "enabled": True,
-            "submissions": [
-                {
-                    "category": cat,
-                    "evidence_id": f"ev-{cat}",
-                    "vendor_or_source": "Independent_QS",
-                    "path": f"evidence/wbs_{cat}.xlsx",
-                    "locator": "sheet1!A1",
-                    "sha256": _SHA_64,
-                    "authenticated": True,
-                    "owner_approved": True,
-                }
-                for cat in REQUIRED_WBS_COST_CATEGORIES
-            ],
+            "submissions": wbs_subs,
         },
     }
 
@@ -426,8 +589,12 @@ def test_partial_and_full_valid_submissions_via_real_guards(
     assert partial.release_authorized is False
     for gid in partial_keys:
         row = next(g for g in partial.guards if g["guard_id"] == gid)
-        assert row["verification_tier"] == "caller_asserted_dto"
-        assert "not independently file-authenticated" in row["reason"]
+        if gid == "transmission_evidence":
+            assert row["verification_tier"] == "caller_asserted_dto"
+            assert "not independently file-authenticated" in row["reason"]
+        else:
+            assert row["verification_tier"] == "independently_file_verified"
+            assert "Independently file-verified" in row["reason"]
 
     # Real-guard submission of all 13 payloads:
     # - 10/13 accepted (1 independently_file_verified P03 + 9 caller_asserted_dto),

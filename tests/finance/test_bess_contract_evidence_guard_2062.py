@@ -2,15 +2,19 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
 from analytics.run_identity import HOLD_UNION
 from finance.bess_contract_evidence_guard import (
+    GATE_ID,
     REQUIRED_BESS_EVIDENCE_CATEGORIES,
     BessContractEvidenceSubmission,
     evaluate_bess_contract_evidence,
 )
 from finance.bess_contract_profiles import load_bess_contract_profile
+from tests._audit_evidence import EvidenceRepository, use_evidence_repository
 
 _SHA_A = "a" * 64
 
@@ -69,7 +73,43 @@ def test_enabled_without_submissions_emits_four_owner_questions() -> None:
     )
 
 
-def test_unauthenticated_and_unapproved_submissions_remain_non_bankable() -> None:
+def _make_registered_submission(
+    repo: EvidenceRepository,
+    category: str,
+    *,
+    profile_id: str = "ceb_2025_addendum2",
+) -> BessContractEvidenceSubmission:
+    profile = load_bess_contract_profile(profile_id)
+    summary = f"Resolved {category} via executed addendum"
+    authority = "CEB Signed Addendum"
+    locator = "Clause 4.2"
+    path, digest = repo.add_record(
+        gate=GATE_ID,
+        evidence_key=category,
+        claims={
+            "profile_id": profile.profile_id,
+            "tender_number": profile.tender_number,
+            "locator": locator,
+            "authority_source": authority,
+            "resolution_summary": summary,
+        },
+    )
+    return BessContractEvidenceSubmission(
+        category=category,  # type: ignore[arg-type]
+        resolution_summary=summary,
+        authority_source=authority,
+        path=path,
+        locator=locator,
+        sha256=digest,
+        authenticated=True,
+        owner_approved=True,
+    )
+
+
+def test_unauthenticated_and_unapproved_submissions_remain_non_bankable(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    repo = use_evidence_repository(monkeypatch, tmp_path)
     submissions = [
         _make_submission(
             "ceb_cap_interaction", authenticated=False, owner_approved=True
@@ -77,7 +117,7 @@ def test_unauthenticated_and_unapproved_submissions_remain_non_bankable() -> Non
         _make_submission(
             "first_year_storage_basis", authenticated=True, owner_approved=False
         ),
-        _make_submission("annual_reconciliation_details"),
+        _make_registered_submission(repo, "annual_reconciliation_details"),
     ]
     assessment = evaluate_bess_contract_evidence(submissions=submissions, enabled=True)
 
@@ -97,11 +137,24 @@ def test_unauthenticated_and_unapproved_submissions_remain_non_bankable() -> Non
     }
 
 
-def test_all_four_verified_submissions_qualify_without_r3_or_hold_withdrawal() -> None:
-    submissions = [_make_submission(cat) for cat in REQUIRED_BESS_EVIDENCE_CATEGORIES]
+def test_all_four_verified_submissions_qualify_without_r3_or_hold_withdrawal(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # Caller-asserted DTOs without registered #2062 records fail closed (#2679).
+    unreg = [_make_submission(cat) for cat in REQUIRED_BESS_EVIDENCE_CATEGORIES]
+    unreg_assessment = evaluate_bess_contract_evidence(submissions=unreg, enabled=True)
+    assert unreg_assessment.bankable is False
+    assert unreg_assessment.settlement_qualified is False
+    assert unreg_assessment.verified_categories == ()
+
+    repo = use_evidence_repository(monkeypatch, tmp_path)
+    submissions = [
+        _make_registered_submission(repo, cat)
+        for cat in REQUIRED_BESS_EVIDENCE_CATEGORIES
+    ]
     assessment = evaluate_bess_contract_evidence(submissions=submissions, enabled=True)
 
-    assert assessment.bankable is True
+    assert assessment.bankable is False
     assert assessment.settlement_qualified is True
     assert assessment.independent_r3_approved is False
     assert assessment.verified_categories == REQUIRED_BESS_EVIDENCE_CATEGORIES

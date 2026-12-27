@@ -6,7 +6,9 @@ common realized R04/R05 trial projection, and ``CovenantReplayReceipt``) and
 authenticated runtime evidence references (``path``, ``locator``, ``sha256``),
 emits structured owner questions (``IntendedDecision``-style), and enforces
 ``bankable=False`` plus ``HOLD_UNION`` (``check_no_hold_withdrawal``) until
-authenticated runtime evidence is submitted.
+authenticated runtime evidence is bound to registered records in
+``config/qualification/audit_evidence_admissions.yaml`` (#2679) and
+``covenant_replay_receipt.ledger_sha256`` is cross-verified.
 
 Verification proves intake-guard enforcement ONLY; it never creates
 contractual settlement rights, grants a lender covenant waiver, lifts active
@@ -23,6 +25,13 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Final, Literal
 
+from analytics.audit_evidence_admission import (
+    BoundEvidence,
+    EvidenceDecision,
+    check_evidence_record,
+    refuse_lifted_hold,
+    refuse_unbound,
+)
 from analytics.run_identity import (
     F5_NON_RELIANCE_NOTICE,
     HOLD_UNION,
@@ -30,6 +39,7 @@ from analytics.run_identity import (
 )
 from finance.covenant_replay_verify import CovenantReplayReceipt
 
+GATE_ID: Final[str] = "#2049"
 MANDATORY_HOLD_GATES: Final[tuple[str, ...]] = (
     "HOLD-79-80",
     "HOLD-1110",
@@ -42,6 +52,7 @@ REQUIRED_R10_EVIDENCE_KEYS: Final[tuple[str, ...]] = (
     "covenant_replay_ledger",
 )
 _HEX64_RE: Final[re.Pattern[str]] = re.compile(r"^[0-9a-f]{64}$")
+_EMPTY_SHA256: Final[str] = hashlib.sha256(b"").hexdigest()
 
 _QUESTION_TEMPLATES: Final[dict[str, tuple[str, str, str]]] = {
     "external_storage_settlement_bridge": (
@@ -71,8 +82,12 @@ class R10SettlementIntakeGuardError(ValueError):
     """Raised when R10 settlement or covenant inputs violate the intake guard."""
 
 
+def _is_placeholder_digest(digest: str) -> bool:
+    return len(set(digest)) == 1 or digest == _EMPTY_SHA256
+
+
 def _validate_notice_with_holds(notice: str, surface: str) -> None:
-    if not notice.strip():
+    if type(notice) is not str or not notice.strip():
         raise R10SettlementIntakeGuardError(
             f"{surface}: non-reliance notice must be non-empty"
         )
@@ -108,8 +123,12 @@ class R10SettlementCandidate:
     notice: str = F5_NON_RELIANCE_NOTICE
 
     def __post_init__(self) -> None:
-        if not isinstance(self.enabled, bool):
+        if type(self.enabled) is not bool:
             raise R10SettlementIntakeGuardError("enabled must be a bool")
+        if type(self.external_storage_asset_id) is not str:
+            raise R10SettlementIntakeGuardError(
+                "external_storage_asset_id must be a string"
+            )
         if type(self.spv_count) is not int or self.spv_count != 2:
             raise R10SettlementIntakeGuardError(
                 f"spv_count must equal 2 for R10 shared settlement, got {self.spv_count!r}"
@@ -158,11 +177,18 @@ class R10EvidenceRef:
             raise R10SettlementIntakeGuardError(
                 f"Unsupported evidence_key: {self.evidence_key!r}"
             )
-        if not isinstance(self.evidenced, bool) or not isinstance(
-            self.owner_approved, bool
-        ):
+        if type(self.evidenced) is not bool or type(self.owner_approved) is not bool:
             raise R10SettlementIntakeGuardError(
                 "evidenced and owner_approved must be booleans"
+            )
+        if (
+            type(self.path) is not str
+            or type(self.locator) is not str
+            or type(self.sha256) is not str
+            or type(self.note) is not str
+        ):
+            raise R10SettlementIntakeGuardError(
+                "path, locator, sha256, and note must be strings"
             )
         if self.evidenced or self.owner_approved:
             if not self.path.strip():
@@ -208,6 +234,117 @@ class R10SettlementIntakeReceipt:
     preserved_hold_gates: tuple[str, ...]
     non_reliance_notice: str
     guard_sha256: str
+    bound_evidence: tuple[BoundEvidence, ...] = ()
+
+    def __post_init__(self) -> None:
+        for flag_name, flag_val in (
+            ("all_evidence_verified", self.all_evidence_verified),
+            ("bankable", self.bankable),
+            ("lender_covenant_waiver_granted", self.lender_covenant_waiver_granted),
+            ("independent_r3_approved", self.independent_r3_approved),
+        ):
+            if type(flag_val) is not bool:
+                raise R10SettlementIntakeGuardError(
+                    f"receipt.{flag_name} must be a bool"
+                )
+        if type(self.evidence_count_satisfied) is not int:
+            raise R10SettlementIntakeGuardError(
+                "receipt.evidence_count_satisfied must be an int"
+            )
+        lifted = refuse_lifted_hold(
+            bankable=self.bankable,
+            holds=self.preserved_hold_union,
+            notice=self.non_reliance_notice,
+        )
+        if lifted is None and (
+            self.preserved_hold_gates != MANDATORY_HOLD_GATES
+            or self.lender_covenant_waiver_granted is not False
+            or self.independent_r3_approved is not False
+        ):
+            lifted = "result_changes_hold_or_authority_gates"
+        if lifted is not None:
+            raise R10SettlementIntakeGuardError(f"receipt lifts a HOLD: {lifted}")
+
+        keys = [item.evidence_key for item in self.bound_evidence]
+        if len(set(keys)) != len(keys) or len(keys) != self.evidence_count_satisfied:
+            raise R10SettlementIntakeGuardError(
+                "receipt counts R10 evidence that it does not carry"
+            )
+        if self.bound_evidence:
+            asset_id = str(
+                dict(self.bound_evidence[0].claims).get("external_storage_asset_id", "")
+            )
+            refusal = refuse_unbound(
+                self.bound_evidence,
+                gate=GATE_ID,
+                evidence_keys=keys,
+                facts={"external_storage_asset_id": asset_id, "spv_count": 2},
+            )
+            if refusal is not None or not set(keys) <= set(REQUIRED_R10_EVIDENCE_KEYS):
+                raise R10SettlementIntakeGuardError(
+                    f"receipt carries unbound R10 evidence: {refusal}"
+                )
+            for item in self.bound_evidence:
+                if item.evidence_key == "covenant_replay_ledger":
+                    ledger_sha = str(dict(item.claims).get("ledger_sha256", ""))
+                    if not _HEX64_RE.fullmatch(ledger_sha) or _is_placeholder_digest(
+                        ledger_sha
+                    ):
+                        raise R10SettlementIntakeGuardError(
+                            "receipt covenant_replay_ledger lacks a real ledger_sha256 claim"
+                        )
+        asked = [
+            (item.decision_id, item.decision_question, item.decision_owner_role)
+            for item in self.owner_questions
+        ]
+        still_open = [
+            _QUESTION_TEMPLATES[key]
+            for key in REQUIRED_R10_EVIDENCE_KEYS
+            if key not in keys
+        ]
+        if (
+            self.all_evidence_verified
+            is not (len(keys) == len(REQUIRED_R10_EVIDENCE_KEYS))
+            or asked != still_open
+        ):
+            raise R10SettlementIntakeGuardError(
+                "receipt status disagrees with the R10 evidence it counts"
+            )
+
+
+def _check_r10_evidence(
+    candidate: R10SettlementCandidate, record: R10EvidenceRef
+) -> tuple[EvidenceDecision | None, str]:
+    asset_id = candidate.external_storage_asset_id.strip()
+    if not asset_id:
+        return None, "external_storage_asset_id is empty"
+    claims: dict[str, str | int] = {
+        "locator": record.locator,
+        "external_storage_asset_id": asset_id,
+        "spv_count": candidate.spv_count,
+    }
+    if record.evidence_key == "covenant_replay_ledger":
+        if candidate.covenant_replay_receipt is None:
+            return (
+                None,
+                "CovenantReplayReceipt is required to cross-verify covenant_replay_ledger.",
+            )
+        ledger_sha = candidate.covenant_replay_receipt.ledger_sha256
+        if not _HEX64_RE.fullmatch(ledger_sha) or _is_placeholder_digest(ledger_sha):
+            return (
+                None,
+                "CovenantReplayReceipt.ledger_sha256 must be a non-placeholder 64-hex SHA-256.",
+            )
+        claims["ledger_sha256"] = ledger_sha
+        claims["scenario_id"] = candidate.covenant_replay_receipt.scenario_id
+    decision = check_evidence_record(
+        gate=GATE_ID,
+        evidence_key=record.evidence_key,
+        path=record.path,
+        sha256=record.sha256,
+        claims=claims,
+    )
+    return decision, decision.reason
 
 
 def evaluate_r10_settlement_intake_guard(
@@ -217,20 +354,17 @@ def evaluate_r10_settlement_intake_guard(
     require_authenticated_evidence: bool = True,
     claim_bankable: bool = False,
 ) -> R10SettlementIntakeReceipt:
-    """Verify #2049 R10 settlement/covenant evidence and emit owner questions.
-
-    Args:
-        candidate: Default-off ``R10SettlementCandidate`` inputs.
-        evidence_refs: Optional sequence of authenticated ``R10EvidenceRef``.
-        require_authenticated_evidence: When ``True`` (default), refuses
-            ``candidate.enabled=True`` unless all 4 evidence items are
-            evidenced and owner-approved.
-        claim_bankable: Must remain ``False`` while ``HOLD_UNION`` is active;
-            passing ``True`` fails closed.
-    """
+    """Verify #2049 R10 settlement/covenant evidence and emit owner questions."""
     if not isinstance(candidate, R10SettlementCandidate):
         raise R10SettlementIntakeGuardError(
             "candidate must be an R10SettlementCandidate instance"
+        )
+    if (
+        type(require_authenticated_evidence) is not bool
+        or type(claim_bankable) is not bool
+    ):
+        raise R10SettlementIntakeGuardError(
+            "require_authenticated_evidence and claim_bankable must be booleans"
         )
     if claim_bankable:
         raise R10SettlementIntakeGuardError(
@@ -251,7 +385,7 @@ def evaluate_r10_settlement_intake_guard(
         by_key[item.evidence_key] = item
 
     questions: list[R10OwnerQuestion] = []
-    satisfied = 0
+    bound: list[BoundEvidence] = []
     for key in REQUIRED_R10_EVIDENCE_KEYS:
         qid, qtext, owner_role = _QUESTION_TEMPLATES[key]
         record = by_key.get(key)
@@ -286,8 +420,23 @@ def evaluate_r10_settlement_intake_guard(
                 )
             )
         else:
-            satisfied += 1
+            decision, reason = _check_r10_evidence(candidate, record)
+            if decision is not None and decision.evidence is not None:
+                bound.append(decision.evidence)
+                continue
+            questions.append(
+                R10OwnerQuestion(
+                    decision_id=qid,
+                    evidence_key=key,
+                    decision_question=qtext,
+                    decision_owner_role=owner_role,
+                    blocking_reason=(
+                        f"R10 evidence is not bound to a registered record (#2679): {reason}"
+                    ),
+                )
+            )
 
+    satisfied = len(bound)
     all_verified = satisfied == len(REQUIRED_R10_EVIDENCE_KEYS)
     if not all_verified and require_authenticated_evidence and candidate.enabled:
         raise R10SettlementIntakeGuardError(
@@ -302,6 +451,10 @@ def evaluate_r10_settlement_intake_guard(
     canonical_payload = {
         "schema_version": "r10.settlement_intake_guard.v1",
         "enabled": candidate.enabled,
+        "external_storage_asset_id": candidate.external_storage_asset_id,
+        "allocated_lkr_operating_income": candidate.allocated_lkr_operating_income,
+        "allocated_lkr_operating_cost": candidate.allocated_lkr_operating_cost,
+        "spv_count": candidate.spv_count,
         "satisfied": satisfied,
         "all_verified": all_verified,
         "bankable": False,
@@ -341,4 +494,5 @@ def evaluate_r10_settlement_intake_guard(
         preserved_hold_gates=MANDATORY_HOLD_GATES,
         non_reliance_notice=candidate.notice,
         guard_sha256=digest,
+        bound_evidence=tuple(bound),
     )

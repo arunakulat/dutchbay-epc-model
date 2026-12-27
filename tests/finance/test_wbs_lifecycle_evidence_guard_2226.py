@@ -2,19 +2,23 @@
 
 from __future__ import annotations
 
+import hashlib
 from decimal import Decimal
+from pathlib import Path
 
 import pytest
 
 from analytics.run_identity import HOLD_UNION
 from finance.wbs_lifecycle_cost_verify import WbsLifecycleCostReceipt
 from finance.wbs_lifecycle_evidence_guard import (
+    GATE_ID,
     REQUIRED_WBS_COST_CATEGORIES,
     WbsLifecycleEvidenceSubmission,
     evaluate_wbs_lifecycle_evidence,
 )
+from tests._audit_evidence import EvidenceRepository, use_evidence_repository
 
-_SHA_C = "c" * 64
+_SHA_C = hashlib.sha256(b"wbs-lifecycle-ledger-2226").hexdigest()
 
 
 def _sample_receipt() -> WbsLifecycleCostReceipt:
@@ -92,11 +96,49 @@ def test_enabled_with_receipt_and_no_submissions_emits_four_questions() -> None:
     )
 
 
-def test_unauthenticated_and_unapproved_submissions_remain_non_bankable() -> None:
+def _make_registered_submission(
+    repo: EvidenceRepository,
+    category: str,
+    *,
+    receipt: WbsLifecycleCostReceipt | None = None,
+) -> WbsLifecycleEvidenceSubmission:
+    ev_id = f"EV-{category.upper()}-01"
+    vendor = "Executed EPC / O&M Schedule"
+    locator = "Schedule 3"
+    claims: dict[str, str | int] = {
+        "category": category,
+        "evidence_id": ev_id,
+        "vendor_or_source": vendor,
+        "locator": locator,
+    }
+    if receipt is not None:
+        claims["price_basis_id"] = receipt.price_basis_id
+        claims["ledger_sha256"] = receipt.ledger_sha256
+    path, digest = repo.add_record(
+        gate=GATE_ID,
+        evidence_key=f"wbs_{category}",
+        claims=claims,
+    )
+    return WbsLifecycleEvidenceSubmission(
+        category=category,  # type: ignore[arg-type]
+        evidence_id=ev_id,
+        vendor_or_source=vendor,
+        path=path,
+        locator=locator,
+        sha256=digest,
+        authenticated=True,
+        owner_approved=True,
+    )
+
+
+def test_unauthenticated_and_unapproved_submissions_remain_non_bankable(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    repo = use_evidence_repository(monkeypatch, tmp_path)
     submissions = [
         _make_submission("capex", authenticated=False, owner_approved=True),
         _make_submission("opex_annual", authenticated=True, owner_approved=False),
-        _make_submission("replacement"),
+        _make_registered_submission(repo, "replacement"),
     ]
     assessment = evaluate_wbs_lifecycle_evidence(submissions, enabled=True)
 
@@ -116,13 +158,29 @@ def test_unauthenticated_and_unapproved_submissions_remain_non_bankable() -> Non
     }
 
 
-def test_all_four_verified_submissions_certify_without_r3_or_hold_withdrawal() -> None:
-    submissions = [_make_submission(cat) for cat in REQUIRED_WBS_COST_CATEGORIES]
+def test_all_four_verified_submissions_certify_without_r3_or_hold_withdrawal(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    cost_receipt = _sample_receipt()
+    # Unregistered caller-asserted DTOs fail closed (#2679).
+    unreg = [_make_submission(cat) for cat in REQUIRED_WBS_COST_CATEGORIES]
+    unreg_assessment = evaluate_wbs_lifecycle_evidence(
+        unreg, receipt=cost_receipt, enabled=True
+    )
+    assert unreg_assessment.bankable is False
+    assert unreg_assessment.bankable_cost_certified is False
+    assert unreg_assessment.verified_categories == ()
+
+    repo = use_evidence_repository(monkeypatch, tmp_path)
+    submissions = [
+        _make_registered_submission(repo, cat, receipt=cost_receipt)
+        for cat in REQUIRED_WBS_COST_CATEGORIES
+    ]
     assessment = evaluate_wbs_lifecycle_evidence(
-        submissions, receipt=_sample_receipt(), enabled=True
+        submissions, receipt=cost_receipt, enabled=True
     )
 
-    assert assessment.bankable is True
+    assert assessment.bankable is False
     assert assessment.bankable_cost_certified is True
     assert assessment.independent_r3_approved is False
     assert assessment.verified_categories == REQUIRED_WBS_COST_CATEGORIES

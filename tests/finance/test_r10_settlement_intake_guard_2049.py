@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+import hashlib
+from pathlib import Path
+
 import pytest
 
 from analytics.run_identity import F5_NON_RELIANCE_NOTICE, HOLD_UNION
 from finance.covenant_replay_verify import CovenantReplayReceipt
 from finance.r10_settlement_intake_guard import (
+    GATE_ID,
     MANDATORY_HOLD_GATES,
     REQUIRED_R10_EVIDENCE_KEYS,
     R10EvidenceRef,
@@ -15,9 +19,10 @@ from finance.r10_settlement_intake_guard import (
     R10SettlementIntakeGuardError,
     evaluate_r10_settlement_intake_guard,
 )
+from tests._audit_evidence import EvidenceRepository, use_evidence_repository
 
-_SHA = "a" * 64
-_SHA_B = "b" * 64
+_SHA = hashlib.sha256(b"r10-covenant-ledger-v1").hexdigest()
+_SHA_B = hashlib.sha256(b"r10-covenant-ledger-v2").hexdigest()
 
 
 def _sample_replay_receipt(
@@ -43,7 +48,7 @@ def _sample_replay_receipt(
 def _full_evidence() -> tuple[R10EvidenceRef, ...]:
     return tuple(
         R10EvidenceRef(
-            evidence_key=key,
+            evidence_key=key,  # type: ignore[arg-type]
             evidenced=True,
             path=f"docs/source_materials/r10/{key}.json",
             locator=f"Section {idx + 1}",
@@ -89,7 +94,48 @@ def test_enabled_without_evidence_fails_closed() -> None:
         evaluate_r10_settlement_intake_guard(candidate)
 
 
-def test_full_authenticated_evidence_allows_enabled_and_preserves_holds() -> None:
+def _registered_full_evidence(
+    repo: EvidenceRepository,
+    *,
+    asset_id: str = "bess-shared-01",
+    spv_count: int = 2,
+    ledger_sha256: str = _SHA,
+    scenario_id: str = "synthetic-r10-01",
+    prefix: str = "v1",
+) -> tuple[R10EvidenceRef, ...]:
+    refs: list[R10EvidenceRef] = []
+    for idx, key in enumerate(REQUIRED_R10_EVIDENCE_KEYS):
+        locator = f"Section {idx + 1}"
+        claims: dict[str, str | int] = {
+            "locator": locator,
+            "external_storage_asset_id": asset_id,
+            "spv_count": spv_count,
+        }
+        if key == "covenant_replay_ledger":
+            claims["ledger_sha256"] = ledger_sha256
+            claims["scenario_id"] = scenario_id
+        path, digest = repo.add_record(
+            gate=GATE_ID,
+            evidence_key=key,
+            path=f"evidence/2049/{prefix}_{key}.json",
+            claims=claims,
+        )
+        refs.append(
+            R10EvidenceRef(
+                evidence_key=key,  # type: ignore[arg-type]
+                evidenced=True,
+                path=path,
+                locator=locator,
+                sha256=digest,
+                owner_approved=True,
+            )
+        )
+    return tuple(refs)
+
+
+def test_full_authenticated_evidence_allows_enabled_and_preserves_holds(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     candidate = R10SettlementCandidate(
         enabled=True,
         external_storage_asset_id="bess-shared-01",
@@ -98,7 +144,13 @@ def test_full_authenticated_evidence_allows_enabled_and_preserves_holds() -> Non
         spv_count=2,
         covenant_replay_receipt=_sample_replay_receipt(),
     )
-    receipt = evaluate_r10_settlement_intake_guard(candidate, _full_evidence())
+    # Unregistered caller-asserted DTOs fail closed (#2679).
+    with pytest.raises(R10SettlementIntakeGuardError, match="0/4 evidence items"):
+        evaluate_r10_settlement_intake_guard(candidate, _full_evidence())
+
+    repo = use_evidence_repository(monkeypatch, tmp_path / "r1")
+    refs_v1 = _registered_full_evidence(repo, prefix="v1")
+    receipt = evaluate_r10_settlement_intake_guard(candidate, refs_v1)
 
     assert receipt.evidence_count_satisfied == 4
     assert receipt.all_evidence_verified is True
@@ -110,18 +162,9 @@ def test_full_authenticated_evidence_allows_enabled_and_preserves_holds() -> Non
     assert receipt.preserved_hold_gates == MANDATORY_HOLD_GATES
     assert len(receipt.guard_sha256) == 64
 
-    modified = (
-        R10EvidenceRef(
-            evidence_key="external_storage_settlement_bridge",
-            evidenced=True,
-            path="docs/source_materials/r10/external_storage_settlement_bridge.json",
-            locator="Section 1",
-            sha256=_SHA_B,
-            owner_approved=True,
-        ),
-        *_full_evidence()[1:],
-    )
-    receipt_b = evaluate_r10_settlement_intake_guard(candidate, modified)
+    repo_b = use_evidence_repository(monkeypatch, tmp_path / "r2")
+    refs_v2 = _registered_full_evidence(repo_b, prefix="v2")
+    receipt_b = evaluate_r10_settlement_intake_guard(candidate, refs_v2)
     assert receipt_b.guard_sha256 != receipt.guard_sha256
 
 

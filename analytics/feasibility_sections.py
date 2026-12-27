@@ -284,15 +284,27 @@ def default_feasibility_policy() -> FeasibilityPolicy:
     data = yaml.safe_load(_DEFAULTS_PATH.read_text())
     try:
         block = data["defaults"]["feasibility_sections"]
-        return FeasibilityPolicy(
-            enforce=bool(block["enforce"]),
-            require_complete=bool(block["require_complete"]),
-        )
+        raw_enforce = block["enforce"]
+        raw_require_complete = block["require_complete"]
     except (KeyError, TypeError) as exc:
         raise ValueError(
             "config/defaults.yaml missing defaults.feasibility_sections "
             f"{{enforce, require_complete}} ({_DEFAULTS_PATH})"
         ) from exc
+    if type(raw_enforce) is not bool:
+        raise ValueError(
+            "config/defaults.yaml defaults.feasibility_sections.enforce must be a boolean; "
+            f"got {raw_enforce!r}"
+        )
+    if type(raw_require_complete) is not bool:
+        raise ValueError(
+            "config/defaults.yaml defaults.feasibility_sections.require_complete must be a boolean; "
+            f"got {raw_require_complete!r}"
+        )
+    return FeasibilityPolicy(
+        enforce=raw_enforce,
+        require_complete=raw_require_complete,
+    )
 
 
 def _resolve_bool(block: Mapping[str, Any], key: str, fallback: bool) -> bool:
@@ -399,7 +411,17 @@ def build_feasibility_report(config: Mapping[str, Any]) -> FeasibilityReport:
                 )
             )
             continue
-        status = str(status)
+        if type(status) is not str:
+            findings.append(
+                FeasibilityFinding(
+                    kind="unknown_status",
+                    section=name,
+                    detail=(
+                        f"status must be a strict string, got {type(status).__name__} {status!r}"
+                    ),
+                )
+            )
+            continue
         if status not in taxonomy.status_rank:
             findings.append(
                 FeasibilityFinding(
@@ -516,6 +538,12 @@ register_required_fields("feasibility_sections", _FEASIBILITY_SCHEMA_SPECS)
 
 
 _SHA256_HEX_RE = re.compile(r"^[0-9a-f]{64}$")
+_EMPTY_BYTES_SHA256 = hashlib.sha256(b"").hexdigest()
+
+
+def _is_placeholder_artifact_digest(digest: str) -> bool:
+    return len(set(digest)) == 1 or digest == _EMPTY_BYTES_SHA256
+
 
 BoundSectionStatus = Literal[
     "complete", "draft", "not_applicable", "not_run", "missing"
@@ -561,6 +589,7 @@ class FeasibilityCompletenessBinding(BaseModel):
     missing_sections: Tuple[str, ...]
     not_run_sections: Tuple[str, ...]
     kpi_parity_checked: bool
+    artifact_bytes_verified: StrictBool = False
     findings: Tuple[FeasibilityFinding, ...] = ()
 
     @property
@@ -569,9 +598,10 @@ class FeasibilityCompletenessBinding(BaseModel):
 
     @property
     def is_complete_bound(self) -> bool:
-        """True only when all 20 sections are bound-complete/N-A with zero findings and no HOLD."""
+        """True only when all 20 sections are byte-verified complete/N-A with zero findings and no HOLD."""
         return (
             not self.hold_active
+            and self.artifact_bytes_verified
             and self.is_clean
             and self.n_missing == 0
             and self.n_not_run == 0
@@ -683,7 +713,10 @@ def bind_feasibility_completeness_to_artifacts(
     finding (so ``is_complete_bound`` is False even with ``enforce=False``).
     Supplied payloads are captured as immutable bytes before section checks, so a
     changing caller map cannot skip both the missing-byte finding and hashing.
-    ``artifact_bytes=None`` keeps the legacy metadata-only behaviour.
+    ``artifact_bytes=None`` keeps the legacy metadata-only finding check (no
+    ``missing_artifact_bytes`` finding), while keeping ``artifact_bytes_verified=False``
+    and ``is_complete_bound=False`` whenever any ``complete``/``draft`` section relies
+    on unverified artifact bytes (#2958).
     """
     hold_active = _require_literal_bool(hold_active, "hold_active")
     enforce = _require_literal_bool(enforce, "enforce")
@@ -767,16 +800,25 @@ def bind_feasibility_completeness_to_artifacts(
                         detail=f"status {b.status!r} requires a bound artifact_id",
                     )
                 )
+            norm_sha = (
+                b.artifact_sha256.strip().lower()
+                if isinstance(b.artifact_sha256, str)
+                else ""
+            )
             digest_valid = bool(
-                b.artifact_sha256
-                and _SHA256_HEX_RE.fullmatch(b.artifact_sha256.strip().lower())
+                norm_sha
+                and _SHA256_HEX_RE.fullmatch(norm_sha)
+                and not _is_placeholder_artifact_digest(norm_sha)
             )
             if not digest_valid:
                 findings.append(
                     FeasibilityFinding(
                         kind="invalid_digest",
                         section=b.section,
-                        detail=f"status {b.status!r} requires a valid 64-hex artifact_sha256",
+                        detail=(
+                            f"status {b.status!r} requires a valid non-placeholder "
+                            "64-hex artifact_sha256"
+                        ),
                     )
                 )
             # #2144: a supplied artifact_bytes map must cover every bound artifact; an
@@ -908,6 +950,9 @@ def bind_feasibility_completeness_to_artifacts(
         if name not in by_section or by_section[name].status == "missing"
     )
 
+    artifact_bytes_verified = artifact_snapshot is not None or (
+        n_complete == 0 and n_draft == 0
+    )
     result = FeasibilityCompletenessBinding(
         run_id=clean_run_id,
         config_sha256=clean_cfg_sha,
@@ -921,6 +966,7 @@ def bind_feasibility_completeness_to_artifacts(
         missing_sections=missing_sections,
         not_run_sections=not_run_sections,
         kpi_parity_checked=kpi_parity_checked,
+        artifact_bytes_verified=artifact_bytes_verified,
         findings=tuple(findings),
     )
 

@@ -2,11 +2,16 @@
 
 from __future__ import annotations
 
+import hashlib
+from pathlib import Path
+
 import pytest
 
 from analytics.run_identity import F5_NON_RELIANCE_NOTICE, HOLD_UNION
 from finance.mmra_lockup_evidence_guard import (
     DEFAULT_ENABLED,
+    GATE_ID,
+    REVIEW_EVIDENCE_KEY,
     SCHEMA_VERSION,
     CandidateMmraLockupSubmission,
     MmraLockupEvidenceGuardResult,
@@ -14,6 +19,7 @@ from finance.mmra_lockup_evidence_guard import (
     evaluate_mmra_lockup_evidence_guard,
     require_authenticated_mmra_lockup_for_finance,
 )
+from tests._audit_evidence import use_evidence_repository
 
 _VALID_SHA = "e" * 64
 _VALID_SHA_2 = "f" * 64
@@ -89,21 +95,55 @@ def test_enabled_without_authenticated_term_sheet_holds_and_emits_questions() ->
         require_authenticated_mmra_lockup_for_finance(result)
 
 
-def test_authenticated_lender_term_sheet_qualifies_while_preserving_holds() -> None:
+def test_authenticated_lender_term_sheet_qualifies_while_preserving_holds(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    term_sheet = tmp_path / "lender_term_sheet_mmra.pdf"
+    term_sheet.write_bytes(b"Signed Senior Debt Tranche A Term Sheet Clause 14 MMRA")
+    real_sha = hashlib.sha256(term_sheet.read_bytes()).hexdigest()
+
     auth_ref = MmraLockupEvidenceReference(
-        path="evidence/lender_term_sheet_mmra.pdf",
+        path=str(term_sheet),
         locator="clause_14_mmra_lockup",
-        sha256=_VALID_SHA_2,
+        sha256=real_sha,
         run_id="run-1400-001",
         evidence_class="authenticated_lender_term_sheet",
         authenticated_by_lender=True,
     )
     assert auth_ref.to_dict()["authenticated_by_lender"] is True
 
+    # Without registered #1400 review record, verified file stays held_pending_evidence_review (#2679).
+    pending_sub = _base_submission(
+        enabled=True,
+        evidence_refs=(auth_ref,),
+        narrative_summary="MMRA and lock-up screening run under active HOLD_UNION (#1110, v15.6.1).",
+    )
+    pending_res = evaluate_mmra_lockup_evidence_guard(pending_sub)
+    assert pending_res.status == "held_pending_evidence_review"
+    assert pending_res.canonical_finance_eligible is False
+    assert pending_res.verified_evidence_sha256s == (real_sha,)
+    with pytest.raises(PermissionError, match="held_pending_evidence_review"):
+        require_authenticated_mmra_lockup_for_finance(pending_res)
+
+    repo = use_evidence_repository(monkeypatch, tmp_path / "mmra_repo")
+    rev_path, rev_sha = repo.add_record(
+        gate=GATE_ID,
+        evidence_key=REVIEW_EVIDENCE_KEY,
+        claims={
+            "run_id": "run-1400-001",
+            "facility_name": "Senior-Debt-Tranche-A",
+            "mmra_funding_source": "cfads_waterfall",
+            "multi_year_cure_years": 2,
+            "verified_term_sheet_sha256s": real_sha,
+        },
+    )
+
     sub = _base_submission(
         enabled=True,
         evidence_refs=(auth_ref,),
-        narrative_summary="MMRA and lock-up screening run under active HOLD_UNION (F-5, #1110).",
+        narrative_summary="MMRA and lock-up screening run under active HOLD_UNION (#1110, v15.6.1).",
+        review_record_path=rev_path,
+        review_record_sha256=rev_sha,
     )
     result = evaluate_mmra_lockup_evidence_guard(sub)
 
@@ -112,7 +152,7 @@ def test_authenticated_lender_term_sheet_qualifies_while_preserving_holds() -> N
     assert result.canonical_finance_eligible is True
     assert result.hold_union == HOLD_UNION
     assert result.missing_requirements == ()
-    assert result.verified_evidence_sha256s == (_VALID_SHA_2,)
+    assert result.verified_evidence_sha256s == (real_sha,)
     assert [q.decision_id for q in result.owner_questions] == ["MM-04"]
 
     require_authenticated_mmra_lockup_for_finance(result)

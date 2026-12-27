@@ -18,15 +18,22 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import re
+import stat
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
 from statistics import NormalDist
-from typing import Any, Mapping, Optional, Sequence
+from typing import Any, Final, Mapping, Optional, Sequence
 
 import numpy as np
+import yaml
 
+from analytics.audit_evidence_admission import check_evidence_record
+from analytics.run_identity import HOLD_UNION
+
+GATE_ID: Final[str] = "#1425"
 _REPO_ROOT = Path(__file__).resolve().parents[1]
 _TIGHT_SPACING_THRESHOLD_D = (
     4.0  # arch01: minimum rotor-diameter spacing before multi-model wake warning
@@ -198,26 +205,86 @@ EVIDENCE_REQUEST_REGISTER: Mapping[str, EvidenceRequest] = {
 }
 
 
+class ConflictingUncertaintyError(ValueError):
+    """Raised when co-declared net-AEP yield uncertainty sources disagree beyond tolerance."""
+
+
 def assert_labelled_fixture_only(metadata: Mapping[str, Any]) -> None:
     """Enforce the Labelled Fixtures Protocol on uncertified resource fixtures.
 
     Raises:
-        ValueError: If an uncertified fixture attempts to declare bankable status.
+        ValueError: If an uncertified fixture attempts to declare bankable status
+            without verified registered evidence artifacts or while HOLD_UNION is active.
     """
+    if not isinstance(metadata, Mapping):
+        raise ValueError("metadata must be a mapping")
     status = metadata.get("evidence_status", ResourceEvidenceStatus.LABELLED_FIXTURE)
-    if isinstance(status, str):
+    if isinstance(status, ResourceEvidenceStatus):
+        pass
+    elif type(status) is str:
         try:
             status = ResourceEvidenceStatus(status)
         except ValueError as exc:
             raise ValueError(f"Invalid resource evidence status: {status!r}") from exc
+    else:
+        raise ValueError(f"Invalid resource evidence status: {status!r}")
 
     if status == ResourceEvidenceStatus.CERTIFIED_BANKABLE:
         evidence_keys = metadata.get("satisfied_evidence_requests", [])
+        if isinstance(evidence_keys, (str, bytes)) or not isinstance(
+            evidence_keys, Sequence
+        ):
+            raise ValueError(
+                "satisfied_evidence_requests must be a sequence of request IDs"
+            )
         required = {"EV-REQ-01", "EV-REQ-02", "EV-REQ-03"}
         missing = required - set(evidence_keys)
         if missing:
             raise ValueError(
                 f"Cannot declare CERTIFIED_BANKABLE without fulfilling required evidence: {sorted(missing)}"
+            )
+        raw_refs = metadata.get("evidence_references")
+        if not isinstance(raw_refs, Mapping):
+            raise ValueError(
+                "Cannot declare CERTIFIED_BANKABLE without verified registered evidence_references (#2679)"
+            )
+        site_claim = str(metadata.get("site", "")).strip() or "unspecified_site"
+        for req_id in sorted(required):
+            ref_entry = raw_refs.get(req_id)
+            if not isinstance(ref_entry, Mapping):
+                raise ValueError(
+                    f"Cannot declare CERTIFIED_BANKABLE: missing verified evidence_references[{req_id!r}] (#2679)"
+                )
+            ref_path = ref_entry.get("path")
+            ref_sha = ref_entry.get("sha256")
+            ref_loc = ref_entry.get("locator", req_id)
+            if (
+                type(ref_path) is not str
+                or type(ref_sha) is not str
+                or type(ref_loc) is not str
+            ):
+                raise ValueError(
+                    f"Cannot declare CERTIFIED_BANKABLE: evidence_references[{req_id!r}] requires string path, sha256, and locator"
+                )
+            ev_key = req_id.lower().replace("-", "_")
+            decision = check_evidence_record(
+                gate=GATE_ID,
+                evidence_key=ev_key,
+                path=ref_path,
+                sha256=ref_sha,
+                claims={
+                    "request_id": req_id,
+                    "site": site_claim,
+                    "locator": ref_loc,
+                },
+            )
+            if decision.evidence is None:
+                raise ValueError(
+                    f"Cannot declare CERTIFIED_BANKABLE: {req_id} failed registered evidence verification (#2679): {decision.reason}"
+                )
+        if HOLD_UNION:
+            raise ValueError(
+                f"Cannot declare CERTIFIED_BANKABLE while active HOLD_UNION {HOLD_UNION!r} remains in force"
             )
 
 
@@ -354,7 +421,7 @@ def resolve_declared_yield_uncertainty(
         max_s = max(sigmas)
         if (max_s - min_s) / max_s > _SIGMA_AGREEMENT_REL_TOL:
             detail = ", ".join(f"{src}={sig:.6g}%" for src, sig, _ in resolved)
-            raise ValueError(
+            raise ConflictingUncertaintyError(
                 f"Conflicting declared net-AEP yield uncertainty sources: {detail}"
             )
     return resolved[0]
@@ -371,6 +438,74 @@ def _optional_nonempty_str(mapping: Mapping[str, Any], key: str) -> Optional[str
     return raw.strip() or None
 
 
+def _read_verified_repo_file(rel_path: str) -> Optional[bytes]:
+    """Read an in-repository non-symlink regular file safely, or return ``None``."""
+    stripped = rel_path.strip()
+    if not stripped:
+        return None
+    candidate_input = Path(stripped)
+    if candidate_input.is_absolute() or ".." in candidate_input.parts:
+        return None
+    cursor = _REPO_ROOT
+    for part in candidate_input.parts:
+        cursor = cursor / part
+        if cursor.is_symlink():
+            return None
+    try:
+        repo_root_resolved = _REPO_ROOT.resolve()
+        candidate = cursor.resolve(strict=True)
+    except (OSError, RuntimeError):
+        return None
+    if not candidate.is_relative_to(repo_root_resolved):
+        return None
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    fd: Optional[int] = None
+    try:
+        fd = os.open(candidate, flags)
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or not (0 < info.st_size <= _MAX_STUDY_BYTES):
+            return None
+        with os.fdopen(fd, "rb") as handle:
+            fd = None
+            raw = handle.read(_MAX_STUDY_BYTES + 1)
+    except OSError:
+        return None
+    finally:
+        if fd is not None:
+            os.close(fd)
+    if not (0 < len(raw) <= _MAX_STUDY_BYTES):
+        return None
+    return raw
+
+
+def _load_verified_study_json(
+    study_output: Optional[str],
+) -> Optional[Mapping[str, Any]]:
+    if study_output is None:
+        return None
+    raw = _read_verified_repo_file(study_output)
+    if raw is None:
+        return None
+    try:
+        payload = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError, ValueError):
+        return None
+    return payload if isinstance(payload, Mapping) else None
+
+
+def _verify_study_settings_yaml(study_settings: Optional[str]) -> bool:
+    if study_settings is None:
+        return True
+    raw = _read_verified_repo_file(study_settings)
+    if raw is None:
+        return False
+    try:
+        parsed = yaml.safe_load(raw.decode("utf-8"))
+    except (UnicodeDecodeError, yaml.YAMLError, ValueError):
+        return False
+    return isinstance(parsed, Mapping)
+
+
 def _read_study_spacing_d(wake_basis: Mapping[str, Any]) -> Optional[float]:
     direct = _positive_finite(wake_basis.get("spacing_d"))
     if direct is not None:
@@ -378,28 +513,8 @@ def _read_study_spacing_d(wake_basis: Mapping[str, Any]) -> Optional[float]:
     raw_path = wake_basis.get("study_output")
     if not isinstance(raw_path, str):
         return None
-    stripped = raw_path.strip()
-    if not stripped:
-        return None
-    candidate_input = Path(stripped)
-    if candidate_input.is_absolute():
-        return None
-    cursor = _REPO_ROOT
-    for part in candidate_input.parts:
-        cursor = cursor / part
-        if cursor.is_symlink():
-            return None
-    repo_root_resolved = _REPO_ROOT.resolve()
-    candidate = cursor.resolve()
-    if not candidate.is_relative_to(repo_root_resolved) or not candidate.is_file():
-        return None
-    try:
-        if candidate.stat().st_size > _MAX_STUDY_BYTES:
-            return None
-        payload = json.loads(candidate.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError, UnicodeDecodeError):
-        return None
-    if not isinstance(payload, Mapping):
+    payload = _load_verified_study_json(raw_path)
+    if payload is None:
         return None
     for key in ("t2_to_t3_spacing_D", "min_spacing_D", "min_spacing_d", "spacing_d"):
         val = _positive_finite(payload.get(key))
@@ -441,10 +556,28 @@ def build_wake_provenance_summary(scenario_config: Mapping[str, Any]) -> dict[st
     wake_basis = scenario_config.get("wake_basis")
     study_output: Optional[str] = None
     study_settings: Optional[str] = None
+    multi_model = False
     if isinstance(wake_basis, Mapping):
         study_output = _optional_nonempty_str(wake_basis, "study_output")
         study_settings = _optional_nonempty_str(wake_basis, "study_settings")
-    if isinstance(wake_basis, Mapping) and (study_output or study_settings):
+        raw_mm = wake_basis.get("multi_model_sensitivity")
+        if raw_mm is not None and type(raw_mm) is not bool:
+            raise ValueError(
+                "wake_basis.multi_model_sensitivity must be a boolean when supplied; "
+                f"got {raw_mm!r}"
+            )
+        multi_model = raw_mm is True
+
+    verified_study_payload = _load_verified_study_json(study_output)
+    settings_ok = _verify_study_settings_yaml(study_settings)
+    study_verified = (
+        isinstance(wake_basis, Mapping)
+        and study_output is not None
+        and verified_study_payload is not None
+        and settings_ok
+    )
+
+    if study_verified and isinstance(wake_basis, Mapping):
         turbines_raw = wake_basis.get("turbines")
         turbines = (
             [str(t) for t in turbines_raw]
@@ -455,13 +588,6 @@ def build_wake_provenance_summary(scenario_config: Mapping[str, Any]) -> dict[st
         min_spacing_d = _read_study_spacing_d(wake_basis)
         if min_spacing_d is None:
             min_spacing_d = res_spacing
-        raw_mm = wake_basis.get("multi_model_sensitivity")
-        if raw_mm is not None and not isinstance(raw_mm, bool):
-            raise ValueError(
-                "wake_basis.multi_model_sensitivity must be a boolean when supplied; "
-                f"got {raw_mm!r}"
-            )
-        multi_model = raw_mm is True
         tight_warn: Optional[str] = None
         if (
             min_spacing_d is not None
@@ -519,6 +645,8 @@ def build_wake_provenance_summary(scenario_config: Mapping[str, Any]) -> dict[st
 def _has_declared_uncertainty(scenario_config: Mapping[str, Any]) -> bool:
     try:
         return resolve_declared_yield_uncertainty(scenario_config) is not None
+    except ConflictingUncertaintyError:
+        raise
     except ValueError:
         return False
 

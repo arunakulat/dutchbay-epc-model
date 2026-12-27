@@ -23,8 +23,15 @@ from typing import Any, Literal
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, field_validator
 
+from analytics.audit_evidence_admission import (
+    ACCEPTED_OUTCOME,
+    RECORD_SCHEMA_ID,
+    load_admissions,
+)
+from analytics.camp_clean_room_guard import GATE_ID as CAMP_GATE_ID
 from analytics.camp_clean_room_guard import (
     REQUIRED_CLEAN_ROOM_KEYS,
+    CampCleanRoomGuardError,
     CampCleanRoomReceipt,
     CleanRoomReproCandidate,
     evaluate_camp_clean_room_guard,
@@ -41,13 +48,20 @@ from analytics.mrm_pma_register import (
     PmaOverrideRegister,
     verify_pma_override_register,
 )
+from analytics.p01_completion_guard import GATE_ID as P01_GATE_ID
 from analytics.p01_completion_guard import (
     REQUIRED_P01_EVIDENCE_KEYS,
     P01CompletionCandidate,
+    P01CompletionGuardError,
     P01CompletionReceipt,
     evaluate_p01_completion_guard,
 )
-from analytics.p02_adjudication_guard import P02AdjudicationReceipt
+from analytics.p02_adjudication_guard import EVIDENCE_KEY as P02_EVIDENCE_KEY
+from analytics.p02_adjudication_guard import GATE_ID as P02_GATE_ID
+from analytics.p02_adjudication_guard import (
+    P02AdjudicationGuardError,
+    P02AdjudicationReceipt,
+)
 from analytics.run_identity import (
     F5_NON_RELIANCE_NOTICE,
     HOLD_UNION,
@@ -59,6 +73,52 @@ _DEFAULT_GATES_PATH = (
     _REPO_ROOT / "config" / "qualification" / "external_bankability_gates.yaml"
 )
 _HEX64_RE = re.compile(r"\A[0-9a-f]{64}\Z")
+_EMPTY_SHA256 = hashlib.sha256(b"").hexdigest()
+
+
+def _is_placeholder_digest(digest: str) -> bool:
+    return len(set(digest)) == 1 or digest == _EMPTY_SHA256
+
+
+def _load_verified_gate_records(gate: str) -> dict[str, dict[str, Any]]:
+    """Return on-disk SHA-256 verified ACCEPTED/HOLD admission records for ``gate``."""
+    from analytics import audit_evidence_admission as aea
+
+    repo_root = aea._REPO_ROOT.resolve()
+    verified: dict[str, dict[str, Any]] = {}
+    for entry in load_admissions():
+        if entry.gate != gate:
+            continue
+        candidate = repo_root / entry.path
+        try:
+            if candidate.resolve(strict=True) != candidate or not candidate.is_file():
+                continue
+            data = candidate.read_bytes()
+        except (OSError, RuntimeError, UnicodeError):
+            continue
+        if hashlib.sha256(data).hexdigest() != entry.sha256:
+            continue
+        try:
+            rec = json.loads(data.decode("utf-8"))
+        except (UnicodeDecodeError, ValueError, RecursionError):
+            continue
+        if not isinstance(rec, dict):
+            continue
+        limitations = rec.get("limitations")
+        if (
+            rec.get("schema_id") != RECORD_SCHEMA_ID
+            or rec.get("gate") != gate
+            or rec.get("evidence_key") != entry.evidence_key
+            or rec.get("outcome") != ACCEPTED_OUTCOME
+            or rec.get("release_status") != "HOLD"
+            or not isinstance(limitations, str)
+            or not limitations.strip()
+        ):
+            continue
+        verified[entry.evidence_key] = rec
+    return verified
+
+
 _REQUIRED_MANDATORY_HOLD_GATES: tuple[str, ...] = (
     "HOLD-1110",
     "v15.6.1",
@@ -361,6 +421,12 @@ def build_bankability_readiness_summary(
     if p01.hold_retained is not True:
         raise BankabilityReadinessError("p01_receipt must keep hold_retained=True")
     _check_hold_tokens(p01.preserved_hold_union, "p01_receipt.preserved_hold_union")
+    try:
+        p01.__post_init__()
+    except P01CompletionGuardError as exc:
+        raise BankabilityReadinessError(
+            f"p01_receipt failed bound-evidence verification: {exc}"
+        ) from exc
 
     camp = (
         evaluate_camp_clean_room_guard(CleanRoomReproCandidate())
@@ -374,6 +440,12 @@ def build_bankability_readiness_summary(
     if camp.bankable is not False:
         raise BankabilityReadinessError("camp_receipt must keep bankable=False")
     _check_hold_tokens(camp.preserved_hold_union, "camp_receipt.preserved_hold_union")
+    try:
+        camp.__post_init__()
+    except CampCleanRoomGuardError as exc:
+        raise BankabilityReadinessError(
+            f"camp_receipt failed bound-evidence verification: {exc}"
+        ) from exc
 
     p01_state = GuardGateState(
         gate_id="P01-#1160",
@@ -410,6 +482,12 @@ def build_bankability_readiness_summary(
                 "p02_receipt must keep bankable=False and release_authorized=False"
             )
         _check_hold_tokens(p02_receipt.hold_union, "p02_receipt.hold_union")
+        try:
+            p02_receipt.__post_init__()
+        except P02AdjudicationGuardError as exc:
+            raise BankabilityReadinessError(
+                f"p02_receipt failed bound-evidence verification: {exc}"
+            ) from exc
         p02_state = GuardGateState(
             gate_id="P02-#1161",
             guard_module="analytics.p02_adjudication_guard",
@@ -518,10 +596,270 @@ def build_bankability_readiness_summary(
     )
 
 
+def _check_internal_guard_states_against_register(
+    summary: BankabilityReadinessSummary,
+) -> None:
+    """Validate internal guard state invariants and reconcile satisfied counts against #2679 register."""
+    p01 = summary.p01_state
+    p01_req = len(REQUIRED_P01_EVIDENCE_KEYS)
+    if (
+        p01.gate_id != "P01-#1160"
+        or p01.guard_module != "analytics.p01_completion_guard"
+        or not p01.blocking_release
+        or p01.evidence_required != p01_req
+        or p01.evidence_satisfied > p01_req
+        or p01.open_question_count != p01_req - p01.evidence_satisfied
+        or p01.status
+        != ("complete" if p01.evidence_satisfied == p01_req else "pending")
+        or p01.guard_sha256 is None
+        or _is_placeholder_digest(p01.guard_sha256)
+    ):
+        raise BankabilityReadinessError(
+            "p01_state violates structural guard invariants"
+        )
+    if p01.evidence_satisfied > 0:
+        verified_p01 = _load_verified_gate_records(P01_GATE_ID)
+        matched_p01 = sum(1 for k in REQUIRED_P01_EVIDENCE_KEYS if k in verified_p01)
+        if p01.evidence_satisfied > matched_p01:
+            raise BankabilityReadinessError(
+                "p01_state claims satisfied evidence missing from registered #1160 "
+                f"audit_evidence_admissions ({p01.evidence_satisfied} > {matched_p01}; #2679)"
+            )
+
+    camp = summary.camp_clean_room_state
+    camp_req = len(REQUIRED_CLEAN_ROOM_KEYS)
+    if (
+        camp.gate_id != "CAMP-#2402"
+        or camp.guard_module != "analytics.camp_clean_room_guard"
+        or not camp.blocking_release
+        or camp.evidence_required != camp_req
+        or camp.evidence_satisfied > camp_req
+        or camp.open_question_count != camp_req - camp.evidence_satisfied
+        or camp.status
+        != ("complete" if camp.evidence_satisfied == camp_req else "pending")
+        or camp.guard_sha256 is None
+        or _is_placeholder_digest(camp.guard_sha256)
+    ):
+        raise BankabilityReadinessError(
+            "camp_clean_room_state violates structural guard invariants"
+        )
+    if camp.evidence_satisfied > 0:
+        verified_camp = _load_verified_gate_records(CAMP_GATE_ID)
+        matched_camp = sum(1 for k in REQUIRED_CLEAN_ROOM_KEYS if k in verified_camp)
+        if camp.evidence_satisfied > matched_camp:
+            raise BankabilityReadinessError(
+                "camp_clean_room_state claims satisfied evidence missing from registered #2402 "
+                f"audit_evidence_admissions ({camp.evidence_satisfied} > {matched_camp}; #2679)"
+            )
+
+    p02 = summary.p02_state
+    if p02 is not None:
+        if (
+            p02.gate_id != "P02-#1161"
+            or p02.guard_module != "analytics.p02_adjudication_guard"
+            or not p02.blocking_release
+            or p02.evidence_satisfied > p02.evidence_required
+            or (
+                p02.status == "complete"
+                and (p02.evidence_required == 0 or p02.open_question_count != 0)
+            )
+            or p02.guard_sha256 is None
+            or _is_placeholder_digest(p02.guard_sha256)
+        ):
+            raise BankabilityReadinessError(
+                "p02_state violates structural guard invariants"
+            )
+        if p02.evidence_satisfied > 0 or p02.status == "complete":
+            verified_p02 = _load_verified_gate_records(P02_GATE_ID)
+            rec = verified_p02.get(P02_EVIDENCE_KEY)
+            stated_closed = (
+                rec.get("closed_verified_count") if rec is not None else None
+            )
+            if type(stated_closed) is not int or stated_closed < p02.evidence_satisfied:
+                raise BankabilityReadinessError(
+                    "p02_state claims verified closures missing from registered #1161 "
+                    "audit_evidence_admissions (#2679)"
+                )
+
+    pma = summary.pma_state
+    if pma is not None:
+        blocking_cnt = pma.evidence_required - pma.evidence_satisfied
+        if (
+            pma.gate_id != "MRM-PMA"
+            or pma.guard_module != "analytics.mrm_pma_register"
+            or pma.evidence_satisfied > pma.evidence_required
+            or pma.open_question_count != blocking_cnt
+            or pma.blocking_release is not (blocking_cnt > 0)
+            or pma.status != ("complete" if blocking_cnt == 0 else "pending")
+            or pma.guard_sha256 is None
+            or _is_placeholder_digest(pma.guard_sha256)
+        ):
+            raise BankabilityReadinessError(
+                "pma_state violates structural guard invariants"
+            )
+
+
+def _replay_upstream_receipts(
+    summary: BankabilityReadinessSummary,
+    *,
+    p01_receipt: P01CompletionReceipt | None,
+    p02_receipt: P02AdjudicationReceipt | None,
+    camp_receipt: CampCleanRoomReceipt | None,
+    pma_register: PmaOverrideRegister | None,
+    require_upstream_evidence_replay: bool,
+) -> None:
+    if type(require_upstream_evidence_replay) is not bool:
+        raise BankabilityReadinessError(
+            "require_upstream_evidence_replay must be a strict bool"
+        )
+    if require_upstream_evidence_replay:
+        if summary.p01_state.evidence_satisfied > 0 and p01_receipt is None:
+            raise BankabilityReadinessError(
+                "require_upstream_evidence_replay requires p01_receipt when p01_state.evidence_satisfied > 0"
+            )
+        if (
+            summary.camp_clean_room_state.evidence_satisfied > 0
+            and camp_receipt is None
+        ):
+            raise BankabilityReadinessError(
+                "require_upstream_evidence_replay requires camp_receipt when camp_clean_room_state.evidence_satisfied > 0"
+            )
+        if summary.p02_state is not None and p02_receipt is None:
+            raise BankabilityReadinessError(
+                "require_upstream_evidence_replay requires p02_receipt when p02_state is present"
+            )
+        if summary.pma_state is not None and pma_register is None:
+            raise BankabilityReadinessError(
+                "require_upstream_evidence_replay requires pma_register when pma_state is present"
+            )
+
+    if p01_receipt is not None:
+        if not isinstance(p01_receipt, P01CompletionReceipt):
+            raise BankabilityReadinessError(
+                "p01_receipt must be a P01CompletionReceipt instance"
+            )
+        try:
+            p01_receipt.__post_init__()
+        except P01CompletionGuardError as exc:
+            raise BankabilityReadinessError(
+                f"p01_receipt replay failed: {exc}"
+            ) from exc
+        if (
+            summary.p01_state.status != p01_receipt.p01_status
+            or summary.p01_state.evidence_satisfied
+            != p01_receipt.evidence_count_satisfied
+            or summary.p01_state.open_question_count != len(p01_receipt.owner_questions)
+            or summary.p01_state.guard_sha256 != p01_receipt.guard_sha256
+        ):
+            raise BankabilityReadinessError(
+                "summary p01_state disagrees with replayed p01_receipt"
+            )
+
+    if camp_receipt is not None:
+        if not isinstance(camp_receipt, CampCleanRoomReceipt):
+            raise BankabilityReadinessError(
+                "camp_receipt must be a CampCleanRoomReceipt instance"
+            )
+        try:
+            camp_receipt.__post_init__()
+        except CampCleanRoomGuardError as exc:
+            raise BankabilityReadinessError(
+                f"camp_receipt replay failed: {exc}"
+            ) from exc
+        expected_camp_status = (
+            "complete" if camp_receipt.all_evidence_verified else "pending"
+        )
+        if (
+            summary.camp_clean_room_state.status != expected_camp_status
+            or summary.camp_clean_room_state.evidence_satisfied
+            != camp_receipt.evidence_count_satisfied
+            or summary.camp_clean_room_state.open_question_count
+            != len(camp_receipt.owner_questions)
+            or summary.camp_clean_room_state.guard_sha256 != camp_receipt.guard_sha256
+        ):
+            raise BankabilityReadinessError(
+                "summary camp_clean_room_state disagrees with replayed camp_receipt"
+            )
+
+    if p02_receipt is not None:
+        if not isinstance(p02_receipt, P02AdjudicationReceipt):
+            raise BankabilityReadinessError(
+                "p02_receipt must be a P02AdjudicationReceipt instance"
+            )
+        if summary.p02_state is None:
+            raise BankabilityReadinessError(
+                "p02_receipt supplied for summary with p02_state=None"
+            )
+        try:
+            p02_receipt.__post_init__()
+        except P02AdjudicationGuardError as exc:
+            raise BankabilityReadinessError(
+                f"p02_receipt replay failed: {exc}"
+            ) from exc
+        expected_p02_status = (
+            "complete" if p02_receipt.adjudication_complete else "pending"
+        )
+        if (
+            summary.p02_state.status != expected_p02_status
+            or summary.p02_state.evidence_satisfied != p02_receipt.closed_verified_count
+            or summary.p02_state.evidence_required != p02_receipt.total_findings
+            or summary.p02_state.open_question_count != len(p02_receipt.owner_questions)
+            or summary.p02_state.guard_sha256 != p02_receipt.receipt_sha256
+        ):
+            raise BankabilityReadinessError(
+                "summary p02_state disagrees with replayed p02_receipt"
+            )
+
+    if pma_register is not None:
+        if summary.pma_state is None:
+            raise BankabilityReadinessError(
+                "pma_register supplied for summary with pma_state=None"
+            )
+        try:
+            verified_pma = verify_pma_override_register(pma_register)
+        except MrmPmaError as exc:
+            raise BankabilityReadinessError(
+                f"pma_register replay failed: {exc}"
+            ) from exc
+        blocking_len = len(verified_pma.blocking_pma_ids)
+        total_len = len(verified_pma.entries)
+        expected_pma_status = (
+            "complete" if not verified_pma.has_blocking_pma else "pending"
+        )
+        if (
+            summary.pma_state.status != expected_pma_status
+            or summary.pma_state.evidence_satisfied != total_len - blocking_len
+            or summary.pma_state.evidence_required != total_len
+            or summary.pma_state.open_question_count != blocking_len
+            or summary.pma_state.guard_sha256 != verified_pma.register_sha256
+        ):
+            raise BankabilityReadinessError(
+                "summary pma_state disagrees with replayed pma_register"
+            )
+
+
 def verify_bankability_readiness_summary(
     summary_or_mapping: BankabilityReadinessSummary | Mapping[str, Any],
+    *,
+    p01_receipt: P01CompletionReceipt | None = None,
+    p02_receipt: P02AdjudicationReceipt | None = None,
+    camp_receipt: CampCleanRoomReceipt | None = None,
+    pma_register: PmaOverrideRegister | None = None,
+    require_upstream_evidence_replay: bool = False,
 ) -> BankabilityReadinessSummary:
-    """Validate schema, false release flags, gate counts, HOLDs, and summary SHA-256."""
+    """Validate schema, release flags, gate invariants, #2679 admissions, HOLDs, and SHA-256.
+
+    Verification scope (#2958):
+    1. Always validates structural schema, permanently ``False`` release/authority flags,
+       governance-profile ``hold_union`` / ``mandatory_hold_gates`` / ``non_reliance_notice``,
+       open external gate states, ``open_blocking_gate_count``, summary SHA-256, and live
+       ``audit_evidence_admissions.yaml`` + on-disk file SHA-256 presence whenever
+       ``p01_state``, ``p02_state``, or ``camp_clean_room_state`` claims ``evidence_satisfied > 0``.
+    2. Because serialized summaries store ``guard_sha256`` and counts rather than embedded
+       upstream receipts or ``PmaOverrideRegister`` rows, full claim-by-claim receipt and
+       PMA register replay runs when upstream objects are passed (and is enforced fail-closed
+       when ``require_upstream_evidence_replay=True``).
+    """
     raw = (
         summary_or_mapping.model_dump(mode="json")
         if isinstance(summary_or_mapping, BankabilityReadinessSummary)
@@ -584,6 +922,15 @@ def verify_bankability_readiness_summary(
     ):
         raise BankabilityReadinessError("all release/authority flags must be False")
     _check_external_gates(summary.external_gates, expected_profile)
+    _check_internal_guard_states_against_register(summary)
+    _replay_upstream_receipts(
+        summary,
+        p01_receipt=p01_receipt,
+        p02_receipt=p02_receipt,
+        camp_receipt=camp_receipt,
+        pma_register=pma_register,
+        require_upstream_evidence_replay=require_upstream_evidence_replay,
+    )
     expected_open = _count_open_blocking(
         summary.p01_state,
         summary.p02_state,
