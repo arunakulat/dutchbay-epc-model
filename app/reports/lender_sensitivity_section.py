@@ -47,6 +47,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple, Union
 
+from analytics.analysis_ranges import (
+    load_analysis_ranges_defaults,
+    resolve_lender_sensitivity_ranges,
+)
 from app.reports.report_model import (
     FxSensitivityPoint,
     FxSensitivitySweep,
@@ -86,27 +90,29 @@ class ParetoAxis:
     offsets: Tuple[float, ...]
 
 
+_SENSITIVITY_DEFAULTS = load_analysis_ranges_defaults().lender_sensitivity
+
+
 @dataclass(frozen=True)
 class LenderSensitivitySettings:
     """Bands and grids: analysis settings, not site inputs (``lender_report.sensitivities``)."""
 
     enabled: bool = False
-    ke_values: Tuple[float, ...] = (0.10, 0.12, 0.14, 0.16, 0.18, 0.20)
-    fx_variation_pct: float = 10.0
-    fx_steps: int = 5
-    hedge_ratio_steps: Tuple[float, ...] = (0.0, 0.25, 0.5, 0.75, 1.0)
-    spread_variation_bps: float = 100.0
-    spread_steps: int = 5
+    ke_values: Tuple[float, ...] = _SENSITIVITY_DEFAULTS.ke_values
+    fx_variation_pct: float = _SENSITIVITY_DEFAULTS.fx_variation_pct
+    fx_steps: int = _SENSITIVITY_DEFAULTS.fx_steps
+    hedge_ratio_steps: Tuple[float, ...] = _SENSITIVITY_DEFAULTS.hedge_ratio_steps
+    spread_variation_bps: float = _SENSITIVITY_DEFAULTS.spread_variation_bps
+    spread_steps: int = _SENSITIVITY_DEFAULTS.spread_steps
     pareto_objectives: Tuple[Tuple[str, str], ...] = (
         ("equity_npv", "max"),
         ("min_dscr_period", "max"),
     )
-    pareto_grid: Tuple[ParetoAxis, ...] = (
-        ParetoAxis("Financing_Terms.tenor_years", (-3.0, 0.0, 3.0)),
-        ParetoAxis("Financing_Terms.target_dscr", (-0.1, 0.0, 0.1)),
+    pareto_grid: Tuple[ParetoAxis, ...] = tuple(
+        ParetoAxis(axis.key, axis.offsets) for axis in _SENSITIVITY_DEFAULTS.pareto_grid
     )
     sobol_enabled: bool = False
-    sobol_n: int = 64
+    sobol_n: int = _SENSITIVITY_DEFAULTS.sobol_n
     sobol_metrics: Tuple[str, ...] = ("equity_npv", "max_debt_usd")
 
 
@@ -116,10 +122,38 @@ DEFAULT_SENSITIVITY_SETTINGS = LenderSensitivitySettings()
 _PREFIX = "lender_report.sensitivities"
 
 
+def _is_bool_like(value: Any) -> bool:
+    return isinstance(value, bool) or type(value).__name__ == "bool_"
+
+
+def _finite_float(raw: Any, name: str) -> float:
+    if _is_bool_like(raw) or not isinstance(raw, (int, float)):
+        raise ValueError(f"{_PREFIX}.{name} must be a finite number, got {raw!r}")
+    out = float(raw)
+    if not math.isfinite(out):
+        raise ValueError(f"{_PREFIX}.{name} must be finite, got {raw!r}")
+    return out
+
+
+def _positive_int(raw: Any, name: str) -> int:
+    if _is_bool_like(raw) or not isinstance(raw, int) or raw < 1:
+        raise ValueError(f"{_PREFIX}.{name} must be an integer >= 1, got {raw!r}")
+    return int(raw)
+
+
 def _floats(raw: Any, name: str, default: Tuple[float, ...]) -> Tuple[float, ...]:
     if raw is None:
         return default
-    out = tuple(float(v) for v in raw)
+    if isinstance(raw, (str, bytes, bytearray, Mapping)):
+        raise ValueError(f"{_PREFIX}.{name} must be a sequence of numbers")
+    if isinstance(raw, (Sequence, set)):
+        items = list(raw)
+    else:
+        try:
+            items = list(raw)
+        except TypeError as exc:
+            raise ValueError(f"{_PREFIX}.{name} must be a sequence of numbers") from exc
+    out = tuple(_finite_float(v, name) for v in items)
     if not out:
         raise ValueError(f"{_PREFIX}.{name} must not be empty")
     return out
@@ -159,37 +193,126 @@ def _grid(raw: Any, default: Tuple[ParetoAxis, ...]) -> Tuple[ParetoAxis, ...]:
     return out
 
 
-def settings_from_config(raw: Optional[Mapping[str, Any]]) -> LenderSensitivitySettings:
+def settings_from_config(
+    raw: Optional[Mapping[str, Any]],
+    *,
+    scenario: Optional[Mapping[str, Any]] = None,
+) -> LenderSensitivitySettings:
     """Read ``lender_report.sensitivities`` from the run configuration.
 
-    ``None`` or an empty block keeps every default (switched off).
+    ``None`` or an empty block keeps every default (switched off), unless ``scenario``
+    declares ``analysis_ranges.lender_sensitivity`` overrides.
     """
-    if not raw:
+    has_scenario_ranges = (
+        isinstance(scenario, Mapping) and scenario.get("analysis_ranges") is not None
+    )
+    if not raw and not has_scenario_ranges:
         return DEFAULT_SENSITIVITY_SETTINGS
+    base = resolve_lender_sensitivity_ranges(scenario)
     d = DEFAULT_SENSITIVITY_SETTINGS
-    fx = raw.get("fx") or {}
-    pareto = raw.get("pareto") or {}
-    sobol = raw.get("sobol") or {}
-    n = int(sobol.get("n", d.sobol_n))
+    cfg = raw or {}
+    fx = cfg.get("fx") or {}
+    pareto = cfg.get("pareto") or {}
+    sobol = cfg.get("sobol") or {}
+    raw_n = sobol.get("n", base.sobol_n)
+    if _is_bool_like(raw_n) or not isinstance(raw_n, int):
+        raise ValueError(f"{_PREFIX}.sobol.n must be an integer, got {raw_n!r}")
+    n = int(raw_n)
     if n < 1 or (n & (n - 1)) != 0:
         raise ValueError(f"{_PREFIX}.sobol.n must be a positive power of 2, not {n}")
+    default_grid = tuple(
+        ParetoAxis(axis.key, axis.offsets) for axis in base.pareto_grid
+    )
+    fx_var = (
+        _finite_float(fx["variation_pct"], "fx.variation_pct")
+        if "variation_pct" in fx and fx["variation_pct"] is not None
+        else base.fx_variation_pct
+    )
+    if fx_var < 0.0:
+        raise ValueError(f"{_PREFIX}.fx.variation_pct must be >= 0, got {fx_var!r}")
+    spread_var = (
+        _finite_float(fx["spread_variation_bps"], "fx.spread_variation_bps")
+        if "spread_variation_bps" in fx and fx["spread_variation_bps"] is not None
+        else base.spread_variation_bps
+    )
+    if spread_var < 0.0:
+        raise ValueError(
+            f"{_PREFIX}.fx.spread_variation_bps must be >= 0, got {spread_var!r}"
+        )
     return LenderSensitivitySettings(
-        enabled=bool(raw.get("enabled", d.enabled)),
-        ke_values=_floats(raw.get("ke_values"), "ke_values", d.ke_values),
-        fx_variation_pct=float(fx.get("variation_pct", d.fx_variation_pct)),
-        fx_steps=int(fx.get("steps", d.fx_steps)),
+        enabled=bool(cfg.get("enabled", d.enabled)),
+        ke_values=_floats(cfg.get("ke_values"), "ke_values", base.ke_values),
+        fx_variation_pct=fx_var,
+        fx_steps=(
+            _positive_int(fx["steps"], "fx.steps")
+            if "steps" in fx and fx["steps"] is not None
+            else base.fx_steps
+        ),
         hedge_ratio_steps=_floats(
-            fx.get("hedge_ratio_steps"), "fx.hedge_ratio_steps", d.hedge_ratio_steps
+            fx.get("hedge_ratio_steps"), "fx.hedge_ratio_steps", base.hedge_ratio_steps
         ),
-        spread_variation_bps=float(
-            fx.get("spread_variation_bps", d.spread_variation_bps)
+        spread_variation_bps=spread_var,
+        spread_steps=(
+            _positive_int(fx["spread_steps"], "fx.spread_steps")
+            if "spread_steps" in fx and fx["spread_steps"] is not None
+            else base.spread_steps
         ),
-        spread_steps=int(fx.get("spread_steps", d.spread_steps)),
         pareto_objectives=_objectives(pareto.get("objectives"), d.pareto_objectives),
-        pareto_grid=_grid(pareto.get("grid"), d.pareto_grid),
+        pareto_grid=_grid(pareto.get("grid"), default_grid),
         sobol_enabled=bool(sobol.get("enabled", d.sobol_enabled)),
         sobol_n=n,
         sobol_metrics=tuple(str(m) for m in (sobol.get("metrics") or d.sobol_metrics)),
+    )
+
+
+def _apply_scenario_ranges(
+    settings: LenderSensitivitySettings, scenario: Mapping[str, Any]
+) -> LenderSensitivitySettings:
+    """Apply scenario ``analysis_ranges.lender_sensitivity`` overrides to default fields."""
+    resolved = resolve_lender_sensitivity_ranges(scenario)
+    d = DEFAULT_SENSITIVITY_SETTINGS
+    resolved_grid = tuple(
+        ParetoAxis(axis.key, axis.offsets) for axis in resolved.pareto_grid
+    )
+    return LenderSensitivitySettings(
+        enabled=settings.enabled,
+        ke_values=(
+            resolved.ke_values
+            if settings.ke_values == d.ke_values
+            else settings.ke_values
+        ),
+        fx_variation_pct=(
+            resolved.fx_variation_pct
+            if settings.fx_variation_pct == d.fx_variation_pct
+            else settings.fx_variation_pct
+        ),
+        fx_steps=(
+            resolved.fx_steps if settings.fx_steps == d.fx_steps else settings.fx_steps
+        ),
+        hedge_ratio_steps=(
+            resolved.hedge_ratio_steps
+            if settings.hedge_ratio_steps == d.hedge_ratio_steps
+            else settings.hedge_ratio_steps
+        ),
+        spread_variation_bps=(
+            resolved.spread_variation_bps
+            if settings.spread_variation_bps == d.spread_variation_bps
+            else settings.spread_variation_bps
+        ),
+        spread_steps=(
+            resolved.spread_steps
+            if settings.spread_steps == d.spread_steps
+            else settings.spread_steps
+        ),
+        pareto_objectives=settings.pareto_objectives,
+        pareto_grid=(
+            resolved_grid
+            if settings.pareto_grid == d.pareto_grid
+            else settings.pareto_grid
+        ),
+        sobol_enabled=settings.sobol_enabled,
+        sobol_n=resolved.sobol_n if settings.sobol_n == d.sobol_n else settings.sobol_n,
+        sobol_metrics=settings.sobol_metrics,
     )
 
 
@@ -641,6 +764,7 @@ def build_lender_sensitivity_section(
             "not run: switched off (lender_report.sensitivities.enabled is false; the "
             "section is opt-in, #1825)"
         )
+    settings = _apply_scenario_ranges(settings, scenario)
     path = str(scenario_config_path)
     base = evaluate(path, {})
     not_run: List[str] = []

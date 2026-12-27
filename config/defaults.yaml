@@ -34,6 +34,7 @@
 #   wind_resource.uncertainty_sigma_pct, solar_resource.uncertainty_sigma_pct
 #                                 -> analytics.core.exceedance.shared_sigma_defaults
 #   grid_screening                -> analytics.grid.{reactive_screen,capabilities.wind}
+#   analysis_ranges               -> analytics.analysis_ranges
 
 defaults:
   # ═══════════════════════════════════════════════════════════════════
@@ -421,6 +422,66 @@ defaults:
   grid_screening:
     p_steps: 5
     dfig_qmin_fraction_at_zero_p: 0.10
+
+  # ═══════════════════════════════════════════════════════════════════
+  # ANALYSIS & SENSITIVITY RANGES (#2697 Slice 2, ARCH-01)
+  # ═══════════════════════════════════════════════════════════════════
+  # Shared analysis lattices, sensitivity sweep grids, solar assessment
+  # factor sweeps, and MCDM AHP consistency threshold when a scenario omits
+  # an explicit `analysis_ranges.*` override. Consumed by
+  # analytics.analysis_ranges (fail-closed on missing/malformed entries).
+  analysis_ranges:
+    capital_structure_optimizer:
+      lkr_bounds: [0.0, 1.0]
+      dfi_bounds: [0.0, 1.0]
+      debt_mix_n_steps: 6
+      contingency_bounds: [0.0, 0.20]
+      contingency_n_steps: 11
+    capital_structure_section:
+      lkr_bounds: [0.0, 0.6]
+      dfi_bounds: [0.0, 0.4]
+      mix_steps: 6
+      contingency_bounds: [0.0, 0.20]
+      contingency_steps: 11
+      gearing_bounds: [0.30, 0.80]
+      gearing_steps: 11
+    fx_sensitivity:
+      fx_rate_shocks: [-0.10, -0.05, 0.0, 0.05, 0.10]
+      hedge_ratio_values: [0.0, 0.5, 1.0]
+      spread_shocks_bps: [0.0, 50.0, 100.0]
+      confidence_level: 0.95
+      fx_variation_pct: 10.0
+      fx_steps: 5
+      hedge_ratio_steps: [0.0, 0.25, 0.5, 0.75, 1.0]
+      spread_variation_bps: 100.0
+      spread_steps: 5
+    lender_sensitivity:
+      ke_values: [0.10, 0.12, 0.14, 0.16, 0.18, 0.20]
+      fx_variation_pct: 10.0
+      fx_steps: 5
+      hedge_ratio_steps: [0.0, 0.25, 0.5, 0.75, 1.0]
+      spread_variation_bps: 100.0
+      spread_steps: 5
+      pareto_grid:
+        - key: Financing_Terms.tenor_years
+          offsets: [-3.0, 0.0, 3.0]
+        - key: Financing_Terms.target_dscr
+          offsets: [-0.1, 0.0, 0.1]
+      sobol_n: 64
+    solar_assessment:
+      tariff_factors: [0.6, 0.8, 1.0, 1.2, 1.5, 2.0, 2.5, 3.0, 4.0]
+      capex_factors: [0.75, 0.875, 1.0, 1.1, 1.25]
+      breakeven_brackets:
+        - [0.5, 6.0]
+        - [1.0, 6.0]
+      gearing_range: [0.30, 0.75]
+      gearing_n_steps: 10
+      dscr_targets: [1.05, 1.10, 1.20, 1.30, 1.40, 1.50, 1.60]
+      dscr_n_steps: 12
+      map_half_width_deg: 1.5
+      map_step_deg: 0.5
+    mcdm_suitability:
+      cr_acceptance_threshold: 0.10
 
 # ═══════════════════════════════════════════════════════════════════
 # VERSION CONTROL

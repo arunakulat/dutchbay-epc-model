@@ -20,6 +20,14 @@ modules:
   role_description: Reconciles declared annual energy production against scenario
     capacity factor.
   excel_representation: governance_metadata
+- module_path: analytics.analysis_ranges
+  pipeline_stage: risk_sensitivity_opt
+  role_description: Fail-closed loader and scenario-override resolver for default
+    analysis lattices, sensitivity sweeps, solar assessment factors, and AHP CR
+    acceptance threshold in config/defaults.yaml (ARCH-01).
+  excel_representation: non_model_adapter
+  optional_extras: []
+  extra_mode: none
 - module_path: analytics.bankability_readiness
   pipeline_stage: governance
   role_description: Fail-closed aggregator combining Bucket 1 governance guards and
