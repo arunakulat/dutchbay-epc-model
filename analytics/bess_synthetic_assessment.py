@@ -27,7 +27,7 @@ class AssessmentSpec(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True, allow_inf_nan=False)
 
     evidence_kind: Literal["SYNTHETIC_NOT_CONTRACTUAL"]
-    base_scenario: str
+    base_scenario: str | None = None
     policy_id: str
     start_year: Annotated[StrictInt, Field(ge=1, le=9900)]
     seed: StrictInt
@@ -280,6 +280,11 @@ def assess_synthetic_bess(
     """
     from finance.bess_synthetic_settlement import synthetic_policy_ids
 
+    if not spec.base_scenario or not spec.base_scenario.strip():
+        raise ValueError(
+            "AssessmentSpec.base_scenario must be provided explicitly "
+            "(e.g. base_scenario=scenarios/<bess_scenario>.yaml)."
+        )
     source = (repository_root / spec.base_scenario).resolve()
     if not source.is_relative_to(repository_root.resolve()):
         raise ValueError("Base scenario must remain within the repository")

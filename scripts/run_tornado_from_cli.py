@@ -48,7 +48,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from analytics.contracts_v14 import ParameterRangeConfig, SensitivitySuite
-from analytics.core.sensitivity_runner import run_sensitivity_analysis
+from analytics.core.sensitivity_runner import _driver_key, run_sensitivity_analysis
 from analytics.scenario_loader import load_scenario_config
 from analytics.sensitivity.dscr import DscrSensitivityConfig, run_dscr_one_way
 from analytics.sensitivity.tax import TaxSensitivityConfig, run_tax_one_way
@@ -57,15 +57,18 @@ from analytics.sensitivity.tax import TaxSensitivityConfig, run_tax_one_way
 _PARAM_LIST_KEYS = ("parameters", "standard_suite", "drivers")
 
 
-def load_parameters_from_yaml(path: Path) -> List[ParameterRangeConfig]:
+def load_parameters_from_yaml(
+    path: Path, *, base_config: Mapping[str, Any] | None = None
+) -> List[ParameterRangeConfig]:
     """Load a list of ``ParameterRangeConfig`` from a sensitivity-parameters YAML.
 
     Accepts either a top-level list of parameter mappings, or a mapping that either
     (a) carries the list under ``parameters``/``standard_suite``/``drivers``, or
     (b) has exactly one list-valued entry (e.g. the ``standard_suite:`` block in
     ``scenarios/sensitivity_parameters_examples.yaml``). Each item is a mapping of
-    ``ParameterRangeConfig`` fields; ``variable_name`` and ``base_value`` are
-    required, the rest (``low_pct``/``high_pct`` or ``low_value``/``high_value``,
+    ``ParameterRangeConfig`` fields; ``variable_name`` is required, ``base_value``
+    may be omitted when ``base_config`` is supplied (resolved from the active
+    scenario), and the rest (``low_pct``/``high_pct`` or ``low_value``/``high_value``,
     ``label``, ``points``) are optional.
     """
     raw = yaml.safe_load(path.read_text())
@@ -100,7 +103,24 @@ def load_parameters_from_yaml(path: Path) -> List[ParameterRangeConfig]:
                 f"{path}: parameter #{i} has unknown keys {sorted(unknown)}; "
                 f"allowed keys are {sorted(allowed)}."
             )
-        params.append(ParameterRangeConfig(**dict(item)))
+        item_dict = dict(item)
+        if item_dict.get("base_value") is None:
+            if base_config is None:
+                raise ValueError(
+                    f"{path}: parameter #{i} ({item_dict.get('variable_name')!r}) "
+                    "omits base_value; provide base_config to resolve it from the scenario."
+                )
+            var_name = str(item_dict.get("variable_name", ""))
+            resolved_key = _driver_key(base_config, var_name)
+            resolved_base = _resolve_base_value(base_config, resolved_key)
+            if resolved_base is None:
+                raise ValueError(
+                    f"{path}: parameter #{i} ({var_name!r}) omits base_value and "
+                    "could not be resolved as a finite number in the scenario config."
+                )
+            item_dict["variable_name"] = resolved_key
+            item_dict["base_value"] = resolved_base
+        params.append(ParameterRangeConfig(**item_dict))
 
     if not params:
         raise ValueError(f"{path}: no parameters found.")
@@ -433,8 +453,17 @@ def main(argv: List[str] | None = None) -> int:
     params_path = Path(args.parameters)
     metrics: list[str] = list(args.metrics) if args.metrics else ["project_irr"]
 
-    # Load the explicit one-way parameter sweeps from YAML.
-    params = load_parameters_from_yaml(params_path)
+    # Load the explicit one-way parameter sweeps from YAML (resolving any omitted
+    # base_value entries from the active scenario config).
+    try:
+        base_cfg = load_scenario_config(Path(config_path))
+        params = load_parameters_from_yaml(params_path, base_config=base_cfg)
+    except (ValueError, KeyError, FileNotFoundError) as exc:
+        print(
+            f"[run_tornado_from_cli] ERROR loading parameters: {exc}",
+            file=sys.stderr,
+        )
+        return 2
 
     # Run a tornado per requested metric and stack the results. The canonical
     # single-metric runner loads the scenario, evaluates the base case once and

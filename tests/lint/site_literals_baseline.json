@@ -21,14 +21,6 @@
     }
    }
   },
-  "conf/bess_synthetic_assessment.yaml": {
-   "removed_by": "#2698 item 17",
-   "ties": {
-    "site-path": {
-     "scenarios/ceb_bess_10mw_capacity_charge.yaml": 1
-    }
-   }
-  },
   "conf/blue_whale_capex_solar_resource.yaml": {
    "removed_by": "#2698 fix 3 and item 12",
    "ties": {
@@ -211,20 +203,6 @@
     }
    }
   },
-  "conf/f5_exit_evidence_1893.yaml": {
-   "removed_by": "#2698 item 16",
-   "ties": {
-    "site-name": {
-     "blue_whale": 1
-    },
-    "site-path": {
-     "scenarios/blue_whale_wind_lot5b_2026.yaml": 1,
-     "scenarios/ceb_bess_10mw_capacity_charge.yaml": 1,
-     "scenarios/dutchbay_hybrid_bess_2025Q4.yaml": 1,
-     "scenarios/dutchbay_lendercase_2025Q4.yaml": 1
-    }
-   }
-  },
   "conf/met_mast_617725_transfer.yaml": {
    "removed_by": "#2698 fix 3 and item 12",
    "ties": {
@@ -253,14 +231,6 @@
     "site-name": {
      "blue_whale": 1,
      "colombo": 2
-    }
-   }
-  },
-  "conf/pysam_energy_crosscheck_1888.yaml": {
-   "removed_by": "#2698 item 16",
-   "ties": {
-    "site-path": {
-     "scenarios/dutchbay_lendercase_2025Q4.yaml": 1
     }
    }
   },
@@ -325,14 +295,6 @@
     }
    }
   },
-  "config/defaults.yaml": {
-   "removed_by": "#2698 item 8: the shared reference exchange rate",
-   "ties": {
-    "project-figure": {
-     "fx=333.79": 1
-    }
-   }
-  },
   "config/feasibility_volume_plan.yaml": {
    "removed_by": "#2698 item 5",
    "ties": {
@@ -390,14 +352,6 @@
    "ties": {
     "site-name": {
      "blue_whale": 1
-    }
-   }
-  },
-  "config/sensitivity_parameters.yaml": {
-   "removed_by": "#2698 item 7",
-   "ties": {
-    "project-figure": {
-     "tariff=20.3": 1
     }
    }
   },
@@ -643,30 +597,6 @@
    "ties": {
     "other-scenario": {
      "scenarios/blue_whale_wind_lot5b_2026.yaml": 1
-    }
-   }
-  },
-  "scenarios/what_if/developer_funded_connection.yaml": {
-   "removed_by": "#2698 item 6",
-   "ties": {
-    "other-scenario": {
-     "scenarios/dutchbay_lendercase_2025Q4.yaml": 1
-    }
-   }
-  },
-  "scenarios/what_if/grid_connection_delay.yaml": {
-   "removed_by": "#2698 item 6",
-   "ties": {
-    "other-scenario": {
-     "scenarios/dutchbay_lendercase_2025Q4.yaml": 1
-    }
-   }
-  },
-  "scenarios/what_if/tariff_reference.yaml": {
-   "removed_by": "#2698 item 6",
-   "ties": {
-    "other-scenario": {
-     "scenarios/dutchbay_lendercase_2025Q4.yaml": 1
     }
    }
   },
