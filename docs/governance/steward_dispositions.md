@@ -36,6 +36,16 @@ seven are finished or moved to another record, one was replaced when the owner m
 roles, and one has less left to do. One agent wrote it. A comment posted later needs the next
 ledger.
 
+`2026-12-26/` is the third ledger: 312 verdicts judged against main
+`7b6dcccb3c0f3f4a9a0cc4ba366ba2eaed95a635`, covering all 312 public comments that had no
+verdict and were posted through `2026-12-26T20:54:34Z` (cutoff `2026-12-26T20:55 UTC`):
+`#2541` (119), `#2666` (48) and `#2667` (145). Public trackers only; it contains zero
+restricted-tracker references and leaves the 11 open follow targets from `2026-12-25/`
+unchanged. The amended version of `1713/7544869659` already carries a closed
+`IMPORTED_LEDGER_DISPOSITION` verdict in the register, so it is omitted here rather than
+overwritten without an explicit `--replace` decision. One agent wrote it. A comment posted
+after the cutoff needs the next ledger.
+
 ## Judge the comments
 
 1. Ingest first, so that the newest comments are in the register.
