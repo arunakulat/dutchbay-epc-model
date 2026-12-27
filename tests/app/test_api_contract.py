@@ -15,14 +15,19 @@ from __future__ import annotations
 
 from typing import Any, Dict
 
+import pytest
 from fastapi.testclient import TestClient
 
 from api.pipeline_api import RunPipelineResponse
 from api.sensitivity_api import SensitivityTornadoRow
-from app.api.jobs_router import JobAccepted
+from app.api import jobs_router
+from app.api.auth import create_access_token, hash_password
+from app.api.jobs_router import JobAccepted, JobAuditEntry, JobAuditListResponse
 from app.api.main import API_V1_PREFIX, TokenResponse, app
 from app.api.responses import API_CONTRACT_VERSION, AnalysisResult, CaseResult
-from app.jobs.models import JobRecord
+from app.jobs.audit_ledger import LEDGER_SCHEMA, AuditingJobStore, JobAuditLedger
+from app.jobs.models import JobProgress, JobRecord, JobState
+from app.jobs.store import InMemoryJobStore
 
 client = TestClient(app)
 
@@ -88,6 +93,27 @@ def test_job_accepted_public_field_set_is_frozen() -> None:
         "state",
         "status_url",
         "events_url",
+    }
+
+
+def test_job_audit_public_field_sets_are_frozen() -> None:
+    assert set(JobAuditEntry.model_fields) == {
+        "ledger_schema",
+        "job_id",
+        "owner",
+        "state",
+        "created_at",
+        "finished_at",
+        "error",
+        "result_sha256",
+        "run_manifest_sha256",
+        "artifact_paths",
+    }
+    assert JobAuditEntry.model_fields["ledger_schema"].alias == "schema"
+    assert set(JobAuditListResponse.model_fields) == {
+        "entries",
+        "count",
+        "limit",
     }
 
 
@@ -198,6 +224,8 @@ def test_public_endpoints_are_routed_under_v1() -> None:
         ("POST", f"{API_V1_PREFIX}/run-pipeline"),
         ("POST", f"{API_V1_PREFIX}/sensitivity/run-tornado/"),
         ("POST", f"{API_V1_PREFIX}/jobs"),
+        ("GET", f"{API_V1_PREFIX}/jobs/audit"),
+        ("GET", f"{API_V1_PREFIX}/jobs/audit/some-id"),
         ("GET", f"{API_V1_PREFIX}/jobs/some-id"),
     ):
         resp = client.request(method, path, json={} if method == "POST" else None)
@@ -285,3 +313,99 @@ def test_openapi_case_response_is_typed_caseresult() -> None:
     assert ref.endswith("/CaseResult"), ref
     props = schema["components"]["schemas"]["CaseResult"]["properties"]
     assert {"status", "scenario_variant", "kpis", "contract_version"} <= set(props)
+
+
+def test_openapi_jobs_audit_routes_and_schemas_are_exposed() -> None:
+    schema = _schema()
+    paths = schema["paths"]
+    assert f"{API_V1_PREFIX}/jobs/audit" in paths
+    assert f"{API_V1_PREFIX}/jobs/audit/{{job_id}}" in paths
+    list_ref = paths[f"{API_V1_PREFIX}/jobs/audit"]["get"]["responses"]["200"][
+        "content"
+    ]["application/json"]["schema"]["$ref"]
+    assert list_ref.endswith("/JobAuditListResponse"), list_ref
+    entry_ref = paths[f"{API_V1_PREFIX}/jobs/audit/{{job_id}}"]["get"]["responses"][
+        "200"
+    ]["content"]["application/json"]["schema"]["$ref"]
+    assert entry_ref.endswith("/JobAuditEntry"), entry_ref
+    entry_props = schema["components"]["schemas"]["JobAuditEntry"]["properties"]
+    assert {
+        "schema",
+        "job_id",
+        "owner",
+        "state",
+        "created_at",
+        "finished_at",
+        "result_sha256",
+        "run_manifest_sha256",
+    } <= set(entry_props)
+
+
+def test_jobs_audit_two_tenant_post_ttl_isolation_contract(
+    tmp_path: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    secret = "contract-audit-test-signing-secret-0123456789abcdef"
+    monkeypatch.delenv("DUTCHBAY_ENV", raising=False)
+    monkeypatch.delenv("DUTCHBAY_JWT_ISSUER", raising=False)
+    monkeypatch.delenv("DUTCHBAY_JWT_AUDIENCE", raising=False)
+    monkeypatch.setenv("DUTCHBAY_JWT_SECRET", secret)
+    monkeypatch.setenv(
+        "DUTCHBAY_API_USERS",
+        f"alice:{hash_password('pw-a')},bob:{hash_password('pw-b')}",
+    )
+    ledger_path = tmp_path / "contract_audit.jsonl"
+    monkeypatch.setenv("DUTCHBAY_JOBS_AUDIT_LOG", str(ledger_path))
+
+    # Write Alice's terminal record to the ledger via AuditingJobStore, then replace
+    # the live store with an empty one to model post-TTL Redis expiry.
+    writer_store = AuditingJobStore(InMemoryJobStore(), JobAuditLedger(ledger_path))
+    alice_job = JobRecord(
+        job_id="alice-post-ttl-1",
+        owner="alice",
+        state=JobState.QUEUED,
+        progress=JobProgress(step=0, total_steps=4, message="Queued"),
+        created_at="2026-12-27T00:00:00Z",
+        updated_at="2026-12-27T00:00:00Z",
+    )
+    writer_store.create(alice_job)
+    writer_store.update(
+        "alice-post-ttl-1",
+        state=JobState.SUCCEEDED,
+        result={"run_manifest": {"config_sha256": "deadbeef1234"}},
+    )
+
+    app.dependency_overrides[jobs_router.get_store] = lambda: InMemoryJobStore()
+    try:
+        alice_hdr = {
+            "Authorization": f"Bearer {create_access_token('alice', secret=secret)}"
+        }
+        bob_hdr = {
+            "Authorization": f"Bearer {create_access_token('bob', secret=secret)}"
+        }
+        # Expired from live store -> 404 on /v1/jobs/{id}
+        assert (
+            client.get(
+                f"{API_V1_PREFIX}/jobs/alice-post-ttl-1", headers=alice_hdr
+            ).status_code
+            == 404
+        )
+        # Alice reads her post-TTL entry + manifest SHA-256
+        alice_item = client.get(
+            f"{API_V1_PREFIX}/jobs/audit/alice-post-ttl-1", headers=alice_hdr
+        )
+        assert alice_item.status_code == 200
+        assert alice_item.json()["schema"] == LEDGER_SCHEMA
+        assert alice_item.json()["run_manifest_sha256"] == "deadbeef1234"
+        # Bob receives 404 on Alice's job_id and 0 leaked items on GET /v1/jobs/audit
+        assert (
+            client.get(
+                f"{API_V1_PREFIX}/jobs/audit/alice-post-ttl-1", headers=bob_hdr
+            ).status_code
+            == 404
+        )
+        bob_list = client.get(f"{API_V1_PREFIX}/jobs/audit", headers=bob_hdr)
+        assert bob_list.status_code == 200
+        assert bob_list.json()["entries"] == []
+        assert bob_list.json()["count"] == 0
+    finally:
+        app.dependency_overrides.clear()

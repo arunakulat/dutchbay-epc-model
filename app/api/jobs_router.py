@@ -9,6 +9,10 @@ paths are ``POST /v1/jobs`` etc. (the router itself only owns the ``/jobs`` segm
                                 prefix automatically).
 * ``POST /jobs/analysis``     — enqueue a bounded MC / tornado / Morris analysis job
                                 over the freshly-assessed screening case (#993 PR-B).
+* ``GET  /jobs/audit``        — owner-isolated newest-first terminal audit ledger entries
+                                (503 when ``DUTCHBAY_JOBS_AUDIT_LOG`` is disabled; #788).
+* ``GET  /jobs/audit/{id}``   — owner-isolated single terminal audit ledger entry (404 if
+                                unknown or owned by another subject; #788).
 * ``GET  /jobs/{id}``         — poll the job record (404 if unknown).
 * ``GET  /jobs/{id}/events``  — SSE stream of progress until terminal/timeout.
 
@@ -26,12 +30,13 @@ backend (#663/#837; analysis parity in PR-B-redis).
 from __future__ import annotations
 
 import logging
+import os
 import uuid
-from typing import Annotated, Callable, Optional
+from typing import Annotated, Callable, List, Optional
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from analytics.yield_consistency import (
     YieldConsistencyError,
@@ -49,7 +54,7 @@ from app.api.localization import (
     load_default_localization_spec,
 )
 from app.jobs.analysis_runner import ANALYSIS_TOTAL_STEPS, run_analysis_job
-from app.jobs.audit_ledger import with_audit_ledger
+from app.jobs.audit_ledger import AuditingJobStore, JobAuditLedger, with_audit_ledger
 from app.jobs.config import (
     JOBS_AUDIT_LOG_PATH,
     JOBS_BACKEND,
@@ -99,6 +104,11 @@ def _build_default_store() -> JobStore:
     live Redis at import. Either store is wrapped in the opt-in audit ledger
     (#788) when ``DUTCHBAY_JOBS_AUDIT_LOG`` is set.
     """
+    audit_path = (
+        os.environ["DUTCHBAY_JOBS_AUDIT_LOG"].strip()
+        if "DUTCHBAY_JOBS_AUDIT_LOG" in os.environ
+        else JOBS_AUDIT_LOG_PATH.strip()
+    )
     if JOBS_BACKEND == "redis":
         _require_jobs_extra()
         import redis as sync_redis  # local import — optional [jobs] extra
@@ -107,9 +117,9 @@ def _build_default_store() -> JobStore:
 
         return with_audit_ledger(
             RedisJobStore(sync_redis.Redis.from_url(JOBS_REDIS_URL)),
-            JOBS_AUDIT_LOG_PATH,
+            audit_path,
         )
-    return with_audit_ledger(InMemoryJobStore(), JOBS_AUDIT_LOG_PATH)
+    return with_audit_ledger(InMemoryJobStore(), audit_path)
 
 
 #: Process store, built once on first use from ``JOBS_BACKEND``. ``get_store`` is the
@@ -181,6 +191,33 @@ class JobAccepted(BaseModel):
     state: JobState
     status_url: str
     events_url: str
+
+
+class JobAuditEntry(BaseModel):
+    """One terminal job audit record from ``dutchbay.job-audit.v1``."""
+
+    model_config = ConfigDict(populate_by_name=True, extra="forbid")
+
+    ledger_schema: str = Field(alias="schema")
+    job_id: str
+    owner: str
+    state: JobState
+    created_at: str
+    finished_at: str
+    error: Optional[str] = None
+    result_sha256: Optional[str] = None
+    run_manifest_sha256: Optional[str] = None
+    artifact_paths: Optional[List[str]] = None
+
+
+class JobAuditListResponse(BaseModel):
+    """Owner-scoped newest-first slice of terminal job audit entries."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    entries: List[JobAuditEntry]
+    count: int
+    limit: int
 
 
 def _new_job_id() -> str:
@@ -362,6 +399,101 @@ def _owned_record_or_404(store: JobStore, job_id: str, subject: str) -> JobRecor
     if record is None or record.owner != subject:
         raise HTTPException(status_code=404, detail=f"unknown job: {job_id}")
     return record
+
+
+def _resolve_audit_ledger(store: JobStore) -> JobAuditLedger:
+    if isinstance(store, AuditingJobStore):
+        return store.ledger
+    if "DUTCHBAY_JOBS_AUDIT_LOG" in os.environ:
+        raw_path = os.environ["DUTCHBAY_JOBS_AUDIT_LOG"].strip()
+    else:
+        raw_path = JOBS_AUDIT_LOG_PATH.strip()
+    if not raw_path:
+        raise HTTPException(
+            status_code=503,
+            detail="job audit ledger is disabled (DUTCHBAY_JOBS_AUDIT_LOG is not configured)",
+        )
+    try:
+        return JobAuditLedger(raw_path)
+    except ValueError as exc:
+        logger.exception("Invalid job audit ledger configuration")
+        raise HTTPException(
+            status_code=503,
+            detail="job audit ledger is unavailable",
+        ) from exc
+
+
+@router.get("/audit", response_model=JobAuditListResponse, response_model_by_alias=True)
+def list_job_audit(
+    store: Annotated[JobStore, Depends(get_store)],
+    subject: Annotated[str, Depends(get_current_subject)],
+    limit: Annotated[Optional[int], Query(ge=1)] = None,
+) -> JobAuditListResponse:
+    """Return newest-first terminal audit entries owned by ``subject``."""
+    limits = load_serving_security_limits()
+    if limit is not None:
+        if isinstance(limit, bool) or limit < 1:
+            raise HTTPException(
+                status_code=422,
+                detail=f"limit must be a positive integer, got {limit!r}",
+            )
+        if limit > limits.max_audit_read_limit:
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    f"limit ({limit}) exceeds configured maximum "
+                    f"({limits.max_audit_read_limit})"
+                ),
+            )
+        effective_limit = limit
+    else:
+        effective_limit = limits.default_audit_read_limit
+
+    ledger = _resolve_audit_ledger(store)
+    try:
+        raw_entries = list(ledger.entries(owner=subject, limit=effective_limit))
+        parsed = [JobAuditEntry.model_validate(item) for item in raw_entries]
+    except (OSError, ValueError, ValidationError) as exc:
+        logger.exception("Failed to read job audit ledger")
+        raise HTTPException(
+            status_code=503,
+            detail="job audit ledger is unavailable",
+        ) from exc
+    return JobAuditListResponse(
+        entries=parsed,
+        count=len(parsed),
+        limit=effective_limit,
+    )
+
+
+@router.get(
+    "/audit/{job_id}", response_model=JobAuditEntry, response_model_by_alias=True
+)
+def get_job_audit(
+    job_id: str,
+    store: Annotated[JobStore, Depends(get_store)],
+    subject: Annotated[str, Depends(get_current_subject)],
+) -> JobAuditEntry:
+    """Return one terminal audit entry owned by ``subject`` (non-leaking 404 otherwise)."""
+    ledger = _resolve_audit_ledger(store)
+    try:
+        matches = list(ledger.entries(owner=subject, job_id=job_id, limit=1))
+    except (OSError, ValueError) as exc:
+        logger.exception("Failed to read job audit ledger for %s", job_id)
+        raise HTTPException(
+            status_code=503,
+            detail="job audit ledger is unavailable",
+        ) from exc
+    if not matches:
+        raise HTTPException(status_code=404, detail=f"unknown audit job: {job_id}")
+    try:
+        return JobAuditEntry.model_validate(matches[0])
+    except ValidationError as exc:
+        logger.exception("Invalid audit ledger entry schema for %s", job_id)
+        raise HTTPException(
+            status_code=503,
+            detail="job audit ledger is unavailable",
+        ) from exc
 
 
 @router.get("/{job_id}", response_model=JobRecord)

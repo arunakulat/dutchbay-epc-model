@@ -3,13 +3,21 @@
 from __future__ import annotations
 
 import json
+import os
+import stat
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Iterator, Optional
 
+import numpy as np
 import pytest
+from fastapi.testclient import TestClient
 
+import app.api.main as api_main
 from app.api import jobs_router
+from app.api.auth import create_access_token, hash_password
+from app.api.config import load_serving_security_limits
 from app.jobs import audit_ledger
+from app.jobs import config as jobs_config
 from app.jobs.audit_ledger import (
     LEDGER_SCHEMA,
     AuditingJobStore,
@@ -131,8 +139,19 @@ def test_entries_filter_by_owner(tmp_path: Path) -> None:
     for jid, owner in (("a", "u1"), ("b", "u2"), ("c", "u1")):
         store.create(_record(jid, owner))
         store.update(jid, state=JobState.SUCCEEDED, result={})
-    assert [e["job_id"] for e in store.ledger.entries()] == ["a", "b", "c"]
-    assert [e["job_id"] for e in store.ledger.entries(owner="u1")] == ["a", "c"]
+    # Default order is newest-first (#788 EP-12); chronological order stays opt-in.
+    assert [e["job_id"] for e in store.ledger.entries()] == ["c", "b", "a"]
+    assert [e["job_id"] for e in store.ledger.entries(owner="u1")] == ["c", "a"]
+    assert [e["job_id"] for e in store.ledger.entries(owner="u1", limit=1)] == ["c"]
+    assert [e["job_id"] for e in store.ledger.entries(job_id="b")] == ["b"]
+    assert [e["job_id"] for e in store.ledger.entries(newest_first=False)] == [
+        "a",
+        "b",
+        "c",
+    ]
+    assert [
+        e["job_id"] for e in store.ledger.entries(owner="u1", newest_first=False)
+    ] == ["a", "c"]
 
 
 def test_entries_on_missing_file_is_empty(tmp_path: Path) -> None:
@@ -190,3 +209,276 @@ def test_module_exports() -> None:
         "ledger_entry",
         "with_audit_ledger",
     }
+
+
+def _terminal_record(
+    job_id: str, owner: str, *, manifest_sha: Optional[str] = None
+) -> JobRecord:
+    result: Dict[str, Any] = {"status": "success"}
+    if manifest_sha is not None:
+        result["run_manifest"] = {"config_sha256": manifest_sha}
+    return JobRecord(
+        job_id=job_id,
+        owner=owner,
+        state=JobState.SUCCEEDED,
+        progress=JobProgress(step=4, total_steps=4, message="Done"),
+        result=result,
+        created_at="2026-12-27T00:00:00Z",
+        updated_at="2026-12-27T00:01:00Z",
+    )
+
+
+def test_rotation_byte_conservation_and_cross_rotation_reads(tmp_path: Path) -> None:
+    ledger_path = tmp_path / "jobs.jsonl"
+    recs = [
+        _terminal_record("j1", "alice", manifest_sha="m1"),
+        _terminal_record("j2", "bob", manifest_sha="m2"),
+        _terminal_record("j3", "alice", manifest_sha="m3"),
+        _terminal_record("j4", "alice", manifest_sha="m4"),
+    ]
+    serialized_sizes = [
+        len((json.dumps(ledger_entry(r), sort_keys=True) + "\n").encode("utf-8"))
+        for r in recs
+    ]
+    # Fit two records per active segment so j3 triggers one rotation and j4 stays active.
+    max_bytes = max(serialized_sizes) * 2
+    ledger = JobAuditLedger(ledger_path, max_bytes=max_bytes)
+
+    for rec in recs:
+        ledger.append(rec)
+
+    assert ledger.path.is_file()
+    assert ledger.rotated_path.is_file()
+    assert stat.S_IMODE(ledger.path.stat().st_mode) == 0o600
+    assert stat.S_IMODE(ledger.rotated_path.stat().st_mode) == 0o600
+    assert ledger.path.stat().st_size <= max_bytes
+    assert ledger.rotated_path.stat().st_size <= max_bytes
+    assert ledger.rotated_path.stat().st_size + ledger.path.stat().st_size == sum(
+        serialized_sizes
+    )
+
+    # Newest-first across active (.jsonl) + rotated (.jsonl.1), bounded by limit.
+    assert [e["job_id"] for e in ledger.entries()] == ["j4", "j3", "j2", "j1"]
+    assert [e["job_id"] for e in ledger.entries(limit=3)] == ["j4", "j3", "j2"]
+    assert [e["job_id"] for e in ledger.entries(owner="alice")] == ["j4", "j3", "j1"]
+    assert [e["job_id"] for e in ledger.entries(owner="alice", limit=2)] == [
+        "j4",
+        "j3",
+    ]
+    assert [e["job_id"] for e in ledger.entries(owner="bob")] == ["j2"]
+    assert [e["job_id"] for e in ledger.entries(owner="alice", job_id="j1")] == ["j1"]
+    assert [e["job_id"] for e in ledger.entries(owner="bob", job_id="j1")] == []
+
+    # A second rotation keeps active <= max_bytes and replaces .jsonl.1 atomically.
+    ledger.append(_terminal_record("j5", "alice", manifest_sha="m5"))
+    assert ledger.path.stat().st_size <= max_bytes
+    assert ledger.rotated_path.stat().st_size <= max_bytes
+    assert [e["job_id"] for e in ledger.entries()] == ["j5", "j4", "j3"]
+
+
+def test_audit_config_env_overrides_and_zero_disables_rotation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    limits = load_serving_security_limits()
+    assert limits.max_audit_ledger_bytes == 10485760
+    assert limits.default_audit_read_limit == 50
+    assert limits.max_audit_read_limit == 200
+
+    monkeypatch.setenv("DUTCHBAY_JOBS_AUDIT_MAX_BYTES", "512")
+    assert jobs_config.get_jobs_audit_max_bytes() == 512
+    assert JobAuditLedger(tmp_path / "env.jsonl").max_bytes == 512
+
+    monkeypatch.setenv("DUTCHBAY_JOBS_AUDIT_MAX_BYTES", "0")
+    disabled_ledger = JobAuditLedger(tmp_path / "disabled_rot.jsonl")
+    assert disabled_ledger.max_bytes == 0
+    for idx in range(5):
+        disabled_ledger.append(_terminal_record(f"j{idx}", "alice"))
+    assert disabled_ledger.path.is_file()
+    assert not disabled_ledger.rotated_path.exists()
+    assert len(list(disabled_ledger.entries())) == 5
+
+
+@pytest.mark.parametrize("bad_max", [-1, True, False, np.bool_(True), 1.5, "100"])
+def test_invalid_max_bytes_rejected(tmp_path: Path, bad_max: Any) -> None:
+    with pytest.raises(ValueError):
+        JobAuditLedger(tmp_path / "bad.jsonl", max_bytes=bad_max)
+
+
+@pytest.mark.parametrize("bad_env", ["-1", "not-an-int", "1.5", "nan", "inf", "true"])
+def test_invalid_env_max_bytes_rejected(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, bad_env: str
+) -> None:
+    monkeypatch.setenv("DUTCHBAY_JOBS_AUDIT_MAX_BYTES", bad_env)
+    with pytest.raises(ValueError, match="DUTCHBAY_JOBS_AUDIT_MAX_BYTES"):
+        JobAuditLedger(tmp_path / "bad_env.jsonl")
+
+
+@pytest.mark.parametrize("bad_limit", [0, -1, True, False, np.bool_(True), 1.5])
+def test_entries_rejects_invalid_limit(tmp_path: Path, bad_limit: Any) -> None:
+    ledger = JobAuditLedger(tmp_path / "l.jsonl")
+    with pytest.raises(ValueError):
+        ledger.entries(limit=bad_limit)
+
+
+def test_symlink_refusal_on_active_and_rotated_ledger(tmp_path: Path) -> None:
+    secret_target = tmp_path / "secret.txt"
+    secret_target.write_text("DO_NOT_OVERWRITE\n", encoding="utf-8")
+
+    # 1) Active .jsonl is a symlink -> refuse append and entries, leave target intact.
+    active_link = tmp_path / "active.jsonl"
+    os.symlink(secret_target, active_link)
+    ledger_active = JobAuditLedger(active_link, max_bytes=512)
+    with pytest.raises(OSError):
+        ledger_active.append(_terminal_record("j1", "alice"))
+    with pytest.raises(OSError):
+        list(ledger_active.entries())
+    assert secret_target.read_text(encoding="utf-8") == "DO_NOT_OVERWRITE\n"
+
+    # 2) Rotated .jsonl.1 is a symlink -> refuse rotation and entries, leave target intact.
+    active_real = tmp_path / "rot_test.jsonl"
+    os.symlink(secret_target, tmp_path / "rot_test.jsonl.1")
+    rec1 = _terminal_record("j1", "alice")
+    rec1_size = len((json.dumps(ledger_entry(rec1), sort_keys=True) + "\n").encode())
+    ledger_rot = JobAuditLedger(active_real, max_bytes=rec1_size)
+    ledger_rot.append(rec1)
+    with pytest.raises(OSError):
+        ledger_rot.append(_terminal_record("j2", "alice"))
+    with pytest.raises(OSError):
+        list(ledger_rot.entries())
+    assert secret_target.read_text(encoding="utf-8") == "DO_NOT_OVERWRITE\n"
+
+
+def _setup_authed_audit_client(
+    monkeypatch: pytest.MonkeyPatch,
+) -> Iterator[tuple[TestClient, dict[str, str], dict[str, str]]]:
+    secret = "ep12-audit-test-signing-secret-0123456789abcdef"
+    monkeypatch.delenv("DUTCHBAY_ENV", raising=False)
+    monkeypatch.delenv("DUTCHBAY_JWT_ISSUER", raising=False)
+    monkeypatch.delenv("DUTCHBAY_JWT_AUDIENCE", raising=False)
+    monkeypatch.setenv("DUTCHBAY_JWT_SECRET", secret)
+    monkeypatch.setenv(
+        "DUTCHBAY_API_USERS",
+        f"alice:{hash_password('pw-a')},bob:{hash_password('pw-b')}",
+    )
+    alice_headers = {
+        "Authorization": f"Bearer {create_access_token('alice', secret=secret)}"
+    }
+    bob_headers = {
+        "Authorization": f"Bearer {create_access_token('bob', secret=secret)}"
+    }
+    with TestClient(api_main.app) as client:
+        yield client, alice_headers, bob_headers
+
+
+def test_http_audit_endpoints_disabled_returns_503(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("DUTCHBAY_JOBS_AUDIT_LOG", raising=False)
+    monkeypatch.setattr(jobs_router, "JOBS_AUDIT_LOG_PATH", "")
+    api_main.app.dependency_overrides[jobs_router.get_store] = (
+        lambda: InMemoryJobStore()
+    )
+    try:
+        for client, alice_headers, _bob_headers in _setup_authed_audit_client(
+            monkeypatch
+        ):
+            r_list = client.get("/v1/jobs/audit", headers=alice_headers)
+            assert r_list.status_code == 503
+            r_item = client.get("/v1/jobs/audit/nonexistent", headers=alice_headers)
+            assert r_item.status_code == 503
+    finally:
+        api_main.app.dependency_overrides.clear()
+
+
+def test_http_two_tenant_post_ttl_audit_isolation_and_limits(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ledger_path = tmp_path / "http_audit.jsonl"
+    rec_a1 = _terminal_record("job-opaque-a1", "alice", manifest_sha="sha-alice-1")
+    rec_a2 = _terminal_record("job-opaque-a2", "alice", manifest_sha="sha-alice-2")
+    rec_b1 = _terminal_record("job-opaque-b1", "bob", manifest_sha="sha-bob-1")
+    line_bytes = len(
+        (json.dumps(ledger_entry(rec_a1), sort_keys=True) + "\n").encode("utf-8")
+    )
+    # Force rotation after 2 entries so job-opaque-a1 lives in .jsonl.1.
+    monkeypatch.setenv("DUTCHBAY_JOBS_AUDIT_LOG", str(ledger_path))
+    monkeypatch.setenv("DUTCHBAY_JOBS_AUDIT_MAX_BYTES", str(line_bytes * 2))
+
+    # Empty live store simulates post-TTL expiry / process restart while ledger persists.
+    empty_store = InMemoryJobStore()
+    ledger = JobAuditLedger(ledger_path)
+    ledger.append(rec_a1)
+    ledger.append(rec_b1)
+    ledger.append(rec_a2)
+    assert ledger.rotated_path.is_file()
+
+    api_main.app.dependency_overrides[jobs_router.get_store] = lambda: empty_store
+    try:
+        for client, alice_headers, bob_headers in _setup_authed_audit_client(
+            monkeypatch
+        ):
+            # Unauthenticated requests fail closed with 401.
+            assert client.get("/v1/jobs/audit").status_code == 401
+            assert client.get("/v1/jobs/audit/job-opaque-a1").status_code == 401
+
+            # Live store no longer has job-opaque-a1 (post-TTL 404), but audit retains it.
+            assert (
+                client.get("/v1/jobs/job-opaque-a1", headers=alice_headers).status_code
+                == 404
+            )
+
+            # Alice reads her own rotated post-expiry job entry & manifest SHA-256.
+            got_a1 = client.get("/v1/jobs/audit/job-opaque-a1", headers=alice_headers)
+            assert got_a1.status_code == 200
+            body_a1 = got_a1.json()
+            assert body_a1["schema"] == LEDGER_SCHEMA
+            assert body_a1["job_id"] == "job-opaque-a1"
+            assert body_a1["owner"] == "alice"
+            assert body_a1["run_manifest_sha256"] == "sha-alice-1"
+
+            # Alice's list returns only alice's jobs, newest-first, bounded by limit.
+            list_a = client.get("/v1/jobs/audit?limit=1", headers=alice_headers)
+            assert list_a.status_code == 200
+            payload_a = list_a.json()
+            assert payload_a["count"] == 1
+            assert payload_a["limit"] == 1
+            assert [e["job_id"] for e in payload_a["entries"]] == ["job-opaque-a2"]
+
+            list_a_all = client.get("/v1/jobs/audit", headers=alice_headers)
+            assert list_a_all.status_code == 200
+            assert [e["job_id"] for e in list_a_all.json()["entries"]] == [
+                "job-opaque-a2",
+                "job-opaque-a1",
+            ]
+
+            # Bob gets identical non-leaking 404 for Alice's job ID and unknown job ID.
+            bob_foreign = client.get(
+                "/v1/jobs/audit/job-opaque-a1", headers=bob_headers
+            )
+            bob_unknown = client.get(
+                "/v1/jobs/audit/does-not-exist", headers=bob_headers
+            )
+            assert bob_foreign.status_code == 404
+            assert bob_unknown.status_code == 404
+            assert bob_foreign.json()["detail"].replace(
+                "job-opaque-a1", "<id>"
+            ) == bob_unknown.json()["detail"].replace("does-not-exist", "<id>")
+            assert "alice" not in bob_foreign.text
+            assert "sha-alice-1" not in bob_foreign.text
+
+            # Bob sees only bob's job (0 leaked Alice items).
+            list_b = client.get("/v1/jobs/audit", headers=bob_headers)
+            assert list_b.status_code == 200
+            assert [e["job_id"] for e in list_b.json()["entries"]] == ["job-opaque-b1"]
+
+            # Invalid limit query params are rejected with 422.
+            max_lim = load_serving_security_limits().max_audit_read_limit
+            for bad_q in ("0", "-5", str(max_lim + 1), "abc"):
+                assert (
+                    client.get(
+                        f"/v1/jobs/audit?limit={bad_q}", headers=alice_headers
+                    ).status_code
+                    == 422
+                )
+    finally:
+        api_main.app.dependency_overrides.clear()
