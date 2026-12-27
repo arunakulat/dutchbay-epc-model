@@ -1,1 +1,0 @@
-Add an offline STEWARD pilot for independently pinned comment censuses, recoverable lane-separated registry generations, and closed projections of exact delivery-router observations into local role inboxes.
