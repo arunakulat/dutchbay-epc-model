@@ -14,9 +14,8 @@ Workflow:
 
 Usage:
     python examples/monte_carlo_lender_pack_example.py \
-      --config scenarios/dutchbay_lendercase_2025Q4.yaml \
+      --config scenarios/example_a.yaml \
       --n-trials 1000 \
-      --dscr-floor 1.30 \
       --output lender_pack.xlsx
 
 Requirements:
@@ -33,10 +32,11 @@ Framework Compliance:
 from __future__ import annotations
 
 import argparse
+import math
 import sys
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Dict
+from typing import Any, Dict, Mapping, Sequence
 
 try:
     import pandas as pd
@@ -56,6 +56,7 @@ from analytics.mc import (
     load_correlation_from_config,
     run_monte_carlo_analysis,
 )
+from analytics.mc.covenant import MIN_DSCR_COVENANT_PATHS, resolve_mc_section
 
 
 def load_config(config_path: Path) -> Dict[str, Any]:
@@ -191,53 +192,158 @@ def generate_lender_pack(
         print("Ensure openpyxl is installed: pip install openpyxl\n")
 
 
-def main() -> None:
-    """Main entry point for lender pack generation."""
+def _require_positive_finite_float(raw: Any, label: str) -> float:
+    """Validate that ``raw`` is a non-boolean, finite, strictly positive real number."""
+    if isinstance(raw, bool) or not isinstance(raw, (int, float)):
+        raise ValueError(
+            f"{label} must be a finite positive number, got {type(raw).__name__}"
+        )
+    value = float(raw)
+    if not math.isfinite(value) or value <= 0.0:
+        raise ValueError(f"{label} must be a finite positive number, got {raw!r}")
+    return value
+
+
+def _require_strict_int(raw: Any, label: str, *, minimum: int) -> int:
+    """Validate that ``raw`` is a non-boolean integer at or above ``minimum``."""
+    if isinstance(raw, bool) or not isinstance(raw, int):
+        raise ValueError(f"{label} must be an integer, got {type(raw).__name__}")
+    if raw < minimum:
+        raise ValueError(f"{label} must be >= {minimum}, got {raw!r}")
+    return int(raw)
+
+
+def resolve_dscr_floor(config: Mapping[str, Any], cli_floor: Any = None) -> float:
+    """Resolve the DSCR covenant floor using canonical ``MIN_DSCR_COVENANT_PATHS`` precedence.
+
+    Args:
+        config: Parsed scenario configuration mapping.
+        cli_floor: Optional explicit ``--dscr-floor`` CLI override.
+
+    Returns:
+        Finite positive DSCR covenant floor as a ``float``.
+
+    Raises:
+        ValueError: If ``cli_floor`` or any declared YAML covenant candidate is boolean,
+            non-numeric, non-finite, or non-positive, or if no covenant is declared.
+    """
+    if cli_floor is not None:
+        return _require_positive_finite_float(cli_floor, "--dscr-floor")
+    if not isinstance(config, Mapping):
+        raise ValueError("scenario configuration must be a mapping")
+
+    mc_section = resolve_mc_section(config)
+    candidates: list[float] = []
+    for dotted in MIN_DSCR_COVENANT_PATHS:
+        section_name, key = dotted.split(".", 1)
+        if section_name == "monte_carlo":
+            block: Any = mc_section
+        else:
+            block = config.get(section_name)
+            if block is not None and not isinstance(block, Mapping):
+                raise ValueError(f"{section_name} section must be a mapping")
+        if not isinstance(block, Mapping) or block.get(key) is None:
+            continue
+        candidates.append(_require_positive_finite_float(block[key], dotted))
+
+    if candidates:
+        return candidates[0]
+
+    raise ValueError(
+        "No DSCR covenant floor declared in scenario ("
+        + ", ".join(MIN_DSCR_COVENANT_PATHS)
+        + "); pass --dscr-floor explicitly."
+    )
+
+
+def resolve_n_trials(
+    config: Mapping[str, Any], cli_trials: Any = None, default: int = 1000
+) -> int:
+    """Resolve trial count from CLI override, scenario ``monte_carlo`` block, or default."""
+    default_count = _require_strict_int(default, "default", minimum=1)
+    if cli_trials is not None:
+        return _require_strict_int(cli_trials, "--n-trials", minimum=1)
+    if not isinstance(config, Mapping):
+        raise ValueError("scenario configuration must be a mapping")
+
+    mc_block = resolve_mc_section(config)
+    resolved: list[int] = []
+    for key in ("n_scenarios", "n_trials"):
+        if key in mc_block and mc_block[key] is not None:
+            resolved.append(
+                _require_strict_int(mc_block[key], f"monte_carlo.{key}", minimum=1)
+            )
+    return resolved[0] if resolved else default_count
+
+
+def resolve_seed(
+    config: Mapping[str, Any], cli_seed: Any = None, default: int = 123
+) -> int:
+    """Resolve RNG seed from CLI override, scenario ``monte_carlo.seed``, or default."""
+    default_seed = _require_strict_int(default, "default", minimum=0)
+    if cli_seed is not None:
+        return _require_strict_int(cli_seed, "--seed", minimum=0)
+    if not isinstance(config, Mapping):
+        raise ValueError("scenario configuration must be a mapping")
+
+    mc_block = resolve_mc_section(config)
+    if "seed" in mc_block and mc_block["seed"] is not None:
+        return _require_strict_int(mc_block["seed"], "monte_carlo.seed", minimum=0)
+    return default_seed
+
+
+def build_parser() -> argparse.ArgumentParser:
+    """Build the scenario-neutral CLI parser for Monte Carlo lender pack generation."""
     parser = argparse.ArgumentParser(
         description="Generate Monte Carlo lender pack with covenant breach analytics",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="""
 Examples:
-  # Basic usage with 1000 trials
-  python examples/monte_carlo_lender_pack_example.py \
-    --config scenarios/dutchbay_lendercase_2025Q4.yaml \
+  # Basic usage (reads DSCR floor, trial count, and seed from the scenario when present)
+  python examples/monte_carlo_lender_pack_example.py \\
+    --config scenarios/example_a.yaml \\
     --n-trials 1000
-  
+
   # Custom DSCR floor and output path
-  python examples/monte_carlo_lender_pack_example.py \
-    --config scenarios/dutchbay_lendercase_2025Q4.yaml \
-    --n-trials 5000 \
-    --dscr-floor 1.25 \
+  python examples/monte_carlo_lender_pack_example.py \\
+    --config scenarios/example_a.yaml \\
+    --n-trials 5000 \\
+    --dscr-floor 1.25 \\
     --output custom_lender_pack.xlsx
-  
-  # Reproducible results with seed
-  python examples/monte_carlo_lender_pack_example.py \
-    --config scenarios/dutchbay_lendercase_2025Q4.yaml \
-    --n-trials 1000 \
+
+  # Reproducible results with explicit seed
+  python examples/monte_carlo_lender_pack_example.py \\
+    --config scenarios/example_a.yaml \\
+    --n-trials 1000 \\
     --seed 42
         """,
     )
 
     parser.add_argument(
-        "--config", type=Path, required=True, help="Path to scenario YAML configuration"
+        "--config",
+        "--scenario",
+        dest="config",
+        type=Path,
+        required=True,
+        help="Path to scenario YAML configuration",
     )
     parser.add_argument(
         "--n-trials",
         type=int,
-        default=1000,
-        help="Number of Monte Carlo trials (default: 1000)",
+        default=None,
+        help="Number of Monte Carlo trials (defaults to scenario monte_carlo count or 1000)",
     )
     parser.add_argument(
         "--seed",
         type=int,
-        default=123,
-        help="Random seed for reproducibility (default: 123)",
+        default=None,
+        help="Random seed for reproducibility (defaults to scenario monte_carlo.seed or 123)",
     )
     parser.add_argument(
         "--dscr-floor",
         type=float,
-        default=1.30,
-        help="DSCR covenant floor (default: 1.30)",
+        default=None,
+        help="DSCR covenant floor (defaults to scenario min_dscr_covenant)",
     )
     parser.add_argument(
         "--output",
@@ -245,8 +351,13 @@ Examples:
         default=None,
         help="Output Excel path (default: lender_pack_<scenario>_<date>.xlsx)",
     )
+    return parser
 
-    args = parser.parse_args()
+
+def main(argv: Sequence[str] | None = None) -> None:
+    """Main entry point for lender pack generation."""
+    parser = build_parser()
+    args = parser.parse_args(argv)
 
     # Banner
     print("=" * 50)
@@ -259,13 +370,16 @@ Examples:
         print(f"\nLoading config: {args.config}")
         config = load_config(args.config)
         scenario_name = config.get("scenario_name", args.config.stem)
+        n_trials = resolve_n_trials(config, args.n_trials)
+        seed = resolve_seed(config, args.seed)
+        dscr_floor = resolve_dscr_floor(config, args.dscr_floor)
         print(f"  ✓ Scenario: {scenario_name}")
 
         # 2. Run Monte Carlo
         result = run_monte_carlo_simulation(
             config=config,
-            n_trials=args.n_trials,
-            seed=args.seed,
+            n_trials=n_trials,
+            seed=seed,
         )
 
         # 3. Determine output path
@@ -278,7 +392,7 @@ Examples:
         # 4. Generate lender pack
         generate_lender_pack(
             result=result,
-            covenant_floor=args.dscr_floor,
+            covenant_floor=dscr_floor,
             output_path=output_path,
         )
 

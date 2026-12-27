@@ -68,7 +68,7 @@ parameters:
     sources:
       - instrument: "Inland Revenue Act No. 24 of 2017 (Sri Lanka), as amended"
         clause: "First Schedule, Rates of Income Tax"
-        repository_record: "finance/cashflow_v14_tax.py module docstring; scenarios/dutchbay_lendercase_2025Q4.yaml tax block, commit b2f8c6d38f58e9f84b21501425bf35fcf7862b93 (#145)"
+        repository_record: "finance/cashflow_v14_tax.py module docstring; Sri Lanka scenario tax blocks, commit b2f8c6d38f58e9f84b21501425bf35fcf7862b93 (#145)"
 
   - parameter_id: lk.tax_loss.carryforward_years
     subject: tax
@@ -81,7 +81,7 @@ parameters:
     status: as_recorded
     sources:
       - instrument: "Inland Revenue Act No. 24 of 2017 (Sri Lanka), as amended"
-        repository_record: "scenarios/dutchbay_lendercase_2025Q4.yaml tax block, commit b2f8c6d38f58e9f84b21501425bf35fcf7862b93 (#145)"
+        repository_record: "finance/cashflow_v14_tax.py; Sri Lanka scenario tax blocks, commit b2f8c6d38f58e9f84b21501425bf35fcf7862b93 (#145)"
     note: "The engine tracks loss vintages and expires each after this many years (finance/cashflow_v14_tax.py)."
 
   - parameter_id: lk.depreciation.plant_machinery_years
@@ -98,7 +98,7 @@ parameters:
     sources:
       - instrument: "Inland Revenue Act No. 24 of 2017 (Sri Lanka), as amended"
         clause: "Fourth Schedule, Class 2 (plant and machinery)"
-        repository_record: "scenarios/dutchbay_lendercase_2025Q4.yaml tax block, commit b2f8c6d38f58e9f84b21501425bf35fcf7862b93 (#145)"
+        repository_record: "finance/cashflow_v14_tax.py; Sri Lanka scenario tax blocks, commit b2f8c6d38f58e9f84b21501425bf35fcf7862b93 (#145)"
 
   - parameter_id: lk.depreciation.buildings_civils_years
     subject: tax
@@ -114,7 +114,7 @@ parameters:
     sources:
       - instrument: "Inland Revenue Act No. 24 of 2017 (Sri Lanka), as amended"
         clause: "Fourth Schedule, Class 4 (buildings and civil works)"
-        repository_record: "scenarios/dutchbay_lendercase_2025Q4.yaml tax block, commit b2f8c6d38f58e9f84b21501425bf35fcf7862b93 (#145)"
+        repository_record: "finance/cashflow_v14_tax.py; Sri Lanka scenario tax blocks, commit b2f8c6d38f58e9f84b21501425bf35fcf7862b93 (#145)"
 
   - parameter_id: lk.wht.interest_nonresident_rate
     subject: tax
@@ -129,7 +129,7 @@ parameters:
     status: as_recorded
     sources:
       - instrument: "Inland Revenue Act No. 24 of 2017 (Sri Lanka), as amended"
-        repository_record: "scenarios/dutchbay_lendercase_2025Q4.yaml tax block comment 'interest WHT 10%', commit b2f8c6d38f58e9f84b21501425bf35fcf7862b93 (#145)"
+        repository_record: "finance/cashflow_v14_tax.py; Sri Lanka scenario tax block comment 'interest WHT 10%', commit b2f8c6d38f58e9f84b21501425bf35fcf7862b93 (#145)"
 
   - parameter_id: lk.wht.dividend_rate
     subject: tax
@@ -142,7 +142,7 @@ parameters:
     status: as_recorded
     sources:
       - instrument: "Inland Revenue Act No. 24 of 2017 (Sri Lanka), as amended"
-        repository_record: "scenarios/dutchbay_lendercase_2025Q4.yaml tax block comment 'SL statutory dividend WHT 15% (#81)', commit 4311b2feddca6988863a8fa45d9e011a7b72826d (#423)"
+        repository_record: "finance/equity_distribution_v14_hydra.py; Sri Lanka scenario tax block comment 'SL statutory dividend WHT 15% (#81)', commit 4311b2feddca6988863a8fa45d9e011a7b72826d (#423)"
 
   # --- Import levies on capex (customs) -------------------------------------------
   - parameter_id: lk.customs.cid_wind_genset_rate
@@ -159,7 +159,7 @@ parameters:
     sources:
       - instrument: "Sri Lanka Customs Tariff Guide 2026"
         clause: "Chapter 85, HS 8502.31"
-        repository_record: "scenarios/dutchbay_lendercase_2025Q4.yaml taxes_indirect block, commit 3b4c92f8de68310a71d910bc9d616f77635244c3 (#812, #738)"
+        repository_record: "finance/import_levies.py; Sri Lanka taxes_indirect blocks, commit 3b4c92f8de68310a71d910bc9d616f77635244c3 (#812, #738)"
 
   - parameter_id: lk.pal.rate
     subject: supply
@@ -174,7 +174,7 @@ parameters:
     status: as_recorded
     sources:
       - instrument: "Ports and Airports Levy (PAL), as cited in the repository"
-        repository_record: "scenarios/dutchbay_lendercase_2025Q4.yaml taxes_indirect block, commit 3b4c92f8de68310a71d910bc9d616f77635244c3 (#812, #738)"
+        repository_record: "finance/import_levies.py; Sri Lanka taxes_indirect blocks, commit 3b4c92f8de68310a71d910bc9d616f77635244c3 (#812, #738)"
     note: "A proposed PAL phase-out (Budget 2026) was recorded as not enacted and is not modelled."
 
   - parameter_id: lk.sscl.import_rate
@@ -190,7 +190,7 @@ parameters:
     status: as_recorded
     sources:
       - instrument: "SSCL Act (Sri Lanka), with the amendment the repository cites as Act 24/2025"
-        repository_record: "scenarios/dutchbay_lendercase_2025Q4.yaml taxes_indirect block, commit 3b4c92f8de68310a71d910bc9d616f77635244c3 (#812, #738)"
+        repository_record: "finance/import_levies.py; Sri Lanka taxes_indirect blocks, commit 3b4c92f8de68310a71d910bc9d616f77635244c3 (#812, #738)"
 
   - parameter_id: lk.vat.standard_rate_capex
     subject: tax
@@ -205,7 +205,7 @@ parameters:
     status: as_recorded
     sources:
       - instrument: "Value Added Tax Act (Sri Lanka), as cited in the repository"
-        repository_record: "scenarios/dutchbay_lendercase_2025Q4.yaml taxes_indirect block, commit 3b4c92f8de68310a71d910bc9d616f77635244c3 (#812, #738)"
+        repository_record: "finance/import_levies.py; Sri Lanka taxes_indirect blocks, commit 3b4c92f8de68310a71d910bc9d616f77635244c3 (#812, #738)"
 
   - parameter_id: lk.vat.standard_rate_opex
     subject: tax
@@ -220,7 +220,7 @@ parameters:
     status: as_recorded
     sources:
       - instrument: "Value Added Tax Act (Sri Lanka), as cited in the repository"
-        repository_record: "scenarios/dutchbay_lendercase_2025Q4.yaml taxes_indirect block, commit 3b4c92f8de68310a71d910bc9d616f77635244c3 (#812, #738)"
+        repository_record: "finance/import_levies.py; Sri Lanka taxes_indirect blocks, commit 3b4c92f8de68310a71d910bc9d616f77635244c3 (#812, #738)"
 
   - parameter_id: lk.vat.import_base_includes_duties
     subject: tax
@@ -235,7 +235,7 @@ parameters:
     status: as_recorded
     sources:
       - instrument: "Value Added Tax Act (Sri Lanka), as cited in the repository"
-        repository_record: "scenarios/dutchbay_lendercase_2025Q4.yaml taxes_indirect block comment 'SL cascade', commit 3b4c92f8de68310a71d910bc9d616f77635244c3 (#812, #738)"
+        repository_record: "finance/import_levies.py ('SL cascade'); Sri Lanka taxes_indirect blocks, commit 3b4c92f8de68310a71d910bc9d616f77635244c3 (#812, #738)"
 
   # --- Revenue levy ----------------------------------------------------------------
   - parameter_id: lk.sscl.revenue_rate_ipp_supply_to_ceb
@@ -252,5 +252,5 @@ parameters:
     sources:
       - instrument: "SSCL Act (Sri Lanka), with the amendments the repository cites as Act 24/2025 and Act 10/2026"
         clause: "First Schedule (exemption for generation and supply of electricity other than by the Ceylon Electricity Board)"
-        repository_record: "scenarios/dutchbay_lendercase_2025Q4.yaml statutory block, commit 3b4c92f8de68310a71d910bc9d616f77635244c3 (#812, #738)"
+        repository_record: "finance/cashflow_v14_params.py; Sri Lanka statutory blocks, commit 3b4c92f8de68310a71d910bc9d616f77635244c3 (#812, #738)"
     note: "Several scenarios still charge 2.5% here. They are listed as discrepancies for the owner in the disagreement inventory, not corrected by this pack."
