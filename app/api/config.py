@@ -27,12 +27,15 @@ SERVING_SECURITY_LIMITS_SCHEMA = "dutchbay_serving_security_and_compute_limits_v
 
 @dataclass(frozen=True)
 class ServingSecurityLimits:
-    """Config-sourced physical input caps, per-subject job quota, and login rate limits."""
+    """Config-sourced physical input caps, per-subject job quota, audit limits, and login rate limits."""
 
     max_num_turbines: int
     max_hub_height_m: float
     max_active_jobs_per_subject: int
     quota_retry_after_seconds: int
+    max_audit_ledger_bytes: int
+    default_audit_read_limit: int
+    max_audit_read_limit: int
     login_max_failed_attempts: int
     login_window_seconds: float
     login_max_tracked_keys: int
@@ -74,6 +77,12 @@ def _require_positive_int(raw: object, *, context: str) -> int:
     return int(raw)
 
 
+def _require_non_negative_int(raw: object, *, context: str) -> int:
+    if _is_bool_like(raw) or not isinstance(raw, int) or raw < 0:
+        raise ValueError(f"{context} must be a non-negative integer, got {raw!r}")
+    return int(raw)
+
+
 def _require_positive_float(raw: object, *, context: str) -> float:
     if _is_bool_like(raw) or not isinstance(raw, (int, float)):
         raise ValueError(f"{context} must be a finite positive number, got {raw!r}")
@@ -94,6 +103,20 @@ def _positive_int_env_override(name: str, fallback: int) -> int:
         raise ValueError(f"{name} must be a positive integer, got {raw!r}") from exc
     if parsed <= 0:
         raise ValueError(f"{name} must be > 0, got {parsed}")
+    return parsed
+
+
+def _non_negative_int_env_override(name: str, fallback: int) -> int:
+    raw = os.environ.get(name)
+    if raw is None or not raw.strip():
+        return fallback
+    text = raw.strip()
+    try:
+        parsed = int(text)
+    except ValueError as exc:
+        raise ValueError(f"{name} must be a non-negative integer, got {raw!r}") from exc
+    if parsed < 0:
+        raise ValueError(f"{name} must be >= 0, got {parsed}")
     return parsed
 
 
@@ -132,7 +155,13 @@ def _read_cached_limits_yaml(path: Path) -> Mapping[str, object]:
         ) from exc
     root = _require_mapping_exact_keys(
         loaded,
-        {"schema_version", "physical_bounds", "jobs_quota", "login_rate_limit"},
+        {
+            "schema_version",
+            "physical_bounds",
+            "jobs_quota",
+            "jobs_audit",
+            "login_rate_limit",
+        },
         context="security_and_compute_limits",
     )
     if root["schema_version"] != SERVING_SECURITY_LIMITS_SCHEMA:
@@ -159,6 +188,15 @@ def load_serving_security_limits(
         root["jobs_quota"],
         {"max_active_jobs_per_subject", "quota_retry_after_seconds"},
         context="jobs_quota",
+    )
+    audit = _require_mapping_exact_keys(
+        root["jobs_audit"],
+        {
+            "max_audit_ledger_bytes",
+            "default_audit_read_limit",
+            "max_audit_read_limit",
+        },
+        context="jobs_audit",
     )
     login = _require_mapping_exact_keys(
         root["login_rate_limit"],
@@ -191,6 +229,33 @@ def load_serving_security_limits(
             context="jobs_quota.quota_retry_after_seconds",
         ),
     )
+    max_audit_ledger_bytes = _non_negative_int_env_override(
+        "DUTCHBAY_JOBS_AUDIT_MAX_BYTES",
+        _require_non_negative_int(
+            audit["max_audit_ledger_bytes"],
+            context="jobs_audit.max_audit_ledger_bytes",
+        ),
+    )
+    default_audit_read_limit = _positive_int_env_override(
+        "DUTCHBAY_JOBS_AUDIT_DEFAULT_LIMIT",
+        _require_positive_int(
+            audit["default_audit_read_limit"],
+            context="jobs_audit.default_audit_read_limit",
+        ),
+    )
+    max_audit_read_limit = _positive_int_env_override(
+        "DUTCHBAY_JOBS_AUDIT_MAX_LIMIT",
+        _require_positive_int(
+            audit["max_audit_read_limit"],
+            context="jobs_audit.max_audit_read_limit",
+        ),
+    )
+    if default_audit_read_limit > max_audit_read_limit:
+        raise ValueError(
+            "jobs_audit.default_audit_read_limit "
+            f"({default_audit_read_limit}) must be <= max_audit_read_limit "
+            f"({max_audit_read_limit})"
+        )
     login_attempts = _positive_int_env_override(
         "DUTCHBAY_LOGIN_MAX_FAILED_ATTEMPTS",
         _require_positive_int(
@@ -215,6 +280,9 @@ def load_serving_security_limits(
         max_hub_height_m=max_hub,
         max_active_jobs_per_subject=max_active_jobs,
         quota_retry_after_seconds=quota_retry_after,
+        max_audit_ledger_bytes=max_audit_ledger_bytes,
+        default_audit_read_limit=default_audit_read_limit,
+        max_audit_read_limit=max_audit_read_limit,
         login_max_failed_attempts=login_attempts,
         login_window_seconds=login_window,
         login_max_tracked_keys=login_max_keys,
