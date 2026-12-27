@@ -93,6 +93,12 @@ def _extract_financing_terms(params: Dict[str, Any]) -> Dict[str, Any]:
                 debt_pct = adapted.get("leverage_pct")
             if debt_pct is not None:
                 ratio = _required_number(debt_pct, f"Financing_Terms.{debt_pct_key}")
+                if ratio == 1.0:
+                    raise ValueError(
+                        f"Financing_Terms.{debt_pct_key}=1.0 is ambiguous at the decimal/percent "
+                        "cliff; declare Financing_Terms.debt_ratio: 0.01 (1%) or 1.0 (100%), "
+                        f"or Financing_Terms.{debt_pct_key}: 100.0 for 100%."
+                    )
                 adapted["debt_ratio"] = ratio / 100.0 if ratio > 1.0 else ratio
         if adapted.get("tenor_years") is None and adapted.get("term_years") is not None:
             # Pre-flight accepts Financing_Terms.term_years as the tenor
@@ -178,10 +184,13 @@ def _extract_financing_terms(params: Dict[str, Any]) -> Dict[str, Any]:
 
     debt_cfg = _section_case_insensitive(params, "debt")
     if isinstance(debt_cfg, Mapping):
+        debt_ratio_key = "debt_ratio"
         debt_ratio = debt_cfg.get("debt_ratio")
         if debt_ratio is None:
+            debt_ratio_key = "debt_ratio_pct"
             debt_ratio = debt_cfg.get("debt_ratio_pct")
         if debt_ratio is None:
+            debt_ratio_key = "leverage_pct"
             debt_ratio = debt_cfg.get("leverage_pct")
         # An absent gearing passes through as None: the debt layer refuses it where it
         # is used (#1429), while callers that read only the rates (the FX hedge's CIP
@@ -192,16 +201,30 @@ def _extract_financing_terms(params: Dict[str, Any]) -> Dict[str, Any]:
                 debt_ratio,
                 "debt.debt_ratio (or debt.debt_ratio_pct / debt.leverage_pct)",
             )
-            if debt_ratio_value > 1.0:
-                debt_ratio_value /= 100.0
+            if debt_ratio_key != "debt_ratio":
+                if debt_ratio_value == 1.0:
+                    raise ValueError(
+                        f"debt.{debt_ratio_key}=1.0 is ambiguous at the decimal/percent cliff; "
+                        "use debt.debt_ratio: 0.01 (1%) or 1.0 (100%)."
+                    )
+                if debt_ratio_value > 1.0:
+                    debt_ratio_value /= 100.0
 
         tenor_value = debt_cfg.get("tenor_years", debt_cfg.get("term_years"))
         rate_value: Any = 0.0
+        rate_key_used: Optional[str] = None
         for rate_key in _DEBT_SECTION_SCALAR_RATE_KEYS:
             if debt_cfg.get(rate_key) is not None:
                 rate_value = debt_cfg.get(rate_key)
+                rate_key_used = str(rate_key)
                 break
-        usd_rate = _rate_decimal(rate_value, 0.0)
+        usd_rate = _rate_decimal(
+            rate_value,
+            0.0,
+            explicit_pct=bool(
+                rate_key_used is not None and rate_key_used.lower().endswith("_pct")
+            ),
+        )
 
         # #585: the compact ``debt:`` schema must emit the SAME placeholder-
         # substitution WARNs as the Financing_Terms path above (A1/#91) — IDC is
@@ -653,6 +676,13 @@ def _validate_rate_scalar(value: Any, path: str) -> float:
         raise ValueError(
             f"{path} must be a finite interest rate in [0, 100] (decimal or percent); "
             f"got {value!r}."
+        )
+    if path.lower().endswith("_pct"):
+        return numeric / 100.0
+    if numeric == 1.0:
+        raise ValueError(
+            f"{path}=1.0 is ambiguous at the decimal/percent cliff "
+            "(use 0.01 for 1%/yr, 100.0 for 100%/yr, or an explicit *_pct key)."
         )
     return numeric / 100.0 if numeric > 1.0 else numeric
 

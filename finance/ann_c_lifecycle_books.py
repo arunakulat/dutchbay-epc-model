@@ -367,7 +367,7 @@ def lifecycle_books(joint: Mapping[str, Any]) -> dict[str, Any]:
             e: tuple(Posting(**p) for p in vals)
             for e, vals in current["closing_books"].items()
         }
-    if native or len(years) != 22:
+    if native or len(years) != build + life:
         raise ValueError("terminal source debt or year population mismatch")
     return {
         **initial,

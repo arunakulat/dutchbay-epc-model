@@ -232,6 +232,7 @@ class LcosResult:
     round_trip_efficiency: float
     cycles_per_year: float
     notes: Tuple[str, ...]
+    pv_charging_usd: float = 0.0
 
     def as_dict(self) -> Dict[str, Any]:
         """Return a JSON-serialisable dict of the result (for report packs / CLIs)."""
@@ -243,6 +244,7 @@ class LcosResult:
             "pv_discharged_mwh": self.pv_discharged_mwh,
             "pv_capex_usd": self.pv_capex_usd,
             "pv_opex_usd": self.pv_opex_usd,
+            "pv_charging_usd": self.pv_charging_usd,
             "pv_augmentation_usd": self.pv_augmentation_usd,
             "pv_salvage_usd": self.pv_salvage_usd,
             "wacc": self.wacc,

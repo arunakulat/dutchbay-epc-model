@@ -103,14 +103,10 @@ def test_config_is_frozen() -> None:
 
 def test_analyzer_var_percentile_derivation() -> None:
     analyzer = _analyzer(confidence_level=0.95)
-    # int((1 - conf) * 100): matches the engine's exact float-truncation. For
-    # 0.95 this is int(5.0000...) == 5.
-    assert analyzer.var_percentile == int((1 - 0.95) * 100)
     assert analyzer.var_percentile == 5
-    # For 0.90, (1-0.90)*100 == 9.999... which int() truncates to 9, not 10 —
-    # assert against the live derivation rather than the nominal 10.
+    # round((1-0.90)*100) avoids IEEE-754 int(9.999999999999998) == 9 truncation.
     other = _analyzer(confidence_level=0.90)
-    assert other.var_percentile == int((1 - 0.90) * 100)
+    assert other.var_percentile == 10
 
 
 # ---------------------------------------------------------------------------
@@ -135,7 +131,7 @@ def test_var_cvar_direction_and_labels() -> None:
     assert out.population_count == 100
     assert out.tail_count == 5
     assert out.tail_rule == "sorted_lowest_n"
-    assert out.var == 5.0 and out.cvar == 2.0
+    assert out.var == 4.0 and out.cvar == 2.0
 
 
 def test_var_cvar_tied_cutoff_preserves_fixed_tail_count() -> None:
@@ -154,9 +150,9 @@ def test_var_cvar_small_sample_guard_no_nan() -> None:
     out = analyzer.calculate_var_cvar(returns)
     assert math.isfinite(out.var)
     assert math.isfinite(out.cvar)
-    # The single-point tail is the minimum, and var sits just above it.
+    # The single-point tail is the minimum, and var equals that 1st order statistic.
     assert out.cvar == pytest.approx(1.0)
-    assert out.var == pytest.approx(2.0)
+    assert out.var == pytest.approx(1.0)
     assert out.population_count == 5 and out.tail_count == 1
 
 
@@ -187,13 +183,14 @@ def test_downside_risk_finite_sortino() -> None:
     out = analyzer.downside_risk(returns)
     assert isinstance(out, DownsideRisk)
     below = returns[returns < 0.10]
+    expected_semi = float(np.sqrt(np.mean(np.minimum(returns - 0.10, 0.0) ** 2)))
     assert out.returns_below_target == below.size
-    assert out.downside_deviation == pytest.approx(float(below.std()))
+    assert out.downside_deviation == pytest.approx(expected_semi)
     assert out.downside_deviation > 0.0
     assert out.probability_below_target == pytest.approx(below.size / returns.size)
     assert out.target_return == pytest.approx(0.10)
     # Sortino = (mean - target) / downside_dev; sign follows mean vs target.
-    expected = (float(returns.mean()) - 0.10) / float(below.std())
+    expected = (float(returns.mean()) - 0.10) / expected_semi
     assert out.sortino_ratio == pytest.approx(expected)
     assert math.isfinite(out.sortino_ratio)
 
@@ -221,16 +218,16 @@ def test_downside_risk_zero_deviation_mean_not_above_target_is_zero() -> None:
     assert out.sortino_ratio == pytest.approx(0.0)
 
 
-def test_downside_risk_single_below_target_has_zero_std() -> None:
-    # Exactly one return below target: std of a one-element array is 0.0, so we
-    # take the zero-deviation branch; mean is below target -> Sortino 0.0.
+def test_downside_risk_single_below_target_has_positive_semi_deviation() -> None:
+    # Target semi-deviation sqrt(mean(min(r - target, 0)^2)) is positive whenever
+    # any observation falls below target (even a single or constant downside draw).
     analyzer = _analyzer(target_return=0.10)
     returns = np.array([0.05, 0.20])
     out = analyzer.downside_risk(returns)
+    expected_semi = math.sqrt(((-0.05) ** 2 + 0.0) / 2.0)
     assert out.returns_below_target == 1
-    assert out.downside_deviation == pytest.approx(0.0)
-    # mean = 0.125 > 0.10 -> +inf (single below value gives zero deviation).
-    assert math.isinf(out.sortino_ratio)
+    assert out.downside_deviation == pytest.approx(expected_semi)
+    assert out.sortino_ratio == pytest.approx((0.125 - 0.10) / expected_semi)
 
 
 # ---------------------------------------------------------------------------

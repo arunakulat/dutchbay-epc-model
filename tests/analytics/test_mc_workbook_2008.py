@@ -620,9 +620,9 @@ def test_wb01_irr_npv_tail_statistics_match_hand_oracles(tmp_path: Path) -> None
     approx = {"rel": 1e-12, "abs": 1e-15}
     # Project IRR: defined-only, 30 values 0.01 .. 0.30.
     assert tail("project_irr.var_cvar.population_count") == 30
-    # VaR index = max(1, int(0.05 * 30)) = 1 -> sorted[1] = 0.02; CVaR = mean(0.01).
+    # VaR index = max(1, int(0.05 * 30)) = 1 -> sorted[0] = 0.01 (1st order statistic); CVaR = mean(0.01).
     assert tail("project_irr.var_cvar.tail_count") == 1
-    assert tail("project_irr.var_cvar.var") == pytest.approx(0.02, **approx)
+    assert tail("project_irr.var_cvar.var") == pytest.approx(0.01, **approx)
     assert tail("project_irr.var_cvar.cvar") == pytest.approx(0.01, **approx)
     assert tail("project_irr.mean") == pytest.approx(0.155, **approx)
     assert tail("project_irr.min") == pytest.approx(0.01, **approx)
@@ -646,31 +646,31 @@ def test_wb01_irr_npv_tail_statistics_match_hand_oracles(tmp_path: Path) -> None
     # Equity IRR: all 40 defined, 0.01 .. 0.40, target 0.14.
     assert tail("equity_irr.var_cvar.population_count") == 40
     assert tail("equity_irr.var_cvar.tail_count") == 2
-    assert tail("equity_irr.var_cvar.var") == pytest.approx(0.03, **approx)
+    assert tail("equity_irr.var_cvar.var") == pytest.approx(0.02, **approx)
     assert tail("equity_irr.var_cvar.cvar") == pytest.approx(0.015, **approx)
     assert tail("equity_irr.mean") == pytest.approx(0.205, **approx)
     assert tail("equity_irr.percentiles.p10") == pytest.approx(0.049, **approx)
     assert tail("equity_irr.percentiles.p90") == pytest.approx(0.361, **approx)
-    # Downside: 0.01 .. 0.13 lie below 0.14 -> 13 trials, std 0.01*sqrt(14).
+    # Downside: 0.01 .. 0.13 lie below 0.14 -> 13 shortfalls (-0.13 .. -0.01), target semi-dev 0.01*sqrt(819/40).
     assert tail("equity_irr.downside.returns_below_target") == 13
     assert tail("equity_irr.downside.probability_below_target") == 13 / 40
     assert tail("equity_irr.downside.downside_deviation") == pytest.approx(
-        0.01 * math.sqrt(14), **approx
+        0.01 * math.sqrt(819 / 40), **approx
     )
     assert tail("equity_irr.downside.sortino_ratio") == pytest.approx(
-        (0.205 - 0.14) / (0.01 * math.sqrt(14)), rel=1e-9
+        (0.205 - 0.14) / (0.01 * math.sqrt(819 / 40)), rel=1e-9
     )
     assert tail("probability_below_hurdle") == 13 / 40
     assert tail("target_equity_irr") == 0.14
 
     # NPVs: complete cohorts 1 .. 40 and 2 .. 80.
-    assert tail("equity_npv.var_cvar.var") == 3.0
+    assert tail("equity_npv.var_cvar.var") == 2.0
     assert tail("equity_npv.var_cvar.cvar") == 1.5
     assert tail("equity_npv.mean") == pytest.approx(20.5, **approx)
     assert tail("equity_npv.percentiles.p10") == pytest.approx(4.9, **approx)
     assert tail("equity_npv.percentiles.p50") == pytest.approx(20.5, **approx)
     assert tail("equity_npv.percentiles.p90") == pytest.approx(36.1, **approx)
-    assert tail("project_npv.var_cvar.var") == 6.0
+    assert tail("project_npv.var_cvar.var") == 4.0
     assert tail("project_npv.var_cvar.cvar") == 3.0
     assert tail("project_npv.mean") == pytest.approx(41.0, **approx)
     assert tail("project_npv.var_cvar.population_count") == 40
@@ -682,8 +682,8 @@ def test_wb01_irr_tail_is_defined_only_not_ranked_worst(tmp_path: Path) -> None:
     facts = _facts(_wb01_emit(tmp_path / "out" / "ranked.xlsx", result, report))
     # Ranked-worst over 40 (10 undefined ranked below every defined IRR) would put the
     # median at position 19.5 -> defined values 9 and 10 -> (0.10 + 0.11) / 2 = 0.105,
-    # and VaR at sorted[int(0.05 * 40) = 2], an undefined trial. Defined-only over 30:
-    # median 0.155, VaR 0.02 over a population of 30.
+    # and VaR at sorted[int(0.05 * 40) - 1 = 1], an undefined trial. Defined-only over 30:
+    # median 0.155, VaR 0.01 over a population of 30.
     p50 = facts[_TAIL, "project_irr.percentiles.p50"]
     assert p50 == pytest.approx(0.155, rel=1e-12)
     assert p50 != pytest.approx(0.105, rel=1e-6)

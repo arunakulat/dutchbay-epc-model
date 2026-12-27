@@ -20,10 +20,17 @@ class Tranche:
 def _resolve_tranche_rate(
     rates: Mapping[str, Any], nominal_key: str, min_key: str
 ) -> float:
-    """Resolve ``nominal_key`` if strictly positive, else fall back to ``min_key``."""
-    nominal = _rate_decimal(rates.get(nominal_key), 0.0)
+    """Resolve ``nominal_key`` (or ``{nominal_key}_pct``) if strictly positive, else ``min_key``."""
+    nominal_pct_key = f"{nominal_key}_pct"
+    if rates.get(nominal_pct_key) is not None:
+        nominal = _rate_decimal(rates.get(nominal_pct_key), 0.0, explicit_pct=True)
+    else:
+        nominal = _rate_decimal(rates.get(nominal_key), 0.0)
     if nominal > 0.0:
         return nominal
+    min_pct_key = f"{min_key}_pct"
+    if rates.get(min_pct_key) is not None:
+        return _rate_decimal(rates.get(min_pct_key), 0.0, explicit_pct=True)
     return _rate_decimal(rates.get(min_key), 0.0)
 
 

@@ -79,7 +79,10 @@ from finance.cashflow_v14_params import (
     with_usd_opex_fx_reference,
 )
 from finance.debt_v14 import _extract_capex_usd
-from finance.native_cost_inputs import normalize_native_capex
+from finance.native_cost_inputs import (
+    normalize_native_capex,
+    with_native_capex_fx_override_provenance,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -790,6 +793,7 @@ def run_pipeline(payload: RunPipelineRequest) -> RunPipelineResponse:
             expanded = expand_dotted_overrides(payload.overrides)
             refuse_uncoupled_capacity_factor(authored, expanded)
             cfg = with_usd_opex_fx_reference(authored, cfg, expanded)
+            cfg = with_native_capex_fx_override_provenance(authored, cfg, expanded)
         reconcile_capacity_factor_with_bankable_aep(
             cfg, payload.config_path or "<inline>"
         )
@@ -804,11 +808,14 @@ def run_pipeline(payload: RunPipelineRequest) -> RunPipelineResponse:
         # self-inconsistent lender pack (#236 class). A client authoring/overriding the
         # config is NOT a deliberate MC perturbation, so enforce it here.
         _assert_fx_spot_consistency(cfg, payload.config_path or "<inline>")
-        # A native-CAPEX scenario refuses an FX spot override (its conversion rate must
-        # equal fx.start) and other conflicting keys. Check here, on the final config, so
-        # the authored refusal reaches the client instead of the engine's generic wrapper
-        # (#1629, ASSURANCE-1645-R11). Only the check runs here; the engine still
-        # receives the authored config and resolves it itself.
+        # An already-resolved native-CAPEX scenario refuses an FX spot override as stale
+        # provenance, and a coherent authored scenario accepts a lone fx.start_lkr_per_usd
+        # override via with_native_capex_fx_override_provenance above while refusing any
+        # authored/overridden rate mismatch or conflicting keys (#1629, DOM-1645-03,
+        # FIND-B02C-04). Check here, on the final config, so the authored refusal reaches
+        # the client instead of the engine's generic wrapper (ASSURANCE-1645-R11). Only the
+        # check runs here; the engine still receives the authored config and resolves it
+        # itself.
         normalize_native_capex(cfg)
         result = run_v14_pipeline(config=cfg, validation_mode=payload.validation_mode)
         # The gate above ran on this exact cfg; record that on the result (#1768).

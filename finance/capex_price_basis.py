@@ -233,28 +233,53 @@ def _escalate_in(
     for name in list(block):
         if not isinstance(name, str) or name == skip or name.lower() not in keys:
             continue
-        stated = _amount(block[name])
+        raw_val = block[name]
+        if isinstance(raw_val, (int, float)) and not isinstance(raw_val, bool):
+            if not math.isfinite(float(raw_val)):
+                raise ValueError(
+                    f"capex.price_basis cannot escalate non-finite {prefix}{name}={raw_val!r}"
+                )
+        stated = _amount(raw_val)
         if stated is not None:
             found[f"{prefix}{name}"] = stated
             block[name] = stated * factor
 
 
+def _escalate_breakdown_mapping(
+    items: Mapping[str, Any], prefix: str, factor: float, found: Dict[str, float]
+) -> Dict[str, Any]:
+    """Recursively escalate finite numeric breakdown line items, rejecting NaN/Inf."""
+    updated: Dict[str, Any] = dict(items)
+    for item, value in updated.items():
+        item_path = f"{prefix}{item}"
+        if isinstance(value, Mapping):
+            updated[item] = _escalate_breakdown_mapping(
+                value, f"{item_path}.", factor, found
+            )
+        elif isinstance(value, (int, float)) and not isinstance(value, bool):
+            numeric = float(value)
+            if not math.isfinite(numeric):
+                raise ValueError(
+                    f"capex.price_basis cannot escalate non-finite {item_path}={value!r}"
+                )
+            found[item_path] = numeric
+            updated[item] = numeric * factor
+    return updated
+
+
 def _escalate_breakdown(
     block: MutableMapping[str, Any], prefix: str, factor: float, found: Dict[str, float]
 ) -> None:
-    """Escalate the numeric ``capex.breakdown`` line items, which the readers sum."""
+    """Escalate the numeric ``capex.breakdown`` line items (including nested mappings)."""
     for name in list(block):
         if not isinstance(name, str) or name.lower() != "breakdown":
             continue
         items = block[name]
         if not isinstance(items, Mapping):
             continue
-        items = dict(items)
-        for item, value in items.items():
-            if isinstance(value, (int, float)) and not isinstance(value, bool):
-                found[f"{prefix}{name}.{item}"] = float(value)
-                items[item] = float(value) * factor
-        block[name] = items
+        block[name] = _escalate_breakdown_mapping(
+            items, f"{prefix}{name}.", factor, found
+        )
 
 
 def _escalate_technologies(
@@ -351,10 +376,12 @@ def apply_capex_price_basis(config: Mapping[str, Any]) -> Dict[str, Any]:
     factor = resolved["factor"]
     stated_raw = config["capex"].get("usd_total")
     if stated_raw is not None and (
-        isinstance(stated_raw, bool) or not isinstance(stated_raw, (int, float))
+        isinstance(stated_raw, bool)
+        or not isinstance(stated_raw, (int, float))
+        or not math.isfinite(float(stated_raw))
     ):
         raise ValueError(
-            "capex.price_basis escalates capex.usd_total, which must be a number; "
+            "capex.price_basis escalates capex.usd_total, which must be a finite number; "
             f"got {stated_raw!r}"
         )
     auto = _escalate_other_amounts(out, factor)

@@ -107,7 +107,13 @@ def p90_energy_ratio(config: Mapping[str, Any]) -> Optional[Tuple[float, float, 
     p90 = _positive(er.get("net_aep_p90_gwh"))
     if p50 is None or p90 is None:
         return None
-    return p50, p90, p90 / p50
+    ratio = p90 / p50
+    if ratio > 1.0:
+        raise ValueError(
+            f"net_aep_p90_gwh ({p90}) cannot exceed net_aep_p50_gwh ({p50}); "
+            f"got P90/P50 ratio={ratio:.6g} > 1.0"
+        )
+    return p50, p90, ratio
 
 
 def resolve_p90_basis(config: Mapping[str, Any]) -> Optional[Dict[str, Any]]:
@@ -133,6 +139,8 @@ def resolve_p90_basis(config: Mapping[str, Any]) -> Optional[Dict[str, Any]]:
     if resolved is None:
         return None
     source, sigma_pct, ratio = resolved
+    if ratio > 1.0:
+        raise ValueError(f"P90/P50 ratio must be <= 1.0; got {ratio:.6g}")
     er = _section(config, "expected_results") or {}
     p50_opt = _positive(er.get("net_aep_p50_gwh"))
     return {
@@ -157,6 +165,14 @@ def p90_production_config(config: Mapping[str, Any], ratio: float) -> Dict[str, 
     Raises:
         ValueError: When no billed capacity factor resolves.
     """
+    if (
+        isinstance(ratio, bool)
+        or not math.isfinite(float(ratio))
+        or not 0.0 < float(ratio) <= 1.0
+    ):
+        raise ValueError(
+            f"P90/P50 ratio must be a finite scalar in (0.0, 1.0]; got {ratio!r}"
+        )
     out: Dict[str, Any] = copy.deepcopy(dict(config))
     scaled = False
     for path in CAPACITY_FACTOR_PATHS:
@@ -221,7 +237,7 @@ def _cfads_map(debt: Mapping[str, Any], scale: float = 1.0) -> Dict[str, Any]:
 def _llcr(
     rows_case: Dict[str, Any],
     base_debt: Mapping[str, Any],
-    base_llcr: float,
+    base_llcr: Optional[float],
     tenor: int,
     rate: float,
 ) -> Optional[float]:
@@ -230,6 +246,8 @@ def _llcr(
     Same tenor window, fee netting and discount rate as the engine's LLCR
     (``finance.debt.layer._coverage_ratios``), so the base principal cancels.
     """
+    if base_llcr is None:
+        return None
     fee_by_row: Dict[int, float] = {}
     fees = list(base_debt.get("senior_fee_usd") or [])
     for m in base_debt.get("annual_row_debt_period_map") or []:
@@ -506,7 +524,14 @@ def recomputed_p90_downside(config: Mapping[str, Any]) -> Dict[str, Any]:
         }
     tenor = int(base_debt.get("tenor_years") or 0)
     rate = _llcr_discount_rate(config, base_debt)
-    base_llcr = float(base_debt.get("llcr") or 0.0)
+    raw_llcr = base_debt.get("llcr")
+    base_llcr: Optional[float] = (
+        float(raw_llcr)
+        if raw_llcr is not None
+        and not isinstance(raw_llcr, bool)
+        and math.isfinite(float(raw_llcr))
+        else None
+    )
     sizing = _sizing_downside(base_debt)
     sizing_rows: Optional[List[Tuple[int, float, float]]] = None
     if sizing is not None:

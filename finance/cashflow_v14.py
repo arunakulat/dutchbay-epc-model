@@ -510,7 +510,20 @@ def _prepare_cashflow_context(
 
     # Build depreciation schedule
     _split_mode = tax_config.plant_capex_share is not None
-    if capex_dep_resolved is not None and (
+    if tax_config.depreciation_method == "none":
+        depreciation_schedule = DepreciationSchedule(
+            method="none",
+            capex_base=0.0,
+            useful_life_years=0,
+            annual_amounts=[0.0] * years,
+            accumulated_depreciation=[0.0] * years,
+            book_value=[0.0] * years,
+        )
+    elif tax_config.depreciation_method != "straight_line":
+        raise ValueError(
+            f"tax.depreciation_method unsupported: {tax_config.depreciation_method}"
+        )
+    elif capex_dep_resolved is not None and (
         _split_mode or tax_config.depreciation_years > 0
     ):
         # Apply enhancement factor if enabled (to the whole base, before any split)
@@ -806,6 +819,9 @@ def calculate_single_year_cfads(
     # --- Mid-life BESS augmentation capex (cash outflow) ----------------------
     # A scheduled cell top-up is a cash outflow netted out of CFADS in its year (so it
     # depresses that year's DSCR). 0.0 without an augmentation_schedule -> byte-identical.
+    # Conservative tax basis (#920, FIND-B02A-17): mid-life BESS augmentation capex is
+    # deducted post-tax from CFADS without entering the initial tax depreciation base
+    # (no tax shield credited pending Sri Lanka tax counsel confirmation under #920).
     bess_augmentation_capex_lkr = bess_augmentation_capex_lkr_for_year(
         params.get("bess_revenue_specs"), year_index, fx_rate
     )
@@ -816,16 +832,12 @@ def calculate_single_year_cfads(
     # 0.0, the default) _hedged_usd returns exactly `value_lkr / fx_rate` — byte-identical
     # to the pre-hedge path. With a hedge, part of the flow is converted at the locked CIP
     # forward instead of the projected spot (see finance.cashflow_v14_fx._hedged_usd).
-    if fx_rate > 0.0:
-        revenue_usd = _hedged_usd(
-            revenue_lkr, fx_rate, forward_rate, hedge_ratio, spread
+    if isinstance(fx_rate, bool) or not math.isfinite(fx_rate) or fx_rate <= 0.0:
+        raise ValueError(
+            f"fx_rate must be finite and strictly positive (> 0), got {fx_rate!r}"
         )
-        cfads_usd = _hedged_usd(
-            cfads_final_lkr, fx_rate, forward_rate, hedge_ratio, spread
-        )
-    else:
-        revenue_usd = 0.0
-        cfads_usd = 0.0
+    revenue_usd = _hedged_usd(revenue_lkr, fx_rate, forward_rate, hedge_ratio, spread)
+    cfads_usd = _hedged_usd(cfads_final_lkr, fx_rate, forward_rate, hedge_ratio, spread)
 
     result: Dict[str, float] = {
         "year": float(year),
@@ -1763,6 +1775,7 @@ def build_annual_rows_efficient(
     capex_depreciable_lkr: Optional[float] = None,
     interest_expense_series: Optional[List[float]] = None,
     senior_fee_lkr_series: Optional[List[float]] = None,
+    interest_paid_series: Optional[List[float]] = None,
 ) -> List[Dict[str, float]]:
     """
     Build annual rows using batch tax calculation (build_tax_series).
@@ -1872,6 +1885,10 @@ def build_annual_rows_efficient(
         ebit_series.append(ebitda_lkr)
 
     # Step 2: Compute all taxes at once (with loss carry-forward)
+    paid_series: Optional[List[float]] = None
+    if interest_paid_series is not None:
+        paid_series = [float(v or 0.0) for v in interest_paid_series][:years]
+        paid_series += [0.0] * (years - len(paid_series))
     years_list = list(range(1, years + 1))
     tax_results = build_tax_series(
         years=years_list,
@@ -1879,6 +1896,7 @@ def build_annual_rows_efficient(
         interest_series=interest_series,
         depreciation_schedule=depreciation_schedule,
         tax_profile=tax_profile,
+        interest_paid_series=paid_series,
     )
 
     # Step 3: Combine production + tax data
@@ -1935,32 +1953,28 @@ def build_annual_rows_efficient(
         forward_rate = (
             fx_hedge.forward_curve[year_index] if fx_hedge.forward_curve else 0.0
         )
-        if fx_rate > 0.0:
-            row.update(
-                {
-                    "revenue_usd": _hedged_usd(
-                        row["revenue_lkr"],
-                        fx_rate,
-                        forward_rate,
-                        fx_hedge.hedge_ratio,
-                        fx_hedge.spread,
-                    ),
-                    "cfads_usd": _hedged_usd(
-                        cfads_final_lkr,
-                        fx_rate,
-                        forward_rate,
-                        fx_hedge.hedge_ratio,
-                        fx_hedge.spread,
-                    ),
-                }
+        if isinstance(fx_rate, bool) or not math.isfinite(fx_rate) or fx_rate <= 0.0:
+            raise ValueError(
+                f"fx_rate must be finite and strictly positive (> 0), got {fx_rate!r}"
             )
-        else:
-            row.update(
-                {
-                    "revenue_usd": 0.0,
-                    "cfads_usd": 0.0,
-                }
-            )
+        row.update(
+            {
+                "revenue_usd": _hedged_usd(
+                    row["revenue_lkr"],
+                    fx_rate,
+                    forward_rate,
+                    fx_hedge.hedge_ratio,
+                    fx_hedge.spread,
+                ),
+                "cfads_usd": _hedged_usd(
+                    cfads_final_lkr,
+                    fx_rate,
+                    forward_rate,
+                    fx_hedge.hedge_ratio,
+                    fx_hedge.spread,
+                ),
+            }
+        )
 
         rows.append(row)
 

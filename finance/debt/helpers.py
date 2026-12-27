@@ -154,9 +154,26 @@ def _npv(cashflows: Sequence[float], rate: float) -> float:
     return pv
 
 
-def _rate_decimal(value: Any, default: float = 0.0) -> float:
-    """Normalize a percentage or decimal interest-rate input."""
-    raw = _as_float(value, default)
+def _rate_decimal(
+    value: Any, default: float = 0.0, *, explicit_pct: bool = False
+) -> float:
+    """Normalize an interest-rate input, rejecting bool/NaN/Inf and the 1.0 cliff on dual-scale fields."""
+    if value is None:
+        return default
+    if isinstance(value, bool) or type(value).__name__ in ("bool", "bool_"):
+        raise ValueError(f"Interest rate cannot be boolean ({value!r})")
+    raw = _as_float(value, None)
+    if raw is None or not math.isfinite(raw) or raw < 0.0 or raw > 100.0:
+        raise ValueError(
+            f"Interest rate must be a finite number in [0, 100]; got {value!r}"
+        )
+    if explicit_pct:
+        return raw / 100.0
+    if raw == 1.0:
+        raise ValueError(
+            "Ambiguous interest rate 1.0 at the decimal/percent cliff "
+            "(use 0.01 or explicit *_pct: 1.0 for 1%/yr, or 100.0 for 100%/yr)."
+        )
     return raw / 100.0 if raw > 1.0 else raw
 
 

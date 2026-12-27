@@ -5,7 +5,7 @@ import math
 from typing import Any, Dict, List, Tuple
 
 from .cashflow_v14_contracts import FxHedge
-from .cashflow_v14_utils import _as_float_or_none, _pct_to_decimal, get_nested
+from .cashflow_v14_utils import _pct_to_decimal, get_nested
 
 logger = logging.getLogger(__name__)
 
@@ -390,8 +390,25 @@ def _resolve_fx_hedge(
     if not isinstance(fx_cfg, dict):
         return FxHedge()
 
-    hedge_ratio = _as_float_or_none(fx_cfg.get("hedge_ratio")) or 0.0
-    spread_bps = _as_float_or_none(fx_cfg.get("spread_bps")) or 0.0
+    raw_hr = fx_cfg.get("hedge_ratio")
+    if raw_hr is None:
+        hedge_ratio = 0.0
+    else:
+        hedge_ratio = _coerce_real_float(raw_hr, field="fx.hedge_ratio")
+        if not 0.0 <= hedge_ratio <= 1.0:
+            raise ValueError(
+                f"fx.hedge_ratio must be a decimal in [0.0, 1.0]; got {raw_hr!r}"
+            )
+
+    raw_sb = fx_cfg.get("spread_bps")
+    if raw_sb is None:
+        spread_bps = 0.0
+    else:
+        spread_bps = _coerce_real_float(raw_sb, field="fx.spread_bps")
+        if spread_bps < 0.0:
+            raise ValueError(
+                f"fx.spread_bps must be non-negative (>= 0.0); got {raw_sb!r}"
+            )
 
     if hedge_ratio <= 0.0:
         # Null hedge: pure-spot path, byte-identical. spread is inert without a hedge.

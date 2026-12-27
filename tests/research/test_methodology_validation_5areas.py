@@ -153,13 +153,13 @@ def _analyzer() -> TailRiskAnalyzer:
 def test_cvar_equals_acerbi_tasche_tail_mean() -> None:
     """CVaR/ES(95%) is the mean of the worst 5% of trials (Acerbi–Tasche definition).
 
-    On 1..100 the 5th-percentile VaR is the 6th order statistic (=6) and the ES is the
+    On 1..100 the 5th-percentile VaR is the 5th order statistic (=5) and the ES is the
     mean of the five worst (=3). Deterministic, so this pins the estimator to the
     published definition exactly (no sampling noise, no self-reference).
     """
     returns = np.arange(1, 101, dtype=float)
     result = _analyzer().calculate_var_cvar(returns, "project_irr")
-    assert result.var == pytest.approx(6.0)
+    assert result.var == pytest.approx(5.0)
     assert result.cvar == pytest.approx(np.mean([1.0, 2.0, 3.0, 4.0, 5.0]))
 
 

@@ -74,7 +74,7 @@ import math
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Mapping, Optional, Tuple
 
-from .bess_lcos import LcosResult, compute_lcos, resolve_lcos_specs
+from .bess_lcos import LcosResult, resolve_lcos_specs
 from .bess_revenue import (
     _DEFAULT_ROUND_TRIP_EFFICIENCY,
     bess_augmentation_capex_lkr_for_year,
@@ -163,14 +163,23 @@ def _optional_ratio(
 def bess_economics_requested(config: Mapping[str, Any]) -> bool:
     """True iff the scenario opts INTO the standalone-BESS economics analysis (default-off).
 
-    The opt-in is an explicit ``bess_economics.enabled: true``. Absent the block, or the flag
-    not truthy, this returns ``False`` and :func:`compute_bess_project_economics` refuses to
-    run — so no committed scenario (which carries no such block) is ever touched.
+    The opt-in is an explicit ``bess_economics.enabled: true``. Absent the block, or ``enabled``
+    absent/``None``/``False``, this returns ``False`` and :func:`compute_bess_project_economics`
+    refuses to run — so no committed scenario (which carries no such block) is ever touched.
+    Non-boolean ``enabled`` values (such as ``"false"`` or ``0``) raise ``ValueError``.
     """
     block = config.get(_ECONOMICS_BLOCK)
     if not isinstance(block, Mapping):
         return False
-    return bool(block.get(_ENABLED_KEY))
+    raw_enabled = block.get(_ENABLED_KEY)
+    if raw_enabled is None:
+        return False
+    if not isinstance(raw_enabled, bool):
+        raise ValueError(
+            f"{_ECONOMICS_BLOCK}.{_ENABLED_KEY}={raw_enabled!r} must be a strict boolean "
+            "(true or false)."
+        )
+    return raw_enabled
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -268,7 +277,16 @@ def resolve_landed_capex(
         field_name="optional_warranty_usd",
         default=0.0,
     )
-    warranty_dutiable = bool(capex.get("warranty_is_dutiable"))
+    raw_warranty_dutiable = capex.get("warranty_is_dutiable")
+    if raw_warranty_dutiable is None:
+        warranty_dutiable = False
+    elif isinstance(raw_warranty_dutiable, bool):
+        warranty_dutiable = raw_warranty_dutiable
+    else:
+        raise ValueError(
+            f"{blk}.warranty_is_dutiable={raw_warranty_dutiable!r} must be a strict boolean "
+            "(true or false)."
+        )
 
     notes: List[str] = []
     dutiable_base = equipment_usd + freight_usd
@@ -719,6 +737,8 @@ def compute_bess_project_economics(
         opex_series: List[float] = []
         charging_series: List[float] = []
         aug_series: List[float] = []
+        warranty_series: List[float] = []
+        discharge_series: List[float] = []
         cashflow = [-landed.landed_capex_lkr]
         cashflow_usd = [-landed.landed_capex_usd]
         fx_series: List[float] = []
@@ -740,6 +760,8 @@ def compute_bess_project_economics(
             opex_series.append(opex)
             charging_series.append(charge_cost)
             aug_series.append(aug)
+            warranty_series.append(warranty)
+            discharge_series.append(discharge_mwh)
             flow_lkr = revenue - opex - charge_cost - aug - warranty
             cashflow.append(flow_lkr)
             cashflow_usd.append(flow_lkr / fx_year)
@@ -748,11 +770,93 @@ def compute_bess_project_economics(
         irr_usd = irr(cashflow_usd)
         npv_usd = npv(discount_rate, cashflow_usd)
         irr_lkr = irr(cashflow)
-        lcos_res: Optional[LcosResult] = None
-        if name in lcos_by_tech:
-            lcos_res = compute_lcos(
-                lcos_by_tech[name], wacc=discount_rate, project_years=project_years
+        base_lcos_spec = lcos_by_tech.get(name)
+        salvage_usd = base_lcos_spec.salvage_usd if base_lcos_spec is not None else 0.0
+        eff_rte = (
+            charging.round_trip_efficiency
+            if charging is not None
+            else (
+                base_lcos_spec.round_trip_efficiency
+                if base_lcos_spec is not None
+                else _DEFAULT_ROUND_TRIP_EFFICIENCY
             )
+        )
+        pv_capex_usd = float(landed.landed_capex_usd)
+        pv_opex_usd = float(
+            npv(
+                discount_rate,
+                [
+                    0.0,
+                    *(
+                        (opex_y + warr_y) / fx_y
+                        for opex_y, warr_y, fx_y in zip(
+                            opex_series, warranty_series, fx_series, strict=True
+                        )
+                    ),
+                ],
+            )
+        )
+        pv_charging_usd = float(
+            npv(
+                discount_rate,
+                [
+                    0.0,
+                    *(
+                        chg_y / fx_y
+                        for chg_y, fx_y in zip(charging_series, fx_series, strict=True)
+                    ),
+                ],
+            )
+        )
+        pv_aug_usd = float(
+            npv(
+                discount_rate,
+                [
+                    0.0,
+                    *(
+                        aug_y / fx_y
+                        for aug_y, fx_y in zip(aug_series, fx_series, strict=True)
+                    ),
+                ],
+            )
+        )
+        pv_salvage_usd = float(
+            npv(discount_rate, [0.0] * horizon + [float(salvage_usd)])
+        )
+        pv_costs_usd = (
+            pv_capex_usd + pv_opex_usd + pv_charging_usd + pv_aug_usd - pv_salvage_usd
+        )
+        pv_discharged_mwh = float(npv(discount_rate, [0.0, *discharge_series]))
+        lcos_notes: List[str] = [
+            "aligned to standalone BESS project economics basis: landed capex, "
+            "USD-translated O&M/warranty draws, charging cost (when enabled), "
+            "augmentation capex, and nameplate x discharge_cycles_per_year x SoH energy."
+        ]
+        if pv_discharged_mwh > 0.0:
+            lcos_val: Optional[float] = pv_costs_usd / pv_discharged_mwh
+        else:
+            lcos_val = None
+            lcos_notes.append(
+                "present value of discharged energy is zero — LCOS is undefined."
+            )
+        lcos_res: Optional[LcosResult] = LcosResult(
+            technology=name,
+            revenue_model=str(spec.get("model", "capacity_charge")),
+            lcos_usd_per_mwh=lcos_val,
+            pv_costs_usd=pv_costs_usd,
+            pv_discharged_mwh=pv_discharged_mwh,
+            pv_capex_usd=pv_capex_usd,
+            pv_opex_usd=pv_opex_usd,
+            pv_augmentation_usd=pv_aug_usd,
+            pv_salvage_usd=pv_salvage_usd,
+            wacc=float(discount_rate),
+            horizon_years=horizon,
+            depth_of_discharge=1.0,
+            round_trip_efficiency=float(eff_rte),
+            cycles_per_year=float(discharge_cycles),
+            notes=tuple(lcos_notes),
+            pv_charging_usd=pv_charging_usd,
+        )
 
         notes = [
             "STANDALONE, OPT-IN analysis: the battery as its own project, separate from "

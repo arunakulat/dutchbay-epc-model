@@ -73,11 +73,12 @@ def test_as_float_handles_bad_text_with_default() -> None:
 
 
 def test_normalise_percent_none_returns_default() -> None:
-    """An un-coercible value yields the default (the None branch)."""
-    assert mod._normalise_percent("garbage", 42.0) == 42.0
-    # decimal fraction is scaled to percent points
-    assert mod._normalise_percent(0.25, 10.0) == 25.0
-    # already-percent value is passed through
+    """None yields the default; explicit percentage points in [0, 100] are preserved without cliff scaling."""
+    assert mod._normalise_percent(None, 42.0) == 42.0
+    with pytest.raises(ValueError, match="percentage"):
+        mod._normalise_percent("garbage", 42.0)
+    assert mod._normalise_percent(0.25, 10.0) == 0.25
+    assert mod._normalise_percent(1.0, 10.0) == 1.0
     assert mod._normalise_percent(73.0, 10.0) == 73.0
 
 

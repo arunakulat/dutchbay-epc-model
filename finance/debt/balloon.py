@@ -221,11 +221,43 @@ def _balloon_resolution_path(
 
     maturity = _maturity_period_index(debt_service_total, construction_periods)
     if maturity >= n:
-        # No post-maturity period to resolve into → collapse to a terminal bullet in
-        # the last scheduled period, which already carries the balance and its fee.
-        if n > 0:
-            resolution[n - 1] = float(balloon)
-        return _path(0.0)
+        if treatment == "refinance":
+            periods = max(1, int(refi_tenor_years))
+            raise ValueError(
+                f"refinance tenor of {periods} years runs past the modelled timeline: the "
+                f"balloon falls due in period {maturity} of {n}, leaving {n - maturity} "
+                "periods; shorten constraints.refinancing.refinance_tenor_years"
+            )
+        if treatment == "bullet":
+            if n > 0:
+                resolution[n - 1] = float(balloon)
+            return _path(0.0)
+        # cash_sweep at terminal maturity: scheduled service and senior fee on the last
+        # period were already billed in the base schedule, so only surplus cash remaining
+        # in the terminal period can sweep principal; any shortfall remains in residual.
+        if n <= 0:
+            return _path(float(balloon))
+        p_term = n - 1
+        raw_sweep = (
+            sweep_cash[p_term]
+            if (sweep_cash is not None and p_term < len(sweep_cash))
+            else None
+        )
+        if raw_sweep is not None:
+            avail_term = max(0.0, float(raw_sweep))
+        else:
+            cfads_term = (
+                _as_float(cfads_ext[p_term], 0.0) if p_term < len(cfads_ext) else 0.0
+            )
+            sched_svc = (
+                _as_float(debt_service_total[p_term], 0.0)
+                if p_term < len(debt_service_total)
+                else 0.0
+            )
+            avail_term = max(0.0, cfads_term - sched_svc - fee_rate * float(balloon))
+        swept = min(float(balloon), avail_term)
+        resolution[p_term] = swept
+        return _path(max(0.0, float(balloon) - swept))
 
     def _carry(
         p: int,

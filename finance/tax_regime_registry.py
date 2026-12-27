@@ -1154,9 +1154,9 @@ class AnnualTaxLedgerRow:
     - ``total_tax_and_levy_cash_outflow`` equals ``cash_tax_payable + wht_interest +
       wht_dividends + wht_services + indirect_tax_non_recoverable``.
     - ``gross_cit`` includes any ``holiday_clawback_tax`` charged in a breach year.
-    - ``closing_credit_carryforward_pool`` and disallowed-interest carryforward
-      vintages expire silently upon reaching their statutory window without
-      separate ``credit_expired`` or ``interest_expired`` ledger columns.
+    - ``disallowed_interest_expired``, ``closing_disallowed_interest_pool``, and
+      ``credit_expired`` explicitly record expired carryforwards and closing pools so
+      statutory carryforward conservation is auditable without silent expiry.
     """
 
     year: int
@@ -1183,6 +1183,9 @@ class AnnualTaxLedgerRow:
     holiday_clawback_tax: Fraction = _ZERO
     closing_credit_carryforward_pool: Fraction = _ZERO
     applied_cit_rate: Fraction | None = None
+    disallowed_interest_expired: Fraction = _ZERO
+    closing_disallowed_interest_pool: Fraction = _ZERO
+    credit_expired: Fraction = _ZERO
 
     def __post_init__(self) -> None:
         _require_strict_int(self.year, "year")
@@ -1212,6 +1215,9 @@ class AnnualTaxLedgerRow:
             "holiday_clawback_tax",
             "closing_credit_carryforward_pool",
             "indirect_tax_non_recoverable",
+            "disallowed_interest_expired",
+            "closing_disallowed_interest_pool",
+            "credit_expired",
         ):
             _require_fraction(getattr(self, non_neg), non_neg, non_negative=True)
         if self.applied_cit_rate is not None:
@@ -1260,6 +1266,13 @@ class AnnualTaxLedgerRow:
             "total_tax_and_levy_cash_outflow": format_exact_rational(
                 self.total_tax_and_levy_cash_outflow
             ),
+            "disallowed_interest_expired": format_exact_rational(
+                self.disallowed_interest_expired
+            ),
+            "closing_disallowed_interest_pool": format_exact_rational(
+                self.closing_disallowed_interest_pool
+            ),
+            "credit_expired": format_exact_rational(self.credit_expired),
         }
 
     @classmethod
@@ -1293,7 +1306,22 @@ class AnnualTaxLedgerRow:
                 "total_tax_and_levy_cash_outflow",
             }
         )
-        _require_exact_keys(data, required=expected, label="AnnualTaxLedgerRow")
+        optional_expiry = frozenset(
+            {
+                "disallowed_interest_expired",
+                "closing_disallowed_interest_pool",
+                "credit_expired",
+            }
+        )
+        if not isinstance(data, Mapping):
+            raise TaxRegimeError("AnnualTaxLedgerRow must be a mapping")
+        keys = set(data.keys())
+        missing = sorted(expected - keys)
+        extra = sorted(keys - (expected | optional_expiry))
+        if missing or extra:
+            raise TaxRegimeError(
+                f"AnnualTaxLedgerRow key mismatch: missing={missing}, unexpected={extra}"
+            )
         raw_rate = data["applied_cit_rate"]
         applied_rate = (
             None
@@ -1308,6 +1336,14 @@ class AnnualTaxLedgerRow:
             **{
                 k: _require_canonical_fraction_str(data[k], f"annual_row.{k}")
                 for k in expected - {"year", "applied_cit_rate"}
+            },
+            **{
+                k: (
+                    _require_canonical_fraction_str(data[k], f"annual_row.{k}")
+                    if k in data
+                    else _ZERO
+                )
+                for k in optional_expiry
             },
         )
 
@@ -2006,6 +2042,7 @@ def verify_tax_schedule_result(
     accumulated_holiday_relief = _ZERO
     holiday_breached = False
     opening_loss_pool = _ZERO
+    opening_int_pool = _ZERO
     for row in result.annual_rows:
         pre = row.ebitda - row.deductible_interest - row.tax_depreciation
         pre_loss_profit = max(_ZERO, pre - row.enhanced_allowance)
@@ -2024,9 +2061,12 @@ def verify_tax_schedule_result(
                 raise TaxRegimeError(
                     f"year {row.year} LK adapter must not carry holiday_clawback_tax"
                 )
-            if row.closing_credit_carryforward_pool != _ZERO:
+            if (
+                row.closing_credit_carryforward_pool != _ZERO
+                or row.credit_expired != _ZERO
+            ):
                 raise TaxRegimeError(
-                    f"year {row.year} LK adapter must not carry closing_credit_carryforward_pool"
+                    f"year {row.year} LK adapter must not carry closing_credit_carryforward_pool or credit_expired"
                 )
             if row.cash_tax_payable < _ZERO:
                 raise TaxRegimeError(
@@ -2046,13 +2086,53 @@ def verify_tax_schedule_result(
                 raise TaxRegimeError(
                     f"year {row.year} parametric regime must not carry enhanced_allowance"
                 )
-            if rules.ebitda_interest_cap_fraction is None and (
-                row.disallowed_interest != _ZERO
-                or row.deductible_interest != row.interest_expense
-            ):
-                raise TaxRegimeError(
-                    f"year {row.year} uncapped interest regime disagrees with interest_expense"
+            if rules.ebitda_interest_cap_fraction is None:
+                if (
+                    row.disallowed_interest != _ZERO
+                    or row.deductible_interest != row.interest_expense
+                    or row.disallowed_interest_expired != _ZERO
+                    or row.closing_disallowed_interest_pool != _ZERO
+                ):
+                    raise TaxRegimeError(
+                        f"year {row.year} uncapped interest regime disagrees with interest_expense"
+                    )
+            else:
+                if (
+                    rules.disallowed_interest_carryforward_years is None
+                    and row.disallowed_interest_expired != _ZERO
+                ):
+                    raise TaxRegimeError(
+                        f"year {row.year} disallowed_interest_expired must be 0 for indefinite carryforward"
+                    )
+                if row.disallowed_interest_expired > opening_int_pool:
+                    raise TaxRegimeError(
+                        f"year {row.year} disallowed_interest_expired exceeds opening disallowed-interest pool"
+                    )
+                int_limit = max(_ZERO, row.ebitda) * rules.ebitda_interest_cap_fraction
+                expected_cur_ded = min(row.interest_expense, int_limit)
+                expected_cur_denial = row.interest_expense - expected_cur_ded
+                if row.disallowed_interest != expected_cur_denial:
+                    raise TaxRegimeError(
+                        f"year {row.year} disallowed_interest ({row.disallowed_interest}) "
+                        f"!= EBITDA-cap denial ({expected_cur_denial})"
+                    )
+                avail_prior_int = opening_int_pool - row.disallowed_interest_expired
+                expected_prior_ded = min(avail_prior_int, int_limit - expected_cur_ded)
+                expected_deductible = expected_cur_ded + expected_prior_ded
+                if row.deductible_interest != expected_deductible:
+                    raise TaxRegimeError(
+                        f"year {row.year} deductible_interest ({row.deductible_interest}) "
+                        f"!= EBITDA-capped deductible interest ({expected_deductible})"
+                    )
+                expected_closing_int = (
+                    avail_prior_int - expected_prior_ded + expected_cur_denial
                 )
+                if row.closing_disallowed_interest_pool != expected_closing_int:
+                    raise TaxRegimeError(
+                        f"year {row.year} closing_disallowed_interest_pool "
+                        f"({row.closing_disallowed_interest_pool}) != conserved ({expected_closing_int})"
+                    )
+                opening_int_pool = row.closing_disallowed_interest_pool
             if row.applied_cit_rate not in (
                 rules.statutory_cit_rate,
                 rules.holiday_cit_rate,
@@ -2136,9 +2216,14 @@ def verify_tax_schedule_result(
             if not rules.credits_enabled and (
                 row.tax_credits_applied != _ZERO
                 or row.closing_credit_carryforward_pool != _ZERO
+                or row.credit_expired != _ZERO
             ):
                 raise TaxRegimeError(
                     f"year {row.year} tax credits not enabled for this regime"
+                )
+            if rules.credit_carryforward_years is None and row.credit_expired != _ZERO:
+                raise TaxRegimeError(
+                    f"year {row.year} credit_expired must be 0 for indefinite credit carryforward"
                 )
             if result.credit_monetization_mode == "none" and (
                 row.tax_credits_applied != _ZERO
@@ -2495,6 +2580,11 @@ class SriLankaStatutoryTaxRegime:
                         + wht_services
                         + indirect
                     ),
+                    disallowed_interest_expired=native.financial_cost.expired,
+                    closing_disallowed_interest_pool=sum(
+                        (v for _, v in native.financial_cost.closing_vintages), _ZERO
+                    ),
+                    credit_expired=_ZERO,
                 )
             )
 
@@ -2620,7 +2710,12 @@ class ParametricCorporateTaxRegime:
         annual_rows: list[AnnualTaxLedgerRow] = []
         for p in tax_input.periods:
             y = p.year
-            dep_basis = p.capex_addition * basis_factor
+            indirect = (
+                p.capex_addition * rules.indirect_non_recoverable_levy_rate_on_capex
+            )
+            # Capitalize non-recoverable capex levies into the depreciable acquisition
+            # cost basis (IAS 16.16(a), consistent with lk_statutory_ledger.py).
+            dep_basis = (p.capex_addition + indirect) * basis_factor
             if rules.depreciation_method == "straight_line":
                 life = rules.straight_line_life_years
                 if life is None:
@@ -2664,6 +2759,14 @@ class ParametricCorporateTaxRegime:
 
             # Interest barrier (e.g. ATAD Art. 4 / CIR / §163(j))
             int_window = rules.disallowed_interest_carryforward_years
+            int_expired = sum(
+                (
+                    amt
+                    for orig, amt in int_pool
+                    if int_window is not None and y - orig > int_window
+                ),
+                _ZERO,
+            )
             live_int = [
                 (orig, amt)
                 for orig, amt in int_pool
@@ -2690,6 +2793,7 @@ class ParametricCorporateTaxRegime:
                 if cur_denial > _ZERO:
                     next_int.append((y, cur_denial))
                 int_pool = next_int
+            closing_int_pool = sum((amt for _, amt in int_pool), _ZERO)
             deductible_interest = cur_ded + prior_ded
 
             # Loss carryforward pool & cap
@@ -2772,6 +2876,14 @@ class ParametricCorporateTaxRegime:
                     earned_credit = p.generation_mwh * unit_rate
 
             cred_window = rules.credit_carryforward_years
+            cred_expired = sum(
+                (
+                    amt
+                    for orig, amt in credit_pool
+                    if cred_window is not None and y - orig > cred_window
+                ),
+                _ZERO,
+            )
             live_cred = [
                 (orig, amt)
                 for orig, amt in credit_pool
@@ -2819,9 +2931,6 @@ class ParametricCorporateTaxRegime:
                 wht.service_wht_rate,
                 gross_up=rules.wht_gross_up_enabled,
             )
-            indirect = (
-                p.capex_addition * rules.indirect_non_recoverable_levy_rate_on_capex
-            )
             annual_rows.append(
                 AnnualTaxLedgerRow(
                     year=y,
@@ -2854,6 +2963,9 @@ class ParametricCorporateTaxRegime:
                         + wht_services
                         + indirect
                     ),
+                    disallowed_interest_expired=int_expired,
+                    closing_disallowed_interest_pool=closing_int_pool,
+                    credit_expired=cred_expired,
                 )
             )
 

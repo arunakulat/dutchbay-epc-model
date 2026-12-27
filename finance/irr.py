@@ -61,8 +61,34 @@ _PROJECT_IRR_RATE_TOL = 1e-10
 
 
 def _normalize_cashflows(cashflows: Iterable[float]) -> List[float]:
-    """Return cashflows as a list of floats, coercing numerics to float."""
-    return [float(x) for x in cashflows]
+    """Return cashflows as a list of floats, rejecting boolean elements."""
+    out: List[float] = []
+    for idx, x in enumerate(cashflows):
+        if isinstance(x, bool) or (
+            type(x).__name__ in ("bool", "bool_")
+            and type(x).__module__.startswith("numpy")
+        ):
+            raise ValueError(f"cashflows[{idx}] must be numeric, not bool ({x!r})")
+        out.append(float(x))
+    return out
+
+
+def _validate_solver_bounds(lower_bound: Any, upper_bound: Any) -> Tuple[float, float]:
+    """Validate IRR/XIRR bisection bounds: both finite > -1.0 and ``lo < hi``."""
+    lo = _validate_discount_rate(lower_bound, name="lower_bound")
+    hi = _validate_discount_rate(upper_bound, name="upper_bound")
+    if lo >= hi:
+        raise ValueError(
+            f"lower_bound ({lo}) must be strictly less than upper_bound ({hi})"
+        )
+    return lo, hi
+
+
+def _near_zero_has_trivial_root(cfs: Sequence[float]) -> bool:
+    """Return True iff an all-near-zero series is identically zero or changes sign."""
+    if all(cf == 0.0 for cf in cfs):
+        return True
+    return any(cf < 0.0 for cf in cfs) and any(cf > 0.0 for cf in cfs)
 
 
 def _all_near_zero(cashflows: Sequence[float], tol: float = 1e-12) -> bool:
@@ -208,10 +234,11 @@ def npv(rate: float, cashflows: Sequence[float]) -> float:
     All intermediate calculations use float64 for precision.
     """
     r = _validate_discount_rate(rate, name="rate")
+    cfs = _normalize_cashflows(cashflows)
 
     total = 0.0
-    for t, cf in enumerate(cashflows):
-        total += _discounted(float(cf), 1.0 + r, float(t))
+    for t, cf in enumerate(cfs):
+        total += _discounted(cf, 1.0 + r, float(t))
     return total
 
 
@@ -247,17 +274,17 @@ def irr(
     - Returns None for empty series or when no sign change exists
     - Hybrid approach: library first (performance), bisection fallback (robustness)
     """
+    lo, hi = _validate_solver_bounds(
+        lower_bound if lower_bound is not None else _DEFAULT_IRR_LOWER_BOUND,
+        upper_bound if upper_bound is not None else _DEFAULT_IRR_UPPER_BOUND,
+    )
     cfs = _normalize_cashflows(cashflows)
 
     if not cfs:
         return None
     if _all_near_zero(cfs):
-        # Economically flat – treat as 0% return
-        return 0.0
-
-    # Use provided bounds or fall back to module defaults
-    lo = float(lower_bound) if lower_bound is not None else _DEFAULT_IRR_LOWER_BOUND
-    hi = float(upper_bound) if upper_bound is not None else _DEFAULT_IRR_UPPER_BOUND
+        # Economically flat – return 0% only if identically zero or sign-changing.
+        return 0.0 if _near_zero_has_trivial_root(cfs) else None
 
     # First attempt: library IRR (fast when it works)
     try:
@@ -323,11 +350,11 @@ def _irr_bisect(
     upper_bound: float = _DEFAULT_IRR_UPPER_BOUND,
 ) -> Optional[float]:
     """Bisection solver for IRR with configurable bounds. Internal use only."""
+    lo, hi = _validate_solver_bounds(lower_bound, upper_bound)
     if not cashflows:
         return None
 
     cfs = _normalize_cashflows(cashflows)
-    lo, hi = float(lower_bound), float(upper_bound)
 
     f_lo = npv(lo, cfs)
     f_hi = npv(hi, cfs)
@@ -405,7 +432,9 @@ def xnpv(rate: float, cashflows: Sequence[float], dates: Sequence[datetime]) -> 
 
     Note
     ----
-    Yearfraction uses ACT/365.25 convention (accounts for leap years).
+    Yearfraction uses ACT/365.25 convention (accounts for leap years) and
+    whole-day ``(date - t0).days`` arithmetic (sub-day ``datetime`` deltas are
+    truncated to whole elapsed 24-hour days).
     """
     if len(cashflows) != len(dates):
         raise ValueError("Cashflows and dates must have same length")
@@ -435,20 +464,22 @@ def xirr(
 ) -> Optional[float]:
     """Date-adjusted Internal Rate of Return (XIRR) with configurable bounds.
 
-    Uses bisection method for reliability with irregular dates.
+    Uses bisection method for reliability with irregular dates under the
+    ACT/365.25 day-count convention with whole-day ``(date - t0).days``
+    truncation (matching :func:`xnpv`).
     """
     if len(cashflows) != len(dates):
         raise ValueError("Cashflows and dates must have same length")
 
+    lo, hi = _validate_solver_bounds(
+        lower_bound if lower_bound is not None else _DEFAULT_IRR_LOWER_BOUND,
+        upper_bound if upper_bound is not None else _DEFAULT_XIRR_UPPER_BOUND,
+    )
     cfs = _normalize_cashflows(cashflows)
     if not cfs:
         return None
     if _all_near_zero(cfs):
-        return 0.0
-
-    # Use provided bounds or fall back to module defaults
-    lo = float(lower_bound) if lower_bound is not None else _DEFAULT_IRR_LOWER_BOUND
-    hi = float(upper_bound) if upper_bound is not None else _DEFAULT_XIRR_UPPER_BOUND
+        return 0.0 if _near_zero_has_trivial_root(cfs) else None
 
     try:
         return _xirr_bisect(cfs, dates, lower_bound=lo, upper_bound=hi)
@@ -485,7 +516,7 @@ def _xirr_bisect(
     upper_bound: float = _DEFAULT_XIRR_UPPER_BOUND,
 ) -> Optional[float]:
     """Bisection solver for XIRR with configurable bounds. Internal use only."""
-    lo, hi = float(lower_bound), float(upper_bound)
+    lo, hi = _validate_solver_bounds(lower_bound, upper_bound)
 
     npv_lo = xnpv(lo, cashflows, dates)
     npv_hi = xnpv(hi, cashflows, dates)

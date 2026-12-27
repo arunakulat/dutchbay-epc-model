@@ -57,10 +57,12 @@ EXTERNAL CONTRACT
 from __future__ import annotations
 
 import logging
+import math
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Optional, Tuple
 
+from analytics.core.strict_validation import is_boolean_scalar, require_finite_real
 from finance.cashflow_v14_tax import (
     _get_tax_rate_with_compat,
     _lookup_case_insensitive,
@@ -145,27 +147,72 @@ _ENGINE_TAX_RATE_KEYS = (
 )
 
 
-def _resolve_wacc_tax_rate(config: Dict[str, Any], wacc_cfg: Dict[str, Any]) -> Any:
-    """Return the WACC tax rate, or ``None`` when the scenario declares none.
+def _wacc_legacy_rate_to_decimal(
+    raw: Any, *, field: str, allow_negative: bool = False
+) -> float:
+    """Convert a legacy dual-scale WACC rate to decimal, rejecting bool/NaN/Inf and the 1.0 cliff."""
+    if is_boolean_scalar(raw):
+        raise ValueError(f"Invalid {field}: boolean {raw!r} is not a rate")
+    val = _as_float_or_none(raw)
+    if val is None or not math.isfinite(val):
+        raise ValueError(f"Invalid {field}: {raw!r}")
+    if not allow_negative and val < 0.0:
+        raise ValueError(f"Invalid {field}: {raw!r}")
+    if abs(val) > 100.0:
+        raise ValueError(
+            f"Percentage value out of range [-100, 100] for {field}: {raw!r}"
+        )
+    if abs(val) == 1.0:
+        raise ValueError(
+            f"Ambiguous {field}={raw!r} at the 1.0 decimal/percent cliff "
+            f"(use 0.01 or explicit {field}_pct: 1.0 for 1%, or 100.0 for 100%)."
+        )
+    dec = _pct_to_decimal(val)
+    assert dec is not None
+    return dec
 
-    Precedence: ``wacc.tax_rate`` (WACC-specific override, decimal or percent),
-    then the jurisdiction pack, then the scenario ``tax`` section read through
-    the cash-flow engine's own resolver (``_get_tax_rate_with_compat``), so the
-    WACC tax shield and the cash-flow tax use one rate (#2331). The engine
-    resolver returns a decimal; ``wacc.tax_rate`` is returned raw for the
-    caller's ``_pct_to_decimal`` normalisation.
-    """
+
+def _wacc_explicit_pct_to_decimal(
+    raw: Any, *, field: str, allow_negative: bool = False
+) -> float:
+    """Convert an explicit ``*_pct`` WACC rate in percentage points to decimal."""
+    if is_boolean_scalar(raw):
+        raise ValueError(f"Invalid {field}: boolean {raw!r} is not a percentage")
+    val = _as_float_or_none(raw)
+    if val is None or not math.isfinite(val):
+        raise ValueError(f"Invalid {field}: {raw!r}")
+    if not allow_negative and val < 0.0:
+        raise ValueError(f"Invalid {field}: {raw!r}")
+    if abs(val) > 100.0:
+        raise ValueError(
+            f"Percentage value out of range [-100, 100] for {field}: {raw!r}"
+        )
+    return val / 100.0
+
+
+def _resolve_wacc_tax_rate_with_scale(
+    config: Dict[str, Any], wacc_cfg: Dict[str, Any]
+) -> Tuple[Any, str]:
+    """Return ``(raw_value, scale)`` where ``scale`` is ``'pct'``, ``'legacy'``, ``'decimal'``, or ``'none'``."""
+    if wacc_cfg.get("tax_rate_pct") is not None:
+        return wacc_cfg.get("tax_rate_pct"), "pct"
     raw = wacc_cfg.get("tax_rate")
     if raw is not None:
-        return raw
+        return raw, "legacy"
     if declared_project_jurisdiction(config) is not None:
-        return resolve_direct_tax_from_pack(config).corporate_tax_rate
+        return resolve_direct_tax_from_pack(config).corporate_tax_rate, "decimal"
     tax = _lookup_case_insensitive(config, "tax")
     if isinstance(tax, Mapping) and any(
         _lookup_case_insensitive(tax, key) is not None for key in _ENGINE_TAX_RATE_KEYS
     ):
-        return _get_tax_rate_with_compat(tax)
-    return None
+        return _get_tax_rate_with_compat(tax), "decimal"
+    return None, "none"
+
+
+def _resolve_wacc_tax_rate(config: Dict[str, Any], wacc_cfg: Dict[str, Any]) -> Any:
+    """Return the WACC tax rate, or ``None`` when the scenario declares none."""
+    val, _ = _resolve_wacc_tax_rate_with_scale(config, wacc_cfg)
+    return val
 
 
 def _parse_prudential_spread_bps(raw: Any) -> int:
@@ -194,8 +241,17 @@ def _parse_prudential_spread_bps(raw: Any) -> int:
             "wacc.prudential_spread_bps, in basis points (0 for none)"
         )
 
+    if is_boolean_scalar(raw):
+        raise ValueError(f"Invalid prudential_spread_bps type: bool ({raw!r})")
+
     # Numeric types
-    if isinstance(raw, (int, float)):
+    if isinstance(raw, int):
+        return int(raw)
+    if isinstance(raw, float):
+        if not math.isfinite(raw) or not raw.is_integer():
+            raise ValueError(
+                f"Invalid prudential_spread_bps: expected integer basis points, got {raw!r}"
+            )
         return int(raw)
 
     # String formats
@@ -213,6 +269,10 @@ def _parse_prudential_spread_bps(raw: Any) -> int:
             val = float(s)
         except ValueError:
             raise ValueError(f"Invalid prudential_spread_bps: {raw!r}") from None
+        if not math.isfinite(val) or not val.is_integer():
+            raise ValueError(
+                f"Invalid prudential_spread_bps: expected integer basis points, got {raw!r}"
+            )
         return int(val)
 
     raise ValueError(f"Invalid prudential_spread_bps type: {type(raw).__name__}")
@@ -276,7 +336,13 @@ def calculate_real_wacc(
 
     WACC_real = [(1 + WACC_nominal) / (1 + inflation)] - 1
     """
-    return ((1.0 + wacc_nominal) / (1.0 + inflation_rate)) - 1.0
+    nom = require_finite_real(wacc_nominal, "wacc_nominal")
+    infl = require_finite_real(inflation_rate, "inflation_rate")
+    if infl <= -1.0:
+        raise ValueError(
+            f"inflation_rate must be > -1.0 for Fisher real WACC; got {inflation_rate!r}"
+        )
+    return ((1.0 + nom) / (1.0 + infl)) - 1.0
 
 
 # =============================================================================
@@ -323,8 +389,19 @@ def build_wacc(
         Structured WACC components; callers may use dataclasses.asdict()
         if they prefer a plain dict.
     """
+    risk_free_rate = require_finite_real(risk_free_rate, "risk_free_rate")
+    asset_beta = require_finite_real(asset_beta, "asset_beta")
+    market_risk_premium = require_finite_real(
+        market_risk_premium, "market_risk_premium"
+    )
+    debt_to_value = require_finite_real(debt_to_value, "debt_to_value")
+    cost_of_debt = require_finite_real(cost_of_debt, "cost_of_debt")
+    tax_rate = require_finite_real(tax_rate, "tax_rate")
+    prudential_bps_checked = _parse_prudential_spread_bps(prudential_spread_bps)
     if not (0.0 <= debt_to_value < 1.0):
         raise ValueError(f"Invalid debt_to_value: {debt_to_value}")
+    if not (0.0 <= tax_rate <= 1.0):
+        raise ValueError(f"Invalid tax_rate: {tax_rate} (must be in [0.0, 1.0])")
 
     equity_to_value = 1.0 - debt_to_value
     d_to_e = debt_to_value / equity_to_value if equity_to_value > 0 else 0.0
@@ -345,10 +422,15 @@ def build_wacc(
     )
 
     wacc_real: Optional[float] = None
-    if inflation_rate is not None and inflation_rate > 0:
+    if inflation_rate is not None:
+        inflation_rate = require_finite_real(inflation_rate, "inflation_rate")
+        if inflation_rate <= -1.0:
+            raise ValueError(
+                f"Invalid inflation_rate: {inflation_rate} (must be > -1.0)"
+            )
         wacc_real = calculate_real_wacc(wacc_nominal, inflation_rate)
 
-    prudential_spread = prudential_spread_bps / 10000.0
+    prudential_spread = prudential_bps_checked / 10000.0
     wacc_prudential = wacc_nominal + prudential_spread
 
     return WaccComponents(
@@ -368,7 +450,7 @@ def build_wacc(
         cost_of_equity=cost_of_equity,
         tax_rate=tax_rate,
         inflation_rate=inflation_rate,
-        prudential_spread_bps=int(prudential_spread_bps),
+        prudential_spread_bps=prudential_bps_checked,
     )
 
 
@@ -396,8 +478,18 @@ def build_wacc_build_up(
     and tax-shielded. Gearing/cost-of-debt should come from the ACTUAL sized debt
     (Financing_Terms.mix + rates via the debt engine), not hand-set values.
     """
+    debt_to_value = require_finite_real(debt_to_value, "debt_to_value")
+    cost_of_debt_pretax = require_finite_real(
+        cost_of_debt_pretax, "cost_of_debt_pretax"
+    )
+    cost_of_equity = require_finite_real(cost_of_equity, "cost_of_equity")
+    tax_rate = require_finite_real(tax_rate, "tax_rate")
+    debt_fee_rate = require_finite_real(debt_fee_rate, "debt_fee_rate")
+    prudential_bps_checked = _parse_prudential_spread_bps(prudential_spread_bps)
     if not (0.0 <= debt_to_value < 1.0):
         raise ValueError(f"Invalid debt_to_value: {debt_to_value}")
+    if not (0.0 <= tax_rate <= 1.0):
+        raise ValueError(f"Invalid tax_rate: {tax_rate} (must be in [0.0, 1.0])")
 
     equity_to_value = 1.0 - debt_to_value
     kd_pretax = cost_of_debt_pretax + debt_fee_rate
@@ -405,10 +497,15 @@ def build_wacc_build_up(
     wacc_nominal = equity_to_value * cost_of_equity + debt_to_value * kd_aftertax
 
     wacc_real: Optional[float] = None
-    if inflation_rate is not None and inflation_rate > 0:
+    if inflation_rate is not None:
+        inflation_rate = require_finite_real(inflation_rate, "inflation_rate")
+        if inflation_rate <= -1.0:
+            raise ValueError(
+                f"Invalid inflation_rate: {inflation_rate} (must be > -1.0)"
+            )
         wacc_real = calculate_real_wacc(wacc_nominal, inflation_rate)
 
-    prudential_spread = prudential_spread_bps / 10000.0
+    prudential_spread = prudential_bps_checked / 10000.0
     return WaccComponents(
         mode="build_up",
         wacc_nominal=wacc_nominal,
@@ -428,7 +525,7 @@ def build_wacc_build_up(
         cost_of_equity=cost_of_equity,
         tax_rate=tax_rate,
         inflation_rate=inflation_rate,
-        prudential_spread_bps=int(prudential_spread_bps),
+        prudential_spread_bps=prudential_bps_checked,
     )
 
 
@@ -439,10 +536,18 @@ def resolve_cost_of_equity(wacc_cfg: Dict[str, Any]) -> float:
     ``risk_free`` + ``country_risk_premium`` + ``equity_risk_premium`` (+ optional
     ``size_premium``) which are summed. Raises if neither is present/valid.
     """
+    direct_pct = wacc_cfg.get(
+        "cost_of_equity_pct", wacc_cfg.get("target_equity_return_pct")
+    )
+    if direct_pct is not None:
+        ke = _wacc_explicit_pct_to_decimal(direct_pct, field="wacc.cost_of_equity_pct")
+        if ke <= 0:
+            raise ValueError(f"Invalid wacc.cost_of_equity_pct: {direct_pct!r}")
+        return ke
     direct = wacc_cfg.get("cost_of_equity", wacc_cfg.get("target_equity_return"))
     if direct is not None:
-        ke = _pct_to_decimal(_as_float_or_none(direct))
-        if ke is None or ke <= 0:
+        ke = _wacc_legacy_rate_to_decimal(direct, field="wacc.cost_of_equity")
+        if ke <= 0:
             raise ValueError(f"Invalid wacc.cost_of_equity: {direct!r}")
         return ke
 
@@ -457,12 +562,17 @@ def resolve_cost_of_equity(wacc_cfg: Dict[str, Any]) -> float:
         total = 0.0
         seen = False
         for key in parts:
-            raw = bu.get(key)
-            if raw is None:
+            pct_key = f"{key}_pct"
+            if bu.get(pct_key) is not None:
+                val = _wacc_explicit_pct_to_decimal(
+                    bu[pct_key], field=f"wacc.build_up.{pct_key}"
+                )
+            elif bu.get(key) is not None:
+                val = _wacc_legacy_rate_to_decimal(
+                    bu[key], field=f"wacc.build_up.{key}"
+                )
+            else:
                 continue
-            val = _pct_to_decimal(_as_float_or_none(raw))
-            if val is None or val < 0:
-                raise ValueError(f"Invalid wacc.build_up.{key}: {raw!r}")
             total += val
             seen = True
         if not seen or total <= 0:
@@ -491,19 +601,36 @@ def compute_build_up_wacc(
     wacc_cfg = config.get("wacc", {}) or {}
     cost_of_equity = resolve_cost_of_equity(wacc_cfg)
 
-    tax_raw = _resolve_wacc_tax_rate(config, wacc_cfg)
-    tax_rate = (
-        _pct_to_decimal(_as_float_or_none(tax_raw)) if tax_raw is not None else 0.0
-    )
-    if tax_rate is None or not (0.0 <= tax_rate <= 1.0):
+    tax_raw, tax_scale = _resolve_wacc_tax_rate_with_scale(config, wacc_cfg)
+    if tax_scale == "none" or tax_raw is None:
+        tax_rate = 0.0
+    elif tax_scale == "decimal":
+        tax_rate = float(tax_raw)
+    elif tax_scale == "pct":
+        tax_rate = _wacc_explicit_pct_to_decimal(
+            tax_raw, field="wacc.tax_rate_pct", allow_negative=True
+        )
+    else:
+        tax_rate = _wacc_legacy_rate_to_decimal(
+            tax_raw, field="wacc.tax_rate", allow_negative=True
+        )
+    if not (0.0 <= tax_rate <= 1.0):
         raise ValueError(f"Invalid tax_rate for build_up WACC: {tax_raw!r}")
 
-    inflation_raw = wacc_cfg.get("inflation_rate")
-    inflation_rate = (
-        _pct_to_decimal(_as_float_or_none(inflation_raw))
-        if inflation_raw is not None
-        else None
-    )
+    if wacc_cfg.get("inflation_rate_pct") is not None:
+        inflation_rate: Optional[float] = _wacc_explicit_pct_to_decimal(
+            wacc_cfg["inflation_rate_pct"],
+            field="wacc.inflation_rate_pct",
+            allow_negative=True,
+        )
+    elif wacc_cfg.get("inflation_rate") is not None:
+        inflation_rate = _wacc_legacy_rate_to_decimal(
+            wacc_cfg["inflation_rate"],
+            field="wacc.inflation_rate",
+            allow_negative=True,
+        )
+    else:
+        inflation_rate = None
     prudential_bps = _parse_prudential_spread_bps(wacc_cfg.get("prudential_spread_bps"))
 
     components = build_wacc_build_up(
@@ -548,13 +675,23 @@ def compute_wacc_from_config(config: Dict[str, Any]) -> Dict[str, Any]:
     # -------------------------------------------------------------------------
     # Simple / discount-rate-only mode
     # -------------------------------------------------------------------------
+    dr_pct_raw = wacc_cfg.get("discount_rate_pct")
     dr_raw = wacc_cfg.get("discount_rate")
     simple_mode = wacc_cfg.get("mode", "").lower() in {"", "simple", "fixed"}
 
-    if dr_raw is not None and simple_mode:
-        discount_rate = _pct_to_decimal(_as_float_or_none(dr_raw))
-        if discount_rate is None or discount_rate <= 0:
-            raise ValueError(f"Invalid wacc.discount_rate: {dr_raw}")
+    if (dr_pct_raw is not None or dr_raw is not None) and simple_mode:
+        if dr_pct_raw is not None:
+            discount_rate = _wacc_explicit_pct_to_decimal(
+                dr_pct_raw, field="wacc.discount_rate_pct", allow_negative=True
+            )
+            if discount_rate <= 0:
+                raise ValueError(f"Invalid wacc.discount_rate_pct: {dr_pct_raw}")
+        else:
+            discount_rate = _wacc_legacy_rate_to_decimal(
+                dr_raw, field="wacc.discount_rate", allow_negative=True
+            )
+            if discount_rate <= 0:
+                raise ValueError(f"Invalid wacc.discount_rate: {dr_raw}")
 
         prudential_bps = _parse_prudential_spread_bps(
             wacc_cfg.get("prudential_spread_bps")
@@ -605,53 +742,80 @@ def compute_wacc_from_config(config: Dict[str, Any]) -> Dict[str, Any]:
             f"Unknown wacc.mode: '{mode}'. Use 'capm', 'build_up', or 'fixed/simple'."
         )
 
-    # CAPM inputs (dual naming)
+    # CAPM inputs (dual naming + explicit *_pct variants)
+    rf_pct_raw = wacc_cfg.get("risk_free_rate_pct", wacc_cfg.get("risk_free_pct"))
     rf_raw = wacc_cfg.get("risk_free_rate", wacc_cfg.get("risk_free"))
+    mrp_pct_raw = wacc_cfg.get(
+        "market_risk_premium_pct", wacc_cfg.get("market_premium_pct")
+    )
     mrp_raw = wacc_cfg.get("market_risk_premium", wacc_cfg.get("market_premium"))
     asset_beta_raw = wacc_cfg.get("asset_beta", wacc_cfg.get("beta"))
 
-    if rf_raw is None:
+    if rf_pct_raw is None and rf_raw is None:
         raise ValueError("wacc.risk_free or wacc.risk_free_rate required for CAPM mode")
-    if mrp_raw is None:
+    if mrp_pct_raw is None and mrp_raw is None:
         raise ValueError(
             "wacc.market_premium or wacc.market_risk_premium required for CAPM mode"
         )
     if asset_beta_raw is None:
         raise ValueError("wacc.beta or wacc.asset_beta required for CAPM mode")
 
-    risk_free_rate_opt: Optional[float] = _pct_to_decimal(_as_float_or_none(rf_raw))
-    market_risk_premium_opt: Optional[float] = _pct_to_decimal(
-        _as_float_or_none(mrp_raw)
+    if rf_pct_raw is not None:
+        risk_free_rate = _wacc_explicit_pct_to_decimal(rf_pct_raw, field="risk_free")
+    else:
+        risk_free_rate = _wacc_legacy_rate_to_decimal(rf_raw, field="risk_free")
+
+    if mrp_pct_raw is not None:
+        market_risk_premium = _wacc_explicit_pct_to_decimal(
+            mrp_pct_raw, field="market_premium"
+        )
+    else:
+        market_risk_premium = _wacc_legacy_rate_to_decimal(
+            mrp_raw, field="market_premium"
+        )
+
+    asset_beta_opt: Optional[float] = (
+        None if is_boolean_scalar(asset_beta_raw) else _as_float_or_none(asset_beta_raw)
     )
-    asset_beta_opt: Optional[float] = _as_float_or_none(asset_beta_raw)
-
-    if risk_free_rate_opt is None or risk_free_rate_opt < 0:
-        raise ValueError(f"Invalid risk_free: {rf_raw}")
-    if market_risk_premium_opt is None or market_risk_premium_opt < 0:
-        raise ValueError(f"Invalid market_premium: {mrp_raw}")
-    if asset_beta_opt is None or asset_beta_opt < 0:
+    if (
+        asset_beta_opt is None
+        or not math.isfinite(asset_beta_opt)
+        or asset_beta_opt < 0
+    ):
         raise ValueError(f"Invalid beta: {asset_beta_raw}")
-
-    # Type narrowing: after validation, assign to non-Optional
-    risk_free_rate: float = risk_free_rate_opt
-    market_risk_premium: float = market_risk_premium_opt
     asset_beta: float = asset_beta_opt
 
     # Capital structure (D/V or D/E)
     d_to_e_raw = wacc_cfg.get("target_debt_to_equity")
+    gearing_pct_raw = wacc_cfg.get("target_gearing_pct", wacc_cfg.get("gearing_pct"))
     gearing_raw = wacc_cfg.get("target_gearing", wacc_cfg.get("gearing"))
 
     if d_to_e_raw is not None:
-        d_to_e_opt: Optional[float] = _as_float_or_none(d_to_e_raw)
-        if d_to_e_opt is None or d_to_e_opt < 0:
+        d_to_e_opt: Optional[float] = (
+            None if is_boolean_scalar(d_to_e_raw) else _as_float_or_none(d_to_e_raw)
+        )
+        if d_to_e_opt is None or not math.isfinite(d_to_e_opt) or d_to_e_opt < 0:
             raise ValueError(f"Invalid target_debt_to_equity: {d_to_e_raw}")
         d_to_e = d_to_e_opt
         d_to_v = d_to_e / (1.0 + d_to_e)
-    elif gearing_raw is not None:
-        d_to_v_opt: Optional[float] = _pct_to_decimal(_as_float_or_none(gearing_raw))
-        if d_to_v_opt is None or not (0 <= d_to_v_opt < 1):
-            raise ValueError(f"Invalid gearing (D/V): {gearing_raw}")
-        d_to_v = d_to_v_opt
+    elif gearing_pct_raw is not None or gearing_raw is not None:
+        shown_gearing = gearing_pct_raw if gearing_pct_raw is not None else gearing_raw
+        try:
+            d_to_v = (
+                _wacc_explicit_pct_to_decimal(
+                    gearing_pct_raw, field="gearing (D/V)", allow_negative=True
+                )
+                if gearing_pct_raw is not None
+                else _wacc_legacy_rate_to_decimal(
+                    gearing_raw, field="gearing (D/V)", allow_negative=True
+                )
+            )
+        except ValueError as exc:
+            if "cliff" in str(exc) or "out of range" in str(exc):
+                raise
+            raise ValueError(f"Invalid gearing (D/V): {shown_gearing}") from exc
+        if not (0 <= d_to_v < 1):
+            raise ValueError(f"Invalid gearing (D/V): {shown_gearing}")
         d_to_e = d_to_v / (1.0 - d_to_v) if d_to_v < 1.0 else 0.0
     else:
         raise ValueError(
@@ -659,49 +823,72 @@ def compute_wacc_from_config(config: Dict[str, Any]) -> Dict[str, Any]:
         )
 
     # Cost of debt
+    kd_pct_raw = wacc_cfg.get("cost_of_debt_pct")
     kd_raw = wacc_cfg.get("cost_of_debt")
-    if kd_raw is not None:
-        cost_of_debt_opt: Optional[float] = _pct_to_decimal(_as_float_or_none(kd_raw))
-        if cost_of_debt_opt is None or cost_of_debt_opt < 0:
-            raise ValueError(f"Invalid cost_of_debt: {kd_raw}")
-        cost_of_debt: float = cost_of_debt_opt
+    if kd_pct_raw is not None or kd_raw is not None:
+        cost_of_debt = (
+            _wacc_explicit_pct_to_decimal(kd_pct_raw, field="cost_of_debt")
+            if kd_pct_raw is not None
+            else _wacc_legacy_rate_to_decimal(kd_raw, field="cost_of_debt")
+        )
     else:
+        base_pct_raw = wacc_cfg.get("base_rate_pct")
         base_rate_raw = wacc_cfg.get("base_rate")
+        margin_pct_raw = wacc_cfg.get("margin_pct")
         margin_raw = wacc_cfg.get("margin")
-        if base_rate_raw is None or margin_raw is None:
+        if (base_pct_raw is None and base_rate_raw is None) or (
+            margin_pct_raw is None and margin_raw is None
+        ):
             raise ValueError(
                 "wacc: requires either cost_of_debt or "
                 "(base_rate + margin) for CAPM mode"
             )
-
-        base_rate_opt: Optional[float] = _pct_to_decimal(
-            _as_float_or_none(base_rate_raw)
+        base_rate_val = (
+            _wacc_explicit_pct_to_decimal(base_pct_raw, field="base_rate")
+            if base_pct_raw is not None
+            else _wacc_legacy_rate_to_decimal(base_rate_raw, field="base_rate")
         )
-        margin_opt: Optional[float] = _pct_to_decimal(_as_float_or_none(margin_raw))
-        if base_rate_opt is None or base_rate_opt < 0:
-            raise ValueError(f"Invalid base_rate: {base_rate_raw}")
-        if margin_opt is None or margin_opt < 0:
-            raise ValueError(f"Invalid margin: {margin_raw}")
-        cost_of_debt = base_rate_opt + margin_opt
+        margin_val = (
+            _wacc_explicit_pct_to_decimal(margin_pct_raw, field="margin")
+            if margin_pct_raw is not None
+            else _wacc_legacy_rate_to_decimal(margin_raw, field="margin")
+        )
+        cost_of_debt = base_rate_val + margin_val
 
     # Tax rate
-    tax_rate_raw = _resolve_wacc_tax_rate(config, wacc_cfg)
-    if tax_rate_raw is None:
+    tax_rate_raw, tax_scale = _resolve_wacc_tax_rate_with_scale(config, wacc_cfg)
+    if tax_scale == "none" or tax_rate_raw is None:
         raise ValueError(
             "wacc.tax_rate or tax.corporate_tax_rate (or tax.corporate_rate / "
             "tax.corporate_tax_rate_pct) required"
         )
-
-    tax_rate_opt: Optional[float] = _pct_to_decimal(_as_float_or_none(tax_rate_raw))
-    if tax_rate_opt is None or not (0 <= tax_rate_opt <= 1):
+    if tax_scale == "decimal":
+        tax_rate = float(tax_rate_raw)
+    elif tax_scale == "pct":
+        tax_rate = _wacc_explicit_pct_to_decimal(
+            tax_rate_raw, field="tax_rate", allow_negative=True
+        )
+    else:
+        tax_rate = _wacc_legacy_rate_to_decimal(
+            tax_rate_raw, field="tax_rate", allow_negative=True
+        )
+    if not (0 <= tax_rate <= 1):
         raise ValueError(f"Invalid tax_rate: {tax_rate_raw}")
-    tax_rate: float = tax_rate_opt
 
     # Optional inflation
-    inflation_raw = wacc_cfg.get("inflation_rate")
     inflation_rate: Optional[float] = None
-    if inflation_raw is not None:
-        inflation_rate = _pct_to_decimal(_as_float_or_none(inflation_raw))
+    if wacc_cfg.get("inflation_rate_pct") is not None:
+        inflation_rate = _wacc_explicit_pct_to_decimal(
+            wacc_cfg["inflation_rate_pct"],
+            field="inflation_rate",
+            allow_negative=True,
+        )
+    elif wacc_cfg.get("inflation_rate") is not None:
+        inflation_rate = _wacc_legacy_rate_to_decimal(
+            wacc_cfg["inflation_rate"],
+            field="inflation_rate",
+            allow_negative=True,
+        )
 
     prudential_bps = _parse_prudential_spread_bps(wacc_cfg.get("prudential_spread_bps"))
 

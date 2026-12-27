@@ -27,4 +27,4 @@ pct_scale: 100.0
 kw_per_mw: 1000.0
 kwh_per_mwh: 1000.0
 default_availability_guarantee_pct: 97.0
-default_ld_penalty_multiplier: 1.0
+default_ld_penalty_multiplier: 2.0

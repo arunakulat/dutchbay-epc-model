@@ -60,6 +60,7 @@ Sprint 16 P3-2 Enhancements (12h)
 
 from __future__ import annotations
 
+import copy
 import logging
 import math
 from typing import Any, Callable, Dict, Mapping, Optional, Tuple
@@ -75,15 +76,25 @@ logger = logging.getLogger(__name__)
 # ---------------------------------------------------------------------------
 
 
-def _clone_overrides(base_overrides: Optional[Dict[str, Any]]) -> Dict[str, Any]:
-    """Shallow-clone a base overrides dict (or return a fresh one).
+_SOLVER_EVAL_ERRORS = (
+    ValueError,
+    ZeroDivisionError,
+    OverflowError,
+    FloatingPointError,
+)
 
-    We keep this shallow on purpose: nested dicts for sections like
-    "project" or "financial" are themselves mapping containers and are
-    only lightly updated here. If a deep copy is ever needed, tests can
-    drive that change explicitly.
-    """
-    return dict(base_overrides) if base_overrides else {}
+
+def _clone_overrides(base_overrides: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    """Deep-clone a base overrides dict so solver trials never mutate caller nested dicts."""
+    return copy.deepcopy(base_overrides) if base_overrides else {}
+
+
+def _set_tariff_override(overrides: Dict[str, Any], tariff: float) -> None:
+    """Set ``tariff.lkr_per_kwh`` while preserving any sibling ``tariff.*`` keys."""
+    existing = overrides.get("tariff")
+    tariff_block = dict(existing) if isinstance(existing, Mapping) else {}
+    tariff_block["lkr_per_kwh"] = float(tariff)
+    overrides["tariff"] = tariff_block
 
 
 def _require_kpi_present(kpis: Mapping[str, Any], kpi_key: str, *, lever: str) -> float:
@@ -205,7 +216,9 @@ def _bracket_deltas(
     evaluation raises (let the solver's own loop handle that degenerate case)."""
     try:
         return evaluate_at(low), evaluate_at(high)
-    except Exception:  # pragma: no cover - defensive; main loop handles eval failures
+    except (
+        _SOLVER_EVAL_ERRORS
+    ):  # pragma: no cover - defensive; main loop handles eval failures
         return None, None
 
 
@@ -297,8 +310,7 @@ def solve_for_tariff_given_irr(
     low, high = float(bounds[0]), float(bounds[1])
 
     def _apply_tariff(overrides: Dict[str, Any], tariff: float) -> None:
-        # LIVE engine path is tariff.lkr_per_kwh (NOT the dead financial.tariff_lkr_per_kwh).
-        overrides.setdefault("tariff", {})["lkr_per_kwh"] = float(tariff)
+        _set_tariff_override(overrides, tariff)
 
     _assert_override_is_live(
         base_config_path,
@@ -342,7 +354,7 @@ def solve_for_tariff_given_irr(
 
         try:
             irr_delta = _evaluate_at(mid)
-        except Exception as exc:  # pragma: no cover - rare path, defensive
+        except _SOLVER_EVAL_ERRORS as exc:  # pragma: no cover - rare path, defensive
             logger.warning(
                 "Evaluation failed at tariff=%.2f: %s. Assuming tariff too low.",
                 mid,
@@ -508,7 +520,7 @@ def solve_for_max_debt_given_dscr(
             base_config_path=base_config_path,
             overrides=overrides,
         )
-        return float(kpis["dscr_min"])
+        return _require_kpi_present(kpis, "dscr_min", lever="financial.debt_amount_usd")
 
     last_good_mid: Optional[float] = None
 
@@ -517,7 +529,7 @@ def solve_for_max_debt_given_dscr(
 
         try:
             achieved_dscr = _evaluate_at(mid)
-        except Exception as exc:  # pragma: no cover - rare path, defensive
+        except _SOLVER_EVAL_ERRORS as exc:  # pragma: no cover - rare path, defensive
             logger.warning(
                 "Evaluation failed at debt=$%.0f: %s. Assuming debt too high.",
                 mid,
@@ -639,8 +651,7 @@ def solve_for_tariff_given_npv(
     low, high = float(bounds[0]), float(bounds[1])
 
     def _apply_tariff(overrides: Dict[str, Any], tariff: float) -> None:
-        # LIVE engine path is tariff.lkr_per_kwh (NOT the dead financial.tariff_lkr_per_kwh).
-        overrides.setdefault("tariff", {})["lkr_per_kwh"] = float(tariff)
+        _set_tariff_override(overrides, tariff)
 
     _assert_override_is_live(
         base_config_path,
@@ -660,7 +671,7 @@ def solve_for_tariff_given_npv(
             base_config_path=base_config_path,
             overrides=overrides,
         )
-        achieved_npv = float(kpis[metric])
+        achieved_npv = _require_kpi_present(kpis, metric, lever="tariff.lkr_per_kwh")
         return achieved_npv - float(target_npv)
 
     # Bracketing precheck: fail loud if target_npv is unreachable over [low, high] tariff
@@ -684,7 +695,7 @@ def solve_for_tariff_given_npv(
 
         try:
             npv_delta = _evaluate_at(mid)
-        except Exception as exc:  # pragma: no cover
+        except _SOLVER_EVAL_ERRORS as exc:  # pragma: no cover
             logger.warning(
                 "Evaluation failed at tariff=%.2f: %s. Assuming tariff too low.",
                 mid,
@@ -833,7 +844,7 @@ def solve_for_max_debt_multi_covenant(
 
         try:
             achieved_dscr, achieved_llcr = _evaluate_at(mid)
-        except Exception as exc:  # pragma: no cover
+        except _SOLVER_EVAL_ERRORS as exc:  # pragma: no cover
             logger.warning(
                 "Evaluation failed at debt=$%.0f: %s. Assuming debt too high.",
                 mid,
@@ -1015,7 +1026,7 @@ def solve_for_min_capex_given_irr_floor(
 
         try:
             achieved_irr = _evaluate_at(mid)
-        except Exception as exc:  # pragma: no cover
+        except _SOLVER_EVAL_ERRORS as exc:  # pragma: no cover
             logger.warning(
                 "Evaluation failed at capex=$%.0f: %s. Assuming capex too low.",
                 mid,
@@ -1198,12 +1209,11 @@ def solve_tariff_breakeven(
     # metric at the solved tariff through the same gateway; emit status="converged" ONLY when
     # |achieved - target| <= tolerance, else status="max_iterations" with the residual.
     try:
+        verify_overrides = _clone_overrides(base_overrides)
+        _set_tariff_override(verify_overrides, float(solved))
         verify_kpis = evaluate_with_overrides(
             base_config_path=base_config_path,
-            overrides={
-                **_clone_overrides(base_overrides),
-                "tariff": {"lkr_per_kwh": float(solved)},
-            },
+            overrides=verify_overrides,
         )
         achieved = _require_kpi_present(verify_kpis, metric, lever="tariff.lkr_per_kwh")
     except (

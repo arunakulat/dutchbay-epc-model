@@ -336,11 +336,12 @@ def compute_coverage_metrics(
             "binding_year": None,
         }
     binding = min(active, key=lambda r: float(r["dscr"]))
+    local_dscr = [float(r["dscr"]) for r in active if r["year"] <= local_years]
     return {
         "min_dscr": float(binding["dscr"]),
         "average_dscr": float(mean(r["dscr"] for r in active)),
-        "first_local_average_dscr": float(
-            mean(r["dscr"] for r in active if r["year"] <= local_years)
+        "first_local_average_dscr": (
+            float(mean(local_dscr)) if local_dscr else math.inf
         ),
         "binding_year": int(binding["year"]),
     }

@@ -494,11 +494,14 @@ def merge_evaluation_overrides(
         ScenarioKindError: ``base_config`` is not an operating scenario (#2698). It is asked
             before the merge, so an override never looks like the scenario's own block.
     """
+    from finance.native_cost_inputs import with_native_capex_fx_override_provenance
+
     require_operating_scenario(base_config)
     expanded = expand_dotted_overrides(overrides or {})
     refuse_uncoupled_capacity_factor(base_config, expanded)
     merged = deep_merge_config(base_config, expanded)
     merged = with_usd_opex_fx_reference(base_config, merged, expanded)
+    merged = with_native_capex_fx_override_provenance(base_config, merged, expanded)
     return with_tax_pack_override_provenance(merged, expanded)
 
 

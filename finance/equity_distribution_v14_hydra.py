@@ -693,12 +693,32 @@ def resolve_equity_lockup_terms(
     return tests, cure, ("declared" if declared else "not_declared")
 
 
-def _normalise_percent(value: Any, default: float) -> float:
-    """Normalize percentage inputs that may arrive as decimals or percent points."""
-    numeric = _as_float(value, default)
-    if numeric is None:
+def _normalise_percent(
+    value: Any, default: float, *, field_name: str = "percentage"
+) -> float:
+    """Validate an explicit percentage-point input in ``[0.0, 100.0]``."""
+    if value is None:
         return default
-    return numeric * 100.0 if 0.0 <= numeric <= 1.0 else numeric
+    if isinstance(value, bool):
+        raise ValueError(
+            f"{field_name} must be a number in [0, 100], got bool {value!r}"
+        )
+    numeric = _as_float(value, None)
+    if numeric is None or not math.isfinite(numeric) or not 0.0 <= numeric <= 100.0:
+        raise ValueError(
+            f"{field_name} must be a finite percentage in [0.0, 100.0] "
+            f"(percentage points, e.g. 1.0 for 1% or 100.0 for 100%); got {value!r}"
+        )
+    return float(numeric)
+
+
+def _strict_bool_or_default(value: Any, default: bool, *, field_name: str) -> bool:
+    """Require an explicit Python ``bool`` when present; return ``default`` when ``None``."""
+    if value is None:
+        return default
+    if not isinstance(value, bool):
+        raise ValueError(f"{field_name} must be a strict boolean, got {value!r}")
+    return value
 
 
 def _build_distribution_config(config: Mapping[str, Any]) -> EquityDistributionConfig:
@@ -714,9 +734,15 @@ def _build_distribution_config(config: Mapping[str, Any]) -> EquityDistributionC
     # CCCDIR: one rule for the rate). Rate applies only when wht_on_interest_enabled; the SPV
     # bears it as a cash cost only when wht_gross_up. Both default off -> byte-identical.
     tax_section = _section_case_insensitive(config, "tax") or {}
-    wht_enabled = bool(_lookup_case_insensitive(tax_section, "wht_on_interest_enabled"))
-    div_wht_enabled = bool(
-        _lookup_case_insensitive(tax_section, "wht_on_dividends_enabled")
+    wht_enabled = _strict_bool_or_default(
+        _lookup_case_insensitive(tax_section, "wht_on_interest_enabled"),
+        False,
+        field_name="tax.wht_on_interest_enabled",
+    )
+    div_wht_enabled = _strict_bool_or_default(
+        _lookup_case_insensitive(tax_section, "wht_on_dividends_enabled"),
+        False,
+        field_name="tax.wht_on_dividends_enabled",
     )
     resolved_tax = (
         resolve_direct_tax_from_pack(config)
@@ -760,7 +786,11 @@ def _build_distribution_config(config: Mapping[str, Any]) -> EquityDistributionC
             if wht_enabled
             else 0.0
         )
-    wht_gross_up = bool(_lookup_case_insensitive(tax_section, "wht_gross_up"))
+    wht_gross_up = _strict_bool_or_default(
+        _lookup_case_insensitive(tax_section, "wht_gross_up"),
+        False,
+        field_name="tax.wht_gross_up",
+    )
 
     # Dividend WHT (#81): same gated-rate idiom as interest WHT above. Default-off.
     if resolved_tax is not None and resolved_tax.wht_on_dividends is not None:
@@ -800,12 +830,15 @@ def _build_distribution_config(config: Mapping[str, Any]) -> EquityDistributionC
     # 1.25-vs-1.30 gap was inert; it is real but only engages on genuine sub-covenant years —
     # and naively raising it WITHOUT the FP tolerance would have spuriously locked the sculpt
     # floor on sub-ULP rounding, a fake +27bps equity re-baseline.)
-    enabled = bool(equity_section.get("enabled", True))
+    enabled = _strict_bool_or_default(
+        equity_section.get("enabled"),
+        True,
+        field_name=f"{equity_section_name}.enabled",
+    )
     lockup_threshold_value = (
         resolve_equity_min_dscr_threshold(config)[0] if enabled else 0.0
     )
 
-    enabled = bool(equity_section.get("enabled", True))
     if enabled:
         reserve_months, reserve_months_source = resolve_equity_min_reserve_months(
             config
@@ -839,9 +872,15 @@ def _build_distribution_config(config: Mapping[str, Any]) -> EquityDistributionC
         dsra_top_up_years=dsra_top_up_years,
         dsra_release=dsra_release,
         distribution_sweep_pct=_normalise_percent(
-            equity_section.get("distribution_sweep_pct"), 100.0
+            equity_section.get("distribution_sweep_pct"),
+            100.0,
+            field_name=f"{equity_section_name}.distribution_sweep_pct",
         ),
-        holdback_pct=_normalise_percent(equity_section.get("holdback_pct"), 0.0),
+        holdback_pct=_normalise_percent(
+            equity_section.get("holdback_pct"),
+            0.0,
+            field_name=f"{equity_section_name}.holdback_pct",
+        ),
         wht_gross_up=wht_gross_up,
         wht_on_interest_rate=wht_rate,
         wht_on_dividends_enabled=div_wht_enabled,
@@ -853,11 +892,17 @@ def _build_distribution_config(config: Mapping[str, Any]) -> EquityDistributionC
         discount_rate_source=discount_rate_source,
         equity_investment_usd=_as_float(
             equity_section.get("equity_investment_usd")
-            or equity_section.get("equity_contribution_usd")
-            or equity_section.get("initial_equity_usd")
+            if equity_section.get("equity_investment_usd") is not None
+            else (
+                equity_section.get("equity_contribution_usd")
+                if equity_section.get("equity_contribution_usd") is not None
+                else equity_section.get("initial_equity_usd")
+            )
         ),
-        allow_default_equity_investment=bool(
-            equity_section.get("allow_default_equity_investment", False)
+        allow_default_equity_investment=_strict_bool_or_default(
+            equity_section.get("allow_default_equity_investment"),
+            False,
+            field_name=f"{equity_section_name}.allow_default_equity_investment",
         ),
         default_equity_investment_usd=float(
             _as_float(equity_section.get("default_equity_investment_usd"), 0.0) or 0.0
@@ -895,11 +940,12 @@ def _derive_equity_investment_usd(
         return equity, f"explicit{added}"
 
     capex_usd = _extract_capex_usd(config)
-    debt_total = _as_float(
-        debt_result.get("debt_total")
-        or debt_result.get("max_debt_usd")
-        or debt_result.get("final_debt_usd")
-    )
+    raw_debt_total: Any = None
+    for debt_key in ("debt_total", "max_debt_usd", "final_debt_usd"):
+        if debt_result.get(debt_key) is not None:
+            raw_debt_total = debt_result.get(debt_key)
+            break
+    debt_total = _as_float(raw_debt_total)
 
     if capex_usd is not None and debt_total is not None:
         base = max(0.0, float(capex_usd) - float(debt_total))

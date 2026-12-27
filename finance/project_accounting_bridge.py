@@ -34,6 +34,7 @@ from finance.lk_statutory_ledger import (
     _rational,
     _record,
     assess,
+    default_terms,
     import_ledger,
 )
 from finance.project_accounting_schedules import (
@@ -371,6 +372,7 @@ def evaluate_held_accounting(
                 control.income_source,
             )
         )
+    cit_rate = default_terms().cit_standard_rate
     taxes = assess(tax_scope, tax_years, tax_assets, claims)
     rows = []
     for row, t, asset_row, lease_row, d in zip(
@@ -420,10 +422,8 @@ def evaluate_held_accounting(
                     "carrying_lkr": carrying,
                     "tax_base_lkr": tax_base,
                     "temporary_difference_lkr": difference,
-                    "dtl_diagnostic_lkr": max(Fraction(0), difference)
-                    * Fraction(3, 10),
-                    "unrecognized_dta_lkr": max(Fraction(0), -difference)
-                    * Fraction(3, 10),
+                    "dtl_diagnostic_lkr": max(Fraction(0), difference) * cit_rate,
+                    "unrecognized_dta_lkr": max(Fraction(0), -difference) * cit_rate,
                 }
             )
         cip_tax_base = sum(

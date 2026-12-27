@@ -908,16 +908,20 @@ def _allocate_opex_lines(
     wind_ltsa_target: float,
     bess_ltsa_target: float,
     reconciliation_mode: str,
+    deduct_wind_ltsa: bool = True,
+    deduct_bess_ltsa: bool = True,
 ) -> tuple[float, float, float, float]:
-    """Split scenario OPEX without double-counting the base operating lease."""
+    """Split scenario OPEX without double-counting the base operating lease or dropping disabled LTSAs."""
+    eff_wind_target = wind_ltsa_target if deduct_wind_ltsa else _ZERO
+    eff_bess_target = bess_ltsa_target if deduct_bess_ltsa else _ZERO
     if reconciliation_mode == "additive_ltsa_on_top_of_scenario_opex":
-        return wind_ltsa_target, bess_ltsa_target, opex_total, _ZERO
+        return eff_wind_target, eff_bess_target, opex_total, _ZERO
 
     carved_lease = min(opex_total, base_lease_target)
     remaining = opex_total - carved_lease
-    wind_alloc = min(remaining, wind_ltsa_target)
+    wind_alloc = min(remaining, eff_wind_target)
     remaining -= wind_alloc
-    bess_alloc = min(remaining, bess_ltsa_target)
+    bess_alloc = min(remaining, eff_bess_target)
     remaining -= bess_alloc
     return wind_alloc, bess_alloc, remaining, carved_lease
 
@@ -1115,6 +1119,8 @@ def _extract_spv_cashflow_series(
             wind_ltsa_target=wind_ltsa_target,
             bess_ltsa_target=bess_ltsa_target,
             reconciliation_mode=wf["opex_reconciliation_mode"],
+            deduct_wind_ltsa=bool(wf.get("deduct_wind_ltsa", True)),
+            deduct_bess_ltsa=bool(wf.get("deduct_bess_ltsa", True)),
         )
         carved_total += carved
         revenues.append(rev_usd)

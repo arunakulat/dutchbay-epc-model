@@ -170,9 +170,27 @@ def compute_fx_structured_block(
     debt_by_ccy = _tranche_principal_usd(debt_result)
 
     # Build volumetry — committed debt (USD-equiv) + per-period revenue from the rows.
+    total_committed_debt = debt_by_ccy["LKR"] + debt_by_ccy["USD"] + debt_by_ccy["CNY"]
+    lkr_debt_share = (
+        debt_by_ccy["LKR"] / total_committed_debt if total_committed_debt > 0.0 else 0.0
+    )
     volumetry: List[FXVolumetry] = []
     for idx, row in enumerate(annual_rows):
         try:
+            if "interest_lkr" in row and row.get("interest_lkr") is not None:
+                int_lkr = float(row["interest_lkr"])
+                int_usd = (
+                    float(row["interest_usd"])
+                    if row.get("interest_usd") is not None
+                    else 0.0
+                )
+            elif row.get("interest_usd") is not None:
+                total_int_usd = float(row["interest_usd"])
+                int_lkr = total_int_usd * lkr_debt_share
+                int_usd = total_int_usd * (1.0 - lkr_debt_share)
+            else:
+                int_lkr = float(row.get("interest_expense_lkr", 0.0))
+                int_usd = 0.0
             volumetry.append(
                 FXVolumetry(
                     period=idx,
@@ -181,13 +199,8 @@ def compute_fx_structured_block(
                     total_debt_cny=debt_by_ccy["CNY"],
                     revenue_lkr=float(row.get("revenue_lkr", 0.0)),
                     revenue_usd=float(row.get("revenue_usd", 0.0)),
-                    # Live pipeline carries debt interest under 'interest_usd' (USD-equiv,
-                    # overlaid by _enrich_annual_rows_with_debt); 'interest_expense_lkr' is
-                    # 0.0 in operating rows. Read interest_usd first so the exported FX
-                    # interest exposure is non-zero (was always 0 for every year).
-                    interest_lkr=float(
-                        row.get("interest_usd", row.get("interest_expense_lkr", 0.0))
-                    ),
+                    interest_lkr=int_lkr,
+                    interest_usd=int_usd,
                     principal_lkr=0.0,
                 )
             )
@@ -352,29 +365,55 @@ def compute_fx_curve(
         # Order: explicit per-curve spot -> scenario rate -> global default.
         # Explicit absence check (CESSPIT fail-loud): a supplied 0.0/negative is a config
         # error, not "absent".
-        raw_spot = curve_config.get("spot_lkr_usd")
-        if raw_spot is None:
-            raw_spot = _resolve_scenario_spot(fx_config)
-        if raw_spot is None:
-            spot = float(default_fx_lkr_per_usd())
+        explicit_curve_spot_raw = curve_config.get("spot_lkr_usd")
+        scenario_spot = _resolve_scenario_spot(fx_config)
+        explicit_curve_spot: Optional[float] = None
+        if explicit_curve_spot_raw is not None:
+            if isinstance(explicit_curve_spot_raw, bool):
+                raise ValueError(
+                    f"fx spot rate must be > 0; got bool {explicit_curve_spot_raw!r}"
+                )
+            explicit_curve_spot = float(explicit_curve_spot_raw)
+            if not math.isfinite(explicit_curve_spot) or explicit_curve_spot <= 0.0:
+                raise ValueError(
+                    f"fx spot rate must be > 0; got {explicit_curve_spot_raw!r}"
+                )
+            if (
+                scenario_spot is not None
+                and abs(scenario_spot - explicit_curve_spot) > 1e-6
+            ):
+                raise ValueError(
+                    f"Conflicting FX spot configuration: fx.curve.spot_lkr_usd "
+                    f"({explicit_curve_spot}) disagrees with scenario fx spot ({scenario_spot})"
+                )
+            spot = explicit_curve_spot
+        elif scenario_spot is not None:
+            spot = scenario_spot
         else:
-            spot = float(raw_spot)
-            if spot <= 0.0:
-                raise ValueError(f"fx spot rate must be > 0; got {raw_spot!r}")
+            spot = float(default_fx_lkr_per_usd())
         # SINGLE SOURCE OF TRUTH: when the scenario's fx block resolves to a parametric
         # curve (start + annual_depr), reuse the cashflow's resolver so the REPORTED FX
-        # curve EQUALS the curve the USD economics are computed at. Previously this built a
-        # FLAT curve and silently ignored fx.annual_depr — the reported curve diverged from
-        # the depreciating curve the cashflow/IRR actually used. Falls back to a flat curve
-        # at the resolved spot when there is no fx block with a usable start (e.g. a config
-        # carrying only fx.rates.lkr_per_usd, or no fx block at all).
+        # curve EQUALS the curve the USD economics are computed at. If an explicit
+        # fx.curve.spot_lkr_usd was declared without a parametric start_lkr_per_usd,
+        # seed the parametric resolver with that explicit spot when depreciation is
+        # declared, or build the flat curve at that explicit spot otherwise.
         if lkr_usd is None and isinstance(fx_config, Mapping) and fx_config:
-            try:
-                from finance.cashflow_v14_fx import _fx_curve as _cashflow_fx_curve
+            fx_for_curve = dict(fx_config)
+            if explicit_curve_spot is not None and scenario_spot is None:
+                if any(
+                    fx_for_curve.get(k) is not None
+                    for k in ("annual_depr", "annual_depr_pct", "depr_pct")
+                ):
+                    fx_for_curve["start_lkr_per_usd"] = explicit_curve_spot
+                else:
+                    fx_for_curve = {}
+            if fx_for_curve:
+                try:
+                    from finance.cashflow_v14_fx import _fx_curve as _cashflow_fx_curve
 
-                lkr_usd = _cashflow_fx_curve({"fx": dict(fx_config)}, len(years))
-            except (ValueError, KeyError, TypeError):
-                lkr_usd = None
+                    lkr_usd = _cashflow_fx_curve({"fx": fx_for_curve}, len(years))
+                except (ValueError, KeyError, TypeError):
+                    lkr_usd = None
         if lkr_usd is None:
             lkr_usd = [spot] * len(years)
             logger.debug(
@@ -524,6 +563,17 @@ def compute_fx_risk_profile(
     Raises:
         ValueError: If inputs are inconsistent (e.g., mismatched periods).
     """
+    if (
+        isinstance(var_shock_pct, bool)
+        or not isinstance(var_shock_pct, (int, float))
+        or not math.isfinite(float(var_shock_pct))
+        or float(var_shock_pct) <= 0.0
+    ):
+        raise ValueError(
+            f"var_shock_pct must be a finite number > 0; got {var_shock_pct!r}"
+        )
+    var_shock_val = float(var_shock_pct)
+
     if not fx_block.volumetry:
         # No volumetry; return minimal profile
         logger.warning(
@@ -596,32 +646,59 @@ def compute_fx_risk_profile(
         fx_curve.lkr_usd[-1] if fx_curve.lkr_usd else default_fx_lkr_per_usd()
     )
 
-    # FX VaR is on the CURRENCY-MISMATCHED legs ONLY (audit fix). The project's revenue is
-    # LKR; LKR-denominated debt serviced from that LKR revenue is a NATURAL HEDGE — its
-    # USD-reporting swing is a translation artifact, NOT a lender cash risk — so it is
-    # EXCLUDED. The genuine, material exposure is the HARD-CURRENCY debt (USD + DFI[=USD] +
-    # CNY) serviced from LKR revenue: an adverse LKR depreciation of var_shock_pct raises the
-    # LKR cost (USD-equivalent loss) on that unhedged balance. The prior code based VaR on the
-    # LKR leg — the hedged leg — which inverted the exposure direction.
-    # All debt amounts are already USD-equivalent, so the shock applies directly; result in
-    # USD MILLIONS. var_shock_pct (the adverse LKR/USD move) is sourced from fx.uncertainty_pct.
-    if var_shock_pct <= 0.0:
-        raise ValueError(f"var_shock_pct must be > 0; got {var_shock_pct!r}")
-    # Apply the declared FX hedge to the EXPOSED (hard-currency) balance only. hedging_
-    # coverage_pct was read onto the block but never reduced the VaR. Clamp to [0,1];
-    # 0% coverage -> full exposure.
+    # FX VaR is on the CURRENCY-MISMATCHED legs ONLY. Each debt currency is naturally
+    # hedged to the extent project revenues are earned in that same currency:
+    # - LKR revenue (canonical Sri Lanka PPA): USD/DFI and CNY debt are mismatched; LKR debt is hedged.
+    # - USD revenue: LKR and CNY debt are mismatched; USD debt is hedged.
+    # - Multi-currency or empty revenue_currencies: weight mismatch by actual revenue currency shares.
+    rev_ccys = [
+        str(c).strip().upper() for c in fx_block.revenue_currencies if str(c).strip()
+    ]
+    rev_set = set(rev_ccys)
+    if not rev_set:
+        rev_shares = {"LKR": 0.0, "USD": 0.0, "CNY": 0.0}
+    elif len(rev_set) == 1:
+        only_ccy = next(iter(rev_set))
+        rev_shares = {
+            "LKR": 1.0 if only_ccy == "LKR" else 0.0,
+            "USD": 1.0 if only_ccy == "USD" else 0.0,
+            "CNY": 1.0 if only_ccy == "CNY" else 0.0,
+        }
+    else:
+        rev_lkr_usd_equiv = (
+            peak_vol.revenue_lkr / spot_lkr_usd
+            if spot_lkr_usd > 0.0 and "LKR" in rev_set
+            else 0.0
+        )
+        rev_usd_equiv = peak_vol.revenue_usd if "USD" in rev_set else 0.0
+        total_rev_equiv = rev_lkr_usd_equiv + rev_usd_equiv
+        if total_rev_equiv > 0.0 and rev_set <= {"LKR", "USD"}:
+            rev_shares = {
+                "LKR": rev_lkr_usd_equiv / total_rev_equiv,
+                "USD": rev_usd_equiv / total_rev_equiv,
+                "CNY": 0.0,
+            }
+        else:
+            equal_w = 1.0 / len(rev_set)
+            rev_shares = {
+                "LKR": equal_w if "LKR" in rev_set else 0.0,
+                "USD": equal_w if "USD" in rev_set else 0.0,
+                "CNY": equal_w if "CNY" in rev_set else 0.0,
+            }
+
     hedge_frac = max(0.0, min(1.0, fx_block.hedging_coverage_pct / 100.0))
-    hard_currency_exposure = (
-        total_debt_usd + total_debt_cny
-    )  # mismatched vs LKR revenue
-    residual_exposure = hard_currency_exposure * (1.0 - hedge_frac)
-    var_95_usd_million = (residual_exposure * var_shock_pct) / 1e6
+    mismatched_exposure = (
+        total_debt_lkr * (1.0 - rev_shares["LKR"])
+        + total_debt_usd * (1.0 - rev_shares["USD"])
+        + total_debt_cny * (1.0 - rev_shares["CNY"])
+    )
+    residual_exposure = mismatched_exposure * (1.0 - hedge_frac)
+    var_95_usd_million = (residual_exposure * var_shock_val) / 1e6
     cvar_95_usd_million = (
         var_95_usd_million * 1.5
     )  # CVaR ~1.5x VaR (normal-tail heuristic)
 
-    # Revenue percentages (assume all in LKR unless specified otherwise)
-    revenues_lkr_pct = 100.0 if "LKR" in fx_block.revenue_currencies else 0.0
+    revenues_lkr_pct = 100.0 * rev_shares["LKR"]
 
     # Herfindahl index of debt concentration
     # HHI = (debt_lkr_pct/100)^2 + (debt_usd_pct/100)^2 + (debt_cny_pct/100)^2

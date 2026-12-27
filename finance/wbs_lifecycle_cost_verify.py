@@ -100,6 +100,31 @@ def _require_iso_date(value: object, name: str) -> str:
     return raw
 
 
+def _canonicalize_for_json(obj: object) -> object:
+    """Normalize programmatic payloads (including Decimal leaves) for canonical JSON hashing."""
+    if obj is None or isinstance(obj, (str, bool, int)):
+        return obj
+    if isinstance(obj, float):
+        if not math.isfinite(obj):
+            raise WbsLifecycleCostError(
+                f"Non-finite float {obj!r} cannot be hashed in WBS lifecycle cost ledger"
+            )
+        return obj
+    if isinstance(obj, Decimal):
+        if not obj.is_finite():
+            raise WbsLifecycleCostError(
+                f"Non-finite Decimal {obj!r} cannot be hashed in WBS lifecycle cost ledger"
+            )
+        return format(obj, "f")
+    if isinstance(obj, Mapping):
+        return {str(k): _canonicalize_for_json(v) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return [_canonicalize_for_json(v) for v in obj]
+    raise WbsLifecycleCostError(
+        f"Unsupported non-JSON value type {type(obj).__name__} in WBS lifecycle cost ledger"
+    )
+
+
 def _require_decimal(
     value: object,
     name: str,
@@ -350,7 +375,10 @@ def verify_wbs_lifecycle_cost_ledger(
         capex_residual_usd = financed_capex - capex_usd
 
     canonical_bytes = json.dumps(
-        payload, sort_keys=True, separators=(",", ":"), allow_nan=False
+        _canonicalize_for_json(payload),
+        sort_keys=True,
+        separators=(",", ":"),
+        allow_nan=False,
     ).encode("utf-8")
     ledger_sha256 = hashlib.sha256(canonical_bytes).hexdigest()
 

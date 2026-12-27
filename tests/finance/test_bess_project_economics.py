@@ -93,10 +93,11 @@ def test_not_requested_without_block() -> None:
 
 
 def test_not_requested_when_disabled() -> None:
-    """An explicit ``enabled: false`` (or a missing flag) is not a request."""
+    """An explicit ``enabled: false`` (or a missing flag) is not a request; non-bool raises."""
     assert bess_economics_requested({"bess_economics": {}}) is False
     assert bess_economics_requested({"bess_economics": {"enabled": False}}) is False
-    assert bess_economics_requested({"bess_economics": {"enabled": 0}}) is False
+    with pytest.raises(ValueError, match="strict boolean"):
+        bess_economics_requested({"bess_economics": {"enabled": 0}})
 
 
 def test_requested_only_when_enabled_true() -> None:

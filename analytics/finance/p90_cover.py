@@ -172,6 +172,20 @@ def _recomputed_min(check: Mapping[str, Any]) -> Optional[float]:
     return float(value) if value is not None else None
 
 
+def _recomputed_min_or_raise(
+    check: Mapping[str, Any], *, trial_target: float
+) -> Optional[float]:
+    """Return ``min_dscr`` (or ``None`` if debt service collapsed to zero), failing loud if unavailable."""
+    if check.get("status") != "ok":
+        raise ValueError(
+            f"{P90_COVER_PATH}: recomputed P90 case became unavailable at trial "
+            f"target_dscr={trial_target:g} (status={check.get('status')!r}, "
+            f"reason={check.get('reason', 'unknown')!r}) (#1895)."
+        )
+    value = ((check.get("cases") or {}).get("recomputed") or {}).get("min_dscr")
+    return float(value) if value is not None else None
+
+
 def _meets(value: Optional[float], cover: float) -> bool:
     # No debt service at all has nothing to cover.
     return value is None or value >= cover
@@ -240,7 +254,9 @@ def solve_p90_cover(
     while True:
         high = min(high * 1.25, MAX_TARGET_DSCR)
         steps += 1
-        high_min = _recomputed_min(recompute(_at_target(base, high)))
+        high_min = _recomputed_min_or_raise(
+            recompute(_at_target(base, high)), trial_target=high
+        )
         if _meets(high_min, cover):
             break
         low = high
@@ -253,7 +269,9 @@ def solve_p90_cover(
     while high - low > TARGET_TOLERANCE and steps < MAX_SOLVER_STEPS:
         steps += 1
         mid = 0.5 * (low + high)
-        value = _recomputed_min(recompute(_at_target(base, mid)))
+        value = _recomputed_min_or_raise(
+            recompute(_at_target(base, mid)), trial_target=mid
+        )
         if _meets(value, cover):
             high, high_min = mid, value
         else:

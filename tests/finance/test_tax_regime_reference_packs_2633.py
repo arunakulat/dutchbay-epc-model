@@ -270,9 +270,11 @@ def test_latam_wht_gross_up_and_capex_levy_oracle() -> None:
     assert (net_svc + r0.wht_services) * (1 - F(20, 100)) == net_svc
     assert r0.indirect_tax_non_recoverable == F(50_000)
     assert res.total_wht_services == F(20_000)
-    # dep=100k, TI=400k, CIT=120k, total outflow = 120k+30k+10k+20k+50k = 230k
-    assert r0.gross_cit == F(120_000)
-    assert r0.total_tax_and_levy_cash_outflow == F(230_000)
+    # 5% non-recoverable capex levy (50k) capitalizes into 1,050k basis -> dep=105k,
+    # TI=395k, CIT=118.5k, total outflow = 118.5k+30k+10k+20k+50k = 228.5k
+    assert r0.tax_depreciation == F(105_000)
+    assert r0.gross_cit == F(118_500)
+    assert r0.total_tax_and_levy_cash_outflow == F(228_500)
     assert verify_tax_schedule_result(res.to_canonical_dict()) == res
 
     # Verify finite 10-year loss expiry in LATAM (2026 loss expires in 2037)

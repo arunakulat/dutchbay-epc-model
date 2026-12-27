@@ -161,19 +161,10 @@ def test_efficient_builder_agrees_with_canonical_builder() -> None:
 
 
 def test_efficient_builder_zero_fx_year_zeroes_usd_views() -> None:
-    """A zero FX rate in any year zeroes that year's USD views in the efficient path.
-
-    LKR views remain positive; only the USD translation collapses to 0.0. This
-    exercises the non-positive-FX ``else`` arm of ``build_annual_rows_efficient``.
-    """
+    """A zero FX rate in any year fails loud in build_annual_rows_efficient (FIND-B02A-08)."""
     curve = [300.0, 300.0, 0.0, 300.0, 300.0]
-    rows = build_annual_rows_efficient(_base_config(), fx_curve=curve)
-    zero_year = rows[2]
-    assert zero_year["fx_rate"] == 0.0
-    assert zero_year["revenue_usd"] == 0.0
-    assert zero_year["cfads_usd"] == 0.0
-    # A positive-FX year still produces a positive USD revenue view.
-    assert rows[0]["revenue_usd"] > 0.0
+    with pytest.raises(ValueError, match="strictly positive"):
+        build_annual_rows_efficient(_base_config(), fx_curve=curve)
 
 
 def test_build_annual_cfads_matches_rows_cfads() -> None:
@@ -481,25 +472,25 @@ def _context() -> Any:
 
 
 def test_single_year_zero_fx_zeroes_usd_views() -> None:
-    """A zero FX rate forces the USD revenue/CFADS views to 0.0 (no div-by-0)."""
+    """A zero FX rate fails loud in calculate_single_year_cfads (FIND-B02A-08)."""
     params, _fxc, _cd, _ints, _years, tp, ds, _fxh, _fees = _context()
-    row = calculate_single_year_cfads(
-        params=params, fx_rate=0.0, year=1, tax_profile=tp, depreciation_schedule=ds
-    )
-    assert row["revenue_usd"] == 0.0
-    assert row["cfads_usd"] == 0.0
-    # LKR views are still computed normally.
-    assert row["revenue_lkr"] > 0.0
+    with pytest.raises(ValueError, match="strictly positive"):
+        calculate_single_year_cfads(
+            params=params, fx_rate=0.0, year=1, tax_profile=tp, depreciation_schedule=ds
+        )
 
 
 def test_single_year_negative_fx_zeroes_usd_views() -> None:
-    """A non-positive (negative) FX rate also zeroes the USD views."""
+    """A negative FX rate fails loud in calculate_single_year_cfads (FIND-B02A-08)."""
     params, _fxc, _cd, _ints, _years, tp, ds, _fxh, _fees = _context()
-    row = calculate_single_year_cfads(
-        params=params, fx_rate=-5.0, year=1, tax_profile=tp, depreciation_schedule=ds
-    )
-    assert row["revenue_usd"] == 0.0
-    assert row["cfads_usd"] == 0.0
+    with pytest.raises(ValueError, match="strictly positive"):
+        calculate_single_year_cfads(
+            params=params,
+            fx_rate=-5.0,
+            year=1,
+            tax_profile=tp,
+            depreciation_schedule=ds,
+        )
 
 
 def test_single_year_verbose_logs(caplog: pytest.LogCaptureFixture) -> None:

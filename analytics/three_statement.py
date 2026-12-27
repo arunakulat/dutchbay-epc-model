@@ -332,6 +332,10 @@ def build_three_statement(
     locked_cash_bal = 0.0
     retained_cash_bal = 0.0
     accum_dep = 0.0
+    # Conservative balance-sheet & tax-shield treatment (#920, FIND-B02A-17): mid-life
+    # BESS augmentation capex and capitalised MMRA major-maintenance spend are carried at
+    # cost in PP&E without incremental book or tax depreciation pending Sri Lanka tax
+    # counsel confirmation (#920).
     cum_aug = 0.0
     # #1400 slice 2b: major maintenance the MMRA pays is capitalised (not depreciated
     # here, like BESS augmentation), so the balance sheet carries it.
@@ -891,9 +895,11 @@ def build_three_statement_from_run(
         return None
 
     total_idc = float(debt_result.get("total_idc", 0.0) or 0.0)
-    debt_principal_drawn = _f(dict(debt_result), "debt_total", 0.0) or _f(
-        dict(debt_result), "max_debt_usd", 0.0
-    )
+    debt_dict = dict(debt_result)
+    if debt_result.get("debt_total") is not None:
+        debt_principal_drawn = _f(debt_dict, "debt_total", 0.0)
+    else:
+        debt_principal_drawn = _f(debt_dict, "max_debt_usd", 0.0)
     balloon_residual = _f(dict(debt_result), "balloon_residual", 0.0)
     capex_usd = _resolve_capex_usd(config)
     if capex_usd is None or debt_principal_drawn <= 0:
@@ -1139,12 +1145,25 @@ def _usd_per_lkr(row: Mapping[str, Any]) -> Optional[float]:
 
 
 def _fee_in_project_basis(row: Mapping[str, Any]) -> Optional[float]:
-    """The senior fee as the project basis carries it: in USD, after the risk haircut."""
+    """The senior fee as the project basis carries it: in USD, after the risk haircut.
+
+    Matches :func:`finance.cashflow_v14_production._apply_risk_haircut`: positive/zero
+    post-tax CFADS scales by ``1 - h``, whereas negative post-tax CFADS scales by ``1 + h``.
+    """
     fee_lkr = row.get("senior_fee_lkr")
     factor = _usd_per_lkr(row)
     if fee_lkr is None or factor is None:
         return None
-    retained = 1.0 - float(row.get("risk_haircut_pct") or 0.0)
+    h = float(row.get("risk_haircut_pct") or 0.0)
+    if row.get("posttax_cfads_lkr") is not None:
+        is_loss_year = float(row["posttax_cfads_lkr"]) < 0.0
+    elif row.get("cfads_final_lkr") is not None:
+        is_loss_year = float(row["cfads_final_lkr"]) < 0.0
+    elif row.get("cf_pre_debt") is not None:
+        is_loss_year = float(row["cf_pre_debt"]) < 0.0
+    else:
+        is_loss_year = False
+    retained = (1.0 + h) if is_loss_year else (1.0 - h)
     return float(fee_lkr) * factor * retained
 
 

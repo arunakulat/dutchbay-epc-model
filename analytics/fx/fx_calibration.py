@@ -180,10 +180,25 @@ def calibrate_fx(
         frequency: return frequency for vol estimation ("weekly" recommended;
             "daily"/"monthly" supported). Must be at least weekly per the spec.
     """
-    if pinned_spot <= 0:
-        raise ValueError("pinned_spot must be > 0")
-    if horizon_years <= 0:
-        raise ValueError("horizon_years must be > 0")
+    if (
+        isinstance(pinned_spot, bool)
+        or not math.isfinite(float(pinned_spot))
+        or float(pinned_spot) <= 0.0
+    ):
+        raise ValueError("pinned_spot must be a finite number > 0")
+    if (
+        isinstance(horizon_years, bool)
+        or not math.isfinite(float(horizon_years))
+        or float(horizon_years) <= 0.0
+    ):
+        raise ValueError("horizon_years must be a finite number > 0")
+    if any(
+        isinstance(r, bool) or not math.isfinite(float(r)) or float(r) <= 0.0
+        for r in series.rates
+    ):
+        raise ValueError("series.rates must all be finite positive numbers")
+    if len(set(series.dates)) != len(series.dates):
+        raise ValueError("series.dates must not contain duplicate dates")
 
     keys, vals = to_periodic(series, frequency)
     returns = _log_returns(keys, vals)
@@ -227,7 +242,12 @@ def calibrate_fx(
     )
 
     # Crisis annual probability ≈ (#crisis regimes observed) / usable years, clamped.
-    span_years = max(1.0, _series_span_years(series))
+    span_years = max(
+        1.0,
+        _usable_series_span_years(
+            series, regimes=regimes, excluded_regimes=excluded_regimes
+        ),
+    )
     n_crisis = 1 if (crisis and crisis.n_returns >= 2) else 0
     crisis_prob = (
         min(_CRISIS_PROB_CAP, max(_CRISIS_PROB_FLOOR, n_crisis / span_years))
@@ -255,9 +275,35 @@ def calibrate_fx(
 
 
 def _series_span_years(series: FXHistorySeries) -> float:
-    y0 = int(series.dates[0][:4])
-    y1 = int(series.dates[-1][:4])
-    return max(1.0, float(y1 - y0))
+    import datetime as _dt
+
+    d0 = _dt.date.fromisoformat(series.dates[0])
+    d1 = _dt.date.fromisoformat(series.dates[-1])
+    return max(1.0, (d1 - d0).days / 365.25)
+
+
+def _usable_series_span_years(
+    series: FXHistorySeries,
+    *,
+    regimes: Sequence[tuple[str, str, str | None]] = DEFAULT_REGIMES,
+    excluded_regimes: frozenset[str] = DEFAULT_EXCLUDED_REGIMES,
+) -> float:
+    """Elapsed historical span in years excluding ``excluded_regimes`` windows."""
+    import datetime as _dt
+
+    d0 = _dt.date.fromisoformat(series.dates[0])
+    d1 = _dt.date.fromisoformat(series.dates[-1])
+    total_days = max(0, (d1 - d0).days)
+    excluded_days = 0
+    for name, start_s, end_s in regimes:
+        if name not in excluded_regimes:
+            continue
+        w_start = max(d0, _dt.date.fromisoformat(start_s))
+        w_end = d1 if end_s is None else min(d1, _dt.date.fromisoformat(end_s))
+        if w_end >= w_start:
+            excluded_days += (w_end - w_start).days + 1
+    usable_days = max(0, total_days - excluded_days)
+    return max(1.0, usable_days / 365.25)
 
 
 _DEFAULTS_PATH = Path(__file__).resolve().parents[2] / "config" / "defaults.yaml"

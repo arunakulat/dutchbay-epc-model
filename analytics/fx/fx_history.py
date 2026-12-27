@@ -135,13 +135,17 @@ class FXHistorySeries:
             )
         if not self.rates:
             raise ValueError("FX history series is empty")
-        # Reject non-finite too: NaN passes a naive ``r <= 0`` check (NaN comparisons
-        # are False), so guard explicitly (BIS carries US-holiday dates as NaN).
-        if any((not math.isfinite(r)) or r <= 0 for r in self.rates):
+        # Reject non-finite or boolean too: NaN passes a naive ``r <= 0`` check (NaN
+        # comparisons are False), so guard explicitly (BIS carries US-holiday dates as NaN).
+        if any(
+            isinstance(r, bool) or (not math.isfinite(r)) or r <= 0 for r in self.rates
+        ):
             raise ValueError(
                 "FX history contains a non-finite or non-positive rate "
                 "(LKR per USD must be a finite value > 0)"
             )
+        if len(set(self.dates)) != len(self.dates):
+            raise ValueError("FX history contains duplicate observation dates")
 
     @property
     def latest(self) -> float:
@@ -197,6 +201,13 @@ def _parse_csv_series(csv_path: Path) -> tuple[tuple[str, ...], tuple[float, ...
     if not rows:
         raise ValueError(f"FX vintage CSV {csv_path} contained no data rows")
     rows.sort(key=lambda t: t[0])
+    seen_dates: set[str] = set()
+    for d, _ in rows:
+        if d in seen_dates:
+            raise ValueError(
+                f"FX vintage CSV {csv_path} contains duplicate observation date {d!r}"
+            )
+        seen_dates.add(d)
     dates, rates = zip(*rows, strict=True)
     return tuple(dates), tuple(rates)
 
@@ -238,12 +249,22 @@ def load_pinned_history(
 
     actual_sha = _sha256(csv_path)
     declared_sha = prov.get("sha256")
-    if verify_sha256 and declared_sha and actual_sha != declared_sha:
-        raise ValueError(
-            f"FX vintage integrity check FAILED for {csv_path.name}: CSV sha256 {actual_sha[:16]}… "
-            f"!= provenance sha256 {str(declared_sha)[:16]}…. Re-pin the vintage (deliberate dated "
-            "edit) rather than editing the CSV in place."
-        )
+    if verify_sha256:
+        if (
+            not isinstance(declared_sha, str)
+            or len(declared_sha.strip()) != 64
+            or any(c not in "0123456789abcdef" for c in declared_sha.strip().lower())
+        ):
+            raise ValueError(
+                f"FX vintage provenance sidecar {provenance_path.name} is missing a valid "
+                f"64-hex 'sha256' digest (got {declared_sha!r}) while verify_sha256=True."
+            )
+        if actual_sha != declared_sha.strip().lower():
+            raise ValueError(
+                f"FX vintage integrity check FAILED for {csv_path.name}: CSV sha256 {actual_sha[:16]}… "
+                f"!= provenance sha256 {declared_sha.strip().lower()[:16]}…. Re-pin the vintage (deliberate dated "
+                "edit) rather than editing the CSV in place."
+            )
 
     dates, rates = _parse_csv_series(csv_path)
     return FXHistorySeries(
@@ -654,13 +675,32 @@ def refresh_pinned_vintage(
     )
 
 
+_SUPPORTED_FX_FREQUENCIES: dict[str, int] = {
+    "daily": 252,
+    "weekly": 52,
+    "monthly": 12,
+}
+
+
 def _annualization_factor(
     frequency: str, observations_per_year: int | None = None
 ) -> int:
     """Observations per year for annualising returns (daily≈252, weekly=52, monthly=12)."""
-    if observations_per_year:
+    if (
+        not isinstance(frequency, str)
+        or frequency.lower() not in _SUPPORTED_FX_FREQUENCIES
+    ):
+        raise ValueError(
+            f"Unsupported FX frequency {frequency!r}; expected one of "
+            f"{sorted(_SUPPORTED_FX_FREQUENCIES)}"
+        )
+    if observations_per_year is not None:
+        if isinstance(observations_per_year, bool) or int(observations_per_year) <= 0:
+            raise ValueError(
+                f"observations_per_year must be a positive integer; got {observations_per_year!r}"
+            )
         return int(observations_per_year)
-    return {"daily": 252, "weekly": 52, "monthly": 12}.get(frequency.lower(), 252)
+    return _SUPPORTED_FX_FREQUENCIES[frequency.lower()]
 
 
 def to_periodic(
@@ -673,8 +713,18 @@ def to_periodic(
     compare correctly against ``YYYY-MM-DD`` regime windows. ``weekly`` groups by
     ISO week, ``monthly`` by calendar month, ``daily`` returns the series unchanged.
     """
+    if (
+        not isinstance(frequency, str)
+        or frequency.lower() not in _SUPPORTED_FX_FREQUENCIES
+    ):
+        raise ValueError(
+            f"Unsupported FX frequency {frequency!r}; expected one of "
+            f"{sorted(_SUPPORTED_FX_FREQUENCIES)}"
+        )
     freq = frequency.lower()
     if freq == "daily":
+        if len(set(series.dates)) != len(series.dates):
+            raise ValueError("FX history series contains duplicate daily dates")
         return list(series.dates), list(series.rates)
 
     def period_key(date_str: str) -> str:

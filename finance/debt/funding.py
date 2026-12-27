@@ -155,6 +155,12 @@ def _build_funding(config: Dict[str, Any], core: Dict[str, Any]) -> Dict[str, An
 
     uses_total = capex + total_idc + initial_dsra + fee_from_equity
     sources_total = senior_debt + equity_total
+    if abs(uses_total - sources_total) >= 1.0:
+        raise ValueError(
+            "Unbalanced Sources & Uses in debt funding table: "
+            f"uses_total_usd={uses_total:.2f} vs sources_total_usd={sources_total:.2f} "
+            f"(debt_total={debt_total:.2f}, capex={capex:.2f})."
+        )
     # P3-COV-05 (#1399 part A): state the reserve and payment-support basis outright. With
     # fund_at_close off (the committed scenarios) the DSRA at close is ZERO and the
     # target_months reserve is built from operating cash in the equity waterfall.
