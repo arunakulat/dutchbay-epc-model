@@ -10,7 +10,7 @@ hydra:
     chdir: false
 # All inputs are hypothetical; this is not a bid, award or operational record.
 evidence_kind: SYNTHETIC_NOT_CONTRACTUAL
-base_scenario: scenarios/ceb_bess_10mw_capacity_charge.yaml
+base_scenario: null  # Caller supplies target scenario explicitly (e.g. base_scenario=scenarios/<name>.yaml)
 policy_id: ceb_2025_synthetic_inside
 start_year: 2027
 seed: 2064

@@ -23,11 +23,16 @@ from finance.bess_revenue import (
 ROOT = Path(__file__).resolve().parents[2]
 
 
-def inputs() -> tuple[dict[str, Any], AssessmentSpec]:
+def inputs(
+    base_scenario: str = "scenarios/ceb_bess_10mw_capacity_charge.yaml",
+) -> tuple[dict[str, Any], AssessmentSpec]:
     raw = yaml.safe_load((ROOT / "conf/bess_synthetic_assessment.yaml").read_text())
+    if raw.get("base_scenario") is None:
+        raw["base_scenario"] = base_scenario
     spec = AssessmentSpec.model_validate(
         {key: value for key, value in raw.items() if key not in {"defaults", "hydra"}}
     )
+    assert spec.base_scenario is not None
     return yaml.safe_load((ROOT / spec.base_scenario).read_text()), spec
 
 

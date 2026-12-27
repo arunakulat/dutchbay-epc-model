@@ -1,14 +1,14 @@
-# Minimal Monte Carlo config (canonical MonteCarloEngine v14 schema)
+# Minimal scenario-neutral Monte Carlo config (canonical MonteCarloEngine v14 schema)
 monte_carlo:
   seed: 42
   n_trials: 1000
   sampler: lhs
   parameters:
     - name: project.capacity_factor
-      distribution: normal
-      low: 0.30
+      distribution: uniform
+      low: 0.25
       high: 0.50
-    - name: tariff.lkr_per_kwh
-      distribution: normal
-      low: 18.3
-      high: 22.3
+    - name: tax.corporate_tax_rate
+      distribution: uniform
+      low: 0.15
+      high: 0.35
