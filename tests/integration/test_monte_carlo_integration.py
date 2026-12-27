@@ -305,8 +305,8 @@ class TestMonteCarloDegradationIntegration:
         # Baseline: degradation hook disabled (no monte_carlo.degradation block)
         baseline = run_monte_carlo_analysis(base_config=cfg, n_trials=200, seed=seed)
 
-        # Enable the nested degradation hook and re-run with the same seed
-        cfg.monte_carlo.degradation = {"enabled": True, "default_rate": 0.006}
+        # Enable the nested degradation hook (pct-points per #2965 FIND-B04A-10) and re-run with the same seed
+        cfg.monte_carlo.degradation = {"enabled": True, "default_rate": 0.6}
         with_degradation = run_monte_carlo_analysis(
             base_config=cfg, n_trials=200, seed=seed
         )

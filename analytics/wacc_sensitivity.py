@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Mapping, Optional, Sequence
 
+from analytics.core.strict_validation import require_finite_real
 from analytics.evaluation_v14 import evaluate_with_overrides
 
 
@@ -35,22 +36,31 @@ def ke_band_npv(
     """
     rows: List[Dict[str, Optional[float]]] = []
     for ke in ke_values:
+        ke_val = require_finite_real(ke, name="ke")
         overrides: Dict[str, Any] = dict(base_overrides or {})
         overrides["wacc.mode"] = "build_up"
         overrides["wacc.drives_discount_rate"] = True
-        overrides["wacc.cost_of_equity"] = float(ke)
+        overrides["wacc.cost_of_equity"] = ke_val
         kpis = evaluate_with_overrides(config_path, overrides=overrides)
         rows.append(
             {
-                "ke": float(ke),
-                "wacc": float(kpis.get("discount_rate_used", 0.0)),
+                "ke": ke_val,
+                "wacc": (
+                    None
+                    if kpis.get("discount_rate_used") is None
+                    else float(kpis["discount_rate_used"])
+                ),
                 # #2914: None when uncomputed, never a 0.0 stand-in.
                 "project_npv": (
                     None
                     if kpis.get("project_npv") is None
                     else float(kpis["project_npv"])
                 ),
-                "equity_npv": float(kpis.get("equity_npv", 0.0)),
+                "equity_npv": (
+                    None
+                    if kpis.get("equity_npv") is None
+                    else float(kpis["equity_npv"])
+                ),
                 # #1494: the numeric KPI surface drops an undefined project IRR, so
                 # absent means undefined here; report None, never a 0.0 stand-in.
                 "project_irr": (

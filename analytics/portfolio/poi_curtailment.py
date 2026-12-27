@@ -26,6 +26,11 @@ import logging
 from typing import Any, Mapping, Optional, Sequence
 
 from analytics.contracts_v14 import SharedPoiCurtailmentResult
+from analytics.core.strict_validation import (
+    is_boolean_scalar,
+    require_finite_real,
+    require_nonnegative_finite_real,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -57,10 +62,12 @@ def estimate_poi_curtailment(
             (CESSPIT — a negative MW would deflate gross energy and inflate the curtailment
             percentage; an ambiguous combined profile must not be silently truncated).
     """
-    if poi_limit_mw <= 0:
-        raise ValueError(f"poi_limit_mw must be positive; got {poi_limit_mw}")
-    if step_hours <= 0:
-        raise ValueError(f"step_hours must be positive; got {step_hours}")
+    poi_limit = require_finite_real(poi_limit_mw, name="poi_limit_mw")
+    if poi_limit <= 0.0:
+        raise ValueError(f"poi_limit_mw must be positive, got {poi_limit_mw!r}")
+    step_h = require_finite_real(step_hours, name="step_hours")
+    if step_h <= 0.0:
+        raise ValueError(f"step_hours must be positive, got {step_hours!r}")
     if not per_tech_hourly_mw:
         raise ValueError("per_tech_hourly_mw must contain at least one profile")
     lengths = {len(p) for p in per_tech_hourly_mw.values()}
@@ -78,24 +85,21 @@ def estimate_poi_curtailment(
     for step in range(steps_total):
         combined = 0.0
         for tech, profile in per_tech_hourly_mw.items():
-            value = float(profile[step])
-            if value < 0:
-                raise ValueError(
-                    f"per-tech injection must be non-negative; {tech!r} has {value} "
-                    f"at step {step}"
-                )
+            value = require_nonnegative_finite_real(
+                profile[step], name=f"per_tech_hourly_mw[{tech!r}][{step}]"
+            )
             combined += value
         gross_mw_steps += combined
-        excess = combined - poi_limit_mw
+        excess = combined - poi_limit
         if excess > 0:
             curtailed_mw_steps += excess
             hours_curtailed += 1
 
-    gross_mwh = gross_mw_steps * step_hours
-    curtailed_mwh = curtailed_mw_steps * step_hours
+    gross_mwh = gross_mw_steps * step_h
+    curtailed_mwh = curtailed_mw_steps * step_h
     curtailment_pct = (curtailed_mwh / gross_mwh * 100.0) if gross_mwh > 0 else 0.0
     return SharedPoiCurtailmentResult(
-        poi_limit_mw=float(poi_limit_mw),
+        poi_limit_mw=poi_limit,
         gross_energy_mwh=gross_mwh,
         curtailed_energy_mwh=curtailed_mwh,
         curtailment_pct=curtailment_pct,
@@ -118,10 +122,15 @@ def _hourly_profile(block: Mapping[str, Any]) -> Optional[Sequence[float]]:
     profile = block.get("hourly_profile_mw")
     if not isinstance(profile, (list, tuple)) or not profile:
         return None
+    if any(is_boolean_scalar(v) for v in profile):
+        return None
     try:
-        return [float(v) for v in profile]
+        vals = [float(v) for v in profile]
     except (TypeError, ValueError):
         return None
+    if not all(v >= 0.0 and v == v and abs(v) != float("inf") for v in vals):
+        return None
+    return vals
 
 
 def resolve_shared_poi_curtailment(
@@ -137,6 +146,11 @@ def resolve_shared_poi_curtailment(
     """
     limit = _nested_get(config, "generation", "shared_poi", "limit_mw")
     if limit is None:
+        return None
+    if is_boolean_scalar(limit):
+        logger.warning(
+            "generation.shared_poi.limit_mw is boolean (%r); skipping.", limit
+        )
         return None
     try:
         poi_limit_mw = float(limit)

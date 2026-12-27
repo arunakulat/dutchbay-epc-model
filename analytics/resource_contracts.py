@@ -22,6 +22,7 @@ surface via :func:`dataclasses.asdict`.
 
 from __future__ import annotations
 
+import math
 from dataclasses import asdict, dataclass
 from typing import Any, Dict, Mapping, Optional
 
@@ -128,28 +129,52 @@ class ResourceAssessment:
     def _validate(self) -> None:
         self._norm(self.selected_p_level)  # rejects an unknown selected level
 
-        if self.capacity_mw <= 0.0:
+        def _req_finite(raw: Any, name: str) -> float:
+            if (
+                isinstance(raw, bool)
+                or type(raw).__name__ == "bool_"
+                or not isinstance(raw, (int, float))
+                or not math.isfinite(float(raw))
+            ):
+                raise ResourceAssessmentError(
+                    f"{name} must be a finite real number; got {raw!r}"
+                )
+            return float(raw)
+
+        cap_mw = _req_finite(self.capacity_mw, "capacity_mw")
+        if cap_mw <= 0.0:
             raise ResourceAssessmentError(
                 f"capacity_mw must be > 0; got {self.capacity_mw}"
             )
-        if self.n_turbines <= 0:
+        if (
+            isinstance(self.n_turbines, bool)
+            or type(self.n_turbines).__name__ == "bool_"
+            or not isinstance(self.n_turbines, int)
+            or self.n_turbines <= 0
+        ):
             raise ResourceAssessmentError(
-                f"n_turbines must be > 0; got {self.n_turbines}"
+                f"n_turbines must be an exact int > 0; got {self.n_turbines!r}"
             )
-        if self.hours_per_year <= 0.0:
+        hours = _req_finite(self.hours_per_year, "hours_per_year")
+        if hours <= 0.0:
             raise ResourceAssessmentError(
                 f"hours_per_year must be > 0; got {self.hours_per_year}"
             )
+        rtol = _req_finite(self.identity_rtol, "identity_rtol")
+        if rtol < 0.0:
+            raise ResourceAssessmentError(
+                f"identity_rtol must be >= 0; got {self.identity_rtol}"
+            )
 
         aep = {
-            "P50": self.net_aep_p50_gwh,
-            "P75": self.net_aep_p75_gwh,
-            "P90": self.net_aep_p90_gwh,
+            "P50": _req_finite(self.net_aep_p50_gwh, "net_aep_p50_gwh"),
+            "P75": _req_finite(self.net_aep_p75_gwh, "net_aep_p75_gwh"),
+            "P90": _req_finite(self.net_aep_p90_gwh, "net_aep_p90_gwh"),
         }
         cf = {
-            "P50": self.capacity_factor_p50,
-            "P75": self.capacity_factor_p75,
-            "P90": self.capacity_factor_p90,
+            "P50": _req_finite(self.capacity_factor_p50, "capacity_factor_p50"),
+            "P75": _req_finite(self.capacity_factor_p75, "capacity_factor_p75"),
+            "P90": _req_finite(self.capacity_factor_p90, "capacity_factor_p90"),
         }
         for level in P_LEVELS:
             if aep[level] < 0.0:

@@ -36,6 +36,7 @@ Context:
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field, replace
 from os import PathLike
 from pathlib import Path
@@ -153,21 +154,58 @@ def compute_capital_risk_layer(
             (the CVaR/ES tail needs at least one sample; this floor is a
             degeneracy guard, not statistical sufficiency).
     """
-    irr = np.asarray(equity_irr_samples, dtype=float)
-    dscr = np.asarray(min_dscr_samples, dtype=float)
-    min_needed = int(1.0 / (1.0 - confidence)) if confidence < 1.0 else 20
+    if (
+        isinstance(confidence, bool)
+        or not isinstance(confidence, (int, float))
+        or not (math.isfinite(float(confidence)) and 0.0 < float(confidence) < 1.0)
+    ):
+        raise ValueError(
+            f"confidence must be a finite number in (0, 1), got {confidence!r}"
+        )
+    if (
+        isinstance(dscr_covenant, bool)
+        or not isinstance(dscr_covenant, (int, float))
+        or not (math.isfinite(float(dscr_covenant)) and float(dscr_covenant) > 0.0)
+    ):
+        raise ValueError(
+            f"dscr_covenant must be a finite positive number, got {dscr_covenant!r}"
+        )
+    if target_return is not None and (
+        isinstance(target_return, bool)
+        or not isinstance(target_return, (int, float))
+        or not math.isfinite(float(target_return))
+    ):
+        raise ValueError(
+            f"target_return must be finite when supplied, got {target_return!r}"
+        )
+
+    def _clean_sample_vec(samples: Any, label: str) -> np.ndarray:
+        raw = np.asarray(samples)
+        if raw.dtype == np.bool_ or (
+            raw.dtype == object
+            and any(isinstance(v, (bool, np.bool_)) for v in raw.flat)
+        ):
+            raise TypeError(f"{label} must not contain boolean values")
+        vec = np.asarray(raw, dtype=float).reshape(-1)
+        if vec.size == 0 or not np.isfinite(vec).all():
+            raise ValueError(f"{label} must be a non-empty finite numeric vector")
+        return vec
+
+    irr = _clean_sample_vec(equity_irr_samples, "equity_irr_samples")
+    dscr = _clean_sample_vec(min_dscr_samples, "min_dscr_samples")
+    min_needed = int(1.0 / (1.0 - float(confidence)))
     if irr.size < max(20, min_needed) or dscr.size < max(20, min_needed):
         raise ValueError(
             f"Need >= {max(20, min_needed)} samples for a stable {confidence:.0%} "
             f"VaR/CVaR tail; got irr={irr.size}, dscr={dscr.size}"
         )
 
-    analyzer = _analyzer(confidence, dscr_covenant, target_return)
+    analyzer = _analyzer(float(confidence), float(dscr_covenant), target_return)
     irr_vc = analyzer.calculate_var_cvar(irr, return_type="equity_irr")
 
     npv_vc: Optional[VaRCVaRResult] = None
     if equity_npv_samples is not None:
-        npv = np.asarray(equity_npv_samples, dtype=float)
+        npv = _clean_sample_vec(equity_npv_samples, "equity_npv_samples")
         npv_vc = analyzer.calculate_var_cvar(npv, return_type="equity_npv")
 
     dscr_block = {
@@ -176,12 +214,12 @@ def compute_capital_risk_layer(
         "p50": float(np.percentile(dscr, 50)),
         # Noise-tolerant so a covenant == dual-DSCR-sculpt-floor case is not
         # reported as a spurious ~85-93% breach (#725; true value 0.0).
-        "prob_breach": prob_breach(dscr, dscr_covenant),
+        "prob_breach": prob_breach(dscr, float(dscr_covenant)),
     }
 
     aep_block: Optional[Dict[str, float]] = None
     if aep_gwh_samples is not None:
-        aep = np.asarray(aep_gwh_samples, dtype=float)
+        aep = _clean_sample_vec(aep_gwh_samples, "aep_gwh_samples")
         aep_block = {
             "p50": float(np.percentile(aep, 50)),
             "p90": float(np.percentile(aep, 10)),  # exceedance: P90 = 10th pct

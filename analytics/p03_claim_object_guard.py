@@ -279,6 +279,18 @@ class P03ClaimObjectDecision:
         The full admission check runs again here, so a relabelled or hand-built decision cannot
         report verified claims or objects, and none can lift a HOLD.
         """
+        if type(self.enabled) is not bool or type(self.bankable) is not bool:
+            raise P03ClaimObjectGateError("enabled and bankable must be exact booleans")
+        for count_val in (
+            self.verified_claim_count,
+            self.expected_claim_count,
+            self.retained_object_count,
+            self.expected_retained_object_count,
+        ):
+            if type(count_val) is not int or count_val < 0:
+                raise P03ClaimObjectGateError(
+                    "claim and retained-object counts must be non-negative integers"
+                )
         lifted = refuse_lifted_hold(
             bankable=self.bankable,
             holds=self.hold_union,
@@ -287,6 +299,11 @@ class P03ClaimObjectDecision:
         if lifted is not None:
             raise P03ClaimObjectGateError(f"decision lifts a HOLD: {lifted}")
         population = load_p03_population()
+        claim_ids = [c.claim_id for c in self.claim_references]
+        if len(set(claim_ids)) != len(claim_ids):
+            raise P03ClaimObjectGateError(
+                "decision contains duplicate claim_id entries in claim_references"
+            )
         _check_claims_in_plan(self.claim_references, population)
         role = (
             self.owner_questions[0].decision_owner_role

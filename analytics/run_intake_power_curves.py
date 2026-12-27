@@ -114,11 +114,22 @@ def add_manual_curve(
     certificate = str(cert_raw).strip() if cert_raw else None
     ws = list(payload["wind_speeds_ms"])
     power = list(payload["power_kw"])
+    raw_cap = payload["rated_capacity_kw"]
+    if (
+        isinstance(raw_cap, bool)
+        or not isinstance(raw_cap, (int, float))
+        or not (
+            float(raw_cap) == float(raw_cap) and 0.0 < float(raw_cap) < float("inf")
+        )
+    ):
+        raise ValueError(
+            f"rated_capacity_kw must be a finite positive number, got {raw_cap!r}"
+        )
     pc = manual_power_curve(
         str(payload["key"]).strip(),
         str(payload.get("manufacturer") or "").strip(),
         str(payload.get("model") or "").strip(),
-        float(payload["rated_capacity_kw"]),
+        float(raw_cap),
         ws,
         power,
         hub_heights_m=list(payload.get("hub_heights_m") or []),
@@ -128,13 +139,24 @@ def add_manual_curve(
     )
     raw_ct = payload.get("thrust_coeffs")
     if raw_ct is not None:
-        ct = [float(x) for x in raw_ct]
+        ct: list[float] = []
+        for x in raw_ct:
+            if (
+                isinstance(x, bool)
+                or not isinstance(x, (int, float))
+                or not (float(x) == float(x) and abs(float(x)) != float("inf"))
+            ):
+                raise ValueError(
+                    f"thrust_coeffs entries must be finite numbers, got {x!r}"
+                )
+            ct.append(float(x))
         if len(ct) != len(pc.wind_speeds_ms):
             raise ValueError("thrust_coeffs length must match wind_speeds_ms")
         pc.thrust_coeffs = ct
-    add_curve_to_store(
-        pc, store_path=target, overwrite=bool(payload.get("overwrite", False))
-    )
+    raw_overwrite = payload.get("overwrite", False)
+    if type(raw_overwrite) is not bool:
+        raise ValueError(f"overwrite must be a boolean, got {raw_overwrite!r}")
+    add_curve_to_store(pc, store_path=target, overwrite=raw_overwrite)
     return {
         "key": pc.key,
         "label": f"{pc.manufacturer} {pc.model} ({pc.rated_capacity_kw} kW) [{pc.key}]",

@@ -18,6 +18,9 @@ imported from anywhere in ``analytics`` without risking an import cycle.
 
 from __future__ import annotations
 
+import math
+from typing import Any
+
 import numpy as np
 
 # 1e-9 relative: many orders of magnitude above the ~1e-16 pin scatter yet far
@@ -25,6 +28,27 @@ import numpy as np
 # 0.0013), so a value counts as a breach only if it is below the floor by more
 # than representation noise. Mirrors ``numpy.isclose``'s default ``rtol`` scale.
 PROB_BREACH_RTOL: float = 1e-9
+
+
+def _validate_floor(floor: Any) -> float:
+    if isinstance(floor, (bool, np.bool_)):
+        raise TypeError(f"floor must be a finite real number, not bool: {floor!r}")
+    try:
+        floor_f = float(floor)
+    except (TypeError, ValueError) as exc:
+        raise TypeError(f"floor must be a finite real number, got {floor!r}") from exc
+    if not math.isfinite(floor_f):
+        raise ValueError(f"floor must be finite, got {floor!r}")
+    return floor_f
+
+
+def _coerce_non_bool_float_array(arr: Any, caller: str) -> np.ndarray:
+    raw = np.asarray(arr)
+    if raw.dtype == np.bool_:
+        raise TypeError(f"{caller} array must not contain boolean values")
+    if raw.dtype == object and any(isinstance(v, (bool, np.bool_)) for v in raw.flat):
+        raise TypeError(f"{caller} array must not contain boolean values")
+    return np.asarray(raw, dtype=float)
 
 
 def prob_breach(arr: np.ndarray, floor: float) -> float:
@@ -46,7 +70,8 @@ def prob_breach(arr: np.ndarray, floor: float) -> float:
     Returns:
         The breach fraction in ``[0, 1]``, or ``nan`` for an empty array.
     """
-    arr = np.asarray(arr, dtype=float)
+    floor_f = _validate_floor(floor)
+    arr = _coerce_non_bool_float_array(arr, "prob_breach")
     if arr.size == 0:
         return float("nan")
     if not np.isfinite(arr).all():
@@ -55,7 +80,6 @@ def prob_breach(arr: np.ndarray, floor: float) -> float:
             "values and disclose their coverage denominator instead of treating "
             "undefined/non-finite observations as non-breaches."
         )
-    floor_f = float(floor)
     below = arr < floor_f
     at_floor = np.isclose(arr, floor_f, rtol=PROB_BREACH_RTOL, atol=0.0)
     return float(np.mean(below & ~at_floor))
@@ -79,7 +103,10 @@ def is_floor_pinned(arr: np.ndarray, floor: float) -> bool:
         ``True`` if every value is within noise of ``floor``; ``False`` for an
         empty array or any value more than noise away from the floor.
     """
-    arr = np.asarray(arr, dtype=float)
+    floor_f = _validate_floor(floor)
+    arr = _coerce_non_bool_float_array(arr, "is_floor_pinned")
     if arr.size == 0:
         return False
-    return bool(np.all(np.isclose(arr, float(floor), rtol=PROB_BREACH_RTOL, atol=0.0)))
+    if not np.isfinite(arr).all():
+        return False
+    return bool(np.all(np.isclose(arr, floor_f, rtol=PROB_BREACH_RTOL, atol=0.0)))

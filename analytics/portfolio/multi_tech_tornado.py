@@ -138,7 +138,7 @@ def _nested_get(config: Mapping[str, Any], *path: str) -> Any:
 
 def _as_float(value: Any) -> Optional[float]:
     """Coerce a config scalar to ``float``; ``None`` for absent/non-numeric/bool/non-finite."""
-    if value is None or isinstance(value, bool):
+    if value is None or isinstance(value, bool) or type(value).__name__ == "bool_":
         return None
     if isinstance(value, (int, float)):
         coerced = float(value)
@@ -321,6 +321,11 @@ def _blended_capacity_factor(
     Raises:
         ValueError: ``project.capacity_mw`` is missing or non-positive.
     """
+    shocked_cf_val = _as_float(shocked_cf)
+    if shocked_cf_val is None or shocked_cf_val < 0.0:
+        raise ValueError(
+            f"shocked_cf must be a finite non-negative number, got {shocked_cf!r}."
+        )
     total_mw = _as_float(_nested_get(config, "project", "capacity_mw"))
     if total_mw is None or total_mw <= 0:
         raise ValueError(
@@ -332,7 +337,7 @@ def _blended_capacity_factor(
         block = techs[name]
         mw = _as_float(block.get("capacity_mw"))
         cf = (
-            shocked_cf
+            shocked_cf_val
             if name == shocked_tech
             else _as_float(block.get("capacity_factor"))
         )
@@ -369,6 +374,11 @@ def build_coupled_override(
         raise ValueError(
             f"unknown driver {driver!r}; expected one of {DEFAULT_DRIVERS}."
         )
+    mult = _as_float(multiplier)
+    if mult is None or mult < 0.0:
+        raise ValueError(
+            f"multiplier must be a finite non-negative number, got {multiplier!r}."
+        )
     base = _as_float(_nested_get(config, "generation", "technologies", tech, driver))
     if base is None:
         raise ValueError(
@@ -383,14 +393,26 @@ def build_coupled_override(
                 "capex.usd_total is required to couple a per-tech capex shock to the "
                 "financed total."
             )
-        delta = base * (multiplier - 1.0)
-        return {
+        delta = base * (mult - 1.0)
+        new_total = usd_total + delta
+        out_ovr: Dict[str, float] = {
             f"generation.technologies.{tech}.capex_usd": base + delta,
-            "capex.usd_total": usd_total + delta,
+            "capex.usd_total": new_total,
         }
+        capex_block = config.get("capex")
+        if (
+            isinstance(capex_block, Mapping)
+            and capex_block.get("derive_from_breakdown") is True
+            and isinstance(capex_block.get("breakdown"), Mapping)
+        ):
+            from analytics.sensitivity.engine import pro_rata_breakdown
+
+            for b_key, b_val in pro_rata_breakdown(config, new_total).items():
+                out_ovr[f"capex.breakdown.{b_key}"] = b_val
+        return out_ovr
 
     if driver == "capacity_factor":
-        new_cf = base * multiplier
+        new_cf = base * mult
         return {
             f"generation.technologies.{tech}.capacity_factor": new_cf,
             "project.capacity_factor": _blended_capacity_factor(
@@ -401,7 +423,7 @@ def build_coupled_override(
     if driver == "degradation_pct":
         # Degradation is not part of the year-1 capacity reconciliation, so the
         # per-tech field is shocked directly (no coupling).
-        return {f"generation.technologies.{tech}.degradation_pct": base * multiplier}
+        return {f"generation.technologies.{tech}.degradation_pct": base * mult}
 
     # Unreachable: the top-of-function guard rejects any driver not handled above.
     # Retained for static exhaustiveness (mypy) only.
@@ -445,6 +467,11 @@ def build_storage_override(
         raise ValueError(
             f"unknown storage driver {driver!r}; expected one of {DEFAULT_STORAGE_DRIVERS}."
         )
+    mult = _as_float(multiplier)
+    if mult is None or mult < 0.0:
+        raise ValueError(
+            f"multiplier must be a finite non-negative number, got {multiplier!r}."
+        )
     base = _as_float(
         _nested_get(config, "generation", "technologies", tech, "revenue", driver)
     )
@@ -453,21 +480,23 @@ def build_storage_override(
             f"generation.technologies['{tech}'].revenue.{driver} is absent or "
             "non-numeric; cannot build a storage override for it."
         )
-    return {f"generation.technologies.{tech}.revenue.{driver}": base * multiplier}
+    return {f"generation.technologies.{tech}.revenue.{driver}": base * mult}
 
 
 def _metric_value(kpis: Mapping[str, Any], metric: str) -> float:
-    """Extract a numeric KPI, failing loud if it is absent or non-numeric."""
+    """Extract a finite non-boolean numeric KPI, failing loud if absent or invalid."""
     if metric not in kpis:
         available = ", ".join(sorted(str(k) for k in kpis))
         raise ValueError(
             f"metric '{metric}' is not in the evaluation KPIs. Available: {available}."
         )
     value = kpis[metric]
-    try:
-        return float(value)
-    except (TypeError, ValueError) as exc:
-        raise ValueError(f"KPI '{metric}' is not numeric: {value!r}.") from exc
+    coerced = _as_float(value)
+    if coerced is None:
+        raise ValueError(
+            f"KPI '{metric}' is not a finite non-boolean number: {value!r}."
+        )
+    return coerced
 
 
 def _evaluate(

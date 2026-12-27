@@ -82,7 +82,23 @@ def resolve_output_dir(
     Returns:
         The resolved directory as a :class:`~pathlib.Path` (not created here — the caller mkdirs).
     """
+    if type(run_scoped) is not bool:
+        raise TypeError(f"run_scoped must be a boolean, got {run_scoped!r}")
     root = Path(output_root)
     if not run_scoped:
         return root
-    return root / (run_id if run_id is not None else default_run_id())
+    chosen = run_id if run_id is not None else default_run_id()
+    if (
+        not isinstance(chosen, str)
+        or not chosen.strip()
+        or chosen != chosen.strip()
+        or chosen in {".", ".."}
+        or "/" in chosen
+        or "\\" in chosen
+        or "\x00" in chosen
+        or Path(chosen).is_absolute()
+    ):
+        raise ValueError(
+            f"run_id must be a non-empty single directory segment without path traversal, got {run_id!r}"
+        )
+    return root / chosen

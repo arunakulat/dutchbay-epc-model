@@ -329,9 +329,17 @@ def json_ready(value: Any) -> Any:
 
 def load_summary(path: Path) -> Optional[Dict[str, Any]]:
     """Return a committed summary, or ``None`` when there is none."""
+    if path.is_symlink():
+        raise ValueError(f"{path} must not be a symlink")
     if not path.is_file():
         return None
-    data = json.loads(path.read_text(encoding="utf-8"))
+
+    def _reject_nonfinite_constant(token: str) -> Any:
+        raise ValueError(f"{path} contains non-standard JSON constant {token!r}")
+
+    data = json.loads(
+        path.read_text(encoding="utf-8"), parse_constant=_reject_nonfinite_constant
+    )
     if not isinstance(data, dict):
         raise ValueError(f"{path} must hold a JSON object")
     return data

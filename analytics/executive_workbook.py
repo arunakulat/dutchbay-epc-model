@@ -828,7 +828,7 @@ def _pipeline_debt_df(debt_result: Mapping[str, Any]) -> pd.DataFrame:
         return pd.DataFrame()
 
     timeline = debt_result.get("timeline_periods")
-    if isinstance(timeline, int) and timeline > 0:
+    if isinstance(timeline, int) and not isinstance(timeline, bool) and timeline > 0:
         n = timeline
     else:
         lengths = [len(v) for v in candidates.values()]
@@ -1390,6 +1390,8 @@ def emit_shared_bess_workbook(receipt: dict[str, Any], output_path: PathLike) ->
     for title, key in (("HourlyDispatch", "rows"), ("Settlements", "settlements")):
         sheet = wb.create_sheet(title)
         records = receipt[key]
+        if not records:
+            continue
         fields = list(records[0])
         append(sheet, fields)
         for record in records:
@@ -1687,10 +1689,16 @@ def emit_integrated_portfolio_workbook(
         for k in ("receipt_sha256", "basis", "authority"):
             append(overview, [f"native {k}", n[k]])
         # Use the exact keys supplied by the typed replay contract, not a guessed FX label.
-        first = next(iter(n["entities"].values()))["observations"][0]["replay"][
-            "periods"
-        ][0]
-        keys = tuple(first)
+        first = next(
+            (
+                p
+                for data in n.get("entities", {}).values()
+                for obs in data.get("observations", ())
+                for p in obs.get("replay", {}).get("periods", ())
+            ),
+            None,
+        )
+        keys = tuple(first) if first is not None else ()
         append(periods, ["SPV", "Trial identity", *keys])
         for entity, data in n["entities"].items():
             for row in data["observations"]:

@@ -88,7 +88,7 @@ def _nested_get(config: Mapping[str, Any], *path: str) -> Any:
 
 def _as_float(value: Any) -> Optional[float]:
     """Coerce a config scalar to ``float``; ``None`` for absent/non-numeric/bool/non-finite."""
-    if value is None or isinstance(value, bool):
+    if value is None or isinstance(value, bool) or type(value).__name__ == "bool_":
         return None
     if isinstance(value, (int, float)):
         coerced = float(value)
@@ -369,27 +369,60 @@ def _reconcile(
     Raises:
         ValueError: ``allocated`` exceeds ``financed`` by more than ``tolerance_pct``.
     """
+    if (
+        isinstance(tolerance_pct, bool)
+        or type(tolerance_pct).__name__ == "bool_"
+        or not isinstance(tolerance_pct, (int, float))
+        or not math.isfinite(float(tolerance_pct))
+        or float(tolerance_pct) < 0.0
+    ):
+        raise ValueError(
+            f"reconcile_tolerance_pct must be a finite non-negative number, got {tolerance_pct!r}"
+        )
+    if (
+        isinstance(allocated, bool)
+        or type(allocated).__name__ == "bool_"
+        or not isinstance(allocated, (int, float))
+        or not math.isfinite(float(allocated))
+        or float(allocated) < 0.0
+    ):
+        raise ValueError(
+            f"allocated {label} must be a finite non-negative number, got {allocated!r}"
+        )
+    if financed is not None and (
+        isinstance(financed, bool)
+        or type(financed).__name__ == "bool_"
+        or not isinstance(financed, (int, float))
+        or not math.isfinite(float(financed))
+    ):
+        raise ValueError(
+            f"financed {label} must be None or a finite real number, got {financed!r}"
+        )
+    tol_pct = float(tolerance_pct)
+    alloc_val = float(allocated)
+    fin_val = float(financed) if financed is not None else None
+
     # A non-positive financed total cannot be reconciled against: it has no economic
     # meaning as a denominator, and ``abs(financed) * tol`` would INVERT the
     # over-attribution test (a negative financed total makes any non-negative allocation
     # spuriously "exceed" it). Treat <=0 like an absent total.
-    if financed is None or financed <= 0:
-        if allocated > 0:
+    if fin_val is None or fin_val <= 0:
+        if alloc_val > 0:
             logger.warning(
                 "Per-tech %s allocates %.0f USD but the financed total is %s; "
                 "cannot reconcile.",
                 label,
-                allocated,
-                "absent" if financed is None else f"non-positive ({financed:,.0f})",
+                alloc_val,
+                "absent" if fin_val is None else f"non-positive ({fin_val:,.0f})",
             )
         return False, None
-    residual = financed - allocated
-    tolerance_abs = abs(financed) * (tolerance_pct / 100.0)
-    if allocated - financed > tolerance_abs:
+    residual = fin_val - alloc_val
+    tolerance_abs = abs(fin_val) * (tol_pct / 100.0)
+    if alloc_val - fin_val > tolerance_abs:
         raise ValueError(
-            f"Per-tech {label} over-attribution: allocated {allocated:,.0f} USD exceeds "
-            f"the financed total {financed:,.0f} USD by more than {tolerance_pct:g}% "
-            f"({allocated - financed:,.0f} USD over). The per-tech split must not exceed "
+            f"Per-tech {label} over-attribution: allocated {alloc_val:,.0f} USD exceeds "
+            f"the financed total {fin_val:,.0f} USD by more than {tol_pct:g}% "
+            f"({alloc_val - fin_val:,.0f} USD over). The per-tech split must not exceed "
             f"the financed total — correct the per-tech values or the financed total."
         )
     return True, residual

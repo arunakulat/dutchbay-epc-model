@@ -56,6 +56,7 @@ from __future__ import annotations
 import copy
 import json
 import logging
+import math
 from functools import lru_cache
 from pathlib import Path
 from typing import Any, Mapping, Optional, TypeGuard
@@ -91,24 +92,43 @@ def resolve_tolerance_pct(config: Mapping[str, Any]) -> float:
     """Resolve the reconciliation tolerance (%) for a scenario.
 
     Prefers the scenario's explicit ``aep_reconciliation.tolerance_pct``; falls back to
-    the single config-sourced default. Raises if the explicit value is not numeric.
+    the single config-sourced default. Raises if the explicit value is boolean, non-numeric,
+    non-finite, or negative.
     """
     block = config.get("aep_reconciliation")
     if isinstance(block, Mapping):
         tol = block.get("tolerance_pct")
         if tol is not None:
+            if isinstance(tol, bool) or type(tol).__name__ == "bool_":
+                raise ValueError(
+                    f"aep_reconciliation.tolerance_pct must be a finite non-negative number; got {tol!r}"
+                )
             try:
-                return float(tol)
+                val = float(tol)
             except (TypeError, ValueError) as exc:
                 raise ValueError(
                     f"aep_reconciliation.tolerance_pct must be numeric; got {tol!r}"
                 ) from exc
+            if not math.isfinite(val) or val < 0.0:
+                raise ValueError(
+                    f"aep_reconciliation.tolerance_pct must be finite and >= 0; got {tol!r}"
+                )
+            return val
     return default_tolerance_pct()
 
 
+def _is_bool(value: Any) -> bool:
+    """True for Python bool or NumPy bool_."""
+    return isinstance(value, bool) or type(value).__name__ == "bool_"
+
+
 def _is_number(value: Any) -> TypeGuard[float]:
-    """True for a real numeric (bool is a subclass of int — explicitly excluded)."""
-    return isinstance(value, (int, float)) and not isinstance(value, bool)
+    """True for a finite real numeric (bool and NaN/Inf explicitly excluded)."""
+    return (
+        isinstance(value, (int, float))
+        and not _is_bool(value)
+        and math.isfinite(float(value))
+    )
 
 
 def resolve_billed_capacity_and_factor(
@@ -149,9 +169,13 @@ def collect_bankable_net_aep_gwh(config: Mapping[str, Any]) -> dict[str, float]:
     refs: dict[str, float] = {}
 
     expected = config.get("expected_results")
-    if isinstance(expected, Mapping):
+    if isinstance(expected, Mapping) and "net_aep_p50_gwh" in expected:
         value = expected.get("net_aep_p50_gwh")
-        if _is_number(value):
+        if value is not None and not _is_bool(value):
+            if not _is_number(value):
+                raise AepReconciliationError(
+                    f"expected_results.net_aep_p50_gwh must be a finite real number; got {value!r}"
+                )
             refs["expected_results.net_aep_p50_gwh"] = float(value)
 
     resource = config.get("resource")
@@ -159,6 +183,10 @@ def collect_bankable_net_aep_gwh(config: Mapping[str, Any]) -> dict[str, float]:
         path = resource.get("aep_summary_path")
         if isinstance(path, str) and path:
             summary_path = Path(path)
+            if ".." in summary_path.parts or summary_path.is_symlink():
+                raise AepReconciliationError(
+                    f"resource.aep_summary_path {path!r} must not traverse parent directories or symlinks."
+                )
             # WIND-7 / CESSPIT: a DECLARED aep_summary_path commits the scenario to it.
             # A missing/unreadable/unparseable summary must FAIL LOUD — silently skipping
             # it disarms the AEP<->CF reconciliation this guard exists to perform, which is
@@ -182,7 +210,11 @@ def collect_bankable_net_aep_gwh(config: Mapping[str, Any]) -> dict[str, float]:
                 value = data.get("net_site_aep_gwh")
                 if value is None:
                     value = data.get("net_aep_p50_gwh")
-                if _is_number(value):
+                if value is not None and not _is_bool(value):
+                    if not _is_number(value):
+                        raise AepReconciliationError(
+                            f"{path}:net_site_aep_gwh must be a finite real number; got {value!r}"
+                        )
                     refs[f"{path}:net_site_aep_gwh"] = float(value)
     return refs
 
@@ -202,9 +234,13 @@ def collect_bankable_net_aep_p90_gwh(config: Mapping[str, Any]) -> dict[str, flo
     refs: dict[str, float] = {}
 
     expected = config.get("expected_results")
-    if isinstance(expected, Mapping):
+    if isinstance(expected, Mapping) and "net_aep_p90_gwh" in expected:
         value = expected.get("net_aep_p90_gwh")
-        if _is_number(value):
+        if value is not None:
+            if not _is_number(value):
+                raise AepReconciliationError(
+                    f"expected_results.net_aep_p90_gwh must be a finite real number; got {value!r}"
+                )
             refs["expected_results.net_aep_p90_gwh"] = float(value)
 
     resource = config.get("resource")
@@ -212,6 +248,10 @@ def collect_bankable_net_aep_p90_gwh(config: Mapping[str, Any]) -> dict[str, flo
         path = resource.get("aep_summary_path")
         if isinstance(path, str) and path:
             summary_path = Path(path)
+            if ".." in summary_path.parts or summary_path.is_symlink():
+                raise AepReconciliationError(
+                    f"resource.aep_summary_path {path!r} must not traverse parent directories or symlinks."
+                )
             if summary_path.exists():
                 try:
                     data: Any = json.loads(summary_path.read_text())
@@ -226,7 +266,11 @@ def collect_bankable_net_aep_p90_gwh(config: Mapping[str, Any]) -> dict[str, flo
                     )
                     if value is None:
                         value = data.get("net_aep_p90_1yr_gwh")
-                    if _is_number(value):
+                    if value is not None:
+                        if not _is_number(value):
+                            raise AepReconciliationError(
+                                f"{path}:exceedance.net_aep_p90_1yr_gwh must be a finite real number; got {value!r}"
+                            )
                         refs[f"{path}:exceedance.net_aep_p90_1yr_gwh"] = float(value)
     return refs
 
@@ -255,7 +299,9 @@ def reconcile_frozen_p90_with_bankable_summary(
 
     summary_p90 = refs[summary_key]
     where = f" in '{config_path}'" if config_path else ""
-    if scenario_p90 <= 0 or summary_p90 <= 0:
+    if not (math.isfinite(scenario_p90) and math.isfinite(summary_p90)) or (
+        scenario_p90 <= 0 or summary_p90 <= 0
+    ):
         raise AepReconciliationError(
             f"Bankable net-AEP P90 is non-positive{where}: "
             f"expected_results.net_aep_p90_gwh={scenario_p90}, {summary_key}={summary_p90} "
@@ -264,7 +310,7 @@ def reconcile_frozen_p90_with_bankable_summary(
 
     tolerance = resolve_tolerance_pct(config) / 100.0
     relative = abs(scenario_p90 - summary_p90) / summary_p90
-    if relative > tolerance:
+    if not (math.isfinite(relative) and relative <= tolerance):
         raise AepReconciliationError(
             f"Frozen expected_results.net_aep_p90_gwh={scenario_p90:.2f} GWh does not "
             f"reconcile with the bankable P90 export {summary_key}={summary_p90:.2f} GWh "
@@ -320,13 +366,13 @@ def reconcile_capacity_factor_with_bankable_aep(
     where = f" in '{config_path}'" if config_path else ""
     problems: list[str] = []
     for label, reference_gwh in references.items():
-        if reference_gwh <= 0:
+        if not math.isfinite(reference_gwh) or reference_gwh <= 0:
             raise AepReconciliationError(
                 f"Bankable AEP {label}={reference_gwh} GWh is non-positive{where} — a "
                 "zero/negative net AEP is nonsensical; fix the export or expected_results."
             )
         relative = abs(implied_gwh - reference_gwh) / reference_gwh
-        if relative > tolerance:
+        if not (math.isfinite(relative) and relative <= tolerance):
             problems.append(
                 f"{label}={reference_gwh:.2f} GWh vs "
                 f"capacity_mw*capacity_factor*8.760={implied_gwh:.2f} GWh "

@@ -316,8 +316,10 @@ def validate_frozen(
         or selection_cohort.stream_identity == holdout_cohort.stream_identity
         or {r.identity for r in selection_cohort.rows}
         & {r.identity for r in holdout_cohort.rows}
-        or Counter(r.drivers for r in selection_cohort.rows)
-        == Counter(r.drivers for r in holdout_cohort.rows)
+        or bool(
+            {r.drivers for r in selection_cohort.rows}
+            & {r.drivers for r in holdout_cohort.rows}
+        )
         or (observation.key, observation.debt_usd_cents, observation.schedule_digest)
         != (selected.key, selected.debt_usd_cents, selected.schedule_digest)
         or observation.deterministic_checks != selected.deterministic_checks

@@ -38,6 +38,10 @@ except Exception:  # pragma: no cover
 
 from analytics.contracts_v14 import MonteCarloResult
 from analytics.core.covenant_breach import is_floor_pinned, prob_breach
+from analytics.core.strict_validation import (
+    is_boolean_scalar,
+    require_positive_finite_real,
+)
 from analytics.mc.aggregate import (
     IRR_METRICS,
     irr_exclusion_note,
@@ -51,6 +55,12 @@ class CovenantSpec:
     """The covenant that the scenario states. Pass no spec when it states none (#2697)."""
 
     dscr_floor: float
+
+    def __post_init__(self) -> None:
+        val = require_positive_finite_real(
+            self.dscr_floor, name="CovenantSpec.dscr_floor"
+        )
+        object.__setattr__(self, "dscr_floor", val)
 
 
 def population_disclosure(metadata: Mapping[str, Any]) -> dict[str, Any]:
@@ -67,10 +77,15 @@ def population_disclosure(metadata: Mapping[str, Any]) -> dict[str, Any]:
             return {str(k): safe(v) for k, v in value.items()}
         if isinstance(value, (list, tuple)):
             return [safe(v) for v in value]
-        if isinstance(value, float):
-            return value if math.isfinite(value) else None
-        if value is None or isinstance(value, (str, int, bool)):
+        if isinstance(value, (float, np.floating)):
+            f = float(value)
+            return f if math.isfinite(f) else None
+        if is_boolean_scalar(value):
+            return bool(value)
+        if value is None or isinstance(value, (str, int)):
             return value
+        if isinstance(value, np.integer):
+            return int(value)
         raise ValueError("MC population metadata contains an unsupported value")
 
     keys = (
@@ -148,7 +163,12 @@ def _aligned_raw_trial_array(
     result: MonteCarloResult, key: str, values: Any
 ) -> np.ndarray:
     """Keep v1 raw trial vectors aligned to their declared effective population."""
-    arr = np.asarray(values, dtype=float)
+    raw_obj = np.asarray(values, dtype=object)
+    if any(is_boolean_scalar(v) for v in raw_obj.flat):
+        raise TypeError(f"MC trial array for {key!r} must not contain boolean values")
+    arr = np.asarray(
+        [float("nan") if v is None else float(v) for v in raw_obj.flat], dtype=float
+    ).reshape(raw_obj.shape)
     population = result.metadata.get("trial_population")
     # A malformed declaration must not silently degrade to the unbound legacy path.
     if population is not None and not isinstance(population, Mapping):
@@ -337,7 +357,9 @@ def build_lender_risk_table(
     add_metric("PLCR", k_plcr)
 
     # Covenant rows
-    dscr_p95_downside = worst_year_dscr_p95(dscr)
+    dscr_p95_downside: Optional[float] = (
+        worst_year_dscr_p95(dscr) if dscr.size else None
+    )
 
     breach_metric = None
     if covenant is not None:
@@ -345,11 +367,15 @@ def build_lender_risk_table(
         rows.append(
             {
                 "metric": breach_metric,
-                "P50": float("nan"),
-                "P90": float("nan"),
-                "P95": float("nan"),
-                "mean": dscr_breach_probability(dscr, floor=covenant.dscr_floor),
-                "std": float("nan"),
+                "P50": None,
+                "P90": None,
+                "P95": None,
+                "mean": (
+                    dscr_breach_probability(dscr, floor=covenant.dscr_floor)
+                    if dscr.size
+                    else None
+                ),
+                "std": None,
                 **_trial_coverage(result, k_dscr),
                 "mean_basis": (
                     "breach_probability_defined_trials" if dscr.size else "unavailable"
@@ -366,11 +392,11 @@ def build_lender_risk_table(
     rows.append(
         {
             "metric": "Worst-year DSCR (P95 downside)",
-            "P50": float("nan"),
-            "P90": float("nan"),
-            "P95": float("nan"),
+            "P50": None,
+            "P90": None,
+            "P95": None,
             "mean": dscr_p95_downside,
-            "std": float("nan"),
+            "std": None,
             **_trial_coverage(result, k_dscr),
             "mean_basis": (
                 "p95_exceedance_defined_trials" if dscr.size else "unavailable"
@@ -429,17 +455,27 @@ def build_casper_risk_blocks(
     dscr = _get_trial_array(result, k_dscr)
 
     floor = None if covenant is None else float(covenant.dscr_floor)
+    has_defined_dscr = bool(dscr.size > 0)
     covenant_block = {
         # None when the scenario states no covenant: nothing can be breached then.
+        # Also None (JSON-safe null, never NaN) when 0 defined DSCR trials exist.
         "dscr_floor": floor,
         "prob_breach": (
-            None if floor is None else dscr_breach_probability(dscr, floor=floor)
+            None
+            if (floor is None or not has_defined_dscr)
+            else dscr_breach_probability(dscr, floor=floor)
         ),
         # Disclose-don't-mislead: when a dual-DSCR sculpt pins per-trial min-DSCR at
         # the floor, prob_breach is a structural 0.0 with no distributional signal --
         # read the lender tail from LLCR/PLCR and the balloon, not min-DSCR (#725).
-        "floor_pinned": None if floor is None else bool(is_floor_pinned(dscr, floor)),
-        "worst_year_dscr_p95_downside": worst_year_dscr_p95(dscr),
+        "floor_pinned": (
+            None
+            if (floor is None or not has_defined_dscr)
+            else bool(is_floor_pinned(dscr, floor))
+        ),
+        "worst_year_dscr_p95_downside": (
+            worst_year_dscr_p95(dscr) if has_defined_dscr else None
+        ),
         "n_trials": int(len(dscr)),
         "n_total_trials": int(_raw_trial_array(result, k_dscr).size),
         "unavailable_trials": int(_raw_trial_array(result, k_dscr).size - len(dscr)),

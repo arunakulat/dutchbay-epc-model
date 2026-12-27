@@ -245,7 +245,7 @@ def build_two_factor_interaction_grid(
 
     declared_base_cell = values[0][0]
     base_mismatch = not math.isclose(
-        declared_base_cell, base_metric, rel_tol=_BASE_MISMATCH_RTOL, abs_tol=0.0
+        declared_base_cell, base_metric, rel_tol=_BASE_MISMATCH_RTOL, abs_tol=1e-12
     )
     if base_mismatch:
         logger.warning(

@@ -1,23 +1,23 @@
 scenario_name: dutchbay_lendercase_2025Q4
-seed: 42
-n_scenarios: 1000
-solver: lhs
-parameters:
-  - name: capacity_factor
-    distribution: normal
-    mean: 0.40
-    std: 0.05
-  - name: tariff_lkr_per_kwh
-    distribution: normal
-    mean: 20.3
-    std: 2.03
-  - name: capex.usd_total
-    distribution: normal
-    mean: 150000000
-    std: 12000000
-  - name: opex.usd_per_year
-    distribution: normal
-    mean: 3000000
-    std: 450000
-percentiles: [10, 25, 50, 75, 90]
-metrics: [project_irr, project_npv, min_dscr]
+monte_carlo:
+  seed: 42
+  n_trials: 1000
+  sampler: lhs
+  percentiles: [10, 25, 50, 75, 90]
+  parameters:
+    - name: project.capacity_factor
+      distribution: normal
+      low: 0.30
+      high: 0.50
+    - name: tariff.lkr_per_kwh
+      distribution: normal
+      low: 18.27
+      high: 22.33
+    - name: capex.usd_total
+      distribution: normal
+      low: 126000000.0
+      high: 174000000.0
+    - name: opex.usd_per_year
+      distribution: normal
+      low: 2100000.0
+      high: 3900000.0

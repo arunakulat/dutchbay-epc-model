@@ -185,8 +185,21 @@ def _apply_constraints(
                 f"covenant constraint key {con.key!r} not found in evaluated KPIs "
                 f"(available: {sorted(kpis)!r})"
             )
-        value = float(kpis[con.key])
+        raw = kpis[con.key]
+        if (
+            raw is None
+            or isinstance(raw, bool)
+            or type(raw).__name__ == "bool_"
+            or not isinstance(raw, (int, float))
+        ):
+            values[con.key] = float("nan")
+            binding.append(con.key)
+            continue
+        value = float(raw)
         values[con.key] = value
+        if not math.isfinite(value):
+            binding.append(con.key)
+            continue
         ok = True
         if con.minimum is not None and value < con.minimum - _bound_slack(con.minimum):
             ok = False
@@ -457,14 +470,25 @@ def optimize_capex_contingency(
     """
     if direction not in _DIRECTIONS:
         raise ValueError(f"direction must be one of {_DIRECTIONS}, got {direction!r}")
-    if n_steps < 2:
-        raise ValueError(f"n_steps must be >= 2, got {n_steps}")
-    if not (math.isfinite(base_capex_usd) and base_capex_usd > 0.0):
+    if isinstance(n_steps, bool) or not isinstance(n_steps, int) or n_steps < 2:
+        raise ValueError(f"n_steps must be an int >= 2, got {n_steps!r}")
+    if (
+        isinstance(base_capex_usd, bool)
+        or type(base_capex_usd).__name__ == "bool_"
+        or not isinstance(base_capex_usd, (int, float))
+        or not (math.isfinite(float(base_capex_usd)) and float(base_capex_usd) > 0.0)
+    ):
         raise ValueError(
-            f"base_capex_usd must be finite and > 0, got {base_capex_usd!r}"
+            f"base_capex_usd must be finite non-boolean and > 0, got {base_capex_usd!r}"
         )
     lo, hi = contingency_bounds
-    if not (math.isfinite(lo) and math.isfinite(hi)):
+    if (
+        isinstance(lo, bool)
+        or isinstance(hi, bool)
+        or type(lo).__name__ == "bool_"
+        or type(hi).__name__ == "bool_"
+        or not (math.isfinite(float(lo)) and math.isfinite(float(hi)))
+    ):
         raise ValueError(f"contingency_bounds must be finite, got ({lo!r}, {hi!r})")
     if not (0.0 <= lo <= hi):
         raise ValueError(

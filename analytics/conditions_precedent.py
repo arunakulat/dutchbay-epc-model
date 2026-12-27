@@ -319,12 +319,21 @@ def build_cp_report(config: Mapping[str, Any]) -> CpReport:
                 )
             )
         status = rec.get("status")
-        if status is None or status == "":
+        if status is None or (isinstance(status, str) and not status.strip()):
             findings.append(
                 CpFinding("missing_field", name, "missing required 'status'")
             )
             continue
-        status = str(status)
+        if isinstance(status, bool):
+            findings.append(
+                CpFinding(
+                    "unknown_status",
+                    name,
+                    f"status {status!r} is not in the CP scale ({', '.join(taxonomy.statuses)})",
+                )
+            )
+            continue
+        status = str(status).strip()
         if status not in taxonomy.status_rank:
             findings.append(
                 CpFinding(
@@ -345,7 +354,18 @@ def build_cp_report(config: Mapping[str, Any]) -> CpReport:
             )
         )
 
-    declared = {name for name, _ in pairs}
+    seen_declared: set[str] = set()
+    for name, _ in pairs:
+        if name in seen_declared:
+            findings.append(
+                CpFinding(
+                    "duplicate_item",
+                    name,
+                    f"condition precedent {name!r} is declared more than once",
+                )
+            )
+        seen_declared.add(name)
+    declared = seen_declared
     missing = tuple(n for n in taxonomy.item_names if n not in declared)
     policy = resolve_cp_policy(config)
     if policy.require_complete:
@@ -354,7 +374,7 @@ def build_cp_report(config: Mapping[str, Any]) -> CpReport:
                 CpFinding("incomplete", n, "condition precedent has no declared status")
             )
 
-    n_outstanding = sum(1 for i in rendered if i.status == "pending")
+    n_outstanding = sum(1 for i in rendered if i.is_outstanding)
     n_satisfied = sum(1 for i in rendered if i.status == "satisfied")
     n_waived = sum(1 for i in rendered if i.status == "waived")
     by_ws: Dict[str, int] = {}

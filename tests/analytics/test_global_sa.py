@@ -647,9 +647,10 @@ def test_nan_poisoned_threshold_flags_metric(runner, kwargs, zeroed) -> None:
     assert "masked" not in clean
 
 
-def test_all_nan_column_still_resolves_via_flat_guard() -> None:
-    """An ALL-NaN column keeps resolving through _is_flat_output (flat_metric=True), not
-    through the #644 mask (#644 acceptance: the pre-existing path is preserved)."""
+def test_all_nan_column_flags_nan_poisoned_not_flat() -> None:
+    """An ALL-NaN column resolves through _apply_finite_mask (nan_poisoned=True,
+    flat_metric=False), matching Morris (#2135, #2965 FIND-B04A-03): undefined outputs
+    must never masquerade as a covenant-pinned flat metric."""
 
     def _fn(overrides):
         out = dict(_ishigami(overrides))
@@ -660,9 +661,9 @@ def test_all_nan_column_still_resolves_via_flat_guard() -> None:
         problem=_PROB3, evaluate_fn=_fn, metrics=("y", "y_nan"), n=64, seed=1
     )
     entry = res["metrics"]["y_nan"]
-    assert entry["flat_metric"] is True
-    assert entry["nan_poisoned"] is False
-    assert "masked" not in entry
+    assert entry["flat_metric"] is False
+    assert entry["nan_poisoned"] is True
+    assert entry["masked"]["nan_poisoned"] is True
 
 
 def test_masking_emits_warning_with_count_and_metric(caplog) -> None:

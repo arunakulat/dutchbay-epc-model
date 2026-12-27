@@ -89,7 +89,16 @@ def run_tax_one_way(
             tax_block = dict(existing_tax)
         else:
             raise ValueError("base_config['tax'] must be a mapping")
-        tax_block["corporate_tax_rate"] = regime_rate
+        tax_key = (
+            "corporate_rate"
+            if parameter.variable_name == "tax.corporate_rate"
+            else "corporate_tax_rate"
+        )
+        if parameter.variable_name == "tax.corporate_rate":
+            tax_block.pop("corporate_tax_rate", None)
+        elif parameter.variable_name == "tax.corporate_tax_rate":
+            tax_block.pop("corporate_rate", None)
+        tax_block[tax_key] = regime_rate
         copied["tax"] = tax_block
         effective_config = copied
     return build_one_way_sensitivity_suite(

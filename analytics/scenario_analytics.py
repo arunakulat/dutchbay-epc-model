@@ -23,9 +23,10 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
 import pandas as pd
 
@@ -234,15 +235,27 @@ class ScenarioAnalytics:
         fraction form (e.g. 0.10 for 10%) or explicitly-named *_pct fields
         elsewhere.
         """
+
+        def _finite_rate(raw: Any) -> float:
+            if isinstance(raw, bool) or type(raw).__name__ == "bool_":
+                raise TypeError("discount rate must not be boolean")
+            val = float(raw)
+            if not math.isfinite(val):
+                raise ValueError("discount rate must be finite")
+            return val
+
         # 1. Scenario override (legacy but explicit)
         scenario = config.get("scenario", {})
         scenario_overrides = (
-            scenario.get("override", {}) if isinstance(scenario, dict) else {}
+            scenario.get("override", {})
+            if isinstance(scenario, Mapping)
+            and isinstance(scenario.get("override"), Mapping)
+            else {}
         )
 
         if "discount_rate" in scenario_overrides:
             try:
-                return float(scenario_overrides["discount_rate"])
+                return _finite_rate(scenario_overrides["discount_rate"])
             except (TypeError, ValueError):
                 logger.warning(
                     "Invalid discount_rate in scenario.override; falling back.",
@@ -250,9 +263,9 @@ class ScenarioAnalytics:
 
         # 2. WACC block (canonical v14 naming)
         wacc_cfg = config.get("wacc", {})
-        if isinstance(wacc_cfg, dict) and "project_discount_rate" in wacc_cfg:
+        if isinstance(wacc_cfg, Mapping) and "project_discount_rate" in wacc_cfg:
             try:
-                return float(wacc_cfg["project_discount_rate"])
+                return _finite_rate(wacc_cfg["project_discount_rate"])
             except (TypeError, ValueError):
                 logger.warning(
                     "Invalid project_discount_rate in wacc; falling back.",
@@ -261,7 +274,7 @@ class ScenarioAnalytics:
         # 3. Top-level discount_rate (if present, treat as fraction)
         if "discount_rate" in config:
             try:
-                return float(config["discount_rate"])
+                return _finite_rate(config["discount_rate"])
             except (TypeError, ValueError):
                 logger.warning(
                     "Invalid top-level discount_rate; falling back to default.",

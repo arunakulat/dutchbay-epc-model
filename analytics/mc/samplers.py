@@ -15,7 +15,28 @@ from typing import Optional, Sequence, Tuple
 
 import numpy as np
 
+from analytics.core.strict_validation import (
+    require_finite_real,
+    require_strict_bool,
+    require_strict_int,
+)
 from analytics.random_seeds import SEEDS
+
+
+def _validate_bounds(
+    bounds: Sequence[Tuple[float, float]],
+) -> list[Tuple[float, float]]:
+    if not bounds:
+        raise ValueError("bounds must be non-empty")
+    validated: list[Tuple[float, float]] = []
+    for j, pair in enumerate(bounds):
+        lo, hi = pair
+        lo_f = require_finite_real(lo, name=f"bounds[{j}].low")
+        hi_f = require_finite_real(hi, name=f"bounds[{j}].high")
+        if lo_f > hi_f:
+            raise ValueError(f"bounds[{j}] low ({lo_f}) must be <= high ({hi_f})")
+        validated.append((lo_f, hi_f))
+    return validated
 
 
 def generate_lhs_samples(
@@ -49,6 +70,9 @@ def generate_lhs_samples(
     Returns: array shape [n_trials, n_params] sampled uniformly within bounds.
     """
     if common_random_numbers is not None:
+        crn_flag = require_strict_bool(
+            common_random_numbers, name="common_random_numbers"
+        )
         warnings.warn(
             "generate_lhs_samples(common_random_numbers=...) is deprecated; "
             "use shared_permutation_stream=... (same semantics). See #586.",
@@ -56,23 +80,31 @@ def generate_lhs_samples(
             stacklevel=2,
         )
         if shared_permutation_stream is None:
-            shared_permutation_stream = common_random_numbers
-        elif bool(shared_permutation_stream) != bool(common_random_numbers):
-            raise ValueError(
-                "Conflicting values for shared_permutation_stream and its "
-                "deprecated alias common_random_numbers"
+            shared_permutation_stream = crn_flag
+        else:
+            sps_flag = require_strict_bool(
+                shared_permutation_stream, name="shared_permutation_stream"
             )
+            if sps_flag != crn_flag:
+                raise ValueError(
+                    "Conflicting values for shared_permutation_stream and its "
+                    "deprecated alias common_random_numbers"
+                )
     if shared_permutation_stream is None:
         shared_permutation_stream = True
+    else:
+        shared_permutation_stream = require_strict_bool(
+            shared_permutation_stream, name="shared_permutation_stream"
+        )
 
-    n = int(n_trials)
+    n = require_strict_int(n_trials, name="n_trials")
     if n <= 0:
-        raise ValueError("n_trials must be > 0")
-    k = len(bounds)
-    if k == 0:
-        raise ValueError("bounds must be non-empty")
+        raise ValueError(f"n_trials must be > 0, got {n}")
+    seed_val = require_strict_int(seed, name="seed")
+    clean_bounds = _validate_bounds(bounds)
+    k = len(clean_bounds)
 
-    rng = np.random.default_rng(int(seed))
+    rng = np.random.default_rng(seed_val)
 
     # LHS in [0,1]
     cut = np.linspace(0.0, 1.0, n + 1)
@@ -89,7 +121,7 @@ def generate_lhs_samples(
         perm = (
             rng.permutation(n)
             if shared_permutation_stream
-            else np.random.default_rng(int(seed + j)).permutation(n)
+            else np.random.default_rng(int(seed_val + j)).permutation(n)
         )
         # Take dimension j's OWN stratified column (was column 0 for every j, which made
         # every dimension reuse the same stratified values — a degenerate Latin Hypercube
@@ -98,7 +130,7 @@ def generate_lhs_samples(
 
     # scale to bounds
     out = np.empty_like(lhs)
-    for j, (lo, hi) in enumerate(bounds):
+    for j, (lo, hi) in enumerate(clean_bounds):
         out[:, j] = lo + lhs[:, j] * (hi - lo)
 
     return out
@@ -136,12 +168,12 @@ def generate_sobol_samples(
     A pinned dimension (lo == hi, an accepted config shape) yields a constant column — the same
     affine map LHS uses, so Sobol never fails on a config LHS accepts.
     """
-    n = int(n_trials)
+    n = require_strict_int(n_trials, name="n_trials")
     if n <= 0:
-        raise ValueError("n_trials must be > 0")
-    k = len(bounds)
-    if k == 0:
-        raise ValueError("bounds must be non-empty")
+        raise ValueError(f"n_trials must be > 0, got {n}")
+    seed_val = require_strict_int(seed, name="seed")
+    clean_bounds = _validate_bounds(bounds)
+    k = len(clean_bounds)
 
     try:
         from scipy.stats import qmc  # lazy: keep module import numpy-only (CASPER)
@@ -152,7 +184,7 @@ def generate_sobol_samples(
         ) from exc
 
     m = max(0, int(math.ceil(math.log2(n))))  # smallest m with 2**m >= n
-    engine = qmc.Sobol(d=k, scramble=True, rng=np.random.default_rng(int(seed)))
+    engine = qmc.Sobol(d=k, scramble=True, rng=np.random.default_rng(seed_val))
     unit = engine.random_base2(m)  # exactly 2**m points, balance preserved
 
     # Scale with the SAME per-dimension affine map generate_lhs_samples uses (lo + u*(hi-lo))
@@ -161,6 +193,6 @@ def generate_sobol_samples(
     # accepts (low <= high). The affine map handles a pinned dimension exactly (constant column),
     # so Sobol never crashes on a config LHS runs fine on (CASPER; Fable review #589).
     out = np.empty_like(unit)
-    for j, (lo, hi) in enumerate(bounds):
-        out[:, j] = float(lo) + unit[:, j] * (float(hi) - float(lo))
+    for j, (lo, hi) in enumerate(clean_bounds):
+        out[:, j] = lo + unit[:, j] * (hi - lo)
     return out

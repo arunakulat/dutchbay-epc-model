@@ -643,14 +643,6 @@
     }
    }
   },
-  "monte_carlo/default.yaml": {
-   "removed_by": "#2698 item 21",
-   "ties": {
-    "project-figure": {
-     "tariff=20.3": 1
-    }
-   }
-  },
   "monte_carlo/dutchbay_all_scenarios_mc_2025Q4.yaml": {
    "removed_by": "#2698 item 21",
    "ties": {
@@ -661,18 +653,12 @@
     },
     "site-file": {
      "dutchbay_all_scenarios_mc_2025Q4.yaml": 1
-    },
-    "site-name": {
-     "dutch bay": 3
     }
    }
   },
   "monte_carlo/dutchbay_lendercase_2025Q4.yaml": {
    "removed_by": "#2698 item 21",
    "ties": {
-    "project-figure": {
-     "tariff=20.3": 1
-    },
     "scenario-name": {
      "dutchbay_lendercase_2025Q4": 1
     },
@@ -689,9 +675,6 @@
     },
     "site-file": {
      "dutchbay_lendercase_mc_2025Q4.yaml": 1
-    },
-    "site-name": {
-     "dutch bay": 1
     }
    }
   },

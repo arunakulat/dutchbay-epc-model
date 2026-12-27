@@ -69,10 +69,10 @@ def test_suite_to_records_full_and_empty_shock_fallback() -> None:
         "label": "opex_usd",
         "metric": "project_irr",
         "base_value": 0.12,
-        "low_value": 0.12,
-        "high_value": 0.12,
-        "impact": 0.0,
-        "impact_abs": 0.0,
+        "low_value": None,
+        "high_value": None,
+        "impact": None,
+        "impact_abs": None,
     }
 
 
@@ -106,7 +106,8 @@ def test_suite_to_tables_returns_dataframe_when_pandas_available() -> None:
     assert isinstance(df, pd.DataFrame)
     assert list(df["parameter"]) == ["capex_usd", "opex_usd"]
     assert list(df["label"]) == ["CAPEX (USD)", "opex_usd"]
-    assert df["impact"].tolist() == [0.04, 0.0]
+    assert df["impact"].iloc[0] == 0.04
+    assert pd.isna(df["impact"].iloc[1])
 
 
 def test_suite_to_tables_falls_back_to_records_without_pandas(monkeypatch) -> None:

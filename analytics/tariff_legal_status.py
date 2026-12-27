@@ -579,13 +579,17 @@ def _scenario_dates(
     ppa = scenario.get("ppa")
     if isinstance(ppa, Mapping) and ppa.get("signing_date") is not None:
         raw_date = ppa.get("signing_date")
-        if isinstance(raw_date, _dt.date):
+        if isinstance(raw_date, _dt.datetime):
+            signing = raw_date.date()
+        elif isinstance(raw_date, _dt.date):
             signing = raw_date
-        else:
+        elif isinstance(raw_date, str):
             try:
-                signing = _dt.date.fromisoformat(str(raw_date))
+                signing = _dt.date.fromisoformat(raw_date.strip())
             except ValueError:
                 signing = None
+        else:
+            signing = None
     return cod, signing
 
 

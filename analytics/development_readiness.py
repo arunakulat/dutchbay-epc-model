@@ -245,12 +245,21 @@ def build_readiness_report(config: Mapping[str, Any]) -> ReadinessReport:
                 )
             )
         status = rec.get("status")
-        if status is None or status == "":
+        if status is None or (isinstance(status, str) and not status.strip()):
             findings.append(
                 ReadinessFinding("missing_field", name, "missing required 'status'")
             )
             continue
-        status = str(status)
+        if isinstance(status, bool):
+            findings.append(
+                ReadinessFinding(
+                    "unknown_status",
+                    name,
+                    f"status {status!r} is not in the RAG scale ({', '.join(taxonomy.statuses)})",
+                )
+            )
+            continue
+        status = str(status).strip()
         if status not in taxonomy.status_rank:
             findings.append(
                 ReadinessFinding(

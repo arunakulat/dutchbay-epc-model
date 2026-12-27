@@ -188,6 +188,31 @@ class DispatchV1QualificationReceipt:
     bankable: bool = False
     retroactive_blessing: bool = False
 
+    def __post_init__(self) -> None:
+        if type(self.bankable) is not bool or self.bankable is not False:
+            raise DispatchTimestampQualificationError(
+                "DispatchV1QualificationReceipt.bankable must remain False."
+            )
+        if (
+            type(self.retroactive_blessing) is not bool
+            or self.retroactive_blessing is not False
+        ):
+            raise DispatchTimestampQualificationError(
+                "DispatchV1QualificationReceipt.retroactive_blessing must remain False."
+            )
+        if type(self.step_count) is not int or self.step_count < 1:
+            raise DispatchTimestampQualificationError(
+                "DispatchV1QualificationReceipt.step_count must be an exact int >= 1."
+            )
+        if (
+            not isinstance(self.input_sha256, str)
+            or len(self.input_sha256) != 64
+            or self.input_sha256 != self.replayed_input_sha256
+        ):
+            raise DispatchTimestampQualificationError(
+                "DispatchV1QualificationReceipt requires matching 64-hex input_sha256 and replayed_input_sha256."
+            )
+
 
 def qualify_dispatch_ledger(ledger: DispatchLedger) -> DispatchV1QualificationReceipt:
     """Qualify an inherited hourly-v1 ``DispatchLedger`` for strict timestamp and digest replay."""

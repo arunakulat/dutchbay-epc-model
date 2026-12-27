@@ -456,8 +456,14 @@ def evaluate_paired_resized(
             replay = committed_interest_fixed_debt_min_dscr(
                 schedule, base_debt, base, base_config
             )
+            from analytics.mc.fixed_debt_coverage import committed_base_dscr_tolerance
+
+            dscr_tol = committed_base_dscr_tolerance(base_debt, base_config)
             if not math.isclose(
-                replay, finite(base_debt.get("min_dscr")), rel_tol=1e-9, abs_tol=1e-12
+                replay,
+                finite(base_debt.get("min_dscr")),
+                rel_tol=1e-12,
+                abs_tol=dscr_tol,
             ):
                 raise ValueError("financial-close held covenant does not reconcile")
             frozen[entity] = schedule

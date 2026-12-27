@@ -33,6 +33,7 @@ equity distribution vector.
 
 from __future__ import annotations
 
+import math
 from typing import Any, Mapping, Optional, Sequence
 
 from analytics.contracts_v14 import IrrBridgeComponent, ProjectEquityIrrBridge
@@ -129,10 +130,44 @@ def build_project_equity_irr_bridge(
     Returns:
         A :class:`~analytics.contracts_v14.ProjectEquityIrrBridge`.
     """
-    lag = max(0, int(construction_years))
-    cfads = [float(c) for c in cfads_usd]
-    interest = [float(i) for i in interest_usd]
-    tax_rate = [float(t) for t in effective_tax_rate]
+    if (
+        isinstance(construction_years, bool)
+        or not isinstance(construction_years, int)
+        or construction_years < 0
+    ):
+        raise ValueError(
+            f"construction_years must be an int >= 0, got {construction_years!r}"
+        )
+    lag = construction_years
+
+    def _finite_scalar(raw: Any, name: str) -> float:
+        if (
+            isinstance(raw, bool)
+            or type(raw).__name__ == "bool_"
+            or not isinstance(raw, (int, float))
+            or not math.isfinite(float(raw))
+        ):
+            raise ValueError(f"{name} must be a finite real number, got {raw!r}")
+        return float(raw)
+
+    capex_val = _finite_scalar(capex_usd, "capex_usd")
+    eq_inv_val = _finite_scalar(equity_investment_usd, "equity_investment_usd")
+    tol_val = _finite_scalar(reconcile_tolerance, "reconcile_tolerance")
+    if tol_val < 0.0:
+        raise ValueError(
+            f"reconcile_tolerance must be >= 0, got {reconcile_tolerance!r}"
+        )
+    if project_irr is not None:
+        _finite_scalar(project_irr, "project_irr")
+    if equity_irr is not None:
+        _finite_scalar(equity_irr, "equity_irr")
+
+    cfads = [_finite_scalar(c, "cfads_usd") for c in cfads_usd]
+    interest = [_finite_scalar(i, "interest_usd") for i in interest_usd]
+    tax_rate = [_finite_scalar(t, "effective_tax_rate") for t in effective_tax_rate]
+    capex_usd = capex_val
+    equity_investment_usd = eq_inv_val
+    reconcile_tolerance = tol_val
     n = len(cfads)
 
     # Pad the interest / tax-rate streams to the CFADS length so a zip never silently truncates
@@ -268,10 +303,8 @@ def build_project_equity_irr_bridge(
     # so this fires only on a real builder regression, never on well-formed inputs).
     if bridge.reconciled and bridge.total_uplift is not None:
         named_total = sum(component.contribution for component in bridge.components)
-        if (
-            abs(named_total + bridge.residual - bridge.total_uplift)
-            > reconcile_tolerance
-        ):
+        diff = named_total + bridge.residual - bridge.total_uplift
+        if not math.isfinite(diff) or abs(diff) > reconcile_tolerance:
             raise ValueError(
                 "IRR bridge does not reconcile: "
                 f"sum(components)={named_total} + residual={bridge.residual} != "

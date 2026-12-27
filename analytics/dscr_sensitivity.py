@@ -11,9 +11,9 @@ Key Features:
 - Integration with dual DSCR debt sizing
 
 Usage:
-    # CLI (Hydra)
+    # CLI (OmegaConf scenario path or scenario=<path> override)
     python -m analytics.dscr_sensitivity \
-        scenario=scenarios/dutchbay_lendercase_2025Q4.yaml
+        scenarios/dutchbay_lendercase_2025Q4.yaml
 
     # Python API
     from analytics.dscr_sensitivity import analyze_dscr_sensitivity
@@ -135,11 +135,73 @@ class SensitivityConfig:
         previously zeroed every reported delta silently. CESSPIT: fail loud rather
         than emit a degenerate sensitivity result.
         """
-        if self.n_steps < 3 or self.n_steps % 2 == 0:
+        if (
+            isinstance(self.n_steps, bool)
+            or not isinstance(self.n_steps, int)
+            or self.n_steps < 3
+            or self.n_steps % 2 == 0
+        ):
             raise ValueError(
                 "n_steps must be an odd integer >= 3 so the symmetric perturbation "
-                f"grid includes the 0% base case, got {self.n_steps}"
+                f"grid includes the 0% base case, got {self.n_steps!r}"
             )
+        if (
+            isinstance(self.project_life, bool)
+            or not isinstance(self.project_life, int)
+            or self.project_life < 1
+        ):
+            raise ValueError(
+                f"project_life must be an integer >= 1, got {self.project_life!r}"
+            )
+
+        def _req_finite(val: Any, name: str) -> float:
+            if (
+                isinstance(val, bool)
+                or type(val).__name__ == "bool_"
+                or not isinstance(val, (int, float))
+                or not math.isfinite(float(val))
+            ):
+                raise ValueError(f"{name} must be a finite real number, got {val!r}")
+            return float(val)
+
+        if _req_finite(self.base_capex, "base_capex") <= 0.0:
+            raise ValueError(f"base_capex must be > 0, got {self.base_capex!r}")
+        p50 = _req_finite(self.base_aep_p50, "base_aep_p50")
+        p99 = _req_finite(self.base_aep_p99, "base_aep_p99")
+        if p50 <= 0.0 or p99 <= 0.0 or p99 > p50:
+            raise ValueError(
+                f"base_aep_p50 ({self.base_aep_p50}) and base_aep_p99 ({self.base_aep_p99}) "
+                "must satisfy 0 < base_aep_p99 <= base_aep_p50"
+            )
+        if _req_finite(self.base_tariff, "base_tariff") <= 0.0:
+            raise ValueError(f"base_tariff must be > 0, got {self.base_tariff!r}")
+        if _req_finite(self.base_opex, "base_opex") < 0.0:
+            raise ValueError(f"base_opex must be >= 0, got {self.base_opex!r}")
+        deg = _req_finite(self.base_degradation, "base_degradation")
+        if not (0.0 <= deg < 1.0):
+            raise ValueError(
+                f"base_degradation must be in [0, 1), got {self.base_degradation!r}"
+            )
+        pert = _req_finite(self.perturbation_range_pct, "perturbation_range_pct")
+        if not (0.0 < pert < 100.0):
+            raise ValueError(
+                f"perturbation_range_pct must be in (0, 100), got {self.perturbation_range_pct!r}"
+            )
+        if _req_finite(self.dscr_target_p50, "dscr_target_p50") <= 0.0:
+            raise ValueError(
+                f"dscr_target_p50 must be > 0, got {self.dscr_target_p50!r}"
+            )
+        if _req_finite(self.dscr_target_p99, "dscr_target_p99") <= 0.0:
+            raise ValueError(
+                f"dscr_target_p99 must be > 0, got {self.dscr_target_p99!r}"
+            )
+        drm = _req_finite(self.debt_ratio_max, "debt_ratio_max")
+        if not (0.0 < drm <= 1.0):
+            raise ValueError(
+                f"debt_ratio_max must be in (0, 1], got {self.debt_ratio_max!r}"
+            )
+        if _req_finite(self.debt_rate, "debt_rate") < 0.0:
+            raise ValueError(f"debt_rate must be >= 0, got {self.debt_rate!r}")
 
 
 def _build_cfads_array(
@@ -583,11 +645,17 @@ def analyze_dscr_sensitivity(
             "p99_binds_frequently": binding_counts["P99"] > binding_counts["P50"],
         }
 
-    # Summary statistics
+    # Summary statistics (handle empty variables / empty tornado_chart cleanly)
     summary = {
-        "most_sensitive_variable": tornado_chart[0]["variable"],
-        "max_impact_range_usd": tornado_chart[0]["impact_range"],
-        "max_impact_range_pct": tornado_chart[0]["impact_range_pct"],
+        "most_sensitive_variable": (
+            tornado_chart[0]["variable"] if tornado_chart else None
+        ),
+        "max_impact_range_usd": (
+            tornado_chart[0]["impact_range"] if tornado_chart else 0.0
+        ),
+        "max_impact_range_pct": (
+            tornado_chart[0]["impact_range_pct"] if tornado_chart else 0.0
+        ),
         "variables_analyzed": len(variables),
         "base_debt": variable_results[0]["base_debt"] if variable_results else 0.0,
     }
@@ -635,7 +703,10 @@ def main() -> None:
         logger.error("Usage: python -m analytics.dscr_sensitivity <config.yaml>")
         sys.exit(1)
 
-    config_path = sys.argv[1]
+    raw_arg = sys.argv[1]
+    config_path = (
+        raw_arg.split("=", 1)[1] if raw_arg.startswith("scenario=") else raw_arg
+    )
     logger.info(f"Loading config: {config_path}")
 
     cfg = OmegaConf.load(config_path)

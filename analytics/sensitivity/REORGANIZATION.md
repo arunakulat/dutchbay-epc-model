@@ -1,7 +1,16 @@
-# Sensitivity Module Reorganization
+# Sensitivity Module Reorganization (Historical Sprint 16 Record)
 
-**Date:** December 21, 2025  
-**Sprint:** 16  
+> **Historical Design Record (2025-12-21, Sprint 16):** Retained as an archival migration
+> note. Phase 3 subfolder splitting (`visualization/`, `io/`, `analysis/`) was **not**
+> adopted and `analytics/sensitivity_v14.py` / `analytics/cli_sensitivity.py` are retired.
+> The live production package uses the flat layout under `analytics/sensitivity/`
+> (`engine.py`, `adapters.py`, `export.py`, `tail_risk.py`, `optimizer.py`,
+> `global_sa.py`, `interaction.py`, `breakeven.py`, `tax.py`, `validation.py`) plus
+> `analytics/fx_sensitivity_real.py` and `analytics/dscr_sensitivity.py`. See
+> `analytics/sensitivity/sensitivity_usage_readme.md` for current usage.
+
+**Date:** December 21, 2025
+**Sprint:** 16
 **Framework:** CCCDIR + GWTF + CESSPIT
 
 ## Overview
@@ -135,7 +144,7 @@ from analytics.sensitivity.core.config_lookup import *
 from analytics.sensitivity.core.tools import *
 from analytics.sensitivity.core.validation import *
 
-# Analysis modules  
+# Analysis modules
 from analytics.sensitivity.analysis.tail_risk import *
 from analytics.sensitivity.analysis.pareto import *
 from analytics.sensitivity.analysis.stochastic import *
@@ -177,7 +186,7 @@ from analytics.sensitivity.io.report import generate_sensitivity_report
 
 ### 2. Organized by Purpose
 - Need plotting? → `sensitivity/visualization/`
-- Need export? → `sensitivity/io/`  
+- Need export? → `sensitivity/io/`
 - Need batch processing? → `sensitivity/runners/`
 - Need analysis extensions? → `sensitivity/analysis/`
 
@@ -229,7 +238,7 @@ Before declaring reorganization complete:
 
 - [ ] All existing imports still work (via `__init__.py` re-exports)
 - [ ] `sensitivity_v14.py` functions as expected
-- [ ] `fx_sensitivity_real.py` functions as expected  
+- [ ] `fx_sensitivity_real.py` functions as expected
 - [ ] CLI (`cli_sensitivity.py`) works without modification
 - [ ] Test suite passes (`scripts/sprint_16_test_suite.sh`)
 - [ ] Documentation updated (this file)
@@ -277,6 +286,6 @@ If issues arise:
 
 ---
 
-**Document Status:** ✅ Complete  
-**Last Updated:** December 21, 2025  
+**Document Status:** ✅ Complete
+**Last Updated:** December 21, 2025
 **Maintained By:** Sprint 16 Engineering Team

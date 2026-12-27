@@ -15,18 +15,30 @@ NOTE: This module should NOT depend on the MC engine (no circulars).
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
 from typing import Any, Dict, Mapping, Optional, Sequence, Tuple, cast
 
 import numpy as np
 
+from analytics.core.strict_validation import (
+    is_boolean_scalar,
+    require_nonnegative_finite_real,
+    require_strict_bool,
+    require_strict_int,
+)
 from analytics.mc.covenant import resolve_mc_section
 from analytics.random_seeds import SEEDS
+
+logger = logging.getLogger(__name__)
 
 #: Dependence-induction methods apply_correlation_structure can dispatch to.
 #: Anything else fails loud at apply time (CESSPIT) — a config typo must not
 #: silently run Iman-Conover while claiming another structure.
 SUPPORTED_CORRELATION_METHODS: Tuple[str, ...] = ("iman_conover", "gaussian_copula")
+_DEFAULT_CORRELATION_TOL: float = (
+    1e-8  # arch01: numerical matrix symmetry/eigenvalue tolerance
+)
 
 
 @dataclass(frozen=True)
@@ -39,17 +51,24 @@ class CorrelationSpec:
     param_names: Optional[Tuple[str, ...]] = None
 
     # optional: tolerance and repair flags
-    tol: float = 1e-8
+    tol: float = _DEFAULT_CORRELATION_TOL
     repair: bool = True
 
 
-def validate_correlation_matrix(mat: np.ndarray, *, tol: float = 1e-8) -> None:
-    if mat.ndim != 2 or mat.shape[0] != mat.shape[1]:
-        raise ValueError("Correlation matrix must be square.")
-    if not np.allclose(np.diag(mat), 1.0, atol=tol):
+def validate_correlation_matrix(
+    mat: np.ndarray, *, tol: float = _DEFAULT_CORRELATION_TOL
+) -> None:
+    tol_val = require_nonnegative_finite_real(tol, name="correlation.tol")
+    if mat.ndim != 2 or mat.shape[0] != mat.shape[1] or mat.shape[0] < 1:
+        raise ValueError("Correlation matrix must be a non-empty square 2D array.")
+    if not np.isfinite(mat).all():
+        raise ValueError("Correlation matrix entries must all be finite.")
+    if not np.allclose(np.diag(mat), 1.0, atol=tol_val, rtol=0.0):
         raise ValueError("Correlation matrix must have 1.0 on the diagonal.")
-    if not np.allclose(mat, mat.T, atol=tol):
+    if not np.allclose(mat, mat.T, atol=tol_val, rtol=0.0):
         raise ValueError("Correlation matrix must be symmetric.")
+    if not np.all(np.abs(mat) <= 1.0 + tol_val):
+        raise ValueError("Correlation matrix entries must lie within [-1, 1].")
 
 
 def _nearest_psd(mat: np.ndarray) -> np.ndarray:
@@ -65,6 +84,41 @@ def _nearest_psd(mat: np.ndarray) -> np.ndarray:
     d[d == 0] = 1.0
     repaired = repaired / np.outer(d, d)
     return cast("np.ndarray", repaired)
+
+
+def inspect_or_repair_correlation_psd(
+    mat: np.ndarray,
+    *,
+    tol: float = _DEFAULT_CORRELATION_TOL,
+    repair: bool = True,
+) -> Tuple[np.ndarray, bool, float, float]:
+    """Validate PSD status and optionally repair via eigenvalue clipping with disclosure.
+
+    Returns ``(effective_matrix, repaired_flag, max_abs_delta, min_eigenvalue)``.
+    """
+    tol_val = require_nonnegative_finite_real(tol, name="correlation.tol")
+    repair_flag = require_strict_bool(repair, name="correlation.repair")
+    min_eig = float(np.min(np.linalg.eigvalsh(mat)))
+    if not repair_flag:
+        if min_eig < -tol_val:
+            raise ValueError(
+                f"Correlation matrix is not positive semi-definite "
+                f"(min_eigenvalue={min_eig:.6g} < -{tol_val:.6g}) and repair=False."
+            )
+        return mat, False, 0.0, min_eig
+
+    repaired_mat = _nearest_psd(mat)
+    max_delta = float(np.max(np.abs(repaired_mat - mat)))
+    was_repaired = bool(min_eig < -tol_val or max_delta > max(tol_val, 1e-12))
+    if was_repaired:
+        logger.warning(
+            "Correlation matrix is non-PSD (min_eigenvalue=%.6g < -%.6g); "
+            "nearest-PSD eigenvalue clipping altered entries by max |delta|=%.6g.",
+            min_eig,
+            tol_val,
+            max_delta,
+        )
+    return repaired_mat, was_repaired, (max_delta if was_repaired else 0.0), min_eig
 
 
 def _exact_normal_scores(z: np.ndarray, chol_target: np.ndarray) -> np.ndarray:
@@ -161,7 +215,8 @@ def apply_correlation_structure(
         fell through to Iman-Conover silently); gaussian_copula with
         n_trials <= n_params.
     """
-    if not correlation.enabled:
+    enabled = require_strict_bool(correlation.enabled, name="CorrelationSpec.enabled")
+    if not enabled:
         return lhs_samples
     if correlation.matrix is None:
         raise ValueError("CorrelationSpec.enabled=True but matrix is None.")
@@ -176,12 +231,14 @@ def apply_correlation_structure(
             "structure."
         )
 
+    raw_mat = np.asarray(correlation.matrix, dtype=object)
+    if raw_mat.dtype == object and any(is_boolean_scalar(v) for v in raw_mat.flat):
+        raise TypeError("Correlation matrix entries must not be boolean.")
     mat = np.array(correlation.matrix, dtype=float, copy=True)
     validate_correlation_matrix(mat, tol=correlation.tol)
-
-    if correlation.repair:
-        # Ensure PSD-ish for decomposition steps
-        mat = _nearest_psd(mat)
+    mat, _, _, _ = inspect_or_repair_correlation_psd(
+        mat, tol=correlation.tol, repair=correlation.repair
+    )
 
     # Shared skeleton:
     # 1) generate correlated normal scores using Cholesky of target corr
@@ -197,7 +254,8 @@ def apply_correlation_structure(
         )
 
     # correlated normals
-    rng = np.random.default_rng(int(seed))
+    seed_val = require_strict_int(seed, name="seed")
+    rng = np.random.default_rng(seed_val)
     z = rng.standard_normal(size=(n, k))
     # Cholesky may fail if mat not PSD; nearest_psd should help.
     L = np.linalg.cholesky(mat + np.eye(k) * 1e-12)
@@ -268,18 +326,42 @@ def load_correlation_from_config(cfg: Mapping[str, Any]) -> Optional[Correlation
     if not isinstance(c, Mapping):
         raise ValueError("invalid monte_carlo.correlation configuration")
 
-    enabled = bool(c.get("enabled", False))
+    enabled = require_strict_bool(
+        c.get("enabled", False), name="monte_carlo.correlation.enabled"
+    )
+    repair = require_strict_bool(
+        c.get("repair", True), name="monte_carlo.correlation.repair"
+    )
+    tol = require_nonnegative_finite_real(
+        c.get("tol", _DEFAULT_CORRELATION_TOL), name="monte_carlo.correlation.tol"
+    )
     method = str(c.get("method", "iman_conover"))
     mat = c.get("matrix", None)
     names = c.get("param_names", None)
 
     matrix = None
     if mat is not None:
+        raw_mat = np.asarray(mat, dtype=object)
+        if raw_mat.dtype == object and any(is_boolean_scalar(v) for v in raw_mat.flat):
+            raise TypeError(
+                "monte_carlo.correlation.matrix entries must not be boolean"
+            )
         matrix = np.array(mat, dtype=float)
+        if enabled:
+            validate_correlation_matrix(matrix, tol=tol)
 
-    param_names = tuple(names) if names else None
+    param_names = tuple(str(n) for n in names) if names else None
+    if param_names is not None and len(set(param_names)) != len(param_names):
+        raise ValueError(
+            "monte_carlo.correlation.param_names must not contain duplicate names"
+        )
     return CorrelationSpec(
-        enabled=enabled, method=method, matrix=matrix, param_names=param_names
+        enabled=enabled,
+        method=method,
+        matrix=matrix,
+        param_names=param_names,
+        tol=tol,
+        repair=repair,
     )
 
 
@@ -303,16 +385,30 @@ def align_correlation_to_params(
     if spec is None or spec.matrix is None or not spec.enabled:
         return spec
     active = list(active_param_names)
+    if len(set(active)) != len(active):
+        raise ValueError(
+            "active_param_names must not contain duplicate parameter names"
+        )
     k = len(active)
     src_names = list(spec.param_names) if spec.param_names else None
     # Without names we cannot safely re-index; defer to the existing exact-shape check.
     if src_names is None:
         return spec
+    if len(set(src_names)) != len(src_names):
+        raise ValueError(
+            "CorrelationSpec.param_names contains duplicate parameter names"
+        )
+    src = np.asarray(spec.matrix, dtype=float)
+    if src.ndim != 2 or src.shape != (len(src_names), len(src_names)):
+        raise ValueError(
+            f"CorrelationSpec.matrix shape {src.shape} does not match "
+            f"len(param_names)={len(src_names)}."
+        )
+    validate_correlation_matrix(src, tol=spec.tol)
     if list(src_names) == active:
         return spec  # already aligned (the common case) -> byte-identical
     src_index = {name: i for i, name in enumerate(src_names)}
     aligned = np.eye(k, dtype=float)
-    src = np.asarray(spec.matrix, dtype=float)
     for a in range(k):
         ia = src_index.get(active[a])
         if ia is None:

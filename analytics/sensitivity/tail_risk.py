@@ -77,10 +77,18 @@ def _cvar(arr: np.ndarray, alpha: float) -> float:
     pricing input), and ES converges slower than the mean; a tight mean CI from
     ``analytics.mc.convergence`` (#643) does not certify the tail.
     """
-    if arr.size == 0:
+    if (
+        isinstance(alpha, bool)
+        or not isinstance(alpha, (int, float))
+        or not (math.isfinite(float(alpha)) and 0.0 <= float(alpha) < 1.0)
+    ):
+        raise ValueError(f"cvar alpha must be a finite number in [0, 1), got {alpha!r}")
+    a = np.asarray(arr, dtype=float)
+    finite = a[np.isfinite(a)]
+    if finite.size == 0:
         return float("nan")
-    var = np.percentile(arr, alpha * 100.0)
-    tail = arr[arr <= var]
+    var = np.percentile(finite, float(alpha) * 100.0)
+    tail = finite[finite <= var]
     if tail.size == 0:
         return float(var)
     return float(tail.mean())
@@ -248,10 +256,20 @@ def _extract_trials_from_case(
     for bucket in ("trials", "mc_trials"):
         b = meta.get(bucket, None)
         if isinstance(b, Mapping) and metric_key in b:
-            arr = np.asarray(b[metric_key], dtype=float)
-            if arr.ndim != 1:
-                arr = arr.reshape(-1)
-            return arr
+            raw_seq = b[metric_key]
+            raw_arr = np.asarray(raw_seq, dtype=object).reshape(-1)
+            cleaned: list[float] = []
+            for item in raw_arr:
+                if item is None:
+                    continue
+                if isinstance(item, (bool, np.bool_)):
+                    raise TypeError(
+                        f"Trial array for '{metric_key}' must not contain booleans: {item!r}"
+                    )
+                val = float(item)
+                if math.isfinite(val):
+                    cleaned.append(val)
+            return np.asarray(cleaned, dtype=float)
     return None
 
 
@@ -266,9 +284,9 @@ def _build_case_tail_snapshot(
 
     for m in metric_keys:
         arr = _extract_trials_from_case(case, m)
-        if arr is None:
+        if arr is None or arr.size == 0:
             if run_cfg.require_trials:
-                # No trials => can't compute credible VaR/CVaR
+                # No defined trials => can't compute credible VaR/CVaR
                 rows.append(
                     {
                         "case": label,
@@ -280,8 +298,10 @@ def _build_case_tail_snapshot(
 
             # fallback: single-point value only
             v = case.get("value", None)
-            if v is None and "values" in case:
+            if v is None and "values" in case and isinstance(case["values"], Mapping):
                 v = case["values"].get(m, None)
+            if isinstance(v, (bool, np.bool_)):
+                raise TypeError(f"Single-point metric '{m}' must not be boolean: {v!r}")
             rows.append(
                 {
                     "case": label,
