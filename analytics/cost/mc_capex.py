@@ -108,9 +108,22 @@ def run_capex_mc(
     """Monte Carlo the total CAPEX and propagate to percentile finance KPIs."""
     import numpy as np
 
-    from analytics.pipeline_v14_enhanced import run_v14_pipeline
+    from analytics.core.strict_validation import (
+        require_nonnegative_finite_real,
+        require_strict_int,
+    )
+    from analytics.evaluation_v14 import (
+        evaluate_with_overrides,
+        evaluated_scenario_config,
+    )
     from analytics.scenario_loader import load_scenario_config
+    from finance.capex_price_basis import PRICE_BASIS_KEY
     from finance.debt_v14 import _extract_capex_usd
+
+    n_samples_checked = require_strict_int(n_samples, "n_samples", minimum=1)
+    seed_checked = require_strict_int(seed, "seed", minimum=0)
+    if sigma_pct is not None:
+        require_nonnegative_finite_real(sigma_pct, "sigma_pct")
 
     cfg: Dict[str, Any] = (
         dict(load_scenario_config(config)) if isinstance(config, str) else dict(config)
@@ -128,8 +141,6 @@ def run_capex_mc(
     # #1823). The capex percentiles and base_capex_usd are reported on the FINANCED basis:
     # each trial's configuration passed through evaluated_scenario_config, the capex its
     # KPIs were computed on.
-    from analytics.evaluation_v14 import evaluated_scenario_config
-    from finance.capex_price_basis import PRICE_BASIS_KEY
 
     def financed_capex(run: Dict[str, Any]) -> float:
         return float(
@@ -147,8 +158,8 @@ def run_capex_mc(
     if base <= 0:
         raise ValueError("base CAPEX must be > 0 for a probabilistic run")
 
-    rng = np.random.default_rng(seed)
-    factors = np.clip(rng.normal(1.0, sigma / 100.0, int(n_samples)), 0.4, 2.5)
+    rng = np.random.default_rng(seed_checked)
+    factors = np.clip(rng.normal(1.0, sigma / 100.0, n_samples_checked), 0.4, 2.5)
 
     capex_s: List[float] = []
     irr: List[float] = []
@@ -168,7 +179,13 @@ def run_capex_mc(
             cap.pop("derive_from_breakdown", None)  # scale the total via usd_total
             cap["usd_total"] = base * float(factor)
         run_cfg["capex"] = cap
-        kpis = run_v14_pipeline(config=run_cfg)["kpis"]
+        eval_out = evaluate_with_overrides(raw_config=run_cfg, return_full_result=True)
+        assert isinstance(eval_out, Mapping)
+        kpis = eval_out["kpis"]
+        if not isinstance(kpis, Mapping):
+            raise TypeError(
+                f"Expected evaluate_with_overrides['kpis'] mapping, got {type(kpis).__name__}"
+            )
         capex_s.append(financed_capex(run_cfg))
         if kpis.get("project_irr") is None:
             # #1494: an undefined project IRR has no number to put in a percentile;
@@ -204,10 +221,10 @@ def run_capex_mc(
         return {f"p{p}": float(np.percentile(arr, p)) for p in percentiles}
 
     return CapexMcResult(
-        n_samples=int(n_samples),
+        n_samples=n_samples_checked,
         sigma_pct=sigma,
         base_capex_usd=financed_capex(cfg),
-        seed=int(seed),
+        seed=seed_checked,
         capex_usd=pcts(capex_s),
         project_irr=pcts(irr),
         equity_irr=pcts(eqirr),

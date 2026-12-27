@@ -396,11 +396,11 @@ def test_downstream_consumers_handle_none_kpis_without_type_error(
 
     # 8. analytics.cost.mc_capex refuses None project_npv clearly (no TypeError)
     import analytics.cost.mc_capex as mc
-    import analytics.pipeline_v14_enhanced as pipeline
+    import analytics.evaluation_v14 as evaluation_v14
 
     monkeypatch.setattr(
-        pipeline,
-        "run_v14_pipeline",
+        evaluation_v14,
+        "evaluate_with_overrides",
         lambda **_k: {
             "kpis": {
                 "project_irr": 0.05,

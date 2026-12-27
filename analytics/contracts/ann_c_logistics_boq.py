@@ -34,6 +34,7 @@ from analytics.contracts.ann_c_coverage import (
     CoverageReconciliation,
     reconcile_ann_c_coverage,
 )
+from analytics.core.strict_validation import validate_dataclass_scalars
 from analytics.portfolio.tech_wbs import preview_synthetic_native_wbs
 from wind_resource.hub_height_engineering import (
     AssetScope,
@@ -68,6 +69,9 @@ class Leg:
     envelope_m: tuple[Decimal, Decimal, Decimal]
     slots: int
 
+    def __post_init__(self) -> None:
+        validate_dataclass_scalars(self)
+
 
 @dataclass(frozen=True)
 class TripRate:
@@ -76,6 +80,9 @@ class TripRate:
     stage: str
     currency: str
     amount: Decimal
+
+    def __post_init__(self) -> None:
+        validate_dataclass_scalars(self)
 
 
 @dataclass(frozen=True)
@@ -87,6 +94,9 @@ class LogisticsSchedule:
     cargo: Cargo
     legs: tuple[Leg, ...]
 
+    def __post_init__(self) -> None:
+        validate_dataclass_scalars(self)
+
 
 @dataclass(frozen=True)
 class LogisticsRates:
@@ -96,6 +106,9 @@ class LogisticsRates:
     vintage: date
     basis_id: str
     lkr_per_usd: Decimal
+
+    def __post_init__(self) -> None:
+        validate_dataclass_scalars(self)
 
 
 @dataclass(frozen=True)
@@ -114,6 +127,9 @@ class LogisticsPlan:
     event_date: date
     owner_id: str
 
+    def __post_init__(self) -> None:
+        validate_dataclass_scalars(self)
+
 
 @dataclass(frozen=True)
 class LogisticsInputs:
@@ -123,6 +139,9 @@ class LogisticsInputs:
     schedule: LogisticsSchedule
     rates: LogisticsRates
     source_bytes: Mapping[str, bytes]
+
+    def __post_init__(self) -> None:
+        validate_dataclass_scalars(self)
 
 
 @dataclass(frozen=True)
@@ -139,6 +158,9 @@ class LegQuantity:
     loaded_trip_km: Decimal
     supplier_covered: bool
 
+    def __post_init__(self) -> None:
+        validate_dataclass_scalars(self)
+
 
 @dataclass(frozen=True)
 class PreparedLogistics:
@@ -148,6 +170,9 @@ class PreparedLogistics:
     source_bytes: Mapping[str, bytes]
     quantities: tuple[LegQuantity, ...]
 
+    def __post_init__(self) -> None:
+        validate_dataclass_scalars(self)
+
 
 @dataclass(frozen=True)
 class LogisticsRequest:
@@ -156,6 +181,9 @@ class LogisticsRequest:
     inputs: LogisticsInputs
     approvals: Mapping[str, SyntheticApproval]
     coverage: CoveragePlan
+
+    def __post_init__(self) -> None:
+        validate_dataclass_scalars(self)
 
 
 @dataclass(frozen=True)
@@ -168,6 +196,9 @@ class LogisticsReceipt:
     coverage: CoverageReconciliation
     pre_levy_capex_usd: float
     finance_eligible: bool = field(default=False, init=False)
+
+    def __post_init__(self) -> None:
+        validate_dataclass_scalars(self)
 
 
 def fixture_payload(record: LogisticsSchedule | LogisticsRates) -> bytes:

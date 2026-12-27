@@ -11,6 +11,7 @@ from fractions import Fraction
 from typing import Any
 
 from analytics.contracts.ann_c_import_preview import ImportCostReceipt
+from analytics.core.strict_validation import validate_dataclass_scalars
 
 
 @dataclass(frozen=True)
@@ -22,6 +23,9 @@ class VatBridgeTerms:
     recovery_date: date
     annual_rate: Fraction
     source: str
+
+    def __post_init__(self) -> None:
+        validate_dataclass_scalars(self)
 
 
 def execute_vat_bridge(

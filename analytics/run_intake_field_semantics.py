@@ -110,9 +110,37 @@ def _decimal_fraction_pct_paths() -> frozenset[str]:
     return frozenset(str(item).strip() for item in items if str(item).strip())
 
 
+def validate_decimal_fraction_pct_value(path: str, value: Any) -> float:
+    """Validate a ``decimal_fraction_pct_paths`` entry at its ``[0.0, 1.0]`` scale boundary.
+
+    Args:
+        path: Dotted scenario configuration path.
+        value: Candidate scalar value for ``path``.
+
+    Returns:
+        Validated finite ``float`` in ``[0.0, 1.0]``.
+
+    Raises:
+        ValueError: If ``path`` is registered in ``decimal_fraction_pct_paths`` and
+            ``value`` is boolean, non-finite, negative, or ``> 1.0`` (e.g. percentage
+            points supplied where a decimal fraction is required).
+    """
+    from analytics.core.strict_validation import require_finite_real
+
+    numeric = require_finite_real(value, path)
+    if path in _decimal_fraction_pct_paths() and not (0.0 <= numeric <= 1.0):
+        raise ValueError(
+            f"{path} is a decimal-fraction *_pct field and must lie in [0.0, 1.0] "
+            f"(e.g. 0.05 for 5%), got {value!r}"
+        )
+    return numeric
+
+
 def value_in_plain_units(path: str, value: Any) -> str:
     """How the stored number should be read (scale and units)."""
-    if not isinstance(value, (int, float)) or isinstance(value, bool):
+    from analytics.core.strict_validation import is_finite_real
+
+    if not is_finite_real(value):
         return ""
     v = float(value)
     lower = path.lower()
@@ -134,6 +162,12 @@ def value_in_plain_units(path: str, value: Any) -> str:
         )
     if path.endswith("_pct") or path.endswith("_percent"):
         if path in _decimal_fraction_pct_paths():
+            if not (0.0 <= v <= 1.0):
+                return (
+                    f"Stored as {_fmt_num(value)} — out of [0, 1] range for a "
+                    "**0–1 decimal-fraction** `*_pct` field (confirm percent points were "
+                    "not entered by mistake)."
+                )
             return (
                 f"Stored as {_fmt_num(value)} — treated as a **0–1 decimal fraction** "
                 f"(e.g. 0.05 = 5%; {_fmt_num(value)} means {v * 100:.2f}%)."

@@ -445,6 +445,7 @@ class TestRoundTrip:
                 "grid_loss_pct": 0.0,
             },
             "tariff": {"tariff_type": "fixed", "ppa_term_years": 20},
+            "opex": {"usd_per_year": 0.0},
         }
         patched = wind_export_to_scenario_patch(
             p75_export, minimal, adapter_mode="overwrite"

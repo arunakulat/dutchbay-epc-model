@@ -290,6 +290,7 @@ _NO_BUILD_TIME = {
     "dscr_sensitivity_example.yaml",
     "dutchbay_mc_enhanced_2025Q4.yaml",
     "dutchbay_sprint17_enhanced.yaml",
+    "example_fx_structured_blocks.yaml",
     "kolonnawa_epc_100mw.yaml",
     "sensitivity_parameters_examples.yaml",
 }

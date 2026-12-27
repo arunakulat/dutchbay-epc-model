@@ -66,6 +66,7 @@ from analytics.contracts_v14 import (
     FEEDER_INPUT_KINDS,
     SYNTHETIC_FEEDER_INPUT_KINDS,
 )
+from analytics.core.strict_validation import is_finite_real
 from finance.grid.grid_types import (
     allow_unvalidated_grid,
     is_estimated_assumption_basis,
@@ -80,7 +81,7 @@ GRID_INTERFACE_MODULE = "grid"
 
 
 def _is_number(value: Any) -> bool:
-    return isinstance(value, (int, float)) and not isinstance(value, bool)
+    return is_finite_real(value)
 
 
 def _is_positive_number(value: Any) -> bool:

@@ -334,10 +334,21 @@ def validate_display_matches_unit(
         ValueError: Missing unit, unknown unit, scale mismatch, or a display string
             whose suffix/prefix disagrees with the unit contract.
     """
+    from analytics.core.strict_validation import is_boolean_scalar, is_finite_real
+
     if not unit or unit not in UNIT_EXCEL_NUMBER_FORMATS:
         raise ValueError(
             f"{surface}: metric {key!r} has missing or unsupported unit {unit!r}"
         )
+    if value is not None:
+        if is_boolean_scalar(value):
+            raise ValueError(
+                f"{surface}: {unit} metric {key!r} value cannot be boolean: {value!r}"
+            )
+        if not is_finite_real(value):
+            raise ValueError(
+                f"{surface}: {unit} metric {key!r} value must be a finite number, got {value!r}"
+            )
     if value is None and display in ("undefined", "—", ""):
         return
     if unit in ("pct", "pct_points"):
@@ -345,13 +356,17 @@ def validate_display_matches_unit(
             raise ValueError(
                 f"{surface}: {unit} metric {key!r} display {display!r} must end with '%'"
             )
-        if isinstance(value, (int, float)) and not isinstance(value, bool):
+        if value is not None:
             try:
                 rendered = float(display[:-1].replace(",", "").strip())
             except ValueError as exc:
                 raise ValueError(
                     f"{surface}: {unit} metric {key!r} display {display!r} is not numeric"
                 ) from exc
+            if not is_finite_real(rendered):
+                raise ValueError(
+                    f"{surface}: {unit} metric {key!r} display {display!r} must be finite"
+                )
             expected = float(value) * 100.0 if unit == "pct" else float(value)
             tolerance = max(0.055, abs(expected) * 1e-4)
             if abs(rendered - expected) > tolerance:

@@ -352,7 +352,18 @@ def _run_pipeline_with_config(
             f"Expected pipeline result to be a mapping, got {type(payload).__name__}"
         )
 
-    return dict(payload)
+    out = dict(payload)
+    sr_raw = out.get("scenario_result")
+    if isinstance(sr_raw, Mapping):
+        from analytics.run_identity import HOLD_UNION
+
+        sr_copy = dict(sr_raw)
+        if sr_copy.get("hold_union") is None:
+            sr_copy["hold_union"] = HOLD_UNION
+        if sr_copy.get("report_go") is None:
+            sr_copy["report_go"] = False
+        out["scenario_result"] = sr_copy
+    return out
 
 
 def evaluated_scenario_config(config: Mapping[str, Any]) -> Dict[str, Any]:
@@ -414,9 +425,9 @@ def refuse_uncoupled_capacity_factor(
     """Refuse a project capacity factor override that the calculation would not read.
 
     A scenario with ``generation.technologies`` earns its revenue from each technology's own
-    capacity factor. ``project.capacity_factor`` is only checked against them, within a
-    tolerance, so changing it alone has no effect or fails later (#2690). The override must
-    change the technologies too. Sweeps do that through
+    capacity factor. ``project.capacity_factor`` (and ``project.capacity_factor_pct``) is only
+    checked against them, within a tolerance, so changing it alone has no effect or fails later
+    (#2690, #2956). The override must change the technologies too. Sweeps do that through
     ``analytics.sensitivity.engine.coherent_overrides``.
 
     Raises:
@@ -425,17 +436,42 @@ def refuse_uncoupled_capacity_factor(
     from analytics.sensitivity.engine import coupled_technology_capacity_factors
 
     project = expanded.get("project")
-    if not isinstance(project, Mapping) or "capacity_factor" not in project:
+    top_cf_keys = [
+        key for key in ("capacity_factor", "capacity_factor_pct") if key in expanded
+    ]
+    proj_cf_keys = (
+        [key for key in ("capacity_factor", "capacity_factor_pct") if key in project]
+        if isinstance(project, Mapping)
+        else []
+    )
+    if not proj_cf_keys and not top_cf_keys:
         return
     counted = coupled_technology_capacity_factors(base_config)
+    if not counted:
+        return
     declared = base_config.get("project")
-    before = declared.get("capacity_factor") if isinstance(declared, Mapping) else None
-    if not counted or project["capacity_factor"] == before:
+    overridden_label: str | None = None
+    overridden_val: Any = None
+    for key in proj_cf_keys:
+        assert isinstance(project, Mapping)
+        before = declared.get(key) if isinstance(declared, Mapping) else None
+        if project[key] != before:
+            overridden_label = f"project.{key}"
+            overridden_val = project[key]
+            break
+    if overridden_label is None:
+        for key in top_cf_keys:
+            if expanded[key] != base_config.get(key):
+                overridden_label = key
+                overridden_val = expanded[key]
+                break
+    if overridden_label is None:
         return
     generation = expanded.get("generation")
     techs = generation.get("technologies") if isinstance(generation, Mapping) else None
     if isinstance(techs, Mapping) and any(
-        isinstance(techs.get(name), Mapping) and "capacity_factor" in techs[name]
+        isinstance(techs.get(name), Mapping)
+        and ("capacity_factor" in techs[name] or "capacity_factor_pct" in techs[name])
         for name in counted
     ):
         return
@@ -443,7 +479,7 @@ def refuse_uncoupled_capacity_factor(
         f"generation.technologies.{name}.capacity_factor" for name in counted
     )
     raise ValueError(
-        f"project.capacity_factor is overridden to {project['capacity_factor']!r} but this "
+        f"{overridden_label} is overridden to {overridden_val!r} but this "
         f"scenario's revenue comes from {fields}, which the override leaves unchanged; "
         "override both, so that the change reaches the calculation"
     )
@@ -635,6 +671,25 @@ def evaluate_with_casper_tail_risk(
         >>> result.monte_carlo.project_irr_p10
         0.120
     """
+    from analytics.core.strict_validation import (
+        is_boolean_scalar,
+        is_finite_real,
+        require_strict_int,
+    )
+
+    if not isinstance(validation_mode, str) or validation_mode.lower() not in {
+        "strict",
+        "off",
+    }:
+        raise ValueError(
+            f"validation_mode must be 'strict' or 'off', got: {validation_mode!r}"
+        )
+    validation_mode = validation_mode.lower()
+    if not is_finite_real(confidence) or not (0.0 < float(confidence) < 1.0):
+        raise ValueError(
+            f"evaluate_with_casper_tail_risk confidence must lie in (0, 1), got {confidence!r}"
+        )
+
     cfg_path = Path(config_path)
     if not cfg_path.is_file():
         raise FileNotFoundError(f"Scenario config not found: {cfg_path}")
@@ -651,7 +706,13 @@ def evaluate_with_casper_tail_risk(
     )
 
     kpis_raw = pipeline_result.get("kpis", {})
-    baseline_kpis = normalize_kpi_dict(kpis_raw)
+    normalized_kpis = normalize_kpi_dict(kpis_raw)
+    baseline_kpis = {
+        k: v
+        for k, v in normalized_kpis.items()
+        if not (isinstance(kpis_raw, Mapping) and is_boolean_scalar(kpis_raw.get(k)))
+        and is_finite_real(v)
+    }
 
     scenario_result_dict = pipeline_result.get("scenario_result")
     if not isinstance(scenario_result_dict, Mapping):
@@ -669,43 +730,82 @@ def evaluate_with_casper_tail_risk(
     tail_risk_snapshots: dict[str, Any] = {}
 
     if monte_carlo_config_path:
-        from omegaconf import OmegaConf
+        import yaml as _yaml
 
-        mc_config = OmegaConf.load(monte_carlo_config_path)
+        mc_path = Path(monte_carlo_config_path)
+        if not mc_path.is_file():
+            raise FileNotFoundError(f"Monte Carlo config not found: {mc_path}")
+        mc_raw = _yaml.safe_load(mc_path.read_text(encoding="utf-8"))
+        if not isinstance(mc_raw, Mapping):
+            raise ValueError(
+                f"Monte Carlo config '{mc_path}' must parse to a YAML mapping, "
+                f"got {type(mc_raw).__name__}"
+            )
+        mc_nested = mc_raw.get("monte_carlo")
+        if mc_nested is not None and not isinstance(mc_nested, Mapping):
+            raise ValueError(
+                f"Monte Carlo config '{mc_path}': 'monte_carlo' must be a mapping, "
+                f"got {type(mc_nested).__name__}"
+            )
         scenario_name_for_mc = base_config.get("project", {}).get("name", cfg_path.stem)
 
-        # HARDENING: MC config key standardization
-        mc_iterations = 1000  # default
-        try:
-            if hasattr(mc_config, "monte_carlo"):
-                if hasattr(mc_config.monte_carlo, "iterations"):
-                    mc_iterations = int(mc_config.monte_carlo.iterations)
-                    logger.info(
-                        "MC iterations from config: %d (using 'iterations' key)",
-                        mc_iterations,
+        trial_candidates: list[int] = []
+        if isinstance(mc_nested, Mapping):
+            for key in ("iterations", "n_iterations", "n_trials", "n_scenarios"):
+                if key in mc_nested and mc_nested[key] is not None:
+                    trial_candidates.append(
+                        require_strict_int(
+                            mc_nested[key],
+                            f"{mc_path}: monte_carlo.{key}",
+                            minimum=1,
+                        )
                     )
-                elif hasattr(mc_config.monte_carlo, "n_iterations"):
-                    mc_iterations = int(mc_config.monte_carlo.n_iterations)
-                    logger.info(
-                        "MC iterations from config: %d (using 'n_iterations' key)",
-                        mc_iterations,
+        for key in ("n_trials", "iterations", "n_iterations", "n_scenarios"):
+            if key in mc_raw and mc_raw[key] is not None:
+                trial_candidates.append(
+                    require_strict_int(
+                        mc_raw[key],
+                        f"{mc_path}: {key}",
+                        minimum=1,
                     )
-                else:
-                    logger.warning(
-                        "No 'iterations' or 'n_iterations' in config; using default %d",
-                        mc_iterations,
-                    )
-        except (AttributeError, TypeError, ValueError) as e:
-            logger.warning(
-                "Could not extract iterations from MC config (%s); using default %d",
-                str(e),
-                mc_iterations,
+                )
+        if len(set(trial_candidates)) > 1:
+            raise ValueError(
+                f"Conflicting trial counts declared in '{mc_path}': {trial_candidates}"
             )
+        if trial_candidates:
+            mc_iterations = trial_candidates[0]
+        else:
+            base_mc = base_config.get("monte_carlo")
+            base_trials = None
+            if isinstance(base_mc, Mapping):
+                for key in ("n_scenarios", "n_trials", "iterations"):
+                    if key in base_mc and base_mc[key] is not None:
+                        base_trials = require_strict_int(
+                            base_mc[key],
+                            f"base_config.monte_carlo.{key}",
+                            minimum=1,
+                        )
+                        break
+            if base_trials is not None:
+                mc_iterations = base_trials
+            else:
+                logger.warning(
+                    "Monte Carlo config '%s' omits iterations/n_trials; using default 1000",
+                    mc_path,
+                )
+                mc_iterations = 1000
 
-        # Seed: prefer the MC config's value, else the scenario's monte_carlo block.
-        declared_seed = getattr(getattr(mc_config, "monte_carlo", None), "seed", None)
+        # Seed: prefer nested monte_carlo.seed, then top-level seed (conf/cli_monte_carlo.yaml),
+        # else the scenario's own monte_carlo.seed.
+        if isinstance(mc_nested, Mapping) and "seed" in mc_nested:
+            declared_seed = mc_nested.get("seed")
+            seed_label = "monte_carlo.seed"
+        else:
+            declared_seed = mc_raw.get("seed")
+            seed_label = "seed"
         mc_seed = (
-            checked_seed(declared_seed, f"{monte_carlo_config_path}: monte_carlo.seed")
+            checked_seed(declared_seed, seed_label)
             if declared_seed is not None
             else scenario_seed(base_config, "scenario_evaluation")
         )

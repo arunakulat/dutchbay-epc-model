@@ -27,6 +27,7 @@ from analytics.contracts.ann_c_tower_boq import (
     fixture_payload,
     prepare_tower_boq,
 )
+from analytics.core.strict_validation import validate_dataclass_scalars
 from analytics.evaluation_v14 import merge_evaluation_overrides, resolved_trial_config
 from analytics.run_manifest import config_sha256
 
@@ -50,6 +51,9 @@ class SyntheticTowerMcPlan:
     section_id: str
     replaced_tower_usd: int
     bounds: tuple[tuple[float, float], ...]
+
+    def __post_init__(self) -> None:
+        validate_dataclass_scalars(self)
 
 
 def _fixture() -> dict[str, Any]:

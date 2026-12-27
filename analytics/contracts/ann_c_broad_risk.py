@@ -17,6 +17,7 @@ from analytics.contracts.ann_c_escalation_preview import (
     preview_escalation,
 )
 from analytics.contracts.ann_c_risk_preview import RiskSpec, preview_risk
+from analytics.core.strict_validation import validate_dataclass_scalars
 from analytics.cost.contingency import resolve_contingency
 
 
@@ -29,6 +30,9 @@ class BroadRiskScope:
     lkr_escalation_pct: float
     risk: RiskSpec
     fixture_source: str
+
+    def __post_init__(self) -> None:
+        validate_dataclass_scalars(self)
 
 
 def execute_broad_risk(

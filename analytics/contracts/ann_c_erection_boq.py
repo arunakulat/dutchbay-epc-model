@@ -37,6 +37,7 @@ from analytics.contracts.ann_c_physical_preview import (
     AnnCPhysicalYearPreview,
     preview_ann_c_physical_year,
 )
+from analytics.core.strict_validation import validate_dataclass_scalars
 from wind_resource.hub_height_engineering import AssetScope, CostCategory, NativeWbsLine
 
 METHOD = "synthetic_serial_erection_shifts.v1"
@@ -72,6 +73,9 @@ class CommissioningGroup:
     hours_each: Decimal
     crew: int
 
+    def __post_init__(self) -> None:
+        validate_dataclass_scalars(self)
+
 
 @dataclass(frozen=True)
 class CapacityPoint:
@@ -81,6 +85,9 @@ class CapacityPoint:
     hook_height_m: Decimal
     capacity_t: Decimal
 
+    def __post_init__(self) -> None:
+        validate_dataclass_scalars(self)
+
 
 @dataclass(frozen=True)
 class CraneFixture:
@@ -88,6 +95,9 @@ class CraneFixture:
 
     config_id: str
     points: tuple[CapacityPoint, ...]
+
+    def __post_init__(self) -> None:
+        validate_dataclass_scalars(self)
 
 
 @dataclass(frozen=True)
@@ -102,6 +112,9 @@ class ErectionSchedule:
     lifts: tuple[LiftGroup, ...]
     commissioning: tuple[CommissioningGroup, ...]
 
+    def __post_init__(self) -> None:
+        validate_dataclass_scalars(self)
+
 
 @dataclass(frozen=True)
 class ErectionRate:
@@ -112,6 +125,9 @@ class ErectionRate:
     currency: str
     amount: Decimal
 
+    def __post_init__(self) -> None:
+        validate_dataclass_scalars(self)
+
 
 @dataclass(frozen=True)
 class ErectionRates:
@@ -121,6 +137,9 @@ class ErectionRates:
     vintage: date
     basis_id: str
     lkr_per_usd: Decimal
+
+    def __post_init__(self) -> None:
+        validate_dataclass_scalars(self)
 
 
 @dataclass(frozen=True)
@@ -139,6 +158,9 @@ class ErectionPlan:
     expected_components: tuple[str, ...]
     event_date: date
 
+    def __post_init__(self) -> None:
+        validate_dataclass_scalars(self)
+
 
 @dataclass(frozen=True)
 class ErectionInputs:
@@ -149,6 +171,9 @@ class ErectionInputs:
     crane: CraneFixture
     rates: ErectionRates
     source_bytes: Mapping[str, bytes]
+
+    def __post_init__(self) -> None:
+        validate_dataclass_scalars(self)
 
 
 @dataclass(frozen=True)
@@ -163,6 +188,9 @@ class ErectionQuantities:
     commissioning_person_hours: Decimal
     gross_lifted_mass_t: Decimal
 
+    def __post_init__(self) -> None:
+        validate_dataclass_scalars(self)
+
 
 @dataclass(frozen=True)
 class PreparedErection:
@@ -171,6 +199,9 @@ class PreparedErection:
     register: AnnCCostRegister
     source_bytes: Mapping[str, bytes]
     quantities: ErectionQuantities
+
+    def __post_init__(self) -> None:
+        validate_dataclass_scalars(self)
 
 
 @dataclass(frozen=True)
@@ -181,6 +212,9 @@ class ErectionRequest:
     approvals: Mapping[str, SyntheticApproval]
     coverage: CoveragePlan
 
+    def __post_init__(self) -> None:
+        validate_dataclass_scalars(self)
+
 
 @dataclass(frozen=True)
 class ErectionReceipt:
@@ -190,6 +224,9 @@ class ErectionReceipt:
     physical: AnnCPhysicalYearPreview
     coverage: CoverageReconciliation
     finance_eligible: bool = field(default=False, init=False)
+
+    def __post_init__(self) -> None:
+        validate_dataclass_scalars(self)
 
 
 def fixture_payload(record: ErectionSchedule | CraneFixture | ErectionRates) -> bytes:

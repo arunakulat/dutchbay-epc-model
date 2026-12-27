@@ -258,11 +258,11 @@ def test_capex_monte_carlo_refuses_undefined_project_irr(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     import analytics.cost.mc_capex as mc
-    import analytics.pipeline_v14_enhanced as pipeline
+    import analytics.evaluation_v14 as evaluation_v14
 
     monkeypatch.setattr(
-        pipeline,
-        "run_v14_pipeline",
+        evaluation_v14,
+        "evaluate_with_overrides",
         lambda **_k: {"kpis": {"project_irr": None, "equity_irr": None}},
     )
     with pytest.raises(ValueError, match="project IRR is undefined"):

@@ -14,6 +14,7 @@ from typing import Any, Mapping, Sequence
 from analytics.contracts.ann_c_real_register_lane import (
     assert_register_bytes_admission_permitted,
 )
+from analytics.core.strict_validation import validate_dataclass_scalars
 from analytics.run_intake import SYNTHETIC_PACKAGE, IntakeCatalog, load_intake_catalog
 
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
@@ -30,6 +31,9 @@ class RegisterByteAdmission:
     declared_sha256: str
     verified_sha256: str
     size_bytes: int
+
+    def __post_init__(self) -> None:
+        validate_dataclass_scalars(self)
 
 
 class IntakeRegisterByteError(ValueError):

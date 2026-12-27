@@ -22,6 +22,7 @@ from analytics.contracts.ann_c_cost import (
     line_sha256,
     validate_ann_c_register,
 )
+from analytics.core.strict_validation import validate_dataclass_scalars
 
 
 @dataclass(frozen=True)
@@ -30,6 +31,9 @@ class AssetProject:
 
     asset_id: str
     project_id: str
+
+    def __post_init__(self) -> None:
+        validate_dataclass_scalars(self)
 
 
 @dataclass(frozen=True)
@@ -43,6 +47,9 @@ class ReceiptDeclaration:
     in_service_date: date
     payment_trigger_date: date
 
+    def __post_init__(self) -> None:
+        validate_dataclass_scalars(self)
+
 
 @dataclass(frozen=True)
 class TransmissionEvent:
@@ -50,6 +57,9 @@ class TransmissionEvent:
     line_sha256: str
     amount_native: Fraction
     receipt: ReceiptDeclaration | None
+
+    def __post_init__(self) -> None:
+        validate_dataclass_scalars(self)
 
 
 @dataclass(frozen=True)
@@ -65,6 +75,9 @@ class TransmissionPreview:
     receipt_by_currency: tuple[tuple[str, Fraction], ...]
     excluded_line_ids: tuple[str, ...]
     finance_eligible: bool = field(default=False, init=False)
+
+    def __post_init__(self) -> None:
+        validate_dataclass_scalars(self)
 
 
 def _text(value: object) -> bool:

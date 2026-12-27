@@ -28,6 +28,7 @@ from analytics.contracts.ann_c_multi_pipeline import (
     prepare_multi_config,
 )
 from analytics.contracts.ann_c_tower_mc import _fixture
+from analytics.core.strict_validation import validate_dataclass_scalars
 from analytics.evaluation_v14 import merge_evaluation_overrides
 from analytics.run_manifest import config_sha256
 
@@ -50,6 +51,9 @@ NAMES = tuple(f"{DRIVER}.{name}" for name in FAMILIES)
 class SyntheticMultiMcPlan:
     request: SyntheticAnnMultiRequest
     bounds: tuple[tuple[float, float], ...]
+
+    def __post_init__(self) -> None:
+        validate_dataclass_scalars(self)
 
 
 def prepare_multi_mc_base(

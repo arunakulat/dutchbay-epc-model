@@ -5,9 +5,10 @@
 # given here, for every subject the pack covers. Loader and checks:
 # analytics/jurisdiction_packs/scenario_binding.py.
 #
-# NOTHING IN THE ENGINE READS THE BINDING YET. Later slices of #1841 move statutory
-# values onto the pack. The Sri Lanka tax and levy code still refuses any other
-# jurisdiction on its own (#1882).
+# Direct-tax values are resolved live from the bound pack by finance/cashflow_v14_tax.py
+# (TaxConfig.from_yaml) when project.jurisdiction is declared (#1841); non-direct-tax
+# statutory blocks remain scenario-sourced until later slices. The Sri Lanka tax and
+# levy code still refuses any other jurisdiction on its own (#1882).
 #
 # Moving a jurisdiction to a new pack version is a one-line change here, and it needs
 # the zero-diff scenario sweep that every #1841 slice needs.

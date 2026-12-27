@@ -8,6 +8,8 @@ from pathlib import Path
 
 import yaml
 
+from analytics.core.strict_validation import validate_dataclass_scalars
+
 BOUNDS_PATH = (
     Path(__file__).resolve().parents[2] / "config" / "ann_c" / "group_cash_bounds.yaml"
 )
@@ -18,6 +20,9 @@ SCHEMA = "dutchbay.ann_c.group_cash_bounds.v1"
 class GroupCashBounds:
     min_calendar_year: int
     max_calendar_year: int
+
+    def __post_init__(self) -> None:
+        validate_dataclass_scalars(self)
 
 
 def load_group_cash_bounds(path: Path | str = BOUNDS_PATH) -> GroupCashBounds:

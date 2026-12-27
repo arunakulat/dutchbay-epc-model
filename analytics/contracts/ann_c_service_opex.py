@@ -43,6 +43,7 @@ from analytics.contracts.ann_c_physical_preview import (
     AnnCPhysicalYearPreview,
     preview_ann_c_physical_year,
 )
+from analytics.core.strict_validation import validate_dataclass_scalars
 from wind_resource.hub_height_engineering import AssetScope, CostCategory, NativeWbsLine
 
 METHOD = "synthetic_service_opex.v1"
@@ -93,6 +94,9 @@ class ServiceSchedule:
     fx_lkr_per_usd: Decimal
     entries: tuple[ServiceCost, ...]
 
+    def __post_init__(self) -> None:
+        validate_dataclass_scalars(self)
+
 
 @dataclass(frozen=True)
 class ServicePlan:
@@ -106,6 +110,9 @@ class ServicePlan:
     owners: tuple[str, ...]
     owner_a_bps: int
 
+    def __post_init__(self) -> None:
+        validate_dataclass_scalars(self)
+
 
 @dataclass(frozen=True)
 class ServiceInputs:
@@ -114,6 +121,9 @@ class ServiceInputs:
     plan: ServicePlan
     schedule: ServiceSchedule
     source_bytes: Mapping[str, bytes]
+
+    def __post_init__(self) -> None:
+        validate_dataclass_scalars(self)
 
 
 @dataclass(frozen=True)
@@ -124,6 +134,9 @@ class ServicePrepared:
     source_bytes: Mapping[str, bytes]
     source_sha256: str
 
+    def __post_init__(self) -> None:
+        validate_dataclass_scalars(self)
+
 
 @dataclass(frozen=True)
 class ServiceRequest:
@@ -132,6 +145,9 @@ class ServiceRequest:
     inputs: ServiceInputs
     approvals: Mapping[str, SyntheticApproval]
     coverage: CoveragePlan
+
+    def __post_init__(self) -> None:
+        validate_dataclass_scalars(self)
 
 
 @dataclass(frozen=True)
@@ -143,6 +159,9 @@ class ServiceReceipt:
     coverage: CoverageReconciliation
     bess_attribution: AnnCBessAllocationPreview | None
     finance_eligible: bool = field(default=False, init=False)
+
+    def __post_init__(self) -> None:
+        validate_dataclass_scalars(self)
 
 
 def fixture_payload(record: ServiceSchedule | ServicePlan) -> bytes:

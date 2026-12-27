@@ -16,6 +16,7 @@ from analytics.contracts.ann_c_cost import (
     SyntheticNativeProjection,
     validate_ann_c_register,
 )
+from analytics.core.strict_validation import validate_dataclass_scalars
 from analytics.portfolio.tech_wbs import preview_synthetic_native_wbs
 from wind_resource.hub_height_engineering import CostCategory, NativeWbsReconciliation
 
@@ -44,6 +45,9 @@ class AnnCPhysicalYearPreview:
     pre_levy_capex_usd: float
     annual_opex_usd: float
     finance_eligible: bool = field(default=False, init=False)
+
+    def __post_init__(self) -> None:
+        validate_dataclass_scalars(self)
 
 
 def preview_ann_c_physical_year(

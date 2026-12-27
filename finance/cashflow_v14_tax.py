@@ -151,10 +151,23 @@ def _opt_int(value: Any) -> Optional[int]:
     return int(value) if value is not None else None
 
 
+CORPORATE_TAX_RATE_PATHS: tuple[tuple[str, str], ...] = (
+    ("tax", "corporate_tax_rate"),
+    ("tax", "corporate_rate"),
+    ("tax", "corporate_tax_rate_pct"),
+)
+
+
 def _get_tax_rate_with_compat(tax: Mapping[str, Any]) -> float:
     """Extract corporate tax rate from canonical or compact aliases."""
+    from analytics.core.strict_validation import is_finite_real
+
     canonical = _lookup_case_insensitive(tax, "corporate_tax_rate")
     if canonical is not None:
+        if not is_finite_real(canonical):
+            raise ValueError(
+                f"tax.corporate_tax_rate must be a finite decimal 0.0-1.0, got {canonical!r}"
+            )
         rate = float(canonical)
         if not (0.0 <= rate <= 1.0):
             raise ValueError(
@@ -164,6 +177,10 @@ def _get_tax_rate_with_compat(tax: Mapping[str, Any]) -> float:
 
     compact = _lookup_case_insensitive(tax, "corporate_rate")
     if compact is not None:
+        if not is_finite_real(compact):
+            raise ValueError(
+                f"tax.corporate_rate must be a finite number, got {compact!r}"
+            )
         rate = float(compact)
         if rate > 1.0:
             rate = rate / 100.0
@@ -175,6 +192,10 @@ def _get_tax_rate_with_compat(tax: Mapping[str, Any]) -> float:
 
     pct_value = _lookup_case_insensitive(tax, "corporate_tax_rate_pct")
     if pct_value is not None:
+        if not is_finite_real(pct_value):
+            raise ValueError(
+                f"tax.corporate_tax_rate_pct must be a finite number 0-100, got {pct_value!r}"
+            )
         warnings.warn(
             "tax.corporate_tax_rate_pct is deprecated. Use tax.corporate_tax_rate instead.",
             DeprecationWarning,

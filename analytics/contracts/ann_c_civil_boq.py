@@ -37,6 +37,7 @@ from analytics.contracts.ann_c_physical_preview import (
     AnnCPhysicalYearPreview,
     preview_ann_c_physical_year,
 )
+from analytics.core.strict_validation import validate_dataclass_scalars
 from wind_resource.hub_height_engineering import AssetScope, CostCategory, NativeWbsLine
 
 METHOD = "synthetic_rectangular_civil_quantities.v1"
@@ -83,6 +84,9 @@ class CivilRate:
     currency: str
     rate: Decimal
 
+    def __post_init__(self) -> None:
+        validate_dataclass_scalars(self)
+
 
 @dataclass(frozen=True)
 class CivilRates:
@@ -92,6 +96,9 @@ class CivilRates:
     vintage: date
     basis_id: str
     lkr_per_usd: Decimal
+
+    def __post_init__(self) -> None:
+        validate_dataclass_scalars(self)
 
 
 @dataclass(frozen=True)
@@ -108,6 +115,9 @@ class CivilPlan:
     expected_components: tuple[str, ...]
     event_date: date
 
+    def __post_init__(self) -> None:
+        validate_dataclass_scalars(self)
+
 
 @dataclass(frozen=True)
 class CivilInputs:
@@ -118,6 +128,9 @@ class CivilInputs:
     rates: CivilRates
     source_bytes: Mapping[str, bytes]
 
+    def __post_init__(self) -> None:
+        validate_dataclass_scalars(self)
+
 
 @dataclass(frozen=True)
 class PreparedCivil:
@@ -126,6 +139,9 @@ class PreparedCivil:
     register: AnnCCostRegister
     source_bytes: Mapping[str, bytes]
     quantities: tuple[tuple[str, QuantityUnit, Decimal], ...]
+
+    def __post_init__(self) -> None:
+        validate_dataclass_scalars(self)
 
 
 @dataclass(frozen=True)
@@ -136,6 +152,9 @@ class CivilRequest:
     approvals: Mapping[str, SyntheticApproval]
     coverage: CoveragePlan
 
+    def __post_init__(self) -> None:
+        validate_dataclass_scalars(self)
+
 
 @dataclass(frozen=True)
 class CivilReceipt:
@@ -145,6 +164,9 @@ class CivilReceipt:
     physical: AnnCPhysicalYearPreview
     coverage: CoverageReconciliation
     finance_eligible: bool = field(default=False, init=False)
+
+    def __post_init__(self) -> None:
+        validate_dataclass_scalars(self)
 
 
 def fixture_payload(record: CivilGeometry | CivilRates) -> bytes:

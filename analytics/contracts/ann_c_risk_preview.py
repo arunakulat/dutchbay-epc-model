@@ -14,6 +14,7 @@ from analytics.contracts.ann_c_cost import (
     line_sha256,
     validate_ann_c_register,
 )
+from analytics.core.strict_validation import validate_dataclass_scalars
 from analytics.cost.contingency import ContingencyResult, resolve_contingency
 from analytics.cost.cost_basis import resolve_cost_basis_year
 
@@ -41,6 +42,9 @@ class RiskPreview:
     line_hashes: tuple[tuple[str, str], ...]
     excluded_line_ids: tuple[str, ...]
     finance_eligible: bool = field(default=False, init=False)
+
+    def __post_init__(self) -> None:
+        validate_dataclass_scalars(self)
 
 
 def preview_risk(

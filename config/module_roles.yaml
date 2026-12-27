@@ -326,6 +326,11 @@ modules:
   role_description: Runs configured one-way sensitivity sweeps from scenario paths
     via the evaluation gateway.
   excel_representation: non_model_adapter
+- module_path: analytics.core.strict_validation
+  pipeline_stage: governance
+  role_description: Zero-dependency scalar, boolean, integer, and dataclass finiteness
+    validators rejecting IEEE-754 non-finite values and boolean-as-number coercion.
+  excel_representation: governance_metadata
 - module_path: analytics.cost.benchmark
   pipeline_stage: cost_levies_epc
   role_description: Compares project CAPEX and OPEX unit costs against external published

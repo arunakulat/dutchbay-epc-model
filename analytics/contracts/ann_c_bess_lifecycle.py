@@ -38,6 +38,7 @@ from analytics.contracts.ann_c_coverage import (
     CoverageReconciliation,
     reconcile_ann_c_coverage,
 )
+from analytics.core.strict_validation import validate_dataclass_scalars
 from wind_resource.hub_height_engineering import AssetScope
 
 METHOD = "synthetic_bess_lifecycle.v1"
@@ -55,6 +56,9 @@ class LifecycleEvent:
     quantity_mwh: Decimal
     usd_per_mwh: Decimal
     restore_to_soh: Decimal
+
+    def __post_init__(self) -> None:
+        validate_dataclass_scalars(self)
 
 
 @dataclass(frozen=True)
@@ -93,6 +97,9 @@ class LifecycleInputs:
     schedule: LifecycleSchedule
     source_bytes: Mapping[str, bytes]
 
+    def __post_init__(self) -> None:
+        validate_dataclass_scalars(self)
+
 
 @dataclass(frozen=True)
 class LifecyclePrepared:
@@ -102,6 +109,9 @@ class LifecyclePrepared:
     source_bytes: Mapping[str, bytes]
     source_sha256: str
 
+    def __post_init__(self) -> None:
+        validate_dataclass_scalars(self)
+
 
 @dataclass(frozen=True)
 class LifecycleRequest:
@@ -110,6 +120,9 @@ class LifecycleRequest:
     inputs: LifecycleInputs
     approvals: Mapping[str, SyntheticApproval]
     coverage: CoveragePlan
+
+    def __post_init__(self) -> None:
+        validate_dataclass_scalars(self)
 
 
 @dataclass(frozen=True)
@@ -123,6 +136,9 @@ class LifecycleYear:
     fx_lkr_per_usd: Decimal
     canonical_lkr: float
 
+    def __post_init__(self) -> None:
+        validate_dataclass_scalars(self)
+
 
 @dataclass(frozen=True)
 class LifecycleReceipt:
@@ -133,6 +149,9 @@ class LifecycleReceipt:
     allocation: AnnCBessAllocationPreview
     coverage: CoverageReconciliation
     finance_eligible: bool = field(default=False, init=False)
+
+    def __post_init__(self) -> None:
+        validate_dataclass_scalars(self)
 
 
 def fixture_payload(record: LifecycleSchedule | LifecyclePlan) -> bytes:

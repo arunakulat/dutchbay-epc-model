@@ -55,6 +55,7 @@ from analytics.contracts.ann_c_intake_register_bytes import (
 from analytics.contracts.ann_c_real_register_lane import (
     assert_real_register_admission_permitted,
 )
+from analytics.core.strict_validation import validate_dataclass_scalars
 from analytics.run_intake import IntakeCatalog
 from wind_resource.hub_height_engineering import (
     AssetScope,
@@ -148,6 +149,9 @@ class AdmittedRegisterReceipt:
             "finance_eligible": self.finance_eligible,
         }
 
+    def __post_init__(self) -> None:
+        validate_dataclass_scalars(self)
+
 
 @dataclass(frozen=True, slots=True)
 class AdmittedRegisterPackage:
@@ -158,6 +162,9 @@ class AdmittedRegisterPackage:
     verified_source_sha256: str
     receipt: AdmittedRegisterReceipt
     finance_eligible: bool = field(default=False, init=False)
+
+    def __post_init__(self) -> None:
+        validate_dataclass_scalars(self)
 
 
 class _StrictSafeLoader(yaml.SafeLoader):
@@ -752,6 +759,9 @@ class RegisterPayload:
     field_id: str
     payload: Mapping[str, Any]
     verified_sha256: str
+
+    def __post_init__(self) -> None:
+        validate_dataclass_scalars(self)
 
 
 def _parse_admissions(

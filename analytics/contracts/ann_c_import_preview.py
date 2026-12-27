@@ -20,6 +20,7 @@ from analytics.contracts.ann_c_coverage import (
     CoverageReconciliation,
     reconcile_ann_c_coverage,
 )
+from analytics.core.strict_validation import validate_dataclass_scalars
 from finance.lk_statutory_ledger import (
     ImportInvoice,
     ImportResult,
@@ -55,12 +56,18 @@ class ImportBinding:
             self.sscl,
         )
 
+    def __post_init__(self) -> None:
+        validate_dataclass_scalars(self)
+
 
 @dataclass(frozen=True)
 class ImportPreviewRow:
     binding: ImportBinding
     result: ImportResult
     line_hashes: tuple[tuple[str, str], ...]
+
+    def __post_init__(self) -> None:
+        validate_dataclass_scalars(self)
 
 
 @dataclass(frozen=True)
@@ -71,6 +78,9 @@ class ImportPreview:
     rows: tuple[ImportPreviewRow, ...]
     excluded_line_ids: tuple[str, ...]
     finance_eligible: bool = field(default=False, init=False)
+
+    def __post_init__(self) -> None:
+        validate_dataclass_scalars(self)
 
 
 def preview_imports(
@@ -200,6 +210,9 @@ class ImportCostRequest:
     bindings: tuple[ImportBinding, ...]
     coverage: CoveragePlan
 
+    def __post_init__(self) -> None:
+        validate_dataclass_scalars(self)
+
 
 @dataclass(frozen=True)
 class ImportCostReceipt:
@@ -208,6 +221,9 @@ class ImportCostReceipt:
     preview: ImportPreview
     coverage: CoverageReconciliation
     finance_eligible: bool = field(default=False, init=False)
+
+    def __post_init__(self) -> None:
+        validate_dataclass_scalars(self)
 
 
 def execute_import_cost(

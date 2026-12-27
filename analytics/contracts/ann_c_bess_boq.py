@@ -38,6 +38,7 @@ from analytics.contracts.ann_c_coverage import (
     CoverageReconciliation,
     reconcile_ann_c_coverage,
 )
+from analytics.core.strict_validation import validate_dataclass_scalars
 from analytics.storage_sizing import BessSizing
 from wind_resource.hub_height_engineering import AssetScope, CostCategory, NativeWbsLine
 
@@ -81,6 +82,9 @@ class BessRate:
     currency: str
     rate: Decimal
 
+    def __post_init__(self) -> None:
+        validate_dataclass_scalars(self)
+
 
 @dataclass(frozen=True)
 class BessRates:
@@ -89,6 +93,9 @@ class BessRates:
     entries: tuple[BessRate, ...]
     vintage: date
     basis_id: str
+
+    def __post_init__(self) -> None:
+        validate_dataclass_scalars(self)
 
 
 @dataclass(frozen=True)
@@ -116,6 +123,9 @@ class BessInputs:
     rates: BessRates
     source_bytes: Mapping[str, bytes]
 
+    def __post_init__(self) -> None:
+        validate_dataclass_scalars(self)
+
 
 @dataclass(frozen=True)
 class PreparedBess:
@@ -127,6 +137,9 @@ class PreparedBess:
     quantities: tuple[tuple[str, int], ...]
     sizing: BessSizing
 
+    def __post_init__(self) -> None:
+        validate_dataclass_scalars(self)
+
 
 @dataclass(frozen=True)
 class BessRequest:
@@ -135,6 +148,9 @@ class BessRequest:
     inputs: BessInputs
     approvals: Mapping[str, SyntheticApproval]
     coverage: CoveragePlan
+
+    def __post_init__(self) -> None:
+        validate_dataclass_scalars(self)
 
 
 @dataclass(frozen=True)
@@ -146,6 +162,9 @@ class BessReceipt:
     coverage: CoverageReconciliation
     native_totals: tuple[tuple[str, Decimal], ...]
     finance_eligible: bool = field(default=False, init=False)
+
+    def __post_init__(self) -> None:
+        validate_dataclass_scalars(self)
 
 
 def fixture_payload(record: BessEquipmentSchedule | BessRates | BessPlan) -> bytes:

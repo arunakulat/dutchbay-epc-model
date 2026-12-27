@@ -19,6 +19,7 @@ from analytics.contracts.ann_c_cost import (
     line_sha256,
     validate_ann_c_register,
 )
+from analytics.core.strict_validation import validate_dataclass_scalars
 from finance.capex_price_basis import capex_escalation_factor
 
 
@@ -33,6 +34,9 @@ class EscalationSpec:
     escalation_pct: float
     fixture_source: str
 
+    def __post_init__(self) -> None:
+        validate_dataclass_scalars(self)
+
 
 @dataclass(frozen=True)
 class EscalationRow:
@@ -44,6 +48,9 @@ class EscalationRow:
     canonical_factor: float
     preview_native: float
 
+    def __post_init__(self) -> None:
+        validate_dataclass_scalars(self)
+
 
 @dataclass(frozen=True)
 class EscalationPreview:
@@ -53,6 +60,9 @@ class EscalationPreview:
     rows: tuple[EscalationRow, ...]
     excluded_line_ids: tuple[str, ...]
     finance_eligible: bool = field(default=False, init=False)
+
+    def __post_init__(self) -> None:
+        validate_dataclass_scalars(self)
 
 
 def _label(value: object) -> bool:

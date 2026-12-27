@@ -29,6 +29,7 @@ from analytics.contracts.ann_c_risk_preview import (
     RiskSpec,
     preview_risk,
 )
+from analytics.core.strict_validation import validate_dataclass_scalars
 
 
 @dataclass(frozen=True)
@@ -46,6 +47,9 @@ class ImportRiskPlan:
     risk_spec: RiskSpec
     held_ids: tuple[str, ...]
 
+    def __post_init__(self) -> None:
+        validate_dataclass_scalars(self)
+
 
 @dataclass(frozen=True)
 class ImportRiskReconciliation:
@@ -54,6 +58,9 @@ class ImportRiskReconciliation:
     risk: RiskPreview
     native_costs: tuple[tuple[Ledger, str, Fraction], ...]
     finance_eligible: bool = field(default=False, init=False)
+
+    def __post_init__(self) -> None:
+        validate_dataclass_scalars(self)
 
 
 def _unique(ids: tuple[str, ...]) -> bool:

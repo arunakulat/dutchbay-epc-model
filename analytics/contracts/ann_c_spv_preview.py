@@ -20,6 +20,7 @@ from analytics.contracts.ann_c_cost import (
     line_sha256,
     validate_ann_c_register,
 )
+from analytics.core.strict_validation import validate_dataclass_scalars
 from finance.project_shared_accounting import (
     AllocatedLine,
     Allocation,
@@ -42,6 +43,9 @@ class SpvScope:
     line_ids: tuple[str, ...]
     transfer_ids: tuple[str, ...]
 
+    def __post_init__(self) -> None:
+        validate_dataclass_scalars(self)
+
 
 @dataclass(frozen=True)
 class InvoiceBinding:
@@ -49,6 +53,9 @@ class InvoiceBinding:
     invoice: InvoiceLine
     allocations: tuple[Allocation, ...]
     fx: tuple[TransactionFX, ...]
+
+    def __post_init__(self) -> None:
+        validate_dataclass_scalars(self)
 
 
 @dataclass(frozen=True)
@@ -77,6 +84,9 @@ class ProjectCash:
     net_paid_minor: int
     unallocated_funding_difference_minor: int
 
+    def __post_init__(self) -> None:
+        validate_dataclass_scalars(self)
+
 
 @dataclass(frozen=True)
 class SpvPreview:
@@ -91,6 +101,9 @@ class SpvPreview:
     eliminated_internal_received_minor: int
     group_net_cash_minor: int
     finance_eligible: bool = field(default=False, init=False)
+
+    def __post_init__(self) -> None:
+        validate_dataclass_scalars(self)
 
 
 def _label(value: object) -> bool:

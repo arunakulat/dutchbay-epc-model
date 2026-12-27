@@ -244,6 +244,8 @@ scenarios:
     not_known: "An example or test input. Its price is illustrative and rests on no instrument."
   example_b:
     not_known: "An example or test input. Its price is illustrative and rests on no instrument."
+  example_fx_structured_blocks:
+    not_known: "An example or test input. Its price is illustrative and rests on no instrument."
   good_unit_test:
     not_known: "An example or test input. Its price is illustrative and rests on no instrument."
   test_base_scenario:

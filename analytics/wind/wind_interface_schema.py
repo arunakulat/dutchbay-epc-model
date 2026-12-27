@@ -25,6 +25,7 @@ from __future__ import annotations
 from typing import Any
 
 from analytics.config_schema import RequiredFieldSpec, register_required_fields
+from analytics.core.strict_validation import is_finite_real
 from analytics.loader.aep_loader import validate_source_manifest
 
 #: Logical module name used with ``validate_config_for_v14(..., ["wind"])``.
@@ -40,7 +41,7 @@ _MAX_PLAUSIBLE_WS_MS = 30.0
 
 
 def _is_number(value: Any) -> bool:
-    return isinstance(value, (int, float)) and not isinstance(value, bool)
+    return is_finite_real(value)
 
 
 def _is_plausible_ws(value: Any) -> bool:

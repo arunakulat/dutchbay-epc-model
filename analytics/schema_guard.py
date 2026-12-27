@@ -102,9 +102,22 @@ def _ensure_module_registered(name: str) -> None:
             importlib.reload(module)
 
 
+def _lookup_key_case_insensitive(
+    mapping: Mapping[str, Any], key: str
+) -> tuple[bool, Any]:
+    """Match ``key`` exactly first, then case-insensitively across string keys."""
+    if key in mapping:
+        return True, mapping[key]
+    target = key.lower()
+    for candidate_key, candidate_val in mapping.items():
+        if isinstance(candidate_key, str) and candidate_key.lower() == target:
+            return True, candidate_val
+    return False, None
+
+
 def _get_nested(container: Mapping[str, Any], path: PathSpec) -> Any:
     """
-    Walk a nested mapping by `path` and return the value or None.
+    Walk a nested mapping by ``path`` (case-insensitively) and return the value or None.
 
     Parameters
     ----------
@@ -115,9 +128,11 @@ def _get_nested(container: Mapping[str, Any], path: PathSpec) -> Any:
     """
     current: Any = container
     for segment in path:
-        if not isinstance(current, Mapping) or segment not in current:
+        if not isinstance(current, Mapping):
             return None
-        current = current[segment]
+        found, current = _lookup_key_case_insensitive(current, segment)
+        if not found or current is None:
+            return None
     return current
 
 
@@ -126,20 +141,22 @@ def _first_resolved_value(
     paths: Sequence[PathSpec],
 ) -> Any:
     """
-    Try each candidate path in order and return the first resolved value.
+    Try each candidate path in order and return the first non-None resolved value.
 
-    This lets a single logical field be mapped to multiple possible
-    locations (for backward-compatibility or aliasing) without
-    hard-coding the path.
+    Matches :func:`finance.cashflow_v14_utils.resolve_first` case-insensitive lookup
+    and ``None``-skipping semantics so pre-flight validation and runtime parameter
+    resolution never disagree (#2956).
     """
     for path in paths:
         if not path:
             continue
         parent_path = path[:-1]
         field = path[-1]
-        parent = _get_nested(raw_config, parent_path)
-        if isinstance(parent, Mapping) and field in parent:
-            return parent[field]
+        parent = _get_nested(raw_config, parent_path) if parent_path else raw_config
+        if isinstance(parent, Mapping):
+            found, val = _lookup_key_case_insensitive(parent, field)
+            if found and val is not None:
+                return val
     return None
 
 
@@ -1322,6 +1339,29 @@ def validate_config_for_v14(
                 continue
 
         value = _first_resolved_value(raw_config, paths)
+        if (
+            logical_name == "corporate_tax_rate"
+            and value is None
+            and isinstance(raw_config, Mapping)
+        ):
+            from finance.cashflow_v14_tax import (
+                _refuse_explicit_null_tax_fields,
+                declared_project_jurisdiction,
+                resolve_direct_tax_from_pack,
+            )
+
+            _, tax_block = _lookup_key_case_insensitive(raw_config, "tax")
+            try:
+                if (
+                    isinstance(tax_block, Mapping)
+                    and declared_project_jurisdiction(raw_config) is not None
+                ):
+                    _refuse_explicit_null_tax_fields(tax_block)
+                    resolved_tax = resolve_direct_tax_from_pack(raw_config)
+                    value = resolved_tax.corporate_tax_rate
+            except (ValueError, TypeError, KeyError):
+                value = None
+
         ok = True
 
         if required and value is None:

@@ -27,6 +27,7 @@ from analytics.contracts.ann_c_erection_boq import ErectionRequest, execute_erec
 from analytics.contracts.ann_c_logistics_boq import LogisticsRequest, execute_logistics
 from analytics.contracts.ann_c_service_opex import ServiceRequest, execute_service_opex
 from analytics.contracts.ann_c_tower_boq import TowerBoqRequest, execute_tower_boq
+from analytics.core.strict_validation import validate_dataclass_scalars
 from analytics.run_manifest import config_sha256
 
 
@@ -39,6 +40,9 @@ class SyntheticBessIngress:
     service: ServiceRequest
     capacity_charge_lkr_per_mw_month: int
     contract_years: int
+
+    def __post_init__(self) -> None:
+        validate_dataclass_scalars(self)
 
 
 @dataclass(frozen=True)
@@ -56,6 +60,9 @@ class SyntheticAnnMultiRequest:
     wind_service: ServiceRequest | None = None
     replaced_wind_opex_usd: int = 0
     bess: SyntheticBessIngress | None = None
+
+    def __post_init__(self) -> None:
+        validate_dataclass_scalars(self)
 
 
 def prepare_multi_config(

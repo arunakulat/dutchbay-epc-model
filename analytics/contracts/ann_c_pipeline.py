@@ -18,6 +18,7 @@ from analytics.contracts.ann_c_multi_pipeline import (
     prepare_multi_config,
 )
 from analytics.contracts.ann_c_tower_boq import TowerBoqRequest, execute_tower_boq
+from analytics.core.strict_validation import validate_dataclass_scalars
 from analytics.run_manifest import config_sha256
 
 FIXTURE_SHA256 = "bc4f21dbeae161d682c61b3105e650ddc725b73bd7ff1e4e77dc105446d77e29"
@@ -32,6 +33,9 @@ class SyntheticAnnPipelineRequest:
     base_config_sha256: str
     replaced_tower_usd: int
     tower: TowerBoqRequest
+
+    def __post_init__(self) -> None:
+        validate_dataclass_scalars(self)
 
 
 def prepare_synthetic_ann_config(

@@ -18,6 +18,7 @@ from analytics.contracts.ann_c_cost import (
     line_sha256,
     validate_ann_c_register,
 )
+from analytics.core.strict_validation import validate_dataclass_scalars
 
 
 @dataclass(frozen=True)
@@ -29,6 +30,9 @@ class CoverageAssignment:
     consumer_id: str | None
     held_reason: str | None = None
 
+    def __post_init__(self) -> None:
+        validate_dataclass_scalars(self)
+
 
 @dataclass(frozen=True)
 class CoveragePlan:
@@ -36,6 +40,9 @@ class CoveragePlan:
 
     register_sha256: str
     assignments: tuple[CoverageAssignment, ...]
+
+    def __post_init__(self) -> None:
+        validate_dataclass_scalars(self)
 
 
 @dataclass(frozen=True)
@@ -49,6 +56,9 @@ class ConsumptionClaim:
     currency: str
     amount_native: Decimal
 
+    def __post_init__(self) -> None:
+        validate_dataclass_scalars(self)
+
 
 @dataclass(frozen=True)
 class CoverageReconciliation:
@@ -58,6 +68,9 @@ class CoverageReconciliation:
     assignments: tuple[CoverageAssignment, ...]
     claims: tuple[ConsumptionClaim, ...]
     finance_eligible: bool = field(default=False, init=False)
+
+    def __post_init__(self) -> None:
+        validate_dataclass_scalars(self)
 
 
 def _label(value: object) -> bool:
