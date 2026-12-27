@@ -672,21 +672,67 @@ def _validate_equity_lockup_threshold(
 def _validate_equity_reserve_months(
     raw_config: Mapping[str, Any], errors: list[str]
 ) -> None:
-    """Refuse invalid or out-of-range equity reserve months (#1862, #1429 E01)."""
+    """Refuse invalid, out-of-range, or inconsistent equity reserve months (#1862, #1429 E01, #1399 DOM-1)."""
+    from finance.debt_v14 import resolve_dsra_target_months
     from finance.equity_distribution_v14_hydra import (
         _named_equity_section,
         resolve_equity_min_reserve_months,
     )
 
-    _, equity_section = _named_equity_section(raw_config)
+    equity_section_name, equity_section = _named_equity_section(raw_config)
+    allow_distinct = False
+    if equity_section_name:
+        allow_keys = [
+            key
+            for key in equity_section
+            if isinstance(key, str) and key.lower() == "allow_distinct_reserve_months"
+        ]
+        if len(allow_keys) > 1:
+            errors.append(
+                f"Conflicting case-variant keys under `{equity_section_name}`: "
+                f"{sorted(allow_keys)} (#1399)."
+            )
+            return
+        if allow_keys:
+            allow_key = allow_keys[0]
+            allow_raw = equity_section[allow_key]
+            if not isinstance(allow_raw, bool):
+                errors.append(
+                    f"{equity_section_name}.{allow_key} must be an explicit boolean "
+                    f"(true or false), got {allow_raw!r} ({type(allow_raw).__name__}) (#1399)."
+                )
+                return
+            allow_distinct = allow_raw
+
     if equity_section and not bool(equity_section.get("enabled", True)):
         return
     try:
-        resolve_equity_min_reserve_months(raw_config)
+        resolved_months, resolved_source = resolve_equity_min_reserve_months(raw_config)
     except ValueError as exc:
         msg = str(exc)
         if msg not in errors:
             errors.append(msg)
+        return
+
+    explicit_equity_reserve = bool(
+        equity_section_name
+        and any(str(key).lower() == "min_reserve_months" for key in equity_section)
+    )
+    if not explicit_equity_reserve or allow_distinct:
+        return
+
+    try:
+        dsra_months, dsra_source = resolve_dsra_target_months(raw_config)
+    except ValueError:
+        return
+
+    if not math.isclose(resolved_months, float(dsra_months), rel_tol=0.0, abs_tol=1e-9):
+        errors.append(
+            f"Inconsistent reserve months: {dsra_source}={dsra_months!r} differs from "
+            f"{resolved_source}={resolved_months!r} (#1399 DOM-1). Align the two values, "
+            f"omit {resolved_source} to inherit {dsra_source}, or explicitly declare "
+            f"{equity_section_name}.allow_distinct_reserve_months: true."
+        )
 
 
 def _validate_mmra_terms(raw_config: Mapping[str, Any], errors: list[str]) -> None:

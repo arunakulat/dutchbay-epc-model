@@ -170,7 +170,9 @@ def test_waterfall_months_move_the_reserve_and_their_label(
     baseline: Dict[str, Any],
 ) -> None:
     """The governing key: its label and the equity figures move together."""
-    changed = _run(equity={"min_reserve_months": 3})
+    changed = _run(
+        equity={"min_reserve_months": 3, "allow_distinct_reserve_months": True}
+    )
     summary = _summary(changed)
     assert summary["min_reserve_months"] == 3
     assert summary["min_reserve_months_source"] == "equity.min_reserve_months"
