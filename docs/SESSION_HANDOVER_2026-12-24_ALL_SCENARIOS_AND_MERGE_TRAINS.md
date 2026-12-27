@@ -1,5 +1,7 @@
 # Session handover — 24 December 2026: all scenarios and the merge trains
 
+> **Superseded on 26 December 2026** by [`SESSION_HANDOVER_2026-12-26_GROK_REMEDIAL_COMPLETE.md`](SESSION_HANDOVER_2026-12-26_GROK_REMEDIAL_COMPLETE.md). Read that record first.
+
 ## Continuity and scope
 
 This record's predecessor is
