@@ -289,9 +289,11 @@ def test_run_pipeline_http_route_enforces_503_semaphore_and_504_timeout(
     resp_503 = authed_client.post("/v1/run-pipeline", json=payload, headers=headers)
     assert resp_503.status_code == 503
 
-    # Also applies to the /v1/sensitivity/run-pipeline mount.
+    # Also applies to the /v1/sensitivity/run-tornado/ route.
     resp_sens_503 = authed_client.post(
-        "/v1/sensitivity/run-pipeline", json=payload, headers=headers
+        "/v1/sensitivity/run-tornado/",
+        json={"config_path": payload["config_path"], "parameters": []},
+        headers=headers,
     )
     assert resp_sens_503.status_code == 503
 

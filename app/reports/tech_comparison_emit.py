@@ -39,6 +39,7 @@ from pathlib import Path
 from typing import Any, Mapping, Optional, Sequence
 
 from analytics.pipeline_v14_enhanced import run_v14_pipeline
+from analytics.reproducible_workbook import write_regular_file_text
 from analytics.scenario_loader import load_scenario_config
 from app.api.responses import CaseResult
 from app.reports.renderer import render_report_html
@@ -235,6 +236,4 @@ def emit_tech_comparison_report_from_pipeline(
     html = render_report_html(context)
 
     out_path = Path(output_html_path)
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    out_path.write_text(html, encoding="utf-8")
-    return out_path
+    return write_regular_file_text(out_path, html, label="tech_comparison_html")

@@ -14,6 +14,7 @@ from typing import Any, cast
 
 from jinja2 import Environment, FileSystemLoader
 
+from analytics.run_identity import F5_NON_RELIANCE_NOTICE
 from app.reports.assembly_provenance import (
     ASSEMBLY_PROVENANCE_ATTACHMENT,
     ASSEMBLY_PROVENANCE_CONTRACT,
@@ -23,11 +24,13 @@ from app.reports.assembly_provenance import (
 )
 from app.reports.report_model import (
     ReportContext,
+    fmt_decimal,
     fmt_gwh,
     fmt_pct,
     fmt_pp,
     fmt_ratio_pct,
     fmt_ratio_pct_or_undefined,
+    fmt_scalar,
     fmt_usd,
     fmt_usd_or_undefined,
     fmt_x,
@@ -81,6 +84,9 @@ def _environment() -> Environment:
     # Finance-table formatters (None -> em-dash), kept in Python so the formatting is
     # unit-tested rather than embedded as fragile inline Jinja (RPT-1).
     env.globals.update(
+        F5_NON_RELIANCE_NOTICE=F5_NON_RELIANCE_NOTICE,
+        fmt_decimal=fmt_decimal,
+        fmt_scalar=fmt_scalar,
         fmt_usd=fmt_usd,
         fmt_usd_or_undefined=fmt_usd_or_undefined,
         fmt_gwh=fmt_gwh,
@@ -96,6 +102,8 @@ def _environment() -> Environment:
 
 def render_report_html(context: ReportContext, *, visual_anchors: bool = False) -> str:
     """Render the report context to a standalone HTML document string."""
+    if context.f5_notice is not None and not context.f5_notice.strip():
+        context = context.model_copy(update={"f5_notice": F5_NON_RELIANCE_NOTICE})
     template = _environment().get_template(_TEMPLATE_NAME)
     if context.assembly_provenance is not None:
         payload = canonical_assembly_provenance(context.assembly_provenance)

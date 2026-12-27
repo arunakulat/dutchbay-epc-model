@@ -92,6 +92,8 @@ def format_kpi_value(value: float, kind: KpiKind) -> str:
     Returns:
         A display string, e.g. ``"4.22%"``, ``"1.30x"``, ``"-$57,994,286"``.
     """
+    if not math.isfinite(value):
+        return _UNDEFINED
     if kind == "pct":
         return f"{value * 100:.2f}%"
     if kind == "multiple":
@@ -116,18 +118,24 @@ def fmt_usd(value: Optional[float]) -> str:
 
 
 def fmt_gwh(value: Optional[float]) -> str:
-    """GWh display to one decimal (None -> em-dash)."""
-    return _ABSENT if value is None else f"{value:,.1f} GWh"
+    """GWh display to one decimal (None or non-finite -> em-dash)."""
+    if value is None or not math.isfinite(value):
+        return _ABSENT
+    return f"{value:,.1f} GWh"
 
 
 def fmt_x(value: Optional[float]) -> str:
-    """Multiple display, e.g. ``1.30x`` (None -> em-dash)."""
-    return _ABSENT if value is None else f"{value:.2f}x"
+    """Multiple display, e.g. ``1.30x`` (None or non-finite -> em-dash)."""
+    if value is None or not math.isfinite(value):
+        return _ABSENT
+    return f"{value:.2f}x"
 
 
 def fmt_ratio_pct(value: Optional[float]) -> str:
-    """Display a RATIO as a percentage, e.g. ``0.332 -> 33.20%`` (None -> em-dash)."""
-    return _ABSENT if value is None else f"{value * 100:.2f}%"
+    """Display a RATIO as a percentage, e.g. ``0.332 -> 33.20%`` (None or non-finite -> em-dash)."""
+    if value is None or not math.isfinite(value):
+        return _ABSENT
+    return f"{value * 100:.2f}%"
 
 
 #: Display for a value the engine says is undefined (#1436): present, but no number.
@@ -135,38 +143,67 @@ _UNDEFINED = "undefined"
 
 
 def fmt_ratio_pct_or_undefined(value: Optional[float]) -> str:
-    """Display a RATIO as a percentage, or ``undefined`` for None (#1487).
+    """Display a RATIO as a percentage, or ``undefined`` for None or non-finite (#1487).
 
     For tables where None means the engine could not define the value, not that it
     was left out. The report tornado is one: #1457 maps an undefined sweep point
     (``nan``) to None. It follows the KPI table's #1436 convention, so a reader can
     tell "undefined" from the em-dash the report uses for an absent value.
     """
-    return _UNDEFINED if value is None else fmt_ratio_pct(value)
+    if value is None or not math.isfinite(value):
+        return _UNDEFINED
+    return fmt_ratio_pct(value)
 
 
 def fmt_usd_or_undefined(value: Optional[float]) -> str:
-    """Display a USD amount, or ``undefined`` for None (#1819)."""
-    return _UNDEFINED if value is None else fmt_usd(value)
+    """Display a USD amount, or ``undefined`` for None or non-finite (#1819)."""
+    if value is None or not math.isfinite(value):
+        return _UNDEFINED
+    return fmt_usd(value)
 
 
 def fmt_x_or_undefined(value: Optional[float]) -> str:
-    """Display a multiple (e.g. ``1.30x``), or ``undefined`` for None (#1487)."""
-    return _UNDEFINED if value is None else fmt_x(value)
+    """Display a multiple (e.g. ``1.30x``), or ``undefined`` for None or non-finite (#1487)."""
+    if value is None or not math.isfinite(value):
+        return _UNDEFINED
+    return fmt_x(value)
 
 
 def fmt_pct(value: Optional[float]) -> str:
-    """Display an ALREADY-percentage number, e.g. ``13.39 -> 13.39%`` (None -> em-dash)."""
-    return _ABSENT if value is None else f"{value:.2f}%"
+    """Display an ALREADY-percentage number, e.g. ``13.39 -> 13.39%`` (None or non-finite -> em-dash)."""
+    if value is None or not math.isfinite(value):
+        return _ABSENT
+    return f"{value:.2f}%"
 
 
 def fmt_pp(value: Optional[float]) -> str:
     """Display a decimal IRR DELTA as SIGNED percentage points, e.g. ``0.012 -> +1.20 pp``.
 
     Used for the IRR-bridge leg contributions, where the sign carries meaning (a lift vs a drag);
-    ``None -> em-dash``.
+    ``None`` or non-finite -> em-dash.
     """
-    return _ABSENT if value is None else f"{value * 100:+.2f} pp"
+    if value is None or not math.isfinite(value):
+        return _ABSENT
+    return f"{value * 100:+.2f} pp"
+
+
+def fmt_decimal(
+    value: Optional[float],
+    decimals: int,
+    *,
+    undefined_on_missing: bool = False,
+) -> str:
+    """Display a finite number with comma grouping, or placeholder if None/non-finite."""
+    if value is None or not math.isfinite(value):
+        return _UNDEFINED if undefined_on_missing else _ABSENT
+    return f"{value:,.{decimals}f}"
+
+
+def fmt_scalar(value: Optional[float]) -> str:
+    """Display a general finite scalar with ``%.4g`` or ``undefined`` if None/non-finite."""
+    if value is None or not math.isfinite(value):
+        return _UNDEFINED
+    return f"{value:.4g}"
 
 
 class KpiRow(BaseModel):
@@ -313,7 +350,7 @@ class Verdict(BaseModel):
     project_viable: bool
     equity_positive: bool
     dscr_covenant_met: bool
-    balloon_within_limit: bool
+    balloon_within_limit: Optional[bool]
     notes: List[str] = Field(default_factory=list)
 
     @field_validator("headline")
@@ -1815,6 +1852,8 @@ class ReportContext(BaseModel):
     @classmethod
     def _refuse_hold_withdrawal_notice(cls, value: Optional[str]) -> Optional[str]:
         if value is not None:
+            if not value.strip():
+                return F5_NON_RELIANCE_NOTICE
             check_no_hold_withdrawal(value, "report")
         return value
 
@@ -1828,9 +1867,9 @@ def _build_kpi_rows(
         if spec.key not in kpis:
             continue
         raw = kpis[spec.key]
-        if raw is None:
-            # #1436: present but None is the engine saying "undefined" (an IRR with no
-            # root), not absent; show it as such rather than crash or print 0.00%.
+        if raw is None or not math.isfinite(float(raw)):
+            # #1436: present but None/non-finite is the engine saying "undefined" (an IRR
+            # with no root), not absent; show it as such rather than crash or print nan/0.00%.
             rows.append(
                 KpiRow(key=spec.key, label=spec.label, value=None, display="undefined")
             )
@@ -1939,12 +1978,12 @@ def _build_verdict(
     DSCR and balloon share to the configured covenants. This is threshold
     comparison on engine outputs — not a recomputation of any finance metric.
     """
-    project_irr = kpis.get("project_irr")
-    hurdle = kpis.get("discount_rate_used")
-    equity_npv = kpis.get("equity_npv")
-    equity_irr = kpis.get("equity_irr")
-    min_dscr = kpis.get("min_dscr")
-    balloon_pct = kpis.get("balloon_pct")
+    project_irr = _finite_or_none(kpis.get("project_irr"))
+    hurdle = _finite_or_none(kpis.get("discount_rate_used"))
+    equity_npv = _finite_or_none(kpis.get("equity_npv"))
+    equity_irr = _finite_or_none(kpis.get("equity_irr"))
+    min_dscr = _finite_or_none(kpis.get("min_dscr"))
+    balloon_pct = _finite_or_none(kpis.get("balloon_pct"))
 
     project_viable = (
         project_irr is not None and hurdle is not None and project_irr >= hurdle
@@ -1967,14 +2006,15 @@ def _build_verdict(
     # report must NOT re-derive "within limit" against its more lenient presentation default
     # (report_defaults 40%) and silently contradict the engine's breach flag (CCCDIR — the
     # report and engine must not be two sources of truth for the same covenant). Fall back to
-    # the report-config ceiling only when the engine did not publish a balloon breach flag.
+    # the report-config ceiling only when the engine did not publish a balloon breach flag,
+    # and keep balloon_within_limit=None (unevaluated, fail-closed) when both are absent.
     balloon_breach = kpis.get("balloon_covenant_breach")
     if balloon_breach is not None:
-        balloon_within_limit = not bool(balloon_breach)
+        balloon_within_limit: Optional[bool] = not bool(balloon_breach)
+    elif balloon_pct is not None:
+        balloon_within_limit = balloon_pct <= covenants.max_balloon_pct
     else:
-        balloon_within_limit = (
-            balloon_pct is None or balloon_pct <= covenants.max_balloon_pct
-        )
+        balloon_within_limit = None
 
     notes: List[str] = []
     if project_irr is not None and hurdle is not None:
@@ -2041,7 +2081,7 @@ def _build_verdict(
     # HOLDs (#2907): meeting return and hard covenant thresholds (DSCR floor and
     # balloon ceiling) emits a screening-qualified non-reliance headline rather
     # than an unqualified bankability claim.
-    covenants_met = dscr_covenant_met and balloon_within_limit
+    covenants_met = dscr_covenant_met and (balloon_within_limit is True)
     returns_ok = project_viable and equity_positive
     if returns_ok and covenants_met:
         headline = (
@@ -2050,7 +2090,7 @@ def _build_verdict(
         )
     elif not project_viable and not equity_positive:
         headline = "Value-destructive at the modeled assumptions."
-    elif not covenants_met:
+    elif not dscr_covenant_met or balloon_within_limit is False:
         headline = "Not bankable — covenant breach at the modeled assumptions."
     else:
         headline = "Marginal — covenant-sensitive at the modeled assumptions."
@@ -3150,12 +3190,14 @@ def _build_capital_risk(
     )
 
 
-def _finite_or_none(value: float) -> Optional[float]:
-    """Map a non-finite (NaN / inf) cell to ``None`` so the template renders an em-dash.
+def _finite_or_none(value: Optional[float]) -> Optional[float]:
+    """Map a None or non-finite (NaN / inf) value to ``None`` so templates never render NaN.
 
     A failed interaction cell must never be zero-filled or silently substituted (#657): ``None``
     surfaces as an em-dash and is separately counted in the block's ``n_failed_cells`` disclosure.
     """
+    if value is None:
+        return None
     return value if math.isfinite(value) else None
 
 
@@ -4538,6 +4580,10 @@ def build_report_context(
         operating_reserve=_build_operating_reserve(run_result),
         manifest=dict(case_result.run_manifest or {}),
         yield_reconciliation=_build_yield_reconciliation(run_result),
-        f5_notice=f5_notice,
+        f5_notice=(
+            f5_notice
+            if isinstance(f5_notice, str) and f5_notice.strip()
+            else F5_NON_RELIANCE_NOTICE
+        ),
         assembly_provenance=assembly_provenance,
     )

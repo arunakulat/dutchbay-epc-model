@@ -40,6 +40,9 @@ def test_case_result_public_field_set_is_frozen() -> None:
         "run_manifest",
         "contract_version",
         "wind_assessment",  # #993: additive, optional (contract 1.1)
+        "hold_union",  # #2959: additive canonical HOLD union (contract 4.1)
+        "report_go",  # #2959: additive canonical release gate (contract 4.1)
+        "non_reliance_notice",  # #2959: additive canonical notice (contract 4.1)
     }
 
 
@@ -144,6 +147,9 @@ def test_run_pipeline_response_top_level_field_set_is_frozen() -> None:
         "funding",
         "manifest",
         "capex_price_basis",
+        "hold_union",
+        "report_go",
+        "non_reliance_notice",
     }
 
 
@@ -172,7 +178,7 @@ def test_contract_version_value_is_pinned() -> None:
     """Pin the literal so a reverted/fat-fingered constant is caught — the stamping
     tests above are self-referential (== API_CONTRACT_VERSION) and would stay green.
     Bump this together with API_CONTRACT_VERSION on any deliberate contract change."""
-    assert API_CONTRACT_VERSION == "4.0"
+    assert API_CONTRACT_VERSION == "4.1"
 
 
 # --------------------------------------------------------------------------- #

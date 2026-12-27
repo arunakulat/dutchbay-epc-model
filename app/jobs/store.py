@@ -112,11 +112,18 @@ class InMemoryJobStore:
             record = self._jobs.get(job_id)
             return record.model_copy(deep=True) if record is not None else None
 
-    def update(self, job_id: str, **changes: Any) -> JobRecord:
+    def update_and_report_transition(
+        self, job_id: str, **changes: Any
+    ) -> tuple[bool, JobRecord]:
+        """Atomically update a job and report whether it was already terminal."""
         with self._lock:
             record = self._jobs.get(job_id)
             if record is None:
                 raise KeyError(job_id)
+            was_terminal = record.state in TERMINAL_STATES
             updated = record.model_copy(update={**changes, "updated_at": self._clock()})
             self._jobs[job_id] = updated
-            return updated.model_copy(deep=True)
+            return was_terminal, updated.model_copy(deep=True)
+
+    def update(self, job_id: str, **changes: Any) -> JobRecord:
+        return self.update_and_report_transition(job_id, **changes)[1]

@@ -101,8 +101,8 @@ def test_app_exposes_expected_routes() -> None:
     assert "/v1/jobs/{job_id}" in spec_paths
     assert "/v1/jobs/{job_id}/events" in spec_paths
     # the sensitivity surface is now composed as gated routes (no longer a mounted
-    # sub-app), so its endpoints appear in the parent OpenAPI schema.
-    assert "/v1/sensitivity/run-pipeline" in spec_paths
+    # sub-app), and the duplicate /v1/sensitivity/run-pipeline mount is removed (#2959).
+    assert "/v1/sensitivity/run-pipeline" not in spec_paths
     assert "/v1/sensitivity/run-tornado/" in spec_paths
     # the pre-freeze unprefixed public paths are GONE — /v1 is the single surface.
     assert "/cases" not in spec_paths
@@ -543,7 +543,7 @@ def test_compute_routes_require_auth_when_no_token() -> None:
         client.post(
             "/v1/sensitivity/run-pipeline", json={"config_path": "x"}
         ).status_code
-        == 401
+        == 404
     )
     assert (
         client.post(

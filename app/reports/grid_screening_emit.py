@@ -55,6 +55,7 @@ GWTF:
 
 from __future__ import annotations
 
+import math
 import platform
 import re
 from dataclasses import dataclass, field
@@ -81,6 +82,7 @@ from analytics.contracts_v14 import (
     RideThroughResult,
 )
 from analytics.grid.evaluate_grid import evaluate_grid
+from analytics.reproducible_workbook import write_regular_file_text
 from analytics.scenario_loader import load_scenario_config
 
 __all__ = [
@@ -773,7 +775,10 @@ def _fmt(value: Any, *, digits: int = 2, dash: str = "—") -> str:
     if isinstance(value, bool):
         return "yes" if value else "no"
     if isinstance(value, (int, float)):
-        return f"{value:,.{digits}f}"
+        num = float(value)
+        if not math.isfinite(num):
+            return dash
+        return f"{num:,.{digits}f}"
     return str(value)
 
 
@@ -897,6 +902,4 @@ def emit_grid_screening_report_from_pipeline(
     html = render_grid_screening_html(model)
 
     out_path = _segregated_qsts_output_path(Path(output_html_path), model)
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    out_path.write_text(html, encoding="utf-8")
-    return out_path
+    return write_regular_file_text(out_path, html, label="grid_screening_html")

@@ -210,7 +210,10 @@ class RedisJobStore:
         raw = self._decode(self._client.get(self._key(job_id)))
         return JobRecord.model_validate_json(raw) if raw is not None else None
 
-    def update(self, job_id: str, **changes: Any) -> JobRecord:
+    def update_and_report_transition(
+        self, job_id: str, **changes: Any
+    ) -> tuple[bool, JobRecord]:
+        """Atomically update a job and report whether it was already terminal."""
         pipeline_factory = self._pipeline_factory()
         job_key = self._key(job_id)
         ttl = self._ttl()
@@ -220,6 +223,7 @@ class RedisJobStore:
                 if raw is None:
                     raise KeyError(job_id)
                 record = JobRecord.model_validate_json(raw)
+                was_terminal = record.state in TERMINAL_STATES
                 updated = record.model_copy(
                     update={**changes, "updated_at": self._clock()}
                 )
@@ -231,7 +235,7 @@ class RedisJobStore:
                             updated.owner,
                             [jid for jid in existing_ids if jid != job_id],
                         )
-                return updated
+                return was_terminal, updated
 
         for _ in range(self._max_watch_retries):
             pipe = pipeline_factory()
@@ -241,6 +245,7 @@ class RedisJobStore:
                 if raw is None:
                     raise KeyError(job_id)
                 record = JobRecord.model_validate_json(raw)
+                was_terminal = record.state in TERMINAL_STATES
                 updated = record.model_copy(
                     update={**changes, "updated_at": self._clock()}
                 )
@@ -263,7 +268,7 @@ class RedisJobStore:
                     pipe.multi()
                     pipe.set(job_key, updated.model_dump_json(), ex=ttl)
                     pipe.execute()
-                return updated
+                return was_terminal, updated
             except Exception as exc:
                 if _is_watch_error(exc):
                     continue
@@ -274,3 +279,6 @@ class RedisJobStore:
             f"Redis update exceeded {self._max_watch_retries} WATCH retries "
             f"for job {job_id!r}"
         )
+
+    def update(self, job_id: str, **changes: Any) -> JobRecord:
+        return self.update_and_report_transition(job_id, **changes)[1]

@@ -18,6 +18,7 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    ValidationInfo,
     computed_field,
     field_validator,
     model_validator,
@@ -120,7 +121,16 @@ class WindJobRequest(BaseModel):
     end_date: str = Field(default="2025-12-31", description="ERA5 window end.")
     p_level: Literal["P50", "P75", "P90"] = "P75"
 
-    @field_validator("num_turbines", "hub_height_m", mode="before")
+    @field_validator(
+        "site_lat",
+        "site_lon",
+        "num_turbines",
+        "hub_height_m",
+        "weibull_a",
+        "weibull_k",
+        "shear_exponent",
+        mode="before",
+    )
     @classmethod
     def _reject_boolean_job_physical_scalars(cls, value: Any) -> Any:
         if isinstance(value, bool) or (
@@ -128,6 +138,21 @@ class WindJobRequest(BaseModel):
             and type(value).__module__.startswith("numpy")
         ):
             raise ValueError("boolean value is not a valid physical quantity")
+        return value
+
+    @field_validator(
+        "site_lat",
+        "site_lon",
+        "weibull_a",
+        "weibull_k",
+        "shear_exponent",
+    )
+    @classmethod
+    def _require_finite_job_float_fields(
+        cls, value: Optional[float], info: ValidationInfo
+    ) -> Optional[float]:
+        if value is not None and not math.isfinite(value):
+            raise ValueError(f"{info.field_name} must be finite")
         return value
 
     @field_validator("num_turbines")
@@ -188,6 +213,29 @@ class WindJobRequest(BaseModel):
         description="Energy losses in percent, with the keys of resource.losses. Required "
         "when the chosen scenario states none, and refused when it states its own.",
     )
+
+    @field_validator("losses", mode="before")
+    @classmethod
+    def _reject_boolean_loss_values(cls, value: Any) -> Any:
+        if isinstance(value, Mapping):
+            for key, item in value.items():
+                if isinstance(item, bool) or (
+                    type(item).__name__ in ("bool", "bool_")
+                    and type(item).__module__.startswith("numpy")
+                ):
+                    raise ValueError(f"losses[{key!r}] must be numeric, not boolean")
+        return value
+
+    @field_validator("losses")
+    @classmethod
+    def _require_finite_losses(
+        cls, value: Optional[Dict[str, float]]
+    ) -> Optional[Dict[str, float]]:
+        if value is not None:
+            for key, item in value.items():
+                if not math.isfinite(item):
+                    raise ValueError(f"losses[{key!r}] must be finite")
+        return value
 
     @field_validator("turbine_model")
     @classmethod
@@ -321,6 +369,16 @@ class AnalysisJobRequest(BaseModel):
         ge=0,
         description="Deterministic RNG seed for reproducible MC / Morris draws (MRM-01).",
     )
+
+    @field_validator("n_trials", "n_trajectories", "seed", mode="before")
+    @classmethod
+    def _reject_boolean_analysis_counts(cls, value: Any) -> Any:
+        if isinstance(value, bool) or (
+            type(value).__name__ in ("bool", "bool_")
+            and type(value).__module__.startswith("numpy")
+        ):
+            raise ValueError("boolean value is not a valid integer parameter")
+        return value
 
     @model_validator(mode="after")
     def _require_bounded_deterministic_resource(self) -> "AnalysisJobRequest":

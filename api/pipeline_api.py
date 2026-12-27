@@ -68,10 +68,12 @@ from analytics.pipeline_v14_enhanced import (
     require_operating_scenario,
     run_v14_pipeline,
 )
+from analytics.run_identity import F5_NON_RELIANCE_NOTICE, HOLD_UNION
 from analytics.run_manifest import build_run_manifest
 from analytics.scenario_loader import _assert_fx_spot_consistency, load_scenario_config
 from analytics.schema_guard import ConfigValidationError
 from api.path_safety import UnsafePathError, confined_path
+from app.api.responses import extract_hold_governance_fields
 from finance.cashflow_v14_params import (
     refuse_authored_usd_fx_reference,
     with_usd_opex_fx_reference,
@@ -308,6 +310,9 @@ class RunPipelineResponse(BaseModel):
     manifest: ManifestBlock  # reproducibility stamp over the RESOLVED config
     # Present only when the engine escalated a capex amount automatically (#1578).
     capex_price_basis: Optional[CapexPriceBasisBlock] = None
+    hold_union: tuple[str, ...] = HOLD_UNION
+    report_go: bool = False
+    non_reliance_notice: str = F5_NON_RELIANCE_NOTICE
 
 
 # ---------------------------------------------------------------------------
@@ -400,10 +405,25 @@ def _sync_fx_spot_override(
 
 
 def _f(value: Any) -> Optional[float]:
+    if isinstance(value, bool) or (
+        type(value).__name__ in ("bool", "bool_")
+        and type(value).__module__.startswith("numpy")
+    ):
+        return None
     try:
-        return None if value is None else float(value)
+        if value is None:
+            return None
+        num = float(value)
+        return num if math.isfinite(num) else None
     except (TypeError, ValueError):
         return None
+
+
+def _first_not_none(*values: Any) -> Any:
+    for value in values:
+        if value is not None:
+            return value
+    return None
 
 
 def _at(seq: Any, index: int) -> Optional[float]:
@@ -428,16 +448,20 @@ def _extract_aep(cfg: Mapping[str, Any]) -> AepBlock:
             summary = {}
     exc = _as_map(summary.get("exceedance"))
     return AepBlock(
-        net_p50_gwh=_f(summary.get("net_site_aep_gwh") or wind.get("aep_gwh")),
+        net_p50_gwh=_f(
+            _first_not_none(summary.get("net_site_aep_gwh"), wind.get("aep_gwh"))
+        ),
         net_p75_gwh=_f(exc.get("net_aep_p75_gwh")),
         net_p90_gwh=_f(
-            exc.get("net_aep_p90_1yr_gwh") or exc.get("net_aep_p90_life_gwh")
+            _first_not_none(
+                exc.get("net_aep_p90_1yr_gwh"), exc.get("net_aep_p90_life_gwh")
+            )
         ),
         gross_gwh=_f(summary.get("gross_aep_gwh")),
         capacity_factor=_f(
-            summary.get("capacity_factor") or wind.get("capacity_factor")
+            _first_not_none(summary.get("capacity_factor"), wind.get("capacity_factor"))
         ),
-        source_id=(summary.get("source_id") or wind.get("source_id")),
+        source_id=_first_not_none(summary.get("source_id"), wind.get("source_id")),
     )
 
 
@@ -646,7 +670,9 @@ def _extract_kpis(
         plcr=_f(kpis.get("plcr")),
         discount_rate_used=_f(kpis.get("discount_rate_used")),
         wacc_label=kpis.get("wacc_label"),
-        equity_multiple=_f(kpis.get("equity_multiple") or kpis.get("equity_moic")),
+        equity_multiple=_f(
+            _first_not_none(kpis.get("equity_multiple"), kpis.get("equity_moic"))
+        ),
         equity_payback_years=_f(kpis.get("equity_payback_period_years")),
     )
 
@@ -828,6 +854,7 @@ def run_pipeline(payload: RunPipelineRequest) -> RunPipelineResponse:
         if isinstance(manifest_raw, Mapping)
         else build_run_manifest(cfg, validation_mode=payload.validation_mode).as_dict()
     )
+    hold_union, report_go, non_reliance_notice = extract_hold_governance_fields(result)
     return RunPipelineResponse(
         scenario_name=str(kpis.get("scenario_name") or cfg.get("name") or "<inline>"),
         config_path=payload.config_path,
@@ -844,6 +871,9 @@ def run_pipeline(payload: RunPipelineRequest) -> RunPipelineResponse:
         funding=_extract_funding(debt),
         manifest=ManifestBlock(**manifest_dict),
         capex_price_basis=_extract_capex_price_basis(result),
+        hold_union=hold_union,
+        report_go=report_go,
+        non_reliance_notice=non_reliance_notice,
     )
 
 

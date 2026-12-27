@@ -22,7 +22,7 @@ from analytics.dfi_workbook.registry import CellRegistry, _reject_control_chars
 from analytics.reproducible_workbook import (
     PathLike,
     freeze_workbook_reproducible,
-    normalize_xlsx_reproducible,
+    save_openpyxl_workbook_regular,
 )
 from app.reports.module_ledger import (
     _REASON_REQUIRED_STATUSES,
@@ -1350,13 +1350,16 @@ def build_dfi_workbook_foundation(
     else:
         validated_ledger = list(_validate_ledger_entries(ledger_entries))
 
-    out_path = Path(output_path).expanduser().resolve()
+    raw_path = Path(output_path).expanduser()
+    if raw_path.is_symlink():
+        raise ValueError(f"refusing to write through symlink: {raw_path}")
+    raw_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path = raw_path.parent.resolve() / raw_path.name
     if out_path.suffix.lower() != ".xlsx":
         raise ValueError(
             f"Workbook output path {out_path.name!r} has extension "
             f"{out_path.suffix!r}; DFI workbooks must be macro-free .xlsx artifacts."
         )
-    out_path.parent.mkdir(parents=True, exist_ok=True)
 
     openpyxl = _require_openpyxl()
     wb = openpyxl.Workbook()
@@ -1375,8 +1378,7 @@ def build_dfi_workbook_foundation(
     _populate_module_ledger_sheet(ledger_ws, validated_ledger, registry, styles)
 
     freeze_workbook_reproducible(wb)
-    wb.save(out_path)
-    normalize_xlsx_reproducible(out_path)
+    save_openpyxl_workbook_regular(wb, out_path, normalize=True, label="dfi_workbook")
 
     return out_path, registry
 

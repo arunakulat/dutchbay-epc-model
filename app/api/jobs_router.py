@@ -25,8 +25,9 @@ backend (#663/#837; analysis parity in PR-B-redis).
 
 from __future__ import annotations
 
+import logging
 import uuid
-from typing import Annotated, Optional
+from typing import Annotated, Callable, Optional
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
@@ -69,6 +70,8 @@ from app.reports.feasibility_contract_projection_emit import (
     FeasibilityContractProjectionError,
     verify_feasibility_contract_projection,
 )
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/jobs", tags=["jobs"])
 
@@ -227,6 +230,26 @@ def _create_queued_record_with_quota(
         ) from exc
 
 
+def _dispatch_job_with_rollback(
+    store: JobStore, job_id: str, dispatch: Callable[[], None]
+) -> None:
+    """Dispatch a queued job and roll back to FAILED if scheduling raises."""
+    try:
+        dispatch()
+    except BaseException as exc:
+        try:
+            store.update(
+                job_id,
+                state=JobState.FAILED,
+                error=f"Job enqueue failed: {type(exc).__name__}",
+            )
+        except Exception:  # pragma: no cover - defensive rollback logging
+            logger.exception(
+                "Failed to roll back queued job %s after enqueue failure", job_id
+            )
+        raise
+
+
 @router.post("", status_code=202, response_model=JobAccepted)
 def enqueue_job(
     request: WindJobRequest,
@@ -256,9 +279,15 @@ def enqueue_job(
     if JOBS_BACKEND == "redis":
         import asyncio
 
-        asyncio.run(_enqueue_to_arq(job_id, request))
+        _dispatch_job_with_rollback(
+            store, job_id, lambda: asyncio.run(_enqueue_to_arq(job_id, request))
+        )
     else:
-        background.add_task(run_wind_job, job_id, request, store)
+        _dispatch_job_with_rollback(
+            store,
+            job_id,
+            lambda: background.add_task(run_wind_job, job_id, request, store),
+        )
     status_url, events_url = _job_urls(http_request, job_id)
     return JobAccepted(
         job_id=job_id,
@@ -303,9 +332,17 @@ def enqueue_analysis_job(
     if JOBS_BACKEND == "redis":
         import asyncio
 
-        asyncio.run(_enqueue_analysis_to_arq(job_id, request))
+        _dispatch_job_with_rollback(
+            store,
+            job_id,
+            lambda: asyncio.run(_enqueue_analysis_to_arq(job_id, request)),
+        )
     else:
-        background.add_task(run_analysis_job, job_id, request, store)
+        _dispatch_job_with_rollback(
+            store,
+            job_id,
+            lambda: background.add_task(run_analysis_job, job_id, request, store),
+        )
     status_url, events_url = _job_urls(http_request, job_id)
     return JobAccepted(
         job_id=job_id,

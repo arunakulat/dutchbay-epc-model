@@ -130,6 +130,7 @@ router = APIRouter(tags=["web"])
 #: ``HTTP_422_UNPROCESSABLE_ENTITY`` name (accessing the constant emits a deprecation
 #: warning), and the numeric code is stable regardless of the constant's churn.
 _HTTP_422_UNPROCESSABLE = 422
+_MAX_FORM_BODY_BYTES: int = 1024 * 1024  # arch01: bounded URL-encoded form body limit
 
 
 # --------------------------------------------------------------------------- #
@@ -171,8 +172,30 @@ async def _parse_form(request: Request) -> Dict[str, str]:
         A ``{field: value}`` mapping with empty values omitted. On a duplicated key the
         last value wins (standard HTML form semantics).
     """
+    content_length = request.headers.get("content-length")
+    if content_length is not None:
+        try:
+            declared_size = int(content_length)
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=400, detail="Invalid Content-Length header."
+            ) from exc
+        if declared_size > _MAX_FORM_BODY_BYTES:
+            raise HTTPException(
+                status_code=413, detail="Form body exceeds maximum allowed size."
+            )
     raw = await request.body()
-    pairs = parse_qsl(raw.decode("utf-8"), keep_blank_values=True)
+    if len(raw) > _MAX_FORM_BODY_BYTES:
+        raise HTTPException(
+            status_code=413, detail="Form body exceeds maximum allowed size."
+        )
+    try:
+        decoded = raw.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise HTTPException(
+            status_code=400, detail="Form body must be valid UTF-8."
+        ) from exc
+    pairs = parse_qsl(decoded, keep_blank_values=True)
     return {key: value for key, value in pairs if value != ""}
 
 

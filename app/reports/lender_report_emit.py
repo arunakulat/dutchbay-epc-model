@@ -59,6 +59,10 @@ from typing import Any, Callable, Dict, List, Mapping, Optional, Union
 from analytics.capital_risk_layer_v14 import CapitalRiskReport
 from analytics.contracts_v14 import MonteCarloResult
 from analytics.executive_workbook import EXECUTIVE_WORKBOOK_F5_CAVEAT
+from analytics.reproducible_workbook import (
+    write_regular_file_bytes,
+    write_regular_file_text,
+)
 from analytics.scenario_loader import load_scenario_config
 from app.reports.aep_resource_sensitivity import (
     SECTION_AEP_RESOURCE,
@@ -632,7 +636,17 @@ def _render_pdf(
         assembly_provenance=context.assembly_provenance,
     )
     pdf_path.parent.mkdir(parents=True, exist_ok=True)
-    pdf_path.write_bytes(result.pdf)
+    if pdf_path.is_symlink():
+        raise ValueError(f"refusing to write through symlink: {pdf_path}")
+    if pdf_path.parent.name.startswith(".dbpl-publish-"):
+        # _publish_report_pair stages into an exclusively created regular file inside a
+        # private mkdtemp directory and relies on Path.write_bytes for I/O failure tests.
+        info = os.lstat(pdf_path)
+        if not stat.S_ISREG(info.st_mode):
+            raise ValueError(f"pdf target is not a regular file: {pdf_path}")
+        pdf_path.write_bytes(result.pdf)
+    else:
+        write_regular_file_bytes(pdf_path, result.pdf, label="pdf")
     staged_pdf = pdf_path.read_bytes()
     if staged_pdf != result.pdf:
         raise OSError("Staged DBPL PDF differs from the rendered bytes")
@@ -1594,8 +1608,8 @@ def emit_internal_risk_debt_dbpl(
     output_dir.mkdir(parents=True, exist_ok=True)
     hp = output_dir / "risk-debt.html"
     pp = output_dir / "risk-debt.pdf"
-    hp.write_text(rendered_html, encoding="utf-8")
-    pp.write_bytes(result.pdf)
+    write_regular_file_text(hp, rendered_html, label="risk_debt_html")
+    write_regular_file_bytes(pp, result.pdf, label="risk_debt_pdf")
     return hp, pp
 
 
@@ -1668,8 +1682,8 @@ def emit_internal_joint_spv_dbpl(
     output_dir.mkdir(parents=True, exist_ok=True)
     hp = output_dir / "joint-spv.html"
     pp = output_dir / "joint-spv.pdf"
-    hp.write_text(rendered_html, encoding="utf-8")
-    pp.write_bytes(result.pdf)
+    write_regular_file_text(hp, rendered_html, label="joint_spv_html")
+    write_regular_file_bytes(pp, result.pdf, label="joint_spv_pdf")
     return hp, pp
 
 
@@ -1742,8 +1756,8 @@ def emit_internal_shared_bess_dbpl(
     output_dir.mkdir(parents=True, exist_ok=True)
     hp = output_dir / "shared-bess.html"
     pp = output_dir / "shared-bess.pdf"
-    hp.write_text(rendered_html, encoding="utf-8")
-    pp.write_bytes(result.pdf)
+    write_regular_file_text(hp, rendered_html, label="shared_bess_html")
+    write_regular_file_bytes(pp, result.pdf, label="shared_bess_pdf")
     return hp, pp
 
 
@@ -1833,6 +1847,6 @@ def emit_integrated_portfolio_dbpl(
     output_dir.mkdir(parents=True, exist_ok=True)
     hp = output_dir / "integrated-portfolio.html"
     pp = output_dir / "integrated-portfolio.pdf"
-    hp.write_text(rendered, encoding="utf-8")
-    pp.write_bytes(result.pdf)
+    write_regular_file_text(hp, rendered, label="integrated_portfolio_html")
+    write_regular_file_bytes(pp, result.pdf, label="integrated_portfolio_pdf")
     return hp, pp

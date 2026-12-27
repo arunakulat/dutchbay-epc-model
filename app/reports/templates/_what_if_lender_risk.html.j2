@@ -182,7 +182,7 @@
       {% for line in wi.parts_not_run %}<li>{{ line }}</li>{% endfor %}
     </ul>
     {% endif %}
-    {% if ctx.f5_notice %}
-    <p class="muted f5-caption"><strong>Non-reliance:</strong> {{ ctx.f5_notice }}</p>
+    {% if ctx.f5_notice is not none %}
+    <p class="muted f5-caption"><strong>Non-reliance:</strong> {{ ctx.f5_notice.strip() or F5_NON_RELIANCE_NOTICE }}</p>
     {% endif %}
   </section>

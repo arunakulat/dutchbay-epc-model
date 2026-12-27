@@ -80,7 +80,9 @@ _STATIC_SECURITY_HEADERS: dict[str, str] = {
 _HSTS_VALUE = "max-age=63072000; includeSubDomains"
 
 #: The interactive-docs + raw-schema paths taken offline (404) in the production posture.
-_PRODUCTION_DISABLED_PATHS = frozenset({"/docs", "/redoc", "/openapi.json"})
+_PRODUCTION_DISABLED_PATHS = frozenset(
+    {"/docs", "/docs/oauth2-redirect", "/redoc", "/openapi.json"}
+)
 
 
 class SecurityHeadersMiddleware:

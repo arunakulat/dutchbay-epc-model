@@ -11,6 +11,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Mapping
 
+from analytics.reproducible_workbook import write_regular_file_text
 from app.reports.cost_storage_section import epc_margin_summary
 from app.reports.renderer import _environment
 
@@ -56,8 +57,9 @@ def write_epc_margin_report(
 ) -> Path:
     """Write the report into ``export_dir`` as ``epc_margin_report.html``; return its path."""
     path = export_dir / REPORT_NAME
-    path.write_text(render_epc_margin_report(result, title), encoding="utf-8")
-    return path
+    return write_regular_file_text(
+        path, render_epc_margin_report(result, title), label="epc_margin_report"
+    )
 
 
 __all__ = ["REPORT_NAME", "render_epc_margin_report", "write_epc_margin_report"]

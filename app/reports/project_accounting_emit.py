@@ -10,7 +10,12 @@ from pathlib import Path
 from typing import Any, Sequence
 
 from analytics.casper.casper_payload import build_casper_payload
-from analytics.reproducible_workbook import normalize_xlsx_reproducible
+from analytics.reproducible_workbook import (
+    save_openpyxl_workbook_regular,
+    write_exclusive_regular_file_bytes,
+    write_regular_file_bytes,
+    write_regular_file_text,
+)
 from analytics.run_identity import F5_NON_RELIANCE_NOTICE
 from analytics.scenario_loader import load_scenario_config
 from app.reports.dbpl import dbpl_render_provenance, render_dbpl_pdf
@@ -19,9 +24,10 @@ from finance.project_accounting_bridge import run_request
 
 
 def _write_json(path: Path, payload: dict[str, Any]) -> None:
-    with path.open("x", encoding="utf-8") as f:
-        json.dump(payload, f, sort_keys=True, indent=2, allow_nan=False)
-        f.write("\n")
+    text = json.dumps(payload, sort_keys=True, indent=2, allow_nan=False) + "\n"
+    write_exclusive_regular_file_bytes(
+        path, text.encode("utf-8"), label="project_accounting_json"
+    )
 
 
 _DETERMINATION_COLUMNS = (
@@ -198,8 +204,9 @@ def _workbook(
         for index in range(1, sh.max_column + 1):
             sh.column_dimensions[get_column_letter(index)].width = 27
     overview.column_dimensions["B"].width = 100
-    wb.save(path)
-    normalize_xlsx_reproducible(path)
+    save_openpyxl_workbook_regular(
+        wb, path, normalize=True, label="project_accounting_workbook"
+    )
 
 
 def _pdf(
@@ -273,8 +280,12 @@ def _pdf(
         dataclasses.replace(furniture, provenance_lines=dbpl_render_provenance()),
     )
     pdf = render_dbpl_pdf(rendered)
-    (output_dir / "accounting.html").write_text(rendered, encoding="utf-8")
-    (output_dir / "accounting.pdf").write_bytes(pdf.pdf)
+    write_regular_file_text(
+        output_dir / "accounting.html", rendered, label="project_accounting_html"
+    )
+    write_regular_file_bytes(
+        output_dir / "accounting.pdf", pdf.pdf, label="project_accounting_pdf"
+    )
 
 
 def emit_project_accounting_from_pipeline(

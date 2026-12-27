@@ -1147,10 +1147,10 @@ def test_equity_positive_false_when_no_equity_metrics() -> None:
     assert v.dscr_covenant_met is True
 
 
-def test_balloon_absent_is_within_limit() -> None:
+def test_balloon_absent_is_none_not_within_limit() -> None:
     kpis = {"project_irr": 0.10, "discount_rate_used": 0.08, "min_dscr": 1.4}
     v = build_report_context(_case(kpis), generated_at=GENERATED_AT).verdict
-    assert v.balloon_within_limit is True
+    assert v.balloon_within_limit is None
     assert v.dscr_covenant_met is True
 
 
