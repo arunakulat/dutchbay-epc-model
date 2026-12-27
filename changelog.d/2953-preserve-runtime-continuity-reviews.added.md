@@ -1,0 +1,1 @@
+- Preserved the 4 `runtime-continuity-20261203` RECRUIT-01 review records (`2116-assurance.md`, `2116-domain.md`, `2117-assurance.md`, `2117-domain.md`) under `docs/reviews/runtime-continuity-20261203/` on `main` before retiring the temporary review branch (#2953).
