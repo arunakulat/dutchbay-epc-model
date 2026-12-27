@@ -802,6 +802,24 @@ def _validate_facilities_block(
         errors.append(str(exc))
 
 
+def _validate_payment_support_block(
+    raw_config: Mapping[str, Any], errors: list[str]
+) -> None:
+    """Refuse a malformed or switched-on ``Financing_Terms.payment_support`` block (#2295 T4, #1399).
+
+    Payment-support cashflows are not wired into the engine, so pre-flight refuses
+    ``enabled: true`` while validating all fields when ``enabled: false`` is declared.
+    Delegates to :func:`finance.debt_v14.parse_payment_support_block`. An omitted
+    ``Financing_Terms.payment_support`` block is not an error.
+    """
+    from finance.debt_v14 import parse_payment_support_block
+
+    try:
+        parse_payment_support_block(raw_config)
+    except ValueError as exc:
+        errors.append(str(exc))
+
+
 def _validate_p90_cover(raw_config: Mapping[str, Any], errors: list[str]) -> None:
     """Refuse a bad opt-in ``Financing_Terms.p90_cover_min_dscr`` (#1895).
 
@@ -889,8 +907,10 @@ def _validate_no_receivables_guarantee(
                     f"{path} is not modelled: nothing in the engine reads it, so no "
                     "receivables guarantee, standby letter of credit or payment-support "
                     "cash flow follows from it and the value would be silently ignored "
-                    "(FRAMEWORK-02, audit P3-COV-05). Remove the key. Receivables support "
-                    "awaits authenticated term-sheet terms (#920)."
+                    "(FRAMEWORK-02, audit P3-COV-05). Remove the key; to record advisory "
+                    "non-cashflow payment-support metadata, use "
+                    "`Financing_Terms.payment_support` with `enabled: false` (#2295 T4). "
+                    "Receivables support awaits authenticated term-sheet terms (#920)."
                 )
 
 
@@ -1213,8 +1233,10 @@ def validate_config_for_v14(
     _validate_cashflow_period_fields(raw_config, errors)
 
     # 1g. Refuse Financing_Terms receivables_guarantee_months, which nothing in the
-    # engine reads (P3-COV-05, #1399 part A). Present-only: an absent key is no error.
+    # engine reads (P3-COV-05, #1399 part A), and validate any opt-in default-off
+    # Financing_Terms.payment_support record block (#2295 T4, #1399).
     _validate_no_receivables_guarantee(raw_config, errors)
+    _validate_payment_support_block(raw_config, errors)
 
     # 1h. Validate any declared Financing_Terms.bridge_period_treatment (#1564).
     # Opt-in: absent defaults to "historical_fold" (byte-identical baseline).

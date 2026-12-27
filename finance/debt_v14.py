@@ -128,6 +128,21 @@ from finance.debt.layer import (  # noqa: F401
     _coverage_ratios,
     apply_debt_layer,
 )
+from finance.debt.payment_support import (  # noqa: F401
+    UNAUTHENTICATED_DEFAULT_TIERS,
+    VALID_PAYMENT_SUPPORT_CURRENCIES,
+    VALID_PAYMENT_SUPPORT_INSTRUMENTS,
+    VALID_PAYMENT_SUPPORT_ISSUER_ROLES,
+    PaymentSupportCurrency,
+    PaymentSupportExposureSummary,
+    PaymentSupportInput,
+    PaymentSupportInstrumentKind,
+    PaymentSupportIssuerRole,
+    extract_payment_support_block,
+    load_payment_support_evidence_tiers,
+    parse_payment_support_block,
+    reconcile_payment_support_exposure,
+)
 from finance.debt.placeholders import (  # noqa: F401
     _FORBID_TOY_FALLBACK_KEY,
     _PLACEHOLDER_WARNS_EMITTED,

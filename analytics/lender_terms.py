@@ -626,7 +626,69 @@ def _in_use(
         share = _lookup(config, "project.curtailment_pct")
         if share is not None:
             return f"The results leave out {float(share):.1%} of energy as curtailed"
+    if name == "payment_security":
+        from finance.debt_v14 import parse_payment_support_block
+
+        ps_block = parse_payment_support_block(config)
+        if ps_block is not None:
+            months_txt = (
+                f", {ps_block.coverage_months:g} months"
+                if ps_block.coverage_months is not None
+                else ""
+            )
+            return (
+                "Recorded advisory Financing_Terms.payment_support "
+                f"({ps_block.instrument_kind}{months_txt}, {ps_block.issuer_role}, "
+                f"tier: {ps_block.evidence_tier}); no payment-support cash flow is modelled"
+            )
     return field.calculates.removeprefix("Nothing yet.").strip() or "Nothing"
+
+
+def payment_support_disclosure(
+    config: Mapping[str, Any],
+    *,
+    annual_debt_service_usd: float | None = None,
+) -> dict[str, Any] | None:
+    """Return structured advisory disclosure for ``Financing_Terms.payment_support``, or ``None``.
+
+    Preserves ``authenticated_lender_commitment=False``, ``finance_eligible=False``, and
+    ``used_by_model=False`` so recorded payment-support metadata never self-certifies.
+    """
+    from finance.debt_v14 import (
+        parse_payment_support_block,
+        reconcile_payment_support_exposure,
+    )
+
+    block = parse_payment_support_block(config)
+    if block is None:
+        return None
+    exposure: dict[str, Any] | None = None
+    if annual_debt_service_usd is not None and (
+        block.coverage_months is not None
+        or (
+            block.instrument_kind == "none"
+            and block.annual_fee_pct is None
+            and block.upfront_fee_pct is None
+        )
+    ):
+        exposure = reconcile_payment_support_exposure(
+            block, annual_debt_service_usd
+        ).model_dump(mode="json")
+    return {
+        "enabled": False,
+        "used_by_model": False,
+        "instrument_kind": block.instrument_kind,
+        "issuer_role": block.issuer_role,
+        "currency": block.currency,
+        "coverage_months": block.coverage_months,
+        "annual_fee_pct": block.annual_fee_pct,
+        "upfront_fee_pct": block.upfront_fee_pct,
+        "evidence_tier": block.evidence_tier,
+        "source_reference": block.source_reference,
+        "exposure_summary": exposure,
+        "authenticated_lender_commitment": False,
+        "finance_eligible": False,
+    }
 
 
 def report_notes(config: Mapping[str, Any]) -> tuple[str, ...]:
@@ -635,7 +697,7 @@ def report_notes(config: Mapping[str, Any]) -> tuple[str, ...]:
         "A used term can still leave the results as they are, when another limit sets the "
         "debt."
     ]
-    from finance.debt_v14 import _DSCR_SIZING_MODES
+    from finance.debt_v14 import _DSCR_SIZING_MODES, parse_payment_support_block
 
     rate = _lookup(config, "Financing_Terms.interest_rate_nominal")
     sizing = str(_lookup(config, "Financing_Terms.debt_sizing")).lower()
@@ -645,6 +707,14 @@ def report_notes(config: Mapping[str, Any]) -> tuple[str, ...]:
             "(Financing_Terms.interest_rate_nominal). No question asks for this rate, and an "
             "answer on the loan rates does not change it. It moves neither the debt nor the "
             "returns."
+        )
+    ps_block = parse_payment_support_block(config)
+    if ps_block is not None:
+        notes.append(
+            "Financing_Terms.payment_support is recorded as advisory metadata only "
+            f"(instrument_kind={ps_block.instrument_kind}, issuer_role={ps_block.issuer_role}, "
+            f"evidence_tier={ps_block.evidence_tier}, authenticated_lender_commitment=False, "
+            "finance_eligible=False); no payment-support cash flow is modelled."
         )
     return tuple(notes)
 
@@ -691,6 +761,7 @@ __all__ = [
     "band_text",
     "evidence_text",
     "lender_term_rows",
+    "payment_support_disclosure",
     "report_notes",
     "validate_block",
 ]

@@ -83,6 +83,20 @@ decimal_fraction_pct_paths:
   - statutory.env_surcharge_pct
   - statutory.social_services_levy_pct
 
+# Default-off payment-support scenario record paths (#2295 T4, #1399). Note that
+# `annual_fee_pct` and `upfront_fee_pct` are stored in 0–100 percentage points (not 0–1
+# decimal fractions) and remain excluded from `decimal_fraction_pct_paths` above.
+payment_support_recorded_paths:
+  - Financing_Terms.payment_support.enabled
+  - Financing_Terms.payment_support.instrument_kind
+  - Financing_Terms.payment_support.issuer_role
+  - Financing_Terms.payment_support.currency
+  - Financing_Terms.payment_support.coverage_months
+  - Financing_Terms.payment_support.annual_fee_pct
+  - Financing_Terms.payment_support.upfront_fee_pct
+  - Financing_Terms.payment_support.evidence_tier
+  - Financing_Terms.payment_support.source_reference
+
 sections:
   - id: mc_bounds
     label: Monte Carlo rate bounds
@@ -1036,8 +1050,14 @@ fields:
     kind: text
     scenario_source: lender_terms.recorded.payment_security
     asks: >-
-      What secures the buyer's payments, such as a letter of credit or a government guarantee, and for how much.
-    calculates: "Nothing yet."
+      What secures the buyer's payments or lender-required payment support (such as a standby
+      letter of credit, receivables facility, sovereign guarantee or escrow account), whether
+      it is lender-required borrower-funded or buyer-provided in the seller's favour, and for
+      how many months (structured in YAML under Financing_Terms.payment_support with enabled:
+      false).
+    calculates: >-
+      Nothing yet. Any structured Financing_Terms.payment_support block (enabled: false) is
+      disclosed in the lender-terms notes and bankability pack without altering cash flows.
     synthetic: unanswered
   - id: lender_terms.curtailment_terms
     section: lender_terms
