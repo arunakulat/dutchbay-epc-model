@@ -39,6 +39,12 @@ pinned here so the distinction cannot be quietly lost.
 
 Re-baseline deliberately: update the fixture and say why here.
 
+Re-baselined by #2960 (REM-05, 2026-12-27): Sri Lanka statutory 10% CIF uplift & parallel
+SSCL/VAT valuation (``1.10 * CIF + CID + PAL`` per VAT Act s.6 / SSCL Act No. 25 of 2022 /
+Customs Tariff Guide preamble pp. 11–12). Import SSCL rises from 2.500% to 2.750% of CIF on
+the PAL-relieved variants and 2.875% of CIF on ``stress`` (5% PAL paid), shifting ``project_irr``
+by -17 to -29 bps while preserving exact unit/portfolio ratio parity across all eight files.
+
 Re-baselined by P2-F3-01 (#1398): ``equity_irr`` only, on all eight variants. Each has one
 operating year whose CFADS falls short of scheduled debt service (the same fold that sets
 ``min_dscr`` at 0.867). The equity waterfall used to clamp that shortfall to zero; it now

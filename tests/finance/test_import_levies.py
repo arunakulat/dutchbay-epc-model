@@ -99,15 +99,17 @@ def _resolve(block: Dict[str, Any]) -> IndirectTaxes:
 
 
 def test_prudent_cascade_lines_hand_check() -> None:
-    """duties = 159.6M x 0.69 x (5% + 2.5%) = 8.2593M; VAT relieved -> 0."""
+    """duties = PAL 5% on CIF + SSCL 2.5% on (1.10*CIF + PAL) = 7.875% of CIF; VAT relieved -> 0."""
     it = _resolve(PRUDENT_BLOCK)
     lines = capex_uplift_lines_usd(159_600_000.0, it)
     import_base = 159_600_000.0 * 0.69  # 110.124M (WTG-line anchor)
+    pal_expected = import_base * 0.05
+    sscl_expected = (1.10 * import_base + pal_expected) * 0.025
     assert lines["cid_usd"] == 0.0
-    assert lines["pal_usd"] == pytest.approx(import_base * 0.05, rel=1e-12)
-    assert lines["sscl_import_usd"] == pytest.approx(import_base * 0.025, rel=1e-12)
+    assert lines["pal_usd"] == pytest.approx(pal_expected, rel=1e-12)
+    assert lines["sscl_import_usd"] == pytest.approx(sscl_expected, rel=1e-12)
     assert lines["vat_capex_usd"] == 0.0  # relieved
-    assert lines["total_usd"] == pytest.approx(8_259_300.0, rel=1e-12)
+    assert lines["total_usd"] == pytest.approx(8_672_265.0, rel=1e-12)
     assert compute_capex_uplift_usd(159_600_000.0, it) == lines["total_usd"]
 
 
@@ -117,8 +119,11 @@ def test_vat_paid_on_import_share_includes_duties_in_base() -> None:
     it = _resolve(block)
     base = 100_000_000.0
     import_base = 69_000_000.0
-    duties = import_base * 0.075
-    expected_vat = (import_base + duties) * 0.18
+    pal = import_base * 0.05
+    statutory_base = 1.10 * import_base + pal
+    sscl = statutory_base * 0.025
+    duties = pal + sscl
+    expected_vat = statutory_base * 0.18
     lines = capex_uplift_lines_usd(base, it)
     assert lines["vat_capex_usd"] == pytest.approx(expected_vat, rel=1e-12)
     assert lines["total_usd"] == pytest.approx(duties + expected_vat, rel=1e-12)
@@ -140,8 +145,8 @@ def test_vat_on_full_capex_adds_domestic_share() -> None:
     it = _resolve(block)
     base = 100_000_000.0
     import_base = 69_000_000.0
-    duties = import_base * 0.075
-    expected_vat = (import_base + duties + (base - import_base)) * 0.18
+    statutory_base = 1.10 * import_base + import_base * 0.05
+    expected_vat = (statutory_base + (base - import_base)) * 0.18
     assert capex_uplift_lines_usd(base, it)["vat_capex_usd"] == pytest.approx(
         expected_vat, rel=1e-12
     )
@@ -154,9 +159,11 @@ def test_bonded_relief_zeroes_exactly_the_duty_lines() -> None:
     it = _resolve(block)
     lines = capex_uplift_lines_usd(100_000_000.0, it)
     assert lines["pal_usd"] == lines["sscl_import_usd"] == lines["cid_usd"] == 0.0
-    # VAT survives the bonded toggle (different instruments) and its base
-    # carries no duties (they are zero under the bonded scheme).
-    assert lines["vat_capex_usd"] == pytest.approx(69_000_000.0 * 0.18, rel=1e-12)
+    # VAT survives the bonded toggle (different instruments) and evaluates on
+    # statutory 1.10 * CIF + 0 duties under VAT Act s.6 (#2960).
+    assert lines["vat_capex_usd"] == pytest.approx(
+        69_000_000.0 * 1.10 * 0.18, rel=1e-12
+    )
 
 
 def test_opex_vat_rate_respects_relief_toggle() -> None:
@@ -321,8 +328,8 @@ def test_depreciable_base_grosses_the_same_uplift_at_financial_close_fx(
     from finance.cashflow_v14_fx import _financial_close_spot
 
     uplift = capex_uplift_from_config(levied_cfg)
-    # 151.4072M x 0.6788 x 7.5% (#1577; was 159.6M x 0.69 x 7.5% = 8.2593M)
-    assert uplift == pytest.approx(7_708_140.552, rel=1e-12)
+    # 151.4072M x 0.6788 x (5% + 1.15 * 2.5% = 7.875%) (#2960 statutory 1.10*CIF uplift)
+    assert uplift == pytest.approx(8_093_547.5796, rel=1e-12)
     close_fx = _financial_close_spot(dict(levied_cfg))
     assert close_fx is not None
     tax = levied_cfg["tax"]
@@ -570,7 +577,7 @@ def test_committed_lendercase_carries_the_prudent_posture() -> None:
     assert it.bonded_scheme is False
     assert it.vat_capex_relieved is True  # capex VAT relieved at this posture
     assert it.vat_opex_relieved is False  # operating-phase VAT paid
-    assert it.duty_rate == pytest.approx(0.075, rel=1e-12)
+    assert it.duty_rate == pytest.approx(0.07875, rel=1e-12)
     assert it.capex_vat_rate == 0.0
     assert it.opex_vat_rate == 0.18
     # Revenue-side SSCL: statutory exemption committed (was 0.025 pre-#738).
@@ -628,11 +635,13 @@ def test_full_stack_paid_overlay_directional_signature() -> None:
     # overlay keeps the committed share and rates, so they are read from the YAML block.
     uses = (paid["debt_result"] or {})["funding"]["sources_and_uses"]["uses"]
     block = lender_yaml()["taxes_indirect"]
-    duty_rate = (
-        float(block["cid_pct"])
-        + float(block["pal_pct"])
-        + float(block["sscl_import_pct"])
+    import_base = LENDER_CAPEX_USD * float(block["import_share_pct"])
+    cid = import_base * float(block["cid_pct"])
+    pal = import_base * float(block["pal_pct"])
+    statutory_base = 1.10 * import_base + cid + pal
+    sscl = statutory_base * float(block["sscl_import_pct"])
+    duties = cid + pal + sscl
+    vat = (statutory_base + (LENDER_CAPEX_USD - import_base)) * float(
+        block["vat_capex_pct"]
     )
-    duties = LENDER_CAPEX_USD * float(block["import_share_pct"]) * duty_rate
-    vat = (LENDER_CAPEX_USD + duties) * float(block["vat_capex_pct"])
     assert uses["import_levies_usd"] == pytest.approx(duties + vat, abs=0.01)

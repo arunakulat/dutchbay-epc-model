@@ -75,8 +75,9 @@ def test_lender_case_carries_a_covenant_breaching_balloon(results: dict) -> None
     # itself, $26.56M -> $11.05M (0.390 -> 0.173). Still over the 10% cap.
     # #2541 (EN-206 147 MW / P50 417.1 GWh, 2026-12-20): the smaller facility leaves
     # $11.05M -> $10.48M (0.173 -> 0.171). Still over the cap, which is read from the run.
-    assert dr["balloon_remaining"] == pytest.approx(10_480_607.058494307, rel=0.02)
-    assert dr["balloon_pct"] == pytest.approx(0.171, abs=0.01)
+    # #2960 (statutory 10% CIF uplift, 2026-12-27): $10.48M -> $11.06M (0.171 -> 0.180).
+    assert dr["balloon_remaining"] == pytest.approx(11_057_037.025350984, rel=0.02)
+    assert dr["balloon_pct"] == pytest.approx(0.180, abs=0.01)
     assert dr["balloon_covenant_breach"] is True
     assert dr["max_balloon_pct"] == pytest.approx(0.10)
     assert dr["balloon_pct"] > dr["max_balloon_pct"]

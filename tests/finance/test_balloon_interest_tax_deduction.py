@@ -45,7 +45,8 @@ _N = len(_DS)
 # Re-measured by #1845 (annual-covenant sizing, 2026-11-22): -7.98% on the smaller facility.
 # Re-measured by #2541 (EN-206 147 MW / P50 417.1 GWh, 2026-12-20): -8.55% with the #1505
 # deduction switched off (the `paid` canon is tests._canon's -8.32%).
-_PRE_1505_LENDER_EQUITY_IRR = -0.08548045310630425
+# Re-measured by #2960 (statutory 10% CIF uplift, 2026-12-27): -8.81% with `none` vs -8.56% `paid`.
+_PRE_1505_LENDER_EQUITY_IRR = -0.08807351192686053
 
 
 def _path(treatment: str, cfads: List[float], **kw: Any) -> Dict[str, Any]:

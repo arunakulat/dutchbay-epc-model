@@ -395,7 +395,8 @@ def test_actual_solver_iteration_interest_provenance_and_tamper() -> None:
     row = basis["rows"][14]
     # #2541 (2026-12-20): characterization re-pin for the EN-206 147 MW / P50 417.1 GWh
     # lender case, 1914739029.7431977 -> 1912134417.8592408 LKR in operating year 15.
-    assert row["deductible_interest_lkr"] == pytest.approx(1912134417.8592408, abs=0.01)
+    # #2960 (2026-12-27): statutory 10% CIF uplift re-pin -> 1803740060.647815 LKR.
+    assert row["deductible_interest_lkr"] == pytest.approx(1803740060.647815, abs=0.01)
     # Provenance, derived rather than pinned: under the paid basis the deductible
     # interest is the year's interest actually paid (scheduled interest plus the
     # refinanced balloon's interest) in USD, translated at that row's own FX. The basis

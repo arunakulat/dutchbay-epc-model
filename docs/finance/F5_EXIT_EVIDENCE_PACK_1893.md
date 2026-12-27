@@ -25,15 +25,15 @@ Committed artifact: [f5_exit_evidence_1893.json](f5_exit_evidence_1893.json) (sc
 
 ### Gate 1 — Baseline Canon Invariance (`PASS`)
 - Scanned `53` runnable scenario YAMLs matching `scenarios/**/*.yaml`: `0` enable `cashflow.monthly`, `0` enable `receivables_lag`, and `0` enable `quarterly_sculpting`.
-- Primary lender case (`scenarios/dutchbay_lendercase_2025Q4.yaml`, SHA-256 `d830d4954e50deb9cb747fb629e9137185ee2bfdc75bc1607f30b5d960181a67`) preserves exact 43-KPI digest `856efa4b116403e4ee0c27ddec87e5537a7196200b3cce8e4129991ed4f4c926` (`#2541` EN-206/10.5 147 MW re-pin, P50 417.1 GWh):
-  - `max_debt_usd`: `$52,905,850.73` (`52905850.73354`)
+- Primary lender case (`scenarios/dutchbay_lendercase_2025Q4.yaml`, SHA-256 `d830d4954e50deb9cb747fb629e9137185ee2bfdc75bc1607f30b5d960181a67`) preserves exact 43-KPI digest `d057d7f2417d0918bf349051ac12896a110e499b80a5c920b2b8887166398ddf` (`#2541` EN-206/10.5 147 MW, P50 417.1 GWh; `#2960` statutory 10% CIF uplift re-pin):
+  - `max_debt_usd`: `$53,033,998.57` (`53033998.570217006`)
   - `min_dscr`: `1.3000` (`1.2999999999999998`)
-  - `avg_dscr`: `1.3938` (`1.3937573731246895`)
-  - `llcr`: `1.3800` (`1.3799829880380423`)
-  - `plcr`: `1.4246` (`1.424643289070739`)
-  - `project_irr`: `-0.005809710442967731` (`-0.581%`)
-  - `equity_irr`: `-0.08323950929636414` (`-8.324%`)
-  - `project_npv`: `-$91,104,673.60` (`-91104673.60214558`)
+  - `avg_dscr`: `1.3931` (`1.3930842957024687`)
+  - `llcr`: `1.3764` (`1.3763506594142296`)
+  - `plcr`: `1.4209` (`1.4209401131244659`)
+  - `project_irr`: `-0.00606699823410241` (`-0.607%`)
+  - `equity_irr`: `-0.08556575369820318` (`-8.557%`)
+  - `project_npv`: `-$91,488,721.21` (`-91488721.21245696`)
 - Hybrid BESS (`scenarios/dutchbay_hybrid_bess_2025Q4.yaml`), BESS augmentation (`scenarios/ceb_bess_10mw_capacity_charge.yaml`), and Wind Lot 5B shortfall reference (`scenarios/blue_whale_wind_lot5b_2026.yaml`) all emit exact expected baseline KPI digests with zero `quarterly_sculpting` output.
 
 ### Gate 2 — Monthly Cascade Conservation & Receivables Lag (`PASS`)
@@ -44,20 +44,20 @@ Committed artifact: [f5_exit_evidence_1893.json](f5_exit_evidence_1893.json) (sc
 
 ### Gate 3 — Quarterly Debt Sculpting, True-Length Bridge, Time-Weighted Fees & `C3-D-01` (`PASS`)
 
-All 7 opt-in sculpting configurations report `audit_status = PASS`, `interest_conservation_err_usd = 0.0`, `senior_fee_conservation_err_usd = 0.0`, `principal_conservation_err_usd <= 1.49e-8`, `bridge_interest_oracle_err_usd <= 4.66e-10`, and `dscr_by_year_parity_err <= 4.44e-16`:
+All 7 opt-in sculpting configurations report `audit_status = PASS`, `interest_conservation_err_usd = 0.0`, `senior_fee_conservation_err_usd = 0.0`, `principal_conservation_err_usd <= 1.49e-8`, `bridge_interest_oracle_err_usd <= 4.66e-10`, and `dscr_by_year_parity_err <= 6.67e-16`:
 
 | Variant | Max Debt (USD) | Min DSCR | Bridge Length (yr) | Mixed-Sign Excess Yrs | Time-Weighted Fee (USD) | Balloon (USD) |
 |---|---|---|---|---|---|---|
-| `flat_cod_7` | `54,099,215.79` | `1.3000` | `0.495890` | `0` | `11,718,437.75` | `30,962,775.12` |
-| `seasonal_cod_7` | `48,132,390.52` | `1.3000` | `0.495890` | `2` | `7,890,150.34` | `3,252,351.42` |
-| `seasonal_cod_7_lag_30` | `50,916,908.98` | `1.3000` | `0.495890` | `2` | `9,314,298.68` | `13,484,513.75` |
-| `semi_annual_q2_q4` | `52,110,274.03` | `1.3000` | `0.495890` | `2` | `10,522,384.24` | `21,950,547.66` |
-| `io0_annual_covenant` | `53,303,639.08` | `1.3000` | `0.495890` | `2` | `6,432,969.95` | `0.00` |
-| `mixed_sign_sparse` | `50,916,908.98` | `1.3000` | `0.495890` | `20` | `10,593,876.23` | `26,035,757.76` |
-| `non_q4_maturity_q1_q3` | `9,149,132.08` | `1.3000` | `0.495890` | `2` | `447,810.65` | `0.00` |
+| `flat_cod_7` | `54,230,254.18` | `1.3000` | `0.495890` | `0` | `11,799,947.66` | `31,572,159.87` |
+| `seasonal_cod_7` | `48,248,976.14` | `1.3000` | `0.495890` | `2` | `7,955,407.60` | `3,677,644.81` |
+| `seasonal_cod_7_lag_30` | `50,641,487.36` | `1.3000` | `0.495890` | `2` | `9,148,441.08` | `12,288,968.45` |
+| `semi_annual_q2_q4` | `52,236,494.83` | `1.3000` | `0.495890` | `2` | `10,599,105.01` | `22,526,794.76` |
+| `io0_annual_covenant` | `53,432,750.44` | `1.3000` | `0.495890` | `2` | `6,501,399.45` | `0.00` |
+| `mixed_sign_sparse` | `51,040,239.23` | `1.3000` | `0.495890` | `20` | `10,670,378.87` | `26,601,998.39` |
+| `non_q4_maturity_q1_q3` | `9,171,292.99` | `1.3000` | `0.495890` | `2` | `449,057.03` | `0.00` |
 
-- **`C3-D-01` / `#1845` Year-1 Fold Verification**: With `years_io = 0`, `sizing_dscr_basis = "annual_covenant"` holds Year-1 DSCR at `1.3` (`target_dscr = 1.3`), whereas `sizing_dscr_basis = "period"` produces `0.8494187829024177` (`< 1.30`).
-- **Time-Weighted Senior Fee Ordering**: Semi-annual `[2, 4]` amortisation yields a higher senior fee (`$10,522,384.24`) than quarterly `[1, 2, 3, 4]` (`$7,890,150.34`) on identical debt shape, proving sensitivity to outstanding principal balances over actual quarter day counts.
+- **`C3-D-01` / `#1845` Year-1 Fold Verification**: With `years_io = 0`, `sizing_dscr_basis = "annual_covenant"` holds Year-1 DSCR at `1.3` (`target_dscr = 1.3`), whereas `sizing_dscr_basis = "period"` produces `0.8493593688132147` (`< 1.30`).
+- **Time-Weighted Senior Fee Ordering**: Semi-annual `[2, 4]` amortisation yields a higher senior fee (`$10,599,105.01`) than quarterly `[1, 2, 3, 4]` (`$7,955,407.60`) on identical debt shape, proving sensitivity to outstanding principal balances over actual quarter day counts.
 
 ### Gate 4 — Cross-Feature Parity & Dolphin 3 Resolutions (`PASS`)
 
@@ -69,10 +69,10 @@ Dolphin 4 resolved both deferred parity items from `#1928`:
 2. **#1836 Recomputed P90 Downside & `#1895` `p90_cover_min_dscr` Parity (`analytics/finance/p90_recomputed_downside.py`, `analytics/pipeline_v14_enhanced.py`)**:
    - `_covenant_cfads_on_interest` now cascades rebuilt tax-adjusted rows through `build_monthly_cascade_from_annual_rows(..., risk_haircut_rule=HAIRCUT_RULE_MONTH_ADVERSE)` when `quarterly_sculpting.enabled` is true, and pipeline fixed-point tolerance tightens from `0.01` to `1e-7` under quarterly sculpting so levered-tax interest matches `annual_row_debt_period_map` within `p90_recomputed_downside.REBUILD_TOLERANCE_USD` (`1e-6`).
    - Results across shapes:
-     - `flat_cod_7`: `status = "ok"`, `base_dscr_parity_err = 0.0`, `recomputed_min_dscr = 1.0485303132180823`
-     - `seasonal_cod_7`: `status = "ok"`, `base_dscr_parity_err = 0.0`, `recomputed_min_dscr = 1.053634078856564`
-     - `mixed_sign_sparse`: `status = "ok"`, `base_dscr_parity_err = 0.0`, `recomputed_min_dscr = 1.0354069256831027`
-   - `#1895` P90 Cover (`p90_cover_min_dscr = 1.15`) + seasonal sculpting: solver converges in `13` steps at `solved_target_dscr = 1.420208740234375`, achieving `recomputed_min_dscr = 1.1500350094111236` (`independent_recheck_min_dscr = 1.1500350094111236 >= 1.15`), binding from `1.053634078856564`.
+     - `flat_cod_7`: `status = "ok"`, `base_dscr_parity_err = 0.0`, `recomputed_min_dscr = 1.0482934829279948`
+     - `seasonal_cod_7`: `status = "ok"`, `base_dscr_parity_err = 0.0`, `recomputed_min_dscr = 1.0539017906920665`
+     - `mixed_sign_sparse`: `status = "ok"`, `base_dscr_parity_err = 0.0`, `recomputed_min_dscr = 1.0351601570239901`
+   - `#1895` P90 Cover (`p90_cover_min_dscr = 1.15`) + seasonal sculpting: solver converges in `13` steps at `solved_target_dscr = 1.4198913574218752`, achieving `recomputed_min_dscr = 1.1500146566589016` (`independent_recheck_min_dscr = 1.1500146566589016 >= 1.15`), binding from `1.0539017906920665`.
 
 ### Gate 5 — Negative & Adversarial Controls (`PASS`)
 All 7 strict CESSPIT refusals and governance guards pass:

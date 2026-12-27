@@ -77,6 +77,7 @@ _MODULE = Path(
     )
 ).resolve()
 _UTC = timezone.utc
+# 15.39.7 (#2960 REM-05 statutory 10% CIF uplift & gross/net terminal-value dividend WHT, DOC-02): repinned for the engine identity.
 # #2910 (D-05 explicit boolean tax.interest_deductibility preflight): D3B fixture declares
 # tax.interest_deductibility True (the figure the tax engine used to fill in); echoed into
 # the config snapshot with zero computed value change.
@@ -149,7 +150,7 @@ _UTC = timezone.utc
 # #1510 (post-maturity balloon carry, 15.9.0: the engine identity moved) and by #1396
 # part B (refinance canon, 15.8.0).
 _KNOWN_D3B_SUCCESS_DIGEST = (
-    "98d318e802b24ba6e63251c3986497c1b506f63e6550fecf06696082e25c1fa8"
+    "15f66b008e2accbeef333e1cc8f426f9ee7de05053b04ef849e38f16e7d859a7"
 )
 _FX_RATE_INPUT_ID = (
     "input:project_case.currency_conversion.fx:lkr-to-usd:2026-08-29.rate"

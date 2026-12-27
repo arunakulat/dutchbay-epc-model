@@ -176,10 +176,19 @@ def test_levies_match_finance_import_levies(
     indirect = resolve_indirect_taxes(block)
     assert indirect is not None
     lines = capex_uplift_lines_usd(cif + domestic, indirect)
-    assert duties == pytest.approx(
+    # site_inputs.levy_lines preserves the frozen PR 6 (15.39.0) flat-CIF blend
+    # arithmetic behind capex_blend_summary.json, while finance.import_levies (#2960)
+    # applies the statutory 1.10 * CIF + CID + PAL parallel SSCL & VAT formula.
+    statutory_sscl_delta = cif * (0.10 + p.cid_pct + p.pal_pct) * p.sscl_import_pct
+    statutory_vat_delta = (
+        0.0 if p.vat_relieved else (0.10 * cif - cif * p.sscl_import_pct) * p.vat_pct
+    )
+    assert duties + statutory_sscl_delta == pytest.approx(
         lines["cid_usd"] + lines["pal_usd"] + lines["sscl_import_usd"], rel=1e-12
     )
-    assert vat == pytest.approx(lines["vat_capex_usd"], rel=1e-12, abs=1e-12)
+    assert vat + statutory_vat_delta == pytest.approx(
+        lines["vat_capex_usd"], rel=1e-12, abs=1e-12
+    )
 
 
 def test_wind_landed_cost_in_closed_form(

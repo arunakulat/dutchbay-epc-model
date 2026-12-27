@@ -705,11 +705,13 @@ def test_spv_waterfall_extract_conserves_standby_cost_outflow() -> None:
 
 
 def test_committed_scenarios_zero_standby_and_kpi_invariance() -> None:
+    from tests._canon import LENDER_EQUITY_IRR, LENDER_MIN_DSCR, LENDER_PROJECT_IRR
+
     expected = {
         "scenarios/dutchbay_lendercase_2025Q4.yaml": (
-            -0.005809710442967731,
-            -0.08323950929636414,
-            1.2999999999999998,
+            LENDER_PROJECT_IRR,
+            LENDER_EQUITY_IRR,
+            LENDER_MIN_DSCR,
         ),
         "scenarios/ceb_bess_10mw_capacity_charge.yaml": (
             -0.05603868408711746,
