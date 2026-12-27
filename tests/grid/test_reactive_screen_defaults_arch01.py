@@ -9,6 +9,7 @@ import pytest
 import yaml
 
 from analytics.grid import reactive_screen as screen
+from analytics.grid.capabilities import wind as wind_cap
 
 
 def _raw() -> dict[str, Any]:
@@ -136,3 +137,186 @@ def test_the_result_and_the_report_say_what_is_assumed(
     root = Path(__file__).resolve().parents[2]
     text = (root / template).read_text(encoding="utf-8")
     assert "{{ m.study.reactive.notes }}" in text
+
+
+def test_grid_screening_defaults_match_defaults_yaml() -> None:
+    """Shared grid_screening defaults come from config/defaults.yaml with exact legacy values."""
+    loaded = screen.load_grid_screening_defaults()
+    assert loaded == {
+        "p_steps": 5,
+        "dfig_qmin_fraction_at_zero_p": 0.10,
+    }
+
+
+@pytest.mark.parametrize("s_rated_mva", [10.0, 159.6])
+def test_dfig_zero_p_closed_form_oracle_across_capacities(
+    s_rated_mva: float,
+) -> None:
+    """Independent closed-form oracle at P=0 pu: Q_min = -qmin_zero_p_fraction * S_rated."""
+    qmin_zero_p_fraction = screen.load_grid_screening_defaults()[
+        "dfig_qmin_fraction_at_zero_p"
+    ]
+    grid = {
+        "rated_mva": s_rated_mva,
+        "turbine": {"converter_type": "type3_dfig"},
+        "reactive_capability": {"max_q_mvar": s_rated_mva},
+        "gridcode": {"pf_range": [-0.95, 0.95]},
+    }
+    spec = wind_cap.resolve_wind_converter_spec(grid)
+    q_avail_zero = wind_cap.q_capability_mvar_at_p(spec, 0.0)
+    q_min_zero = -q_avail_zero
+    expected_q_min = -qmin_zero_p_fraction * s_rated_mva
+    assert q_min_zero == pytest.approx(expected_q_min, rel=1e-12, abs=1e-12)
+
+    result = wind_cap.screen_wind_capability(grid)
+    assert result.envelope_points[0].p_mw == pytest.approx(0.0)
+    assert -result.envelope_points[0].q_available_mvar == pytest.approx(
+        expected_q_min, rel=1e-12, abs=1e-12
+    )
+
+
+def test_responsiveness_to_dfig_qmin_fraction_and_p_steps() -> None:
+    """Varying dfig_qmin_fraction_at_zero_p (0.10 -> 0.15) and p_steps (5 -> 9) moves outputs."""
+    base_wind_grid: dict[str, Any] = {
+        "rated_mva": 159.6,
+        "turbine": {"converter_type": "type3_dfig", "pf_range": [-0.95, 0.95]},
+        "gridcode": {"pf_range": [-0.95, 0.95]},
+    }
+    res_default = wind_cap.screen_wind_capability(base_wind_grid)
+    assert len(res_default.envelope_points) == 5
+
+    override_wind_grid: dict[str, Any] = {
+        **base_wind_grid,
+        "reactive_screen": {
+            "p_steps": 9,
+            "dfig_qmin_fraction_at_zero_p": 0.15,
+        },
+    }
+    res_override = wind_cap.screen_wind_capability(override_wind_grid)
+    assert len(res_override.envelope_points) == 9
+    q0_default = res_default.envelope_points[0].q_available_mvar
+    q0_override = res_override.envelope_points[0].q_available_mvar
+    assert q0_override == pytest.approx(q0_default * (0.15 / 0.10), rel=1e-12)
+
+    # Explicit kwargs also take precedence over defaults and scenario overrides.
+    res_kwarg = wind_cap.screen_wind_capability(
+        override_wind_grid, p_steps=7, dfig_qmin_fraction_at_zero_p=0.20
+    )
+    assert len(res_kwarg.envelope_points) == 7
+    assert res_kwarg.envelope_points[0].q_available_mvar == pytest.approx(
+        q0_default * (0.20 / 0.10), rel=1e-12
+    )
+
+    # reactive_screen.screen_reactive_capability honors grid.reactive_screen.p_steps.
+    rs_grid: dict[str, Any] = {
+        "poc": {"nominal_kv": 132.0, "plant_rated_mva": 100.0},
+        "gridcode": {"pf_range": [-0.95, 0.95]},
+        "reactive_screen": {"p_steps": 9},
+        "resources": [
+            {
+                "name": "wind_tight",
+                "rated_mva": 100.0,
+                "reactive_capability": {"min_q_mvar": -10.0, "max_q_mvar": 10.0},
+            }
+        ],
+    }
+    seen_p: list[float] = []
+    orig_req = screen._required_mvar_at_p
+
+    def _spy_req(p_mw: float, pf_req: float) -> float:
+        seen_p.append(p_mw)
+        return orig_req(p_mw, pf_req)
+
+    # Closed-form sweep evaluates exactly p_steps active-power points.
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(screen, "_required_mvar_at_p", _spy_req)
+        screen.screen_reactive_capability(rs_grid, use_pandapower=False)
+        assert len(seen_p) == 9
+        seen_p.clear()
+        screen.screen_reactive_capability(
+            {k: v for k, v in rs_grid.items() if k != "reactive_screen"},
+            use_pandapower=False,
+        )
+        assert len(seen_p) == 5
+
+
+@pytest.mark.parametrize(
+    "mutator, match",
+    [
+        (lambda raw: raw["defaults"].pop("grid_screening"), "grid_screening"),
+        (
+            lambda raw: raw["defaults"]["grid_screening"].pop("p_steps"),
+            "p_steps",
+        ),
+        (
+            lambda raw: raw["defaults"]["grid_screening"].pop(
+                "dfig_qmin_fraction_at_zero_p"
+            ),
+            "dfig_qmin_fraction_at_zero_p",
+        ),
+        (
+            lambda raw: raw["defaults"]["grid_screening"].update(p_steps=0),
+            "positive integer",
+        ),
+        (
+            lambda raw: raw["defaults"]["grid_screening"].update(p_steps=True),
+            "positive integer",
+        ),
+        (
+            lambda raw: raw["defaults"]["grid_screening"].update(
+                dfig_qmin_fraction_at_zero_p=1.5
+            ),
+            "finite number in \\[0, 1\\]",
+        ),
+    ],
+)
+def test_missing_or_invalid_grid_screening_defaults_fail_closed(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    mutator: Any,
+    match: str,
+) -> None:
+    """Missing or invalid defaults.grid_screening keys raise ValueError (never silent fallback)."""
+    raw = yaml.safe_load(screen._DEFAULTS_PATH.read_text(encoding="utf-8"))
+    mutator(raw)
+    bad_path = tmp_path / "defaults.yaml"
+    bad_path.write_text(yaml.safe_dump(raw), encoding="utf-8")
+
+    with pytest.raises(ValueError, match=match):
+        screen.load_grid_screening_defaults(bad_path)
+
+    monkeypatch.setattr(screen, "_DEFAULTS_PATH", bad_path)
+    dfig_grid = {
+        "rated_mva": 100.0,
+        "turbine": {"converter_type": "type3_dfig", "pf_range": [-0.95, 0.95]},
+        "gridcode": {"pf_range": [-0.95, 0.95]},
+    }
+    with pytest.raises(ValueError):
+        wind_cap.screen_wind_capability(dfig_grid)
+    with pytest.raises(ValueError):
+        wind_cap.q_capability_mvar_at_p(
+            wind_cap.WindConverterSpec("type3_dfig", False, 100.0, 30.0), 0.0
+        )
+    with pytest.raises(ValueError):
+        screen.screen_reactive_capability(
+            {
+                "poc": {"nominal_kv": 132.0, "plant_rated_mva": 100.0},
+                "gridcode": {"pf_range": [-0.95, 0.95]},
+            },
+            use_pandapower=False,
+        )
+
+
+def test_invalid_scenario_overrides_fail_closed() -> None:
+    """Malformed scenario overrides under grid.reactive_screen fail loud with ValueError."""
+    base = {
+        "rated_mva": 100.0,
+        "turbine": {"converter_type": "type3_dfig", "pf_range": [-0.95, 0.95]},
+        "gridcode": {"pf_range": [-0.95, 0.95]},
+    }
+    with pytest.raises(ValueError, match="positive integer"):
+        wind_cap.screen_wind_capability({**base, "reactive_screen": {"p_steps": True}})
+    with pytest.raises(ValueError, match="finite number in \\[0, 1\\]"):
+        wind_cap.screen_wind_capability(
+            {**base, "reactive_screen": {"dfig_qmin_fraction_at_zero_p": -0.1}}
+        )
