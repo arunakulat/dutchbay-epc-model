@@ -373,6 +373,11 @@ ALLOWED_TEXT: Dict[Tuple[str, str, str], str] = {
         "scenarios/scenario.yaml",
     ): "a made-up file name in a usage example",
     (
+        "scripts/dutchbay_thread_migration_package.txt",
+        "site-file",
+        "dutchbay_thread_migration_package.txt",
+    ): "historical thread onboarding package named for the project (#2698)",
+    (
         "scripts/sprint_16_test_suite.sh",
         "site-path",
         "scenarios/test.yaml",
@@ -423,6 +428,86 @@ ALLOWED_TEXT: Dict[Tuple[str, str, str], str] = {
         "#1403 scenario-bound what-if overlay in scenarios/what_if/; general "
         "every_scenario overlays live in conf/what_if/ (#2772)"
     ),
+    (
+        "conf/tariff_legal_status.yaml",
+        "project-figure",
+        "capacity factor=0.164771",
+    ): "PUCSL tariff/capacity legal comparison register across committed scenarios (#2698)",
+    (
+        "conf/tariff_legal_status.yaml",
+        "project-figure",
+        "capacity factor=0.48756",
+    ): "PUCSL tariff/capacity legal comparison register across committed scenarios (#2698)",
+    (
+        "conf/tariff_legal_status.yaml",
+        "project-figure",
+        "capacity=14.5",
+    ): "PUCSL tariff/capacity legal comparison register across committed scenarios (#2698)",
+    (
+        "conf/tariff_legal_status.yaml",
+        "project-figure",
+        "capacity=148.9",
+    ): "PUCSL tariff/capacity legal comparison register across committed scenarios (#2698)",
+    (
+        "conf/tariff_legal_status.yaml",
+        "project-figure",
+        "tariff=20.3",
+    ): "PUCSL tariff/capacity legal comparison register across committed scenarios (#2698)",
+    (
+        "conf/tariff_legal_status.yaml",
+        "project-figure",
+        "tariff=20.72",
+    ): "PUCSL tariff/capacity legal comparison register across committed scenarios (#2698)",
+    (
+        "conf/tariff_legal_status.yaml",
+        "project-figure",
+        "tariff=24.9734",
+    ): "PUCSL tariff/capacity legal comparison register across committed scenarios (#2698)",
+    (
+        "conf/tariff_legal_status.yaml",
+        "project-figure",
+        "tariff=25.73",
+    ): "PUCSL tariff/capacity legal comparison register across committed scenarios (#2698)",
+    (
+        "conf/tariff_legal_status.yaml",
+        "project-figure",
+        "tariff=29.38",
+    ): "PUCSL tariff/capacity legal comparison register across committed scenarios (#2698)",
+    (
+        "conf/tariff_legal_status.yaml",
+        "site-name",
+        "blue_whale",
+    ): "PUCSL tariff/capacity legal comparison register across committed scenarios (#2698)",
+    (
+        "conf/tariff_legal_status.yaml",
+        "site-path",
+        "blue_whale_pucsl_fit_2026.yaml",
+    ): "PUCSL tariff/capacity legal comparison register across committed scenarios (#2698)",
+    (
+        "feasibility_reproduce/run_all_NOV26.sh",
+        "site-equipment",
+        "617725",
+    ): "historical November 2026 reproduction runner invoking met-mast transfer (#2698)",
+    (
+        "feasibility_reproduce/run_all_NOV26.sh",
+        "site-name",
+        "blue whale",
+    ): "historical November 2026 reproduction runner (#2698)",
+    (
+        "feasibility_reproduce/run_all_NOV26.sh",
+        "site-name",
+        "blue-whale",
+    ): "historical November 2026 reproduction runner (#2698)",
+    (
+        "feasibility_reproduce/run_all_NOV26.sh",
+        "site-name",
+        "blue_whale",
+    ): "historical November 2026 reproduction runner (#2698)",
+    (
+        "feasibility_reproduce/run_all_NOV26.sh",
+        "site-path",
+        "dutchbay_wake_14_turbines.yaml",
+    ): "historical November 2026 reproduction runner invoking 14-turbine wake layout (#2698)",
 }
 
 #: Files whose job is to say which committed scenarios to run or offer, with the reason. The
@@ -445,6 +530,185 @@ RUN_LISTS: Dict[str, str] = {
     "conf/web_base_scenarios.yaml": "the list of scenarios the web form offers",
     "config/scenario_runs.yaml": "the list of scenarios the build workflows run",
 }
+
+#: Byte-pinned scenario dependencies referenced by the three KPI-pinned scenarios
+#: (`scenarios/dutchbay_lendercase_2025Q4.yaml`, `scenarios/blue_whale_wind_lot5b_2026.yaml`,
+#: `scenarios/blue_whale_solar_bess_lot5b_2026.yaml`). Their site names, coordinates and
+#: figures are site-specific source records locked against KPI drift (#2698).
+BYTE_PINNED_SITE_CONFIGS: Dict[str, str] = {
+    "conf/blue_whale_capex_solar_resource.yaml": (
+        "Lot 5B CAPEX blend and solar resource input referenced by "
+        "blue_whale_{wind,solar_bess}_lot5b_2026.yaml"
+    ),
+    "conf/blue_whale_met_mast_transfer.yaml": (
+        "Met-mast 617725 MCP transfer config referenced by "
+        "blue_whale_wind_lot5b_2026.yaml"
+    ),
+    "conf/blue_whale_pucsl_fit_2026.yaml": (
+        "PUCSL 2026 FIT DATA-01 regulatory basis referenced by "
+        "blue_whale_{wind,solar_bess}_lot5b_2026.yaml"
+    ),
+    "conf/blue_whale_pv_bess_pricing.yaml": (
+        "PV and BESS pricing basis referenced by "
+        "blue_whale_{wind,solar_bess}_lot5b_2026.yaml"
+    ),
+    "conf/blue_whale_pv_bess_sizing.yaml": (
+        "PV + BESS sizing basis referenced by blue_whale_solar_bess_lot5b_2026.yaml"
+    ),
+    "conf/blue_whale_solar_bess.yaml": (
+        "Solar + BESS unit config referenced by blue_whale_solar_bess_lot5b_2026.yaml"
+    ),
+    "conf/blue_whale_wind_siting.yaml": (
+        "Wind turbine siting config referenced by blue_whale_wind_lot5b_2026.yaml"
+    ),
+    "conf/dutchbay_wake_14_turbines.yaml": (
+        "14-turbine layout and frozen wake basis referenced by "
+        "dutchbay_lendercase_2025Q4.yaml"
+    ),
+    "conf/dutchbay_wariyapola_grid_screen.yaml": (
+        "Grid interconnection screening config referenced by "
+        "dutchbay_lendercase_2025Q4.yaml"
+    ),
+    "wind_resource/config/power_curves.yaml": (
+        "Wind turbine curve store referenced by dutchbay_lendercase_2025Q4.yaml "
+        "(Kalpitiya curve metadata)"
+    ),
+}
+
+#: Immutable historical offline reproduction kit artifacts under
+#: `feasibility_reproduce/cache/` and `feasibility_reproduce/report/` (August/November 2026
+#: reproduction evidence kept read-only, #2698).
+HISTORICAL_FROZEN: Dict[str, str] = {
+    "feasibility_reproduce/cache/era5_arco_result.json": (
+        "frozen historical ERA5 ARCO cache for offline reproduction"
+    ),
+    "feasibility_reproduce/cache/expected/era5_result.json": (
+        "frozen historical ERA5 expected output for offline reproduction"
+    ),
+    "feasibility_reproduce/cache/expected/global_sa_combined.json": (
+        "frozen historical global sensitivity output for offline reproduction"
+    ),
+    "feasibility_reproduce/cache/expected/grid_screen_model_fixed.json": (
+        "frozen historical grid-screen output for offline reproduction"
+    ),
+    "feasibility_reproduce/cache/gis/dutchbay_coarse_aep_per_turbine.tif": (
+        "frozen historical coarse AEP GIS raster for offline reproduction"
+    ),
+    "feasibility_reproduce/cache/gis/dutchbay_coarse_capacity_factor.tif": (
+        "frozen historical coarse CF GIS raster for offline reproduction"
+    ),
+    "feasibility_reproduce/cache/gis/dutchbay_coarse_ws150_mean.tif": (
+        "frozen historical coarse 150 m wind-speed GIS raster for offline reproduction"
+    ),
+    "feasibility_reproduce/cache/gis/dutchbay_fine_aep_per_turbine.tif": (
+        "frozen historical fine AEP GIS raster for offline reproduction"
+    ),
+    "feasibility_reproduce/cache/gis/dutchbay_fine_capacity_factor.tif": (
+        "frozen historical fine CF GIS raster for offline reproduction"
+    ),
+    "feasibility_reproduce/cache/gis/dutchbay_fine_ws150_mean.tif": (
+        "frozen historical fine 150 m wind-speed GIS raster for offline reproduction"
+    ),
+    "feasibility_reproduce/cache/lender_gridon.yaml": (
+        "frozen historical grid-on reproduction config for offline kit step 7"
+    ),
+    "feasibility_reproduce/cache/micrositing_synthetic_site.yaml": (
+        "frozen historical micrositing reproduction config for offline kit step 2"
+    ),
+    "feasibility_reproduce/cache/scenario_with_interaction_grid.yaml": (
+        "frozen historical interaction-grid reproduction config for offline kit step 8"
+    ),
+    "feasibility_reproduce/report/DutchBay_Complete_Feasibility_Study.pdf": (
+        "historical PDF deliverable shipped in feasibility_reproduce/report/"
+    ),
+    "feasibility_reproduce/report/DutchBay_Feasibility_Module_Coverage.pdf": (
+        "historical module coverage PDF shipped in feasibility_reproduce/report/"
+    ),
+    "feasibility_reproduce/report/DutchBay_Module_Catalog.pdf": (
+        "historical module catalog PDF shipped in feasibility_reproduce/report/"
+    ),
+}
+
+#: Governed, test-pinned site-specific configurations, DATA-01 source registers,
+#: qualification/SPV packs, and site meteorological/GIS inputs whose names or facts
+#: are inherently project-bound (#2698).
+SITE_SPECIFIC_GOVERNED_CONFIGS: Dict[str, str] = {
+    "conf/aep_approved_sources.yaml": (
+        "canonical AEP/ERA5/turbine site-source registry read by aep_loader"
+    ),
+    "conf/capex_blend_solar_resource_2026.yaml": (
+        "site-specific CAPEX blend and solar resource DATA-01 config"
+    ),
+    "conf/dutchbay_wake_14_pads_150m.yaml": (
+        "DutchBay 14-pad 150 m screening wake study input config (#2541, #2667)"
+    ),
+    "conf/dutchbay_wake_gap_1589.yaml": (
+        "DutchBay wake-gap study sweep config pinned by test_wake_deficit_gap_1589.py (#1589)"
+    ),
+    "conf/met_mast_617725_transfer.yaml": (
+        "Kalpitiya met-mast 617725 MCP transfer DATA-01 config"
+    ),
+    "conf/pucsl_fit_2026.yaml": ("PUCSL 2026 FIT regulatory DATA-01 basis config"),
+    "conf/tier_a_qualification_pack.yaml": (
+        "Tier-A qualification pack referencing project gate profile (#2663)"
+    ),
+    "conf/wind_solar_bess_pricing_2026.yaml": (
+        "DATA-01 component pricing register referencing Blue Whale and NSO anchors"
+    ),
+    "config/feasibility_volume_plan.yaml": (
+        "Owner DBPL-02 5-volume feasibility portfolio plan pinned by test_feasibility_volume_plan.py"
+    ),
+    "config/qualification/governance_default.yaml": (
+        "default qualification governance profile pinned by test_governance_profile_2662.py"
+    ),
+    "config/qualification/project_gates/dutchbay_kalpitiya.yaml": (
+        "Tier-A Kalpitiya project gate profile pinned by tier_a_qualification_manifest.yaml"
+    ),
+    "config/run_intake/bundles/dutchbay_blue_whale_integrated_wind_bess_2026.yaml": (
+        "governed #924 integrated wind+BESS intake bundle definition"
+    ),
+    "config/run_intake/catalog.yaml": (
+        "run-intake catalog declaring protected integrated bundle stem"
+    ),
+    "config/spv/land_ownership_lease_waterfall.yaml": (
+        "SPV land lease waterfall pinned by test_spv_land_lease_waterfall_2541.py"
+    ),
+    "config/sri_lanka_grid_poi_catalog.yaml": (
+        "Sri Lanka CEB 220 kV POI catalog referencing Kalpitiya/Puttalam/Wariyapola POIs"
+    ),
+    "inputs/solar_tmy/kalpitiya_pvgis_tmy_8.27N_79.75E.csv": (
+        "site PVGIS TMY hourly irradiance dataset for 8.27N 79.75E"
+    ),
+    "scenarios/aep_summary_dutchbay_iea_10mw.json": (
+        "IEA 10 MW AEP study summary artifact referencing dutchbay_lendercase_2025Q4.yaml"
+    ),
+    "scenarios/dutchbay_spv_blue_whale_basis_2026.yaml": (
+        "DutchBay SPV Blue Whale Option A scenario citing blue_whale_wind_lot5b_2026.yaml (#2541)"
+    ),
+    "wind_resource/config/DutchBay_ProjectArea.geojson": (
+        "Kalpitiya/DutchBay placeholder polygon for boundary_clip smoke tests (#825)"
+    ),
+    "wind_resource/config/era5_request_kalpitiya.yaml": (
+        "Kalpitiya ERA5 reanalysis download request bounding box"
+    ),
+    "wind_resource/config/gis_export_dutchbay.yaml": (
+        "DutchBay GIS raster export configuration"
+    ),
+}
+
+_PINNED_SCENARIOS = (
+    "scenarios/dutchbay_lendercase_2025Q4.yaml",
+    "scenarios/blue_whale_wind_lot5b_2026.yaml",
+    "scenarios/blue_whale_solar_bess_lot5b_2026.yaml",
+)
+
+_EXEMPT_SITE_FILES = frozenset(
+    {
+        *BYTE_PINNED_SITE_CONFIGS,
+        *HISTORICAL_FROZEN,
+        *SITE_SPECIFIC_GOVERNED_CONFIGS,
+    }
+)
 
 #: Quantity -> (scenario keys that hold it, words that name it beside a number elsewhere).
 _FIGURES: Dict[str, Tuple[re.Pattern[str], re.Pattern[str]]] = {
@@ -688,6 +952,8 @@ def _own_text(path: Path) -> str:
 def _all_ties() -> Tuple[Tie, ...]:
     found: List[Tie] = []
     for rel in _tracked_files():
+        if rel in _EXEMPT_SITE_FILES:
+            continue
         found += find_ties(rel, _own_text(REPO_ROOT / rel))
     return tuple(tie for tie in found if tie[:3] not in ALLOWED_TEXT)
 
@@ -805,9 +1071,44 @@ def test_allowed_text_has_no_stale_entry() -> None:
     present = {
         tie[:3]
         for rel in {key[0] for key in ALLOWED_TEXT}
-        for tie in find_ties(rel, (REPO_ROOT / rel).read_text(encoding="utf-8"))
+        for tie in find_ties(rel, _own_text(REPO_ROOT / rel))
     }
     assert set(ALLOWED_TEXT) <= present
+
+
+def test_exempt_file_registries_have_no_stale_entry() -> None:
+    groups = (
+        BYTE_PINNED_SITE_CONFIGS,
+        HISTORICAL_FROZEN,
+        SITE_SPECIFIC_GOVERNED_CONFIGS,
+        RUN_LISTS,
+    )
+    seen: Set[str] = set()
+    for group in groups:
+        overlap = seen & set(group)
+        assert not overlap, f"duplicate file classification entries: {sorted(overlap)}"
+        seen |= set(group)
+
+    tracked = set(_tracked_files())
+    for rel in sorted(_EXEMPT_SITE_FILES):
+        assert rel in tracked, f"exempt file missing from tracked files: {rel}"
+        ties = find_ties(rel, _own_text(REPO_ROOT / rel))
+        assert ties, f"exempt file no longer has any ties (remove from registry): {rel}"
+
+
+def test_byte_pinned_site_configs_are_referenced_by_pinned_scenarios() -> None:
+    pinned_text = "\n".join(
+        (REPO_ROOT / rel).read_text(encoding="utf-8") for rel in _PINNED_SCENARIOS
+    )
+    missing = [
+        rel
+        for rel in sorted(BYTE_PINNED_SITE_CONFIGS)
+        if Path(rel).name not in pinned_text
+    ]
+    assert not missing, (
+        "BYTE_PINNED_SITE_CONFIGS entries not cited by any byte-pinned scenario: "
+        f"{missing}"
+    )
 
 
 def test_baseline_is_not_raised_above_the_base_branch() -> None:
