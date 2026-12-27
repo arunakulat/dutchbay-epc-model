@@ -33,6 +33,8 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
+import subprocess
 import sys
 import zipfile
 from datetime import datetime
@@ -327,9 +329,14 @@ def make_zip(
     print(f"\nDone. Total files added: {count}")
 
     # Best-effort removal of macOS extended attributes (xattr) to reduce noise
-    if sys.platform == "darwin":
+    if sys.platform == "darwin" and shutil.which("xattr"):
         try:
-            os.system(f'xattr -c "{zip_path}" 2>/dev/null')
+            subprocess.run(
+                ["xattr", "-c", str(zip_path)],
+                check=False,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
         except Exception:  # noqa: BLE001
             # Non-fatal; ignore if xattr is unavailable
             pass

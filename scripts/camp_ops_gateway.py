@@ -13,6 +13,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import signal
 import sqlite3
 import stat
@@ -286,13 +287,32 @@ class Publisher(Protocol):
     def publish(self, body: str) -> Json: ...
 
 
+def _default_gh_executable() -> Path:
+    override = os.environ.get("DUTCHBAY_GH_EXECUTABLE", "").strip()
+    if override:
+        return Path(override)
+    search_path = os.pathsep.join(
+        p
+        for p in (
+            os.environ.get("PATH", ""),
+            os.defpath,
+            "/opt/homebrew/bin",
+            "/usr/local/bin",
+        )
+        if p
+    )
+    found = shutil.which("gh", path=search_path)
+    return Path(found) if found else Path("/usr/bin/gh")
+
+
 class GhFallback:
     """Fixed endpoint adapter; existing gh authentication, no token handling."""
 
-    def __init__(self, executable: Path = Path("/opt/homebrew/bin/gh")) -> None:
-        if not executable.is_absolute():
+    def __init__(self, executable: Path | None = None) -> None:
+        resolved = _default_gh_executable() if executable is None else executable
+        if not resolved.is_absolute():
             raise ValueError("absolute executable required")
-        self.executable = executable
+        self.executable = resolved
 
     def _request(self, args: list[str], payload: Json | None = None) -> Json:
         argv = [str(self.executable), "api", "--hostname", "github.com", *args]

@@ -20,11 +20,11 @@ def skip_warnings(output):
     )
 
 
-def run_cmd(cmd, desc, use_pipenv=False):
-    display_cmd = f"pipenv run {cmd}" if use_pipenv else cmd
+def run_cmd(cmd: list[str], desc: str, use_pipenv: bool = False) -> None:
+    full_cmd = ["pipenv", "run", *cmd] if use_pipenv else cmd
     try:
         logger.info(f">> {desc}")
-        proc = subprocess.run(display_cmd, shell=True, capture_output=True, text=True)
+        proc = subprocess.run(full_cmd, capture_output=True, text=True)
         filtered = skip_warnings(proc.stdout + proc.stderr)
         if proc.returncode == 0:
             console.print(Panel.fit(f"✓ Passed: {desc}", style="green"))
@@ -37,24 +37,26 @@ def run_cmd(cmd, desc, use_pipenv=False):
         sys.exit(1)
 
 
-def running_in_pipenv():
+def running_in_pipenv() -> bool:
     from pathlib import Path
 
     return Path("Pipfile").exists()
 
 
-def get_staged_py_files():
+def get_staged_py_files() -> list[str]:
     proc = subprocess.run(
-        "git diff --cached --name-only --diff-filter=ACM | grep '.py$'",
-        shell=True,
+        ["git", "diff", "--cached", "--name-only", "--diff-filter=ACM", "-z"],
         capture_output=True,
-        text=True,
+        check=False,
     )
-    files = [f.strip() for f in proc.stdout.splitlines() if f.strip()]
-    return files
+    return [
+        entry.decode("utf-8")
+        for entry in proc.stdout.split(b"\0")
+        if entry and entry.decode("utf-8").endswith(".py")
+    ]
 
 
-def main():
+def main() -> None:
     use_pipenv = running_in_pipenv()
     py_files = get_staged_py_files()
     if not py_files:
@@ -67,19 +69,19 @@ def main():
     # families the mandatory CI gate enforces) replaces flake8; a scoped pylint pass is not
     # viable on the CASPER optional-dependency / dynamic-`__all__` patterns (false-positive
     # wall). black (format), isort (import order) and mypy (types) are unchanged.
-    tools = [
-        ("mypy " + " ".join(py_files), "mypy (static typing)"),
-        ("ruff check " + " ".join(py_files), "ruff (lint: pycodestyle/pyflakes)"),
-        ("black --check --diff " + " ".join(py_files), "black (code format)"),
-        ("isort --check-only " + " ".join(py_files), "isort (import order)"),
-        ("bandit -r . -c", "bandit (security scan)"),
+    tools: list[tuple[list[str], str]] = [
+        (["mypy", *py_files], "mypy (static typing)"),
+        (["ruff", "check", *py_files], "ruff (lint: pycodestyle/pyflakes)"),
+        (["black", "--check", "--diff", *py_files], "black (code format)"),
+        (["isort", "--check-only", "--diff", *py_files], "isort (import order)"),
+        (["bandit", "-r", ".", "-c"], "bandit (security scan)"),
     ]
     for cmd, desc in tools:
         run_cmd(cmd, desc, use_pipenv=use_pipenv)
 
     if any("test" in f for f in py_files):
-        run_cmd("coverage run -m pytest", "pytest with coverage")
-        run_cmd("coverage report -m", "coverage summary")
+        run_cmd(["coverage", "run", "-m", "pytest"], "pytest with coverage")
+        run_cmd(["coverage", "report", "-m"], "coverage summary")
     console.print(
         Panel.fit(
             "All bulletproofing checks passed on STAGED .py files!", style="green"

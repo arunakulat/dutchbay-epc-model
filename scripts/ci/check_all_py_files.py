@@ -22,11 +22,11 @@ def skip_warnings(output):
     )
 
 
-def run_cmd(cmd, desc, use_pipenv=False):
-    display_cmd = f"pipenv run {cmd}" if use_pipenv else cmd
+def run_cmd(cmd: list[str], desc: str, use_pipenv: bool = False) -> None:
+    full_cmd = ["pipenv", "run", *cmd] if use_pipenv else cmd
     try:
         logger.info(f">> {desc}")
-        proc = subprocess.run(display_cmd, shell=True, capture_output=True, text=True)
+        proc = subprocess.run(full_cmd, capture_output=True, text=True)
         filtered = skip_warnings(proc.stdout + proc.stderr)
         if proc.returncode == 0:
             console.print(Panel.fit(f"✓ Passed: {desc}", style="green"))
@@ -39,15 +39,15 @@ def run_cmd(cmd, desc, use_pipenv=False):
         sys.exit(1)
 
 
-def find_py_files():
+def find_py_files() -> list[str]:
     return [str(p) for p in Path(".").rglob("*.py") if "/site-packages/" not in str(p)]
 
 
-def running_in_pipenv():
+def running_in_pipenv() -> bool:
     return Path("Pipfile").exists()
 
 
-def main():
+def main() -> None:
     use_pipenv = running_in_pipenv()
     files = find_py_files()
     if not files:
@@ -58,14 +58,14 @@ def main():
     # families the mandatory CI gate enforces) replaces flake8; a scoped pylint pass is not
     # viable on the CASPER optional-dependency / dynamic-`__all__` patterns (false-positive
     # wall). black (format), isort (import order) and mypy (types) are unchanged.
-    tools = [
-        ("mypy " + " ".join(files), "mypy (static typing)"),
-        ("ruff check " + " ".join(files), "ruff (lint: pycodestyle/pyflakes)"),
-        ("bandit -r . -c", "bandit (security scan)"),
-        ("black --check --diff " + " ".join(files), "black (code format)"),
-        ("isort --check-only " + " ".join(files), "isort (import order)"),
-        ("coverage run -m pytest", "pytest with coverage"),
-        ("coverage report -m", "coverage summary"),
+    tools: list[tuple[list[str], str]] = [
+        (["mypy", *files], "mypy (static typing)"),
+        (["ruff", "check", *files], "ruff (lint: pycodestyle/pyflakes)"),
+        (["bandit", "-r", ".", "-c"], "bandit (security scan)"),
+        (["black", "--check", "--diff", *files], "black (code format)"),
+        (["isort", "--check-only", "--diff", *files], "isort (import order)"),
+        (["coverage", "run", "-m", "pytest"], "pytest with coverage"),
+        (["coverage", "report", "-m"], "coverage summary"),
     ]
     for cmd, desc in tools:
         run_cmd(cmd, desc, use_pipenv=use_pipenv)

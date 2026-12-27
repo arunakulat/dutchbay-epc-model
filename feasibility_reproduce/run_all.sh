@@ -4,10 +4,10 @@
 # Uses ONLY the repo .venv. No network (ERA5/GIS results are shipped in cache/).
 # Every step is also documented, command-by-command, in HOWTO.md.
 # =============================================================================
-set -uo pipefail
+set -euo pipefail
 KIT="$(cd "$(dirname "$0")" && pwd)"
 REPO="$(cd "$KIT/.." && pwd)"
-PY="$REPO/.venv/bin/python"
+PY="${DUTCHBAY_VENV:-$REPO/.venv}/bin/python"
 CFG="scenarios/dutchbay_lendercase_2025Q4.yaml"
 OUT="$KIT/_run_out"; mkdir -p "$OUT"
 cd "$REPO"

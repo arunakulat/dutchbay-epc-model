@@ -172,7 +172,7 @@ def check_eof_markers(repo_root: Path) -> list[str]:
 
 def main() -> int:
     """Run all structure checks."""
-    repo_root = Path(__file__).parent.parent
+    repo_root = Path(__file__).resolve().parents[2]
 
     print("🔍 Running CI Structure Checks...")
     print(f"   Repository: {repo_root}\n")

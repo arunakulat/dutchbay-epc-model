@@ -92,4 +92,6 @@ def test_non_finite_lcos_is_not_comparable() -> None:
 def test_advisory_is_json_serialisable() -> None:
     """The advisory dict round-trips through JSON for the report-pack surfaces."""
     for value in (180.0, 89.0, None):
-        json.dumps(lcos_benchmark(value))  # raises if any field is non-serialisable
+        payload = lcos_benchmark(value)
+        encoded = json.dumps(payload, allow_nan=False)
+        assert json.loads(encoded) == payload

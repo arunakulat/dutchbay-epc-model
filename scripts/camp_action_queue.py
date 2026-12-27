@@ -18,6 +18,7 @@ import math
 import os
 import plistlib
 import re
+import shutil
 import signal
 import sqlite3
 import stat
@@ -1862,11 +1863,28 @@ def work_once(queue: Queue, executor: Executor, current: Any) -> str:
         return str(result["status"])
 
 
+def _default_gh_executable() -> str:
+    override = os.environ.get("DUTCHBAY_GH_EXECUTABLE", "").strip()
+    if override:
+        return override
+    search_path = os.pathsep.join(
+        p
+        for p in (
+            os.environ.get("PATH", ""),
+            os.defpath,
+            "/opt/homebrew/bin",
+            "/usr/local/bin",
+        )
+        if p
+    )
+    return shutil.which("gh", path=search_path) or "gh"
+
+
 def gh_get(path: str) -> Json:
     # Only fixed validated GitHub endpoints; no shell, writes or ambient host.
     raw = subprocess.check_output(
         [
-            "/opt/homebrew/bin/gh",
+            _default_gh_executable(),
             "api",
             "--hostname",
             "github.com",

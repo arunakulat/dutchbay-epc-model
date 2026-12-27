@@ -181,8 +181,9 @@ class TestMCEngineNoToyFallback:
         """
         result = MonteCarloEngine(lendercase_config, seed=42).run(n_trials=100)
 
-        if "project_irr" not in result.summary:
-            pytest.skip("project_irr not in summary — toy fallback still active")
+        assert (
+            "project_irr" in result.summary
+        ), "project_irr missing from summary — toy fallback or trial failure active"
 
         irr_stats = result.summary["project_irr"]
         assert (
@@ -213,8 +214,9 @@ class TestMCEngineNoToyFallback:
         r2 = MonteCarloEngine(lendercase_config, seed=2).run(n_trials=50)
         irr1 = r1.summary.get("project_irr", {}).get("mean")
         irr2 = r2.summary.get("project_irr", {}).get("mean")
-        if irr1 is None or irr2 is None:
-            pytest.skip("project_irr not in summary")
+        assert (
+            irr1 is not None and irr2 is not None
+        ), "project_irr missing from summary across seed runs"
         assert irr1 != irr2, "Different seeds produced identical IRR means"
 
 

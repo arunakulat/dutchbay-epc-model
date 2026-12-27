@@ -56,14 +56,20 @@ def digest(data: bytes) -> str:
 def safe_external(path: Path) -> Path:
     path = path.absolute()
     require(path.parent.is_dir(), "receipt parent missing")
+    require(not path.is_symlink(), "symlink receipt path")
     require(
-        not any(p.is_symlink() for p in (path, *path.parents)), "symlink receipt path"
+        all(
+            not p.is_symlink() or ready.is_trusted_os_symlink_ancestor(p)
+            for p in path.parents
+        ),
+        "symlink receipt path",
     )
+    resolved = path.resolve()
     require(
-        not any((p / ".git").exists() for p in path.parents),
+        not any((p / ".git").exists() for p in (*path.parents, *resolved.parents)),
         "receipt must be outside Git worktrees",
     )
-    return path
+    return resolved
 
 
 def evidence_file(directory: Path, name: str) -> Path:

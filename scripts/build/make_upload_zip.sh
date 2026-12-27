@@ -23,8 +23,8 @@ add_extra() {
     echo "• adding extra: $rel"
     # Ensure directory exists in DEST, then copy
     if [ -d "$rel" ]; then
-      mkdir -p "${DEST}/$(dirname "$rel")"
-      rsync -a --delete "$rel" "${DEST}/$(dirname "$rel")/../" >/dev/null 2>&1 || true
+      mkdir -p "${DEST}/$rel"
+      rsync -a --delete "$rel/" "${DEST}/$rel/"
     else
       mkdir -p "${DEST}/$(dirname "$rel")"
       cp -f "$rel" "${DEST}/$rel"

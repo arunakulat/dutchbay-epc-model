@@ -48,14 +48,14 @@ def _schema_paths() -> List[Path]:
     # optional code-level hint
     try:
         from dutchbay_v13 import schema as _schema_mod
-
+    except ImportError:
+        _schema_mod = None
+    if _schema_mod is not None:
         extra = getattr(_schema_mod, "EXTRA_SCHEMA_PATHS", [])
         for p in extra or []:
             pp = Path(p).expanduser().resolve()
             if pp.exists():
                 paths.append(pp)
-    except Exception:
-        pass
 
     # optional env override
     env = os.environ.get("EXTRA_SCHEMA_PATHS")
@@ -90,9 +90,9 @@ def _load_yaml_file(path: Pathish) -> Dict[str, Any]:
         return data
 
 
-def _load_financing_schema() -> Optional[Dict[str, Any]]:
+def _load_financing_schema(strict: bool = True) -> Optional[Dict[str, Any]]:
     """
-    Best-effort: load financing_terms.schema.yaml if found in any schema path.
+    Load financing_terms.schema.yaml if found in any schema path.
     """
     names = {"financing_terms.schema.yaml", "Financing_Terms.schema.yaml"}
     for base in _schema_paths():
@@ -101,8 +101,11 @@ def _load_financing_schema() -> Optional[Dict[str, Any]]:
             if cand.exists():
                 try:
                     return _load_yaml_file(cand)
-                except Exception:
-                    # ignore corrupted schema; fall back to lightweight check
+                except Exception as exc:
+                    if strict:
+                        raise RuntimeError(
+                            f"Corrupted financing schema at {cand}: {exc}"
+                        ) from exc
                     return None
     return None
 
@@ -208,18 +211,14 @@ def validate_params_dict(
     RELAXED tolerates harmless extras.
     If jsonschema is present and a schema is found, we validate with it; otherwise we do a lightweight check.
     """
-    vm = (mode or os.environ.get("VALIDATION_MODE") or "relaxed").strip().lower()
+    vm = (mode or os.environ.get("VALIDATION_MODE") or "strict").strip().lower()
+    if vm not in {"strict", "relaxed"}:
+        raise ValueError(f"Unsupported validation mode: {vm!r}")
     strict = vm == "strict"
 
-    schema = _load_financing_schema() if jsonschema is not None else None
+    schema = _load_financing_schema(strict=strict) if jsonschema is not None else None
     if schema and jsonschema is not None:
-        try:
-            jsonschema.validate(instance=d, schema=schema)
-        except Exception:
-            if not strict:
-                # In relaxed mode, only re-raise structural errors; unknown fields are allowed.
-                raise
-            raise
+        jsonschema.validate(instance=d, schema=schema)
     else:
         _lightweight_financing_check(d, strict=strict)
 
@@ -238,7 +237,7 @@ def _cli() -> int:
         "--mode",
         choices=["strict", "relaxed"],
         default=None,
-        help="Override validation mode (default: env VALIDATION_MODE or relaxed).",
+        help="Override validation mode (default: env VALIDATION_MODE or strict).",
     )
     args = ap.parse_args()
 

@@ -288,36 +288,6 @@ def test_import_speed_baseline():
     assert result.returncode == 0, f"import-speed probe failed:\n{result.stderr}"
 
 
-# =============================================================================
-# Metadata (for CI reporting)
-# =============================================================================
-
-
-def test_smoke_test_coverage():
-    """Document what this test suite covers.
-
-    This is a meta-test that just prints coverage info.
-    Useful for CI logs and documentation.
-    """
-    coverage_report = """
-    Import Smoke Test Coverage:
-      ✅ analytics (root package)
-      ✅ analytics.contracts_v14 (type system)
-      ✅ analytics.fx.integrate_fx_into_scenario_result (P0 circular import fix)
-      ✅ analytics.mc.engine (Monte Carlo)
-      ✅ analytics.sensitivity.engine (sensitivity analysis)
-      ✅ analytics.sensitivity.optimizer (Pareto)
-      ✅ analytics.sensitivity_pareto (legacy shim, P0-2 fix)
-      ✅ Cross-module imports (circular dep detection)
-      ✅ Import performance baseline (<2s)
-    
-    Total modules tested: 8+
-    P0 fixes validated: 2 (FX circular import, pareto shim)
-    """
-    print(coverage_report)
-    assert True  # Always passes, just for documentation
-
-
 if __name__ == "__main__":
     # Allow running directly for quick local validation
     pytest.main([__file__, "-v", "--tb=short"])

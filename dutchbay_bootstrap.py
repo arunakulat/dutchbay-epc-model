@@ -14,22 +14,6 @@ from dutchbay_environment import (
     validate_environment,
 )
 
-# --------------------------------------------------------------------------
-# Import-time debug – kept ON on purpose for future troubleshooting
-# --------------------------------------------------------------------------
-try:
-    _DbgPath = Path
-except NameError:  # pragma: no cover - ultra defensive
-    from pathlib import Path as _DbgPath
-
-print(">>> dutchbay_bootstrap.py: module imported")
-try:
-    print("Current working directory:", _DbgPath.cwd())
-    print("Resolved bootstrap file:", _DbgPath(__file__).resolve())
-except Exception as _exc:  # pragma: no cover - path edge cases
-    print("Warning: bootstrap import debug failed:", _exc)
-del _DbgPath
-
 logger = logging.getLogger(__name__)
 
 """

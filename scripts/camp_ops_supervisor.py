@@ -13,6 +13,7 @@ import json
 import math
 import os
 import re
+import shutil
 import signal
 import sqlite3
 import stat
@@ -1060,15 +1061,33 @@ class Supervisor:
         return {"status": "WAIT_SCOPE_RECONCILIATION", "reviewed": reviewed}
 
 
+def _default_gh_executable() -> str:
+    override = os.environ.get("DUTCHBAY_GH_EXECUTABLE", "").strip()
+    if override:
+        return override
+    search_path = os.pathsep.join(
+        p
+        for p in (
+            os.environ.get("PATH", ""),
+            os.defpath,
+            "/opt/homebrew/bin",
+            "/usr/local/bin",
+        )
+        if p
+    )
+    return shutil.which("gh", path=search_path) or "gh"
+
+
 def queue_snapshot() -> Json:
     """Read-only observations, never merge eligibility or acceptance."""
     repos: Json = {}
+    gh_bin = _default_gh_executable()
     for repo in ("arunakulat/dutchbay-epc-model", "arunakulat/DutchBay_RAG"):
 
         def main_ref(repository: str) -> str:
             code, raw = run_process(
                 [
-                    "/opt/homebrew/bin/gh",
+                    gh_bin,
                     "api",
                     "--method",
                     "GET",
@@ -1086,7 +1105,7 @@ def queue_snapshot() -> Json:
         before = main_ref(repo)
         code, raw = run_process(
             [
-                "/opt/homebrew/bin/gh",
+                gh_bin,
                 "pr",
                 "list",
                 "-R",

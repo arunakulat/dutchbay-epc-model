@@ -69,6 +69,7 @@ CANONICAL_CLIS = [
     "run_scenario_analytics_v14.py",
     "analytics/cli/cli_sensitivity_hydra.py",
     "analytics/cli/cli_monte_carlo_hydra.py",
+    "analytics/cli/cli_capital_structure_optimize_hydra.py",
 ]
 
 # Legacy CLIs (MUST have DEPRECATED warning, allowed argparse until Sprint 18)
@@ -301,30 +302,12 @@ def test_canonical_clis_print_json(cli_path):
 # ═════════════════════════════════════════════════════════════════════════════
 
 
-def test_documentation():
-    """Document the canonical CLI list for reference.
-
-    This test always passes but prints useful information.
-    """
-    print("\n" + "=" * 80)
-    print("CANONICAL CLIS (Hydra-only):")
+def test_canonical_and_legacy_cli_registries_are_valid():
+    """Verify CANONICAL_CLIS and LEGACY_CLIS are disjoint and exist on disk."""
+    assert len(CANONICAL_CLIS) == len(set(CANONICAL_CLIS))
+    assert set(CANONICAL_CLIS).isdisjoint(LEGACY_CLIS)
     for cli in CANONICAL_CLIS:
-        status = "✅" if Path(cli).exists() else "❌"
-        print(f"  {status} {cli}")
-
-    print("\nLEGACY CLIS (Deprecated):")
-    for cli in LEGACY_CLIS:
-        status = "⚠️" if Path(cli).exists() else "✅ (removed)"
-        print(f"  {status} {cli}")
-
-    print("\nGWTF POLICY:")
-    print("  - R3: All canonical CLIs must use @hydra.main")
-    print("  - CLI-01: Hydra architecture required")
-    print("  - CLI-03: JSON-first outputs")
-    print("  - R25: Clean structure (no duplicates)")
-    print("=" * 80)
-
-    assert True, "Documentation printed"
+        assert (REPO_ROOT / cli).is_file(), f"Missing canonical CLI: {cli}"
 
 
 def test_retired_dsgcccg_acronym_absent_from_code_and_tests() -> None:
