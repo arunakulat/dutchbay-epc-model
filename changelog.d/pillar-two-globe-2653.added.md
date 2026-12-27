@@ -1,1 +1,0 @@
-- Added default-off, KPI-neutral OECD BEPS Pillar Two (15% GloBE / QDMTT) top-up tax overlay (`config/finance/pillar_two_defaults.yaml`, `finance.pillar_two_globe`) with sealed `TaxScheduleResult` bridging (#2653). No existing scenario output, tax, IRR, DSCR, NPV, or covenant logic changes.
