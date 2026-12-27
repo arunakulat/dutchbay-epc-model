@@ -1017,6 +1017,118 @@
         "min_dscr": 0.0
       }
     },
+    "scenarios/dutchbay_wind_bess_2026.yaml": {
+      "cases": {
+        "base": {
+          "avg_dscr": 1.3211215449427596,
+          "llcr": 1.9160235279153912,
+          "min_dscr": 1.3
+        },
+        "ratio_method": {
+          "avg_dscr": 1.143289599398382,
+          "llcr": 1.660008823981981,
+          "min_dscr": 1.1211766062466773
+        },
+        "recomputed": {
+          "avg_dscr": 1.1427019499532949,
+          "llcr": 1.6993016455445318,
+          "min_dscr": 1.1202084584814223
+        },
+        "recomputed_own_debt_tax": {
+          "avg_dscr": 1.1427019499532949,
+          "llcr": 1.689623605822477,
+          "min_dscr": 1.1202084584814223
+        },
+        "sizing_downside": {
+          "avg_dscr": 1.0454979356052843,
+          "binds_gearing": false,
+          "factor": 0.8,
+          "llcr": 1.5192236361660056,
+          "min_dscr": 1.0228397346191793,
+          "source": "flat_factor"
+        }
+      },
+      "dscr_by_operating_year": [
+        {
+          "base": 1.300290321143493,
+          "operating_year": 1,
+          "ratio_method": 1.1214078886000285,
+          "recomputed": 1.120290763894829,
+          "sizing_downside": 1.0230385509187028
+        },
+        {
+          "base": 1.3,
+          "operating_year": 2,
+          "ratio_method": 1.1211766062466773,
+          "recomputed": 1.1202084584814223,
+          "sizing_downside": 1.0228397346191793
+        },
+        {
+          "base": 1.3000000000000003,
+          "operating_year": 3,
+          "ratio_method": 1.1223914133830393,
+          "recomputed": 1.121577964750146,
+          "sizing_downside": 1.0247225770215833
+        },
+        {
+          "base": 1.3,
+          "operating_year": 4,
+          "ratio_method": 1.1237247835271935,
+          "recomputed": 1.1230649729663196,
+          "sizing_downside": 1.0267891814811452
+        },
+        {
+          "base": 1.3,
+          "operating_year": 5,
+          "ratio_method": 1.1251860690023572,
+          "recomputed": 1.124678554569924,
+          "sizing_downside": 1.0290540432623294
+        },
+        {
+          "base": 1.3,
+          "operating_year": 6,
+          "ratio_method": 1.1267848828378375,
+          "recomputed": 1.126428008551021,
+          "sizing_downside": 1.0315320617007198
+        },
+        {
+          "base": 1.3,
+          "operating_year": 7,
+          "ratio_method": 1.1285309945891981,
+          "recomputed": 1.1283227557521327,
+          "sizing_downside": 1.034238378733598
+        },
+        {
+          "base": 1.4686820383985824,
+          "operating_year": 8,
+          "ratio_method": 1.277114157000725,
+          "recomputed": 1.2770441206605652,
+          "sizing_downside": 1.1717689571050156
+        }
+      ],
+      "label": "Modelled 1-year exceedance (P90) on the scenario's own resource basis, against the base case's committed debt and taxed on its interest. Not a lender P90 claim and not the dscr_p90 KPI. Annual figures only. Sizing, inputs and KPIs are unchanged (#1836).",
+      "llcr_discount_rate": 0.10178143097234377,
+      "net_aep_p50_gwh": 433.2,
+      "net_aep_p90_gwh": 377.3,
+      "p90_over_p50": 0.870960295475531,
+      "recomputed_minus_ratio": {
+        "avg_dscr": -0.0005876494450871572,
+        "llcr": 0.03929282156255076,
+        "min_dscr": -0.0009681477652550008
+      },
+      "recomputed_minus_sizing_downside": {
+        "avg_dscr": 0.09720401434801063,
+        "llcr": 0.18007800937852614,
+        "min_dscr": 0.09736872386224293
+      },
+      "scenario_sha256": "5fe7462c8e337bf8282196f533fd0018537723d6b1957c092809ca2f8efb49de",
+      "status": "ok",
+      "tax_rebase_effect": {
+        "avg_dscr": 0.0,
+        "llcr": 0.009678039722054832,
+        "min_dscr": 0.0
+      }
+    },
     "scenarios/kalpitiya_lendercase_160m_fitted.yaml": {
       "cases": {
         "base": {
