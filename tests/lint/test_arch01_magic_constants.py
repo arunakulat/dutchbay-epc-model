@@ -429,3 +429,25 @@ def test_scanner_ignores_gitignored_and_local_excluded_files_but_catches_tracked
     (wt / "camp_mqm.py").write_text("UNTRACKED_MQM_CONST = 0.42\n", encoding="utf-8")
     wt_hits = arch01.scan(wt)
     assert {h.path for h in wt_hits} == {"analytics/tracked.py"}
+
+
+def test_baseline_total_and_inventory_table_match_exactly() -> None:
+    """Committed baseline.json and arch01_inventory.md agree on total and every file count."""
+    import json
+    import re
+
+    raw = json.loads(arch01.BASELINE.read_text(encoding="utf-8"))
+    entries = arch01.load_baseline()
+    per_file_expected = {path: sum(counts.values()) for path, counts in entries.items()}
+    assert raw["total"] == sum(per_file_expected.values())
+    for path in entries:
+        assert (arch01.ROOT / path).is_file(), f"baselined path missing on disk: {path}"
+
+    inv_text = (arch01.ROOT / "docs" / "governance" / "arch01_inventory.md").read_text(
+        encoding="utf-8"
+    )
+    table_rows = dict(
+        (m.group(1), int(m.group(2)))
+        for m in re.finditer(r"^\| `([^`]+)` \| (\d+) \|$", inv_text, re.MULTILINE)
+    )
+    assert table_rows == per_file_expected

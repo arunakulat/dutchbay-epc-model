@@ -62,7 +62,10 @@ def index_digest(root: Path) -> str:
     return hashlib.sha256(b"\0".join(records) + b"\0").hexdigest()
 
 
-def _hex(value: Any, length: int = 64) -> bool:
+def _hex(
+    value: Any,
+    length: int = 64,  # arch01: SHA-256 hex digest character length
+) -> bool:
     return (
         isinstance(value, str)
         and re.fullmatch(f"[0-9a-f]{{{length}}}", value) is not None
@@ -147,7 +150,10 @@ def load_manifest(path: Path) -> dict[str, Any]:
 
 
 def allocate_engineering_shards(
-    nodes: set[str], weights: dict[str, float], groups: list[set[str]], count: int = 8
+    nodes: set[str],
+    weights: dict[str, float],
+    groups: list[set[str]],
+    count: int = 8,  # arch01: default CI shard count
 ) -> list[list[str]]:
     """LPT on explicit fixture-sharing units, otherwise individual nodes.
 

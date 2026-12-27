@@ -22,10 +22,10 @@ from . import backup, launch, recovery
 from .config import Config, private_dir
 
 KINDS = ("CREATED", "EDITED", "DELETED_OR_HIDDEN", "ANCHOR_MISSING")
-ACK_WARN = 180
-ACK_ESCALATE = 600
-COOLDOWN = 1800
-STALE = 90
+ACK_WARN = 180  # arch01: operational watchdog ack warning threshold (seconds)
+ACK_ESCALATE = 600  # arch01: operational watchdog ack escalation threshold (seconds)
+COOLDOWN = 1800  # arch01: operational watchdog alert cooldown (seconds)
+STALE = 90  # arch01: operational watchdog lease stale threshold (seconds)
 
 
 def snapshot(cfg: Config, now: float) -> dict[str, Any]:
@@ -242,8 +242,8 @@ def alert_decisions(
     return {k: v for k, v in history.items() if k in conditions}, messages
 
 
-DIALOG_EXPIRY = 60
-DIALOG_TIMEOUT = 70
+DIALOG_EXPIRY = 60  # arch01: operational desktop dialog display expiry (seconds)
+DIALOG_TIMEOUT = 70  # arch01: operational osascript dialog subprocess timeout (seconds)
 DISMISS = "Dismiss"
 # Only fixed service-health conditions can cause a desktop interruption.
 # Role ACK delays remain in the structured role-specific status and log.
@@ -312,7 +312,11 @@ def run(cfg: Config, no_notify: bool) -> int:
         for name in ("watchdog.log", "watchdog.log.1", "watchdog.log.2")
     ):
         raise ValueError("watchdog log symlink")
-    handler = RotatingFileHandler(root / "watchdog.log", maxBytes=262144, backupCount=2)
+    handler = RotatingFileHandler(
+        root / "watchdog.log",
+        maxBytes=262144,  # arch01: operational 256 KiB rotating log cap
+        backupCount=2,
+    )
     handler.setFormatter(logging.Formatter("%(asctime)s %(message)s"))
     log.addHandler(handler)
     lock = os.open(

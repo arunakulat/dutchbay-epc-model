@@ -63,9 +63,9 @@ SCHEMA = "dutchbay.pysam_energy_crosscheck.v1"
 
 #: SAM's Weibull sum pairs each power-curve point with the probability of the bin
 #: ``(v - 0.125, v + 0.125]`` and so assumes a uniform 0.25 m/s curve.
-SAM_WEIBULL_BIN_MS = 0.25
+SAM_WEIBULL_BIN_MS = 0.25  # arch01: PySAM Weibull discretization bin width (m/s)
 #: Upper end of the resampled curve. Above the cut-out the curve is zero either way.
-SAM_GRID_TOP_MS = 40.0
+SAM_GRID_TOP_MS = 40.0  # arch01: PySAM power-curve upper wind speed bound (m/s)
 
 #: Each declared loss and the PySAM input it maps to. ``True`` marks an availability,
 #: which the scenario declares as the share available, so its loss is ``100 - value``.

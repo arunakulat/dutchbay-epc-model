@@ -50,7 +50,9 @@ CANARIES: Final[Mapping[str, tuple[str, frozenset[str]]]] = {
 
 #: pip-audit's exit status when it found at least one vulnerability. Any other status means
 #: it found nothing or did not finish, and neither is a detection.
-FOUND_EXIT: Final[int] = 1
+FOUND_EXIT: Final[int] = (
+    1  # arch01: pip-audit CLI exit code when vulnerabilities are found
+)
 
 
 def canary_requirements() -> str:

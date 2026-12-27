@@ -68,7 +68,9 @@ class Binding(StrictRecord):
 
 class BindingRegister(StrictRecord):
     schema_id: Literal["dutchbay.runtime-field-source-binding.v1"]
-    bindings: list[Binding] = Field(min_length=1, max_length=50000)
+    bindings: list[Binding] = Field(
+        min_length=1, max_length=50000  # arch01: operational binding register row cap
+    )
 
 
 def _require(ok: bool, message: str) -> None:
@@ -169,7 +171,11 @@ def verify_field_source_bindings(
         return stamp
 
     rows = _read(review, expected.review_sha256)
-    _require(isinstance(rows, list) and 0 < len(rows) <= 50000, "invalid review census")
+    _require(
+        isinstance(rows, list)
+        and 0 < len(rows) <= 50000,  # arch01: operational review census row cap
+        "invalid review census",
+    )
     observed: dict[tuple[str, str], dict[str, Any]] = {}
     all_keys: set[tuple[str, str]] = set()
     for raw in rows:

@@ -33,7 +33,7 @@ else:
 
 LIST_PATH = Path(__file__).with_name("quick_test_set.txt")
 #: A test function with a case slower than this on a hosted runner is left to the full suite.
-SLOW_SECONDS = 10.0
+SLOW_SECONDS = 10.0  # arch01: CI runner threshold for splitting slow tests from quick set (seconds)
 
 
 def test_function(nodeid: str) -> str:

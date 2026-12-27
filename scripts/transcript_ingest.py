@@ -14,10 +14,10 @@ from dataclasses import dataclass
 from typing import Any, Literal
 
 MAX_BYTES = 16 * 1024 * 1024
-MAX_CONVERSATIONS = 2000
+MAX_CONVERSATIONS = 2000  # arch01: operational transcript ingest conversation cap
 MAX_NODES = 100_000
 MAX_TEXT = 1_000_000
-MAX_DEPTH = 64
+MAX_DEPTH = 64  # arch01: operational JSON traversal recursion depth cap
 _ID = re.compile(r"[A-Za-z0-9_.:-]{1,256}")
 
 

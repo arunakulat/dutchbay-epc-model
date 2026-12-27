@@ -87,7 +87,7 @@ _REPO_ROOT = Path(__file__).resolve().parents[1]
 #: Reference (non-leap) calendar year for the clear-sky shape. A fixed constant keeps the
 #: producer reproducible (``Date.now`` is unavailable / would break regression pins); it is
 #: only a calendar template — the energy is set by ``annual_ghi_kwh_m2``, not by the year.
-_REFERENCE_YEAR = 2021
+_REFERENCE_YEAR = 2021  # arch01: fixed non-leap 8760-h calendar template year for pvlib timestamp alignment
 _HOURS_PER_YEAR = 8760.0
 
 _DEFAULTS_PATH = _REPO_ROOT / "config" / "defaults.yaml"

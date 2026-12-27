@@ -29,7 +29,7 @@ from typing import Any
 import yaml
 
 FORMAT = "qualification-replay-receipt-v1"
-MANIFEST_VERSION = 1
+MANIFEST_VERSION = 1  # arch01: replay manifest schema version
 DEFAULT_MANIFEST = Path("config/qualification/replay_manifest.yaml")
 
 

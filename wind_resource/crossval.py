@@ -319,7 +319,7 @@ def fetch_merra2_series(
     end_year: int,
     *,
     ws_column: str,
-    timeout_s: float = 60.0,
+    timeout_s: float = 60.0,  # arch01: default HTTP API fetch timeout for NASA POWER (seconds)
 ) -> pd.DataFrame:
     """Fetch a MERRA-2-derived hourly wind-speed series for a point (no-auth NASA POWER).
 

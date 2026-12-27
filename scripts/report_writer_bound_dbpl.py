@@ -38,8 +38,8 @@ from app.reports.dbpl import render_dbpl_pdf
 # Technical input/serialization limits only; no project/model inputs.
 _MAX_FILE = 64 * 1024 * 1024
 _MAX_TOTAL = 256 * 1024 * 1024
-_MAX_PIXELS = 40_000_000
-_EDGE_TOL_PT = 0.5
+_MAX_PIXELS = 40_000_000  # arch01: operational image decompression-bomb pixel cap
+_EDGE_TOL_PT = 0.5  # arch01: PDF point rounding tolerance (0.5 pt)
 _SHA = r"^[0-9a-f]{64}$"
 _PART_ID = r"^[A-Za-z][A-Za-z0-9_-]{0,79}$"
 
@@ -404,7 +404,10 @@ def _figure_image(block: FigureBlock) -> str:
                 image.width > 0
                 and image.height > 0
                 and image.width * image.height <= _MAX_PIXELS
-                and getattr(image, "n_frames", 1) == 1,
+                and getattr(
+                    image, "n_frames", 1
+                )  # arch01: single-frame raster invariant
+                == 1,
                 "figure geometry or frame count outside supported profile",
             )
             image.verify()

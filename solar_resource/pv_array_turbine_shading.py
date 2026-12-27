@@ -444,7 +444,9 @@ def table_shading(
 #: sizing run revisits the same few packings for every PV and BESS size it tries).
 _STEPS_CACHE: Dict[Tuple[Any, ...], Any] = {}
 _SHADING_CACHE: "OrderedDict[Tuple[Any, ...], TableShading]" = OrderedDict()
-_SHADING_CACHE_SIZE = 16
+_SHADING_CACHE_SIZE = (
+    16  # arch01: in-memory LRU cache capacity for shading table lookups
+)
 
 
 @dataclass(frozen=True)

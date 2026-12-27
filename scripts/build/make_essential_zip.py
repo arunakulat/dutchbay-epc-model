@@ -29,7 +29,7 @@ def iter_essential_files(root: Path) -> Iterator[Path]:
 
     INCLUDE_EXTS = {".py", ".yaml", ".yml", ".toml", ".ini", ".txt", ".md", ".json"}
 
-    MAX_FILE_SIZE = 500_000  # 500 KB - skip large CSVs/Excel
+    MAX_FILE_SIZE = 500_000  # arch01: operational archive single-file size cap (500 KB)
 
     for current_root, dirs, files in os.walk(root):
         current_path = Path(current_root)

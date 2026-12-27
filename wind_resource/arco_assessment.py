@@ -45,8 +45,12 @@ logger = logging.getLogger(__name__)
 
 # Physical ERA5-product constants (the dataset ships 10 m and 100 m winds); these are
 # NOT site identity, so they carry standard defaults rather than being required config.
-_ERA5_REF_HEIGHT_LOW_M = 10.0
-_ERA5_REF_HEIGHT_HIGH_M = 100.0
+_ERA5_REF_HEIGHT_LOW_M = (
+    10.0  # arch01: fixed ECMWF ERA5 10 m wind product output height (m)
+)
+_ERA5_REF_HEIGHT_HIGH_M = (
+    100.0  # arch01: fixed ECMWF ERA5 100 m wind product output height (m)
+)
 _DEFAULT_DRIFT_TOLERANCE_PCT = 5.0
 
 

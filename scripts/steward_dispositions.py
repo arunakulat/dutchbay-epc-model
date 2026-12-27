@@ -74,8 +74,8 @@ LANES = {
     RESTRICTED: steward_registry.PRIVATE_TRACKERS,
 }
 CURSOR = "semantic_event_cursor_v1"
-LOCK_WAIT = 20.0  # seconds; ingest holds the lock for a moment on each cycle
-BATCH = 100  # the recorder takes at most this many in one transaction
+LOCK_WAIT = 20.0  # arch01: operational SQLite lock wait timeout (seconds)
+BATCH = 100  # arch01: operational SQLite transaction batch size
 MIN_REASON, MIN_ACTION = 35, 12  # the recorder's own minimum lengths
 OPEN, SUPERSEDED = "REVIEWED_OPEN", "REVIEWED_SUPERSEDED"
 STATES = frozenset(

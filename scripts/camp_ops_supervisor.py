@@ -102,7 +102,11 @@ class StopFlag:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 return
-            time.sleep(min(0.25, remaining))
+            time.sleep(
+                min(
+                    0.25, remaining
+                )  # arch01: operational stop-signal poll interval (s)
+            )
 
 
 STOP = StopFlag()
@@ -134,7 +138,7 @@ def cycle_now() -> str:
 
 def strict_json(raw: bytes | str) -> Any:
     """Bounded, unambiguous JSON for evidence and controller inputs."""
-    if len(raw) > 16_777_216:
+    if len(raw) > 16_777_216:  # arch01: operational 16 MiB byte limit on JSON payload
         raise Blocked("JSON input exceeds bound")
 
     def pairs(items: list[tuple[str, Any]]) -> Json:
@@ -462,7 +466,9 @@ def run_process(command: list[str], timeout: int) -> tuple[int, bytes]:
                 if remaining <= 0:
                     raise Blocked("command timeout; inspect controller checkpoint")
                 try:
-                    stdout, _ = process.communicate(timeout=min(0.25, remaining))
+                    stdout, _ = process.communicate(
+                        timeout=min(0.25, remaining)  # arch01: pipe poll interval (s)
+                    )
                 except subprocess.TimeoutExpired:
                     continue
                 if STOP.is_set():

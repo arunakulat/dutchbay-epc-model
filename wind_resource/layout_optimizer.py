@@ -67,8 +67,12 @@ logger = logging.getLogger(__name__)
 # never affect an economic headline.
 
 _DEFAULT_CONSTRAINT_TOLERANCE_M = 1.0
-_MAX_GRID_POINTS = 40_000
-_MAX_REJECTION_SAMPLES = 20_000
+_MAX_GRID_POINTS = (
+    40_000  # arch01: operational memory/runtime cap on layout candidate grid points
+)
+_MAX_REJECTION_SAMPLES = (
+    20_000  # arch01: operational runtime cap on layout rejection sampling
+)
 # Numerical tolerances of the hourly solver's order check, not model inputs: a relative
 # deficit this small is rounding error, and a distance this small is a tie.
 _UNORDERED_WAKE_TOL = 1e-12
@@ -538,10 +542,16 @@ def _smart_start_grid(
         _polygon_area(np.asarray(ez, dtype=float)) for ez in exclusion_zones
     )
     buildable_area = max(0.0, poly_area - excl_area)
-    fill_ratio = max(0.02, min(1.0, buildable_area / max(bbox_area, 1e-9)))
+    fill_ratio = max(
+        0.02,  # arch01: numerical clamping bound for grid density estimation
+        min(1.0, buildable_area / max(bbox_area, 1e-9)),
+    )
 
     total_grid = min(_MAX_GRID_POINTS, int(np.ceil(target_points / fill_ratio)))
-    aspect = max(0.1, min(10.0, dx / dy))
+    aspect = max(
+        0.1,  # arch01: numerical aspect-ratio clamping bound for grid sizing
+        min(10.0, dx / dy),
+    )
     nx = max(base_pts, int(np.ceil(np.sqrt(total_grid * aspect))))
     ny = max(base_pts, int(np.ceil(np.sqrt(total_grid / aspect))))
     if nx * ny > _MAX_GRID_POINTS:

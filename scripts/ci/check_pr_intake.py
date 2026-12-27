@@ -297,7 +297,7 @@ def evaluate(
 
 
 #: GitHub returns at most this many issue comments per page.
-_PAGE_SIZE = 100
+_PAGE_SIZE = 100  # arch01: GitHub REST API maximum items per page
 
 
 def _comment_pages(count: object) -> int:

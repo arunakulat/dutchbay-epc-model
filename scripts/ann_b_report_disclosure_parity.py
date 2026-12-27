@@ -50,7 +50,7 @@ SCHEMA: Literal["dutchbay.ann-b.report-disclosure-parity.v1"] = (
     "dutchbay.ann-b.report-disclosure-parity.v1"
 )
 _LIMIT = 64 * 1024 * 1024
-_MAX_PERIODS = 9999
+_MAX_PERIODS = 9999  # arch01: operational safety bound on parsed table period count
 
 
 @dataclass(frozen=True)

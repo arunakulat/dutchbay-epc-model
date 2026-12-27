@@ -15,7 +15,7 @@ from typing import Any
 
 Json = dict[str, Any]
 MAX_FILE = 128 * 1024 * 1024
-MAX_FILES = 20000
+MAX_FILES = 20000  # arch01: operational file-tree scan cap
 SOURCE_SUFFIX = (".py", ".sh", ".c", ".plist", ".py.txt", ".c.txt")
 SKIP_DIRS = frozenset(
     (".git", "__pycache__", ".venv", ".mypy_cache", ".pytest_cache", ".ruff_cache")

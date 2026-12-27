@@ -16,7 +16,7 @@ from collections.abc import Sequence
 from pathlib import Path
 
 # <sys/attr.h>: request the UUID of the volume that holds a path.
-_BITMAP_COUNT = 5
+_BITMAP_COUNT = 5  # arch01: macOS getattrlist(2) attrlist bitmapcount (sys/attr.h)
 _VOL_INFO, _VOL_UUID = 0x80000000, 0x00040000
 _SIZE = 4 + 16  # the reply's own length, then the UUID
 

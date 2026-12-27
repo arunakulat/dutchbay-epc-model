@@ -88,7 +88,7 @@ PACKAGES = (
 )
 BASELINE = ROOT / "config" / "arch01" / "baseline.json"
 #: Numbers below this are numerical tolerances.
-TOLERANCE = 1e-4
+TOLERANCE = 1e-4  # arch01: AST scanner numerical tolerance threshold
 #: Mapping methods that take a key and the value to use when the key is missing.
 LOOKUPS = frozenset({"get", "setdefault", "pop"})
 MARKER = re.compile(r"# arch01:\s*\S")
@@ -163,7 +163,10 @@ def _classify(value: float | int) -> Optional[str]:
     magnitude = abs(value)
     if isinstance(value, float) and TOLERANCE <= magnitude < 1 and magnitude != 0.5:
         return "rate"
-    if isinstance(value, int) and 2020 <= value <= 2070:
+    if (
+        isinstance(value, int)
+        and 2020 <= value <= 2070  # arch01: AST scanner calendar-year window
+    ):
         return "year"
     if magnitude >= 10_000 and magnitude not in POWERS_OF_TEN:
         if magnitude in UNIT_COUNTS:
