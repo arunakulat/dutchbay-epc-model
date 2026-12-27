@@ -60,13 +60,8 @@ GUARDED_ROOT_FILES = [
 
 # Legacy carve-outs: files that pre-date the rule and are explicitly frozen/deprecated.
 # Stored as repo-relative POSIX paths. Documented, not silent.
-ALLOWLIST: dict[str, str] = {
-    "analytics/cli/cli_sensitivity.py": (
-        "[LEGACY] DEPRECATED argparse sensitivity CLI (its docstring marks it R3 "
-        "VIOLATION / removal planned); superseded by "
-        "analytics/cli/cli_sensitivity_hydra.py. Frozen, not extended."
-    ),
-}
+# cli_sensitivity.py's argparse execution is now retired, so ALLOWLIST is empty.
+ALLOWLIST: dict[str, str] = {}
 
 
 # ═════════════════════════════════════════════════════════════════════════════
@@ -176,10 +171,8 @@ def _scan_argparse_users() -> Set[str]:
 def test_no_unlisted_argparse_in_canonical_paths() -> None:
     """No canonical v14 path imports argparse unless legacy-allowlisted (R3/ADD-02).
 
-    PASSES today: the sole argparse user in scope is the DEPRECATED
-    ``analytics/cli/cli_sensitivity.py``, which is on ALLOWLIST. FAILS the moment a
-    NEW ``import argparse`` lands in ``run_*_v14.py`` / ``finance/`` / ``analytics/`` /
-    ``dutchbay_v14chat/``.
+    FAILS the moment any ``import argparse`` lands in ``run_*_v14.py`` /
+    ``finance/`` / ``analytics/`` / ``dutchbay_v14chat/``.
     """
     unlisted = sorted(_scan_argparse_users() - set(ALLOWLIST))
     assert not unlisted, (

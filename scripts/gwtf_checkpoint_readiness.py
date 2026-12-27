@@ -205,17 +205,44 @@ def read_regular(path: Path) -> bytes:
         return stream.read()
 
 
+def is_trusted_os_symlink_ancestor(ancestor: Path) -> bool:
+    """Allow OS-managed macOS firmlinks/mount aliases above the workspace/target.
+
+    Specifically permits macOS root ``/private/*`` symlinks (``/tmp``, ``/var``,
+    ``/etc``) and user-home external volume mount aliases (direct children of
+    ``Path.home()`` resolving under ``/Volumes``), while rejecting any symlink
+    inside the workspace, temp subtree, or target directory tree.
+    """
+    if sys.platform != "darwin":
+        return False
+    resolved = ancestor.resolve()
+    if ancestor.parent == Path("/") and resolved == Path("/private") / ancestor.name:
+        return True
+    home = Path.home()
+    if ancestor.parent in (home, home.resolve()) and resolved.is_relative_to(
+        Path("/Volumes")
+    ):
+        return True
+    return False
+
+
 def external_path(path: Path) -> Path:
     path = path.absolute()
     require(path.parent.is_dir(), "external parent missing")
+    require(not path.is_symlink(), "symlink external path")
     require(
-        not any(p.is_symlink() for p in (path, *path.parents)), "symlink external path"
+        all(
+            not p.is_symlink() or is_trusted_os_symlink_ancestor(p)
+            for p in path.parents
+        ),
+        "symlink external path",
     )
+    resolved = path.resolve()
     require(
-        not any((p / ".git").exists() for p in path.parents),
+        not any((p / ".git").exists() for p in (*path.parents, *resolved.parents)),
         "external path must be outside Git worktrees",
     )
-    return path
+    return resolved
 
 
 def path_at(root: Path, name: str) -> Path:
@@ -230,13 +257,16 @@ def path_at(root: Path, name: str) -> Path:
         and rel.as_posix() == name,
         "unsafe path",
     )
-    path = root / rel
-    require(path.parent.resolve().is_relative_to(root), "path escapes worktree")
+    resolved_root = root.resolve()
+    path = resolved_root / rel
+    require(
+        path.parent.resolve().is_relative_to(resolved_root), "path escapes worktree"
+    )
     require(
         all(
             not p.is_symlink()
             for p in path.parents
-            if p != root and p.is_relative_to(root)
+            if p != resolved_root and p.is_relative_to(resolved_root)
         ),
         "symlink ancestor",
     )
@@ -569,8 +599,10 @@ def main() -> int:
                 and not any((p / ".git").exists() for p in path.parents),
                 "receipt must be outside Git worktrees",
             )
-            with path.open("x", encoding="utf-8") as out:
-                os.fchmod(out.fileno(), 0o600)
+            fd = os.open(
+                path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600
+            )
+            with os.fdopen(fd, "w", encoding="utf-8") as out:
                 json.dump(proof, out, sort_keys=True)
                 out.write("\n")
                 out.flush()

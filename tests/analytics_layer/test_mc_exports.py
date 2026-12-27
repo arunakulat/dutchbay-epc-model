@@ -146,13 +146,14 @@ class TestBuildLenderRiskTable:
 
     def test_build_lender_risk_table_basic(self):
         """Should build complete DataFrame with all required columns."""
+        rng = np.random.default_rng(42)
         result = MonteCarloResult(
             summary={},
             metadata={"n_trials": 100},
             trials={
-                "dscr_min": list(np.random.uniform(1.2, 1.6, 100)),
-                "project_irr": list(np.random.uniform(0.10, 0.18, 100)),
-                "llcr": list(np.random.uniform(1.3, 1.8, 100)),
+                "dscr_min": list(rng.uniform(1.2, 1.6, 100)),
+                "project_irr": list(rng.uniform(0.10, 0.18, 100)),
+                "llcr": list(rng.uniform(1.3, 1.8, 100)),
             },
         )
 
@@ -175,11 +176,12 @@ class TestBuildLenderRiskTable:
 
     def test_build_lender_risk_table_metric_mapping(self):
         """Should support custom metric name mapping."""
+        rng = np.random.default_rng(42)
         result = MonteCarloResult(
             summary={},
             metadata={},
             trials={
-                "custom_dscr": list(np.random.uniform(1.2, 1.6, 50)),
+                "custom_dscr": list(rng.uniform(1.2, 1.6, 50)),
             },
         )
 
@@ -191,12 +193,13 @@ class TestBuildLenderRiskTable:
 
     def test_build_lender_risk_table_ordering(self):
         """Metrics should be in lender-preferred order."""
+        rng = np.random.default_rng(42)
         result = MonteCarloResult(
             summary={},
             metadata={},
             trials={
-                "dscr_min": list(np.random.uniform(1.2, 1.6, 50)),
-                "llcr": list(np.random.uniform(1.3, 1.8, 50)),
+                "dscr_min": list(rng.uniform(1.2, 1.6, 50)),
+                "llcr": list(rng.uniform(1.3, 1.8, 50)),
             },
         )
 
@@ -258,11 +261,12 @@ class TestBuildCasperRiskBlocks:
 
     def test_build_casper_risk_blocks_structure(self):
         """Should return complete CASPER-ready payload."""
+        rng = np.random.default_rng(42)
         result = MonteCarloResult(
             summary={},
             metadata={"n_trials": 100},
             trials={
-                "dscr_min": list(np.random.uniform(1.2, 1.6, 100)),
+                "dscr_min": list(rng.uniform(1.2, 1.6, 100)),
             },
         )
 

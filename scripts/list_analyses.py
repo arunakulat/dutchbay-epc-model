@@ -11,6 +11,7 @@ Usage::
 from __future__ import annotations
 
 import json
+import os
 import sys
 from pathlib import Path
 from typing import Any, Mapping, Optional, Sequence
@@ -84,20 +85,29 @@ def _require_non_empty_str_list(
     return out
 
 
+def _is_trusted_os_symlink_ancestor(ancestor: Path) -> bool:
+    if sys.platform != "darwin":
+        return False
+    resolved = ancestor.resolve()
+    if ancestor.parent == Path("/") and resolved == Path("/private") / ancestor.name:
+        return True
+    home = Path.home()
+    if ancestor.parent in (home, home.resolve()) and resolved.is_relative_to(
+        Path("/Volumes")
+    ):
+        return True
+    return False
+
+
 def _check_safe_catalogue_path(path: Path) -> None:
     if path.is_symlink():
         raise ValueError(f"Refusing to read symlinked catalogue path: {path}")
     ancestor = path.parent
     while ancestor != ancestor.parent:
-        if ancestor.is_symlink():
-            is_macos_firmlink = (
-                ancestor.parent == Path("/")
-                and ancestor.resolve() == Path("/private") / ancestor.name
+        if ancestor.is_symlink() and not _is_trusted_os_symlink_ancestor(ancestor):
+            raise ValueError(
+                f"Refusing to traverse symlinked directory component: {ancestor}"
             )
-            if not is_macos_firmlink:
-                raise ValueError(
-                    f"Refusing to traverse symlinked directory component: {ancestor}"
-                )
         ancestor = ancestor.parent
     if not path.is_file():
         raise ValueError(f"Catalogue path does not exist or is not a file: {path}")
@@ -107,9 +117,11 @@ def load_analysis_catalogue(path: Path = CATALOGUE_PATH) -> dict[str, Any]:
     """Load and strictly validate ``config/analysis_catalogue.yaml``."""
     target = Path(path)
     _check_safe_catalogue_path(target)
-    raw = yaml.load(
-        target.read_text(encoding="utf-8"), Loader=_UniqueSafeLoader
-    )  # nosec B506
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    fd = os.open(target, flags)
+    with os.fdopen(fd, "r", encoding="utf-8") as stream:
+        raw_text = stream.read()
+    raw = yaml.load(raw_text, Loader=_UniqueSafeLoader)  # nosec B506
     if not isinstance(raw, Mapping):
         raise ValueError("analysis_catalogue.yaml must be a mapping")
     if raw.get("schema") != CATALOGUE_SCHEMA:

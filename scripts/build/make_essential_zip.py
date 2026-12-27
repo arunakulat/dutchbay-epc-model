@@ -1,5 +1,8 @@
 # Save as: make_essential_zip.py
 import os
+import shutil
+import subprocess
+import sys
 import zipfile
 from collections.abc import Iterator
 from pathlib import Path
@@ -88,8 +91,14 @@ def make_essential_zip(root: Path, output_name: str) -> None:
     print(f"  Compression: {(1 - zip_size/total_size)*100:.1f}%")
 
     # Clean attributes immediately
-    print("\n  Removing extended attributes...")
-    os.system(f'xattr -c "{output}"')
+    if sys.platform == "darwin" and shutil.which("xattr"):
+        print("\n  Removing extended attributes...")
+        subprocess.run(
+            ["xattr", "-c", str(output)],
+            check=False,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
     print("  ✓ Clean zip ready for upload")
 
 

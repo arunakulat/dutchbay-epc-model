@@ -54,9 +54,11 @@ def test_a_capex_section_in_another_spelling_counts_as_full() -> None:
 def test_capex_usd_total_is_still_accepted() -> None:
     cfg = yaml.safe_load(USD_SCENARIO.read_text(encoding="utf-8"))
     base = float(cfg["capex"]["usd_total"])
-    MonteCarloEngine(
+    engine = MonteCarloEngine(
         _usd_with({"name": "capex.usd_total", "low": base * 0.9, "high": base * 1.1})
     )
+    assert engine._param_names == ["capex.usd_total"]
+    assert engine._param_bounds[0] == pytest.approx((base * 0.9, base * 1.1))
 
 
 def test_the_smoke_config_keeps_its_capex_name() -> None:

@@ -17,45 +17,58 @@ import math
 import sys
 from collections.abc import Mapping
 from pathlib import Path
-from typing import Any
-
-try:
-    import openpyxl
-    from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
-except ImportError:
-    print("ERROR: openpyxl required. Install with: pip install openpyxl")
-    sys.exit(1)
+from typing import TYPE_CHECKING, Any
 
 # Canonical pipeline (#456): this script reads the finance result contract
 # (annual_rows / debt_result / kpis), which is produced by pipeline_v14_enhanced —
 # the legacy wind-only pipeline_v14 never returned those keys.
 from analytics.pipeline_v14_enhanced import DSCR_COVENANT_EPSILON, run_v14_pipeline
 
-# Configure logging
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
-)
+_OPENPYXL_IMPORT_ERROR: ImportError | None = None
+if TYPE_CHECKING:
+    import openpyxl
+    from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+else:
+    try:
+        import openpyxl
+        from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+    except ImportError as _exc:  # pragma: no cover - optional dependency guard
+        openpyxl = None
+        _OPENPYXL_IMPORT_ERROR = _exc
+
 logger = logging.getLogger(__name__)
 
 #: Rounding left when the engine's interest is taken off its debt service, in USD.
 _PRINCIPAL_TOL_USD = 1e-6  # arch01: arithmetic rounding tolerance, not a model input
 
 # Styles for Excel
-HEADER_FILL = PatternFill(start_color="1F4E78", end_color="1F4E78", fill_type="solid")
-HEADER_FONT = Font(bold=True, color="FFFFFF", size=11)
-SUBHEADER_FILL = PatternFill(
-    start_color="D9E1F2", end_color="D9E1F2", fill_type="solid"
-)
-SUBHEADER_FONT = Font(bold=True, size=10)
-TOTAL_FILL = PatternFill(start_color="FFF2CC", end_color="FFF2CC", fill_type="solid")
-TOTAL_FONT = Font(bold=True, size=10)
-BORDER = Border(
-    left=Side(style="thin"),
-    right=Side(style="thin"),
-    top=Side(style="thin"),
-    bottom=Side(style="thin"),
-)
+if TYPE_CHECKING or openpyxl is not None:
+    HEADER_FILL = PatternFill(
+        start_color="1F4E78", end_color="1F4E78", fill_type="solid"
+    )
+    HEADER_FONT = Font(bold=True, color="FFFFFF", size=11)
+    SUBHEADER_FILL = PatternFill(
+        start_color="D9E1F2", end_color="D9E1F2", fill_type="solid"
+    )
+    SUBHEADER_FONT = Font(bold=True, size=10)
+    TOTAL_FILL = PatternFill(
+        start_color="FFF2CC", end_color="FFF2CC", fill_type="solid"
+    )
+    TOTAL_FONT = Font(bold=True, size=10)
+    BORDER = Border(
+        left=Side(style="thin"),
+        right=Side(style="thin"),
+        top=Side(style="thin"),
+        bottom=Side(style="thin"),
+    )
+else:  # pragma: no cover - optional dependency guard
+    HEADER_FILL = None
+    HEADER_FONT = None
+    SUBHEADER_FILL = None
+    SUBHEADER_FONT = None
+    TOTAL_FILL = None
+    TOTAL_FONT = None
+    BORDER = None
 
 
 def _figure(source: Mapping[Any, Any], key: Any, where: str) -> float:
@@ -401,6 +414,11 @@ def export_to_excel(config_path: str, output_path: str) -> None:
     output_path : str
         Path for output Excel file
     """
+    if openpyxl is None:
+        raise ImportError(
+            "openpyxl is required for Excel export. Install with: pip install openpyxl"
+        ) from _OPENPYXL_IMPORT_ERROR
+
     logger.info("Starting export: config=%s, output=%s", config_path, output_path)
 
     # Run pipeline
@@ -436,6 +454,10 @@ def export_to_excel(config_path: str, output_path: str) -> None:
 
 
 if __name__ == "__main__":
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
+    )
     if len(sys.argv) < 3:
         print("Usage: python export_to_excel.py <config_yaml> <output_xlsx>")
         print("\nExample:")

@@ -446,12 +446,50 @@ def scan_file(path: Path, root: Path = ROOT) -> list[Hit]:
     return hits
 
 
+def _is_excluded_source_parts(parts: tuple[str, ...]) -> bool:
+    return any(
+        p == "tests" or p.startswith("test_") or p == "__pycache__" for p in parts
+    )
+
+
 def iter_sources(root: Path = ROOT) -> Iterator[Path]:
-    yield from sorted(root.glob("*.py"))
+    if (root / ".git").exists():
+        listed = subprocess.run(
+            ["git", "ls-files", "-z"],
+            cwd=root,
+            capture_output=True,
+            check=False,
+        )
+        if listed.returncode == 0:
+            candidates: list[Path] = []
+            for raw in listed.stdout.split(b"\0"):
+                if not raw:
+                    continue
+                rel = raw.decode("utf-8")
+                if not rel.endswith(".py"):
+                    continue
+                parts = Path(rel).parts
+                if (
+                    len(parts) == 1 or parts[0] in PACKAGES
+                ) and not _is_excluded_source_parts(parts):
+                    path = root / rel
+                    if not path.is_symlink() and path.is_file():
+                        candidates.append(path)
+            yield from sorted(candidates)
+            return
+
+    for path in sorted(root.glob("*.py")):
+        if not path.is_symlink() and path.is_file():
+            yield path
     for package in PACKAGES:
-        for path in sorted((root / package).rglob("*.py")):
+        pkg_dir = root / package
+        if not pkg_dir.is_dir() or pkg_dir.is_symlink():
+            continue
+        for path in sorted(pkg_dir.rglob("*.py")):
+            if path.is_symlink() or not path.is_file():
+                continue
             parts = path.relative_to(root).parts
-            if any(p.startswith("test") or p == "__pycache__" for p in parts):
+            if _is_excluded_source_parts(parts):
                 continue
             yield path
 

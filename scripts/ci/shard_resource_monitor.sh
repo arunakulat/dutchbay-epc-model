@@ -52,7 +52,7 @@ case "${1:-}" in
     # sampler never starts (#2185 review). Ignoring HUP in a subshell is portable.
     (
       trap '' HUP
-      exec bash -c "while true; do bash \"$0\" sample \"$dir\" >> \"$csv\"; sleep $interval; done"
+      exec bash -c 'while true; do bash "$1" sample "$2" >> "$3"; sleep "$4"; done' _ "$0" "$dir" "$csv" "$interval"
     ) > /dev/null 2>&1 &
     pid=$!
     echo "$pid" > "$dir/sampler.pid"

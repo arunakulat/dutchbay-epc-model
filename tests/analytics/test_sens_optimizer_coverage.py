@@ -421,6 +421,35 @@ def test_run_pareto_search_with_canonical_scenario(
     assert res.metadata["n_points"] == 3
 
 
+def test_run_pareto_search_unmocked_smoke() -> None:
+    """Unmocked end-to-end Pareto evaluation over the canonical lender scenario."""
+    import yaml
+
+    base_cfg = yaml.safe_load(LENDER.read_text(encoding="utf-8"))
+    res = run_pareto_search(
+        base_config=base_cfg,
+        objectives=[
+            ObjectiveSpec(metric_key="project_irr", direction="max"),
+            ObjectiveSpec(metric_key="min_dscr", direction="max"),
+        ],
+        grid=[
+            ParameterGridSpec(
+                name="tariff",
+                override_key="tariff.lkr_per_kwh",
+                values=(20.3, 25.0),
+            )
+        ],
+        plan_kind="grid",
+    )
+    assert isinstance(res, ParetoResult)
+    assert res.metadata["n_points"] == 2
+    assert len(res.points_all) == 2
+    low_pt, high_pt = sorted(
+        res.points_all, key=lambda p: p.overrides["tariff.lkr_per_kwh"]
+    )
+    assert high_pt.objectives["project_irr"] > low_pt.objectives["project_irr"]
+
+
 # ---------------------------------------------------------------------------
 # export_pareto_table
 # ---------------------------------------------------------------------------

@@ -1,0 +1,1 @@
+- Pin all 19 GitHub Actions workflows to 40-hex commit SHAs with least-privilege permissions, exclude `docs/**/*.py` from `docs_only`, allow macOS OS firmlinks while rejecting workspace/target symlinks, harden CI/utility scripts, and fix B8 test gaps (#2957).

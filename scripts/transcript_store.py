@@ -66,7 +66,15 @@ Reconciliation = reconcile_mod.Reconciliation
 RepoSnapshot = reconcile_mod.RepoSnapshot
 SnapshotItem = reconcile_mod.SnapshotItem
 
-DEFAULT_PRIVATE_ROOT = Path("/Volumes/Data backup/DutchBay_RAG_storage/transcripts")
+
+def _default_private_root() -> Path:
+    configured = os.environ.get("DUTCHBAY_TRANSCRIPT_ROOT", "").strip()
+    if configured:
+        return Path(configured).expanduser()
+    return Path.home() / ".local" / "share" / "epc_transcripts" / "transcripts"
+
+
+DEFAULT_PRIVATE_ROOT = _default_private_root()
 STORAGE_SCHEMA = "transcript.private-store.v1"
 CHUNK_SCHEMA = "transcript.rag-chunk.v1"
 LEDGER_USER_VERSION = 2  # refuse pre-fix ledgers; never reuse their derived rows

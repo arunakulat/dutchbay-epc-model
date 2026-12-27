@@ -98,6 +98,20 @@ def test_compute_wacc_from_config_capm_mode_matches_expected_values() -> None:
     assert headline["wacc_real"] == pytest.approx(0.076047, rel=1e-6)
     assert headline["wacc_prudential"] == pytest.approx(0.112568, rel=1e-6)
 
+    # Perturbation / responsiveness guard (TEST-01): CAPM WACC must respond monotonically
+    # to risk-free rate and equity beta rather than returning a static constant.
+    higher_rf = dict(config["wacc"], risk_free=7.0)
+    higher_rf_comp = wacc_v14.compute_wacc_from_config({**config, "wacc": higher_rf})
+    assert higher_rf_comp["wacc_nominal"] > components["wacc_nominal"]
+    assert higher_rf_comp["cost_of_equity"] > components["cost_of_equity"]
+
+    higher_beta = dict(config["wacc"], beta=1.1)
+    higher_beta_comp = wacc_v14.compute_wacc_from_config(
+        {**config, "wacc": higher_beta}
+    )
+    assert higher_beta_comp["wacc_nominal"] > components["wacc_nominal"]
+    assert higher_beta_comp["cost_of_equity"] > components["cost_of_equity"]
+
 
 def test_extract_wacc_rates_without_wacc_block_returns_none() -> None:
     """If there is no `wacc` block, the helper should surface None values."""
