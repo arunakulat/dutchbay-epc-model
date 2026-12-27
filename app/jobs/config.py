@@ -74,3 +74,17 @@ JOBS_QUEUE = _str_env("DUTCHBAY_JOBS_QUEUE", "dutchbay:wind_jobs")
 #: run-manifest + artifact references) that outlives the Redis TTL above. Unset or
 #: empty (the default) disables it, leaving both job paths byte-identical.
 JOBS_AUDIT_LOG_PATH = _str_env("DUTCHBAY_JOBS_AUDIT_LOG", "")
+
+
+def get_jobs_audit_log_path() -> str:
+    """Return the active audit ledger path from env or import-time default."""
+    if "DUTCHBAY_JOBS_AUDIT_LOG" in os.environ:
+        return os.environ["DUTCHBAY_JOBS_AUDIT_LOG"].strip()
+    return JOBS_AUDIT_LOG_PATH.strip()
+
+
+def get_jobs_audit_max_bytes() -> int:
+    """Return the configured max active ledger size in bytes (0 disables rotation)."""
+    from app.api.config import load_serving_security_limits
+
+    return load_serving_security_limits().max_audit_ledger_bytes
