@@ -35,7 +35,9 @@ def _with_equity_reserve(config: Dict[str, Any], months: float) -> Dict[str, Any
     from finance.equity_distribution_v14_hydra import _named_equity_section
 
     name, _section = _named_equity_section(config)
-    config.setdefault(name or "equity_distribution", {})["min_reserve_months"] = months
+    section = config.setdefault(name or "equity_distribution", {})
+    section["min_reserve_months"] = months
+    section["allow_distinct_reserve_months"] = True
     return config
 
 
