@@ -129,7 +129,17 @@ def main() -> int:
             )
         smp = cal.sampler()
         print("spot inverse-CDF (LKR/USD):")
-        for u in (0.01, 0.05, 0.10, 0.25, 0.50, 0.75, 0.90, 0.95, 0.99):
+        for u in (
+            0.01,  # arch01: CLI diagnostic summary percentile grid
+            0.05,  # arch01: CLI diagnostic summary percentile grid
+            0.10,  # arch01: CLI diagnostic summary percentile grid
+            0.25,  # arch01: CLI diagnostic summary percentile grid
+            0.50,
+            0.75,  # arch01: CLI diagnostic summary percentile grid
+            0.90,  # arch01: CLI diagnostic summary percentile grid
+            0.95,  # arch01: CLI diagnostic summary percentile grid
+            0.99,  # arch01: CLI diagnostic summary percentile grid
+        ):
             print(f"  P{int(u * 100):>2}: {smp.spot_from_unit(u):8.2f}")
 
     if args.validate:

@@ -89,7 +89,12 @@ def verify_dfi_workbook(
     formulas: dict[str, str] = {}
     formats: dict[str, str] = {}
 
-    def row(sheet: str, index: int, values: Sequence[Any], start: int = 1) -> None:
+    def row(
+        sheet: str,
+        index: int,
+        values: Sequence[Any],
+        start: int = 1,  # arch01: 1-based Excel column start index
+    ) -> None:
         for col, value in enumerate(values, start):
             expected[sheet][f"{get_column_letter(col)}{index}"] = value
 

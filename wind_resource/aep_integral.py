@@ -25,7 +25,11 @@ HOURS_PER_YEAR = 8760.0
 # uses 0.01) keeps the integral finite for all k; for k>=1 the pdf is ~0 near zero so the
 # floor shifts net AEP by <1e-3 GWh/turbine — negligible at reporting precision (canonical
 # base AEP 473.84 GWh unchanged) but NOT bit-for-bit identical to a 0.01 lower bound.
-_WS_GRID = np.arange(1e-4, 30.0001, 0.05)
+_WS_GRID = np.arange(
+    1e-4,  # arch01: numerical Weibull quadrature grid lower bound (m/s)
+    30.0001,
+    0.05,  # arch01: numerical Weibull quadrature grid step (m/s)
+)
 
 
 def _weibull_pdf(v: np.ndarray, a: float, k: float) -> np.ndarray:

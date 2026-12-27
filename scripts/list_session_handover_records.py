@@ -27,7 +27,7 @@ NEAR_FAMILY_SHAPE = re.compile(
     r"^docs/(?:SESSION[^/]*_HANDOVER_|H[^/_]+_(?:HANDOVER|DELIVERY_))[^/]*\.md$",
     re.DOTALL,
 )
-DISPLAY_LIMIT = 5
+DISPLAY_LIMIT = 5  # arch01: CLI display count for recent handover records
 SINGLE_PATH_STATUSES = frozenset({"A", "D", "M", "T", "U", "X", "B"})
 GIT_STRICT_ISO_PATTERN = re.compile(
     r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:Z|[+-][0-9]{2}:[0-9]{2})$"

@@ -25,8 +25,8 @@ if not TYPE_CHECKING and __package__:
 else:
     import gwtf_checkpoint_readiness as ready
 
-SCHEMA = 2
-BOUND_SCHEMA = 3
+SCHEMA = 2  # arch01: checkpoint receipt schema format version
+BOUND_SCHEMA = 3  # arch01: bound checkpoint receipt schema format version
 ZERO = "0" * 64
 HEX = re.compile(r"[0-9a-f]{64}\Z")
 EVENTS = {

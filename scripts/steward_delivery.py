@@ -33,7 +33,10 @@ def digest(value: Any) -> str:
     ).hexdigest()
 
 
-def sha(value: Any, length: int = 40) -> bool:
+def sha(
+    value: Any,
+    length: int = 40,  # arch01: Git SHA-1 hex digest character length
+) -> bool:
     return (
         isinstance(value, str)
         and re.fullmatch(r"[0-9a-f]{" + str(length) + "}", value) is not None

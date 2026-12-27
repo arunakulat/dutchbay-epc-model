@@ -109,7 +109,10 @@ def parse(raw: bytes) -> Any:
     )
 
 
-def hex_id(value: Any, length: int = 64) -> bool:
+def hex_id(
+    value: Any,
+    length: int = 64,  # arch01: SHA-256 hex digest character length
+) -> bool:
     return (
         isinstance(value, str)
         and re.fullmatch(r"[0-9a-f]{" + str(length) + "}", value) is not None
@@ -1731,7 +1734,10 @@ def run_executor(executor: Executor, item: Action, attempt: str) -> Json:
                     ):
                         raise Refused("executor output bound exceeded")
                     try:
-                        child.communicate(input=pending, timeout=0.25)
+                        child.communicate(
+                            input=pending,
+                            timeout=0.25,  # arch01: subprocess pipe poll interval (s)
+                        )
                         break
                     except subprocess.TimeoutExpired:
                         pending = None
@@ -2420,8 +2426,13 @@ def valid_outcome_public_key(encoded: str) -> bool:
     if not hex_id(encoded):
         return False
     prime = 2**255 - 19
-    order = 2**252 + 27742317777372353535851937790883648493
-    d = (-121665 * pow(121666, -1, prime)) % prime
+    order = (
+        2**252
+        + 27742317777372353535851937790883648493  # arch01: Ed25519 group order (RFC 8032)
+    )
+    d = (
+        -121665 * pow(121666, -1, prime)  # arch01: Ed25519 parameter d (RFC 8032)
+    ) % prime
     packed = int.from_bytes(bytes.fromhex(encoded), "little")
     sign, y = packed >> 255, packed & (2**255 - 1)
     if y >= prime:

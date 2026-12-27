@@ -79,7 +79,7 @@ ALLOWED_EXTS: Set[str] = {
 }
 
 # Default maximum size for any single file to be included in the archive
-MAX_FILE_SIZE = 2_000_000  # 2 MB
+MAX_FILE_SIZE = 2_000_000  # arch01: operational archive single-file size cap (2 MB)
 
 FilePair = Tuple[Path, Path]  # (abs_path, rel_path)
 

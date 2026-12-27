@@ -112,7 +112,9 @@ def describe(values: Sequence[float]) -> Dict[str, Optional[float]]:
         "n": len(values),
         "median": r(percentile(values, 0.5)),
         "mean": r(sum(values) / len(values)) if values else None,
-        "p90": r(percentile(values, 0.9)),
+        "p90": r(
+            percentile(values, 0.9)  # arch01: 90th percentile quantile definition
+        ),
         "max": r(max(values)) if values else None,
     }
 

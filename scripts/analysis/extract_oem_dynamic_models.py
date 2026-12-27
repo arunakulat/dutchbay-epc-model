@@ -164,7 +164,9 @@ def parse_pscx(path: Path) -> PscxProject:
 
 
 def find_definition_params(
-    path: Path, definition: str, window: int = 12000
+    path: Path,
+    definition: str,
+    window: int = 12000,  # arch01: character scan window for OEM definition block
 ) -> dict[str, str]:
     """Return parameter name/value pairs appearing inside one Definition block."""
     text = path.read_text(errors="replace")
@@ -180,7 +182,11 @@ def find_definition_params(
 # ═════════════════════════════════════════════════════════════════════════════
 
 
-def compiled_strings(path: Path, minimum: int = 6, limit: int = 4000) -> list[str]:
+def compiled_strings(
+    path: Path,
+    minimum: int = 6,  # arch01: ASCII string extraction min length
+    limit: int = 4000,  # arch01: ASCII string extraction max count
+) -> list[str]:
     """Printable ASCII runs from a compiled artifact.
 
     This recovers symbol and path metadata only. The control law in a compiled DLL is NOT

@@ -25,7 +25,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Final
 
-PROTOCOL_VERSION: Final = 1
+PROTOCOL_VERSION: Final = 1  # arch01: role-c IPC protocol version
 ROLE: Final = "role-c"
 ACTION: Final = "reconcile_read_only"
 KINDS: Final = frozenset(
@@ -49,8 +49,8 @@ DENIES: Final = frozenset(
         "mcp(*)",
     }
 )
-MAX_STREAM: Final = 2_000_000
-BUSY: Final = 75
+MAX_STREAM: Final = 2_000_000  # arch01: operational IPC stream byte limit (2 MB)
+BUSY: Final = 75  # arch01: EX_TEMPFAIL sysexits.h retryable busy exit code
 
 
 def digest(raw: bytes) -> str:

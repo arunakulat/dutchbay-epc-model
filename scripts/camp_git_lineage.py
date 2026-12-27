@@ -17,8 +17,8 @@ from typing import Any
 
 Json = dict[str, Any]
 MAX_BYTES = 128 * 1024 * 1024
-MAX_OCCURRENCES = 20000
-MAX_COMMITS = 4096
+MAX_OCCURRENCES = 20000  # arch01: operational git-log occurrence scan cap
+MAX_COMMITS = 4096  # arch01: operational git commit walk limit
 
 
 def digest(raw: bytes) -> str:

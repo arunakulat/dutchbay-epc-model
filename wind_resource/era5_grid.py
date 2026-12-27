@@ -61,7 +61,9 @@ class GridSpec:
     center_lat: float
     center_lon: float
     n: int = 3
-    cell_deg: float = 0.25
+    cell_deg: float = (
+        0.25  # arch01: fixed ECMWF ERA5 native regular lat/lon grid spacing (deg)
+    )
     mode: str = "native"
 
     def __post_init__(self) -> None:

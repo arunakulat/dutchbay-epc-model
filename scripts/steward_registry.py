@@ -422,7 +422,12 @@ def _build_locked(source: Path, dest: Path, lane: str) -> dict[str, Any]:
 
 
 def query(
-    db: Path, lane: str, expression: str, limit: int = 10, *, history: bool = False
+    db: Path,
+    lane: str,
+    expression: str,
+    limit: int = 10,  # arch01: default CLI query result limit
+    *,
+    history: bool = False,
 ) -> dict[str, Any]:
     if not expression.strip() or len(expression) > 1000 or not 1 <= limit <= 100:
         raise ValueError("bounded nonempty query required")
