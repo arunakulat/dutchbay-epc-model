@@ -1,5 +1,7 @@
 # Proper Corporate Tax Mechanics Implementation
 
+> **SUPERSEDED / HISTORICAL (2026-12-27, #2966):** This Sprint-18 historical design note is **superseded** by the live v14 corporate tax engine in [`finance/cashflow_v14_tax.py`](../finance/cashflow_v14_tax.py) (Sri Lanka Inland Revenue Act Fourth Schedule plant/civil split depreciation, 30% corporate income tax, TLCF carry-forward, and SSCL). The legacy filenames referenced below (`tax_optimization_v14.py`, `tax_schedule_v14.py`, `tax_optimization_v14_enhanced.py`) are retired and absent from the live codebase.
+
 ## Executive Summary
 
 **Problem**: Original `tax_optimization_v14.py` oversimplified corporate tax calculation by treating distributions as taxable events, leading to:
@@ -74,13 +76,13 @@ def calculate_corporate_tax_schedule(
     corporate_tax_rate: float
 ) -> TaxSchedule:
     """Calculate proper corporate tax with TLCF."""
-    
+
     for t in range(project_life):
         # Calculate earnings
         ebitda = revenue[t] - opex[t]
         ebit = ebitda - depreciation[t]  # Depreciation is tax-deductible
         ebt = ebit - interest[t]          # Interest is tax-deductible
-        
+
         # TLCF mechanics
         if ebt < 0:
             # Loss year: Accumulate TLCF
@@ -92,7 +94,7 @@ def calculate_corporate_tax_schedule(
             taxable_income = ebt - tlcf_used
             tax = taxable_income * corporate_tax_rate
             tlcf_balance -= tlcf_used
-        
+
         # CAFOD (Cash Available For Distribution)
         cafod = revenue[t] - opex[t] - interest[t] - tax + depreciation[t]
         #       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -336,32 +338,32 @@ PV(Tax Shield) = Σ [Depreciation × Tax_Rate / (1 + r)^t]
 
 ### GWTF (Good Wind Tax Framework)
 
-✅ **Proper Tax Calculation**: Industry-standard waterfall  
-✅ **Depreciation Tracking**: Straight-line & MACRS support  
-✅ **TLCF Mechanics**: IRS-compliant accumulation/utilization  
+✅ **Proper Tax Calculation**: Industry-standard waterfall
+✅ **Depreciation Tracking**: Straight-line & MACRS support
+✅ **TLCF Mechanics**: IRS-compliant accumulation/utilization
 
 ### CESSPIT (Configuration)
 
-✅ **All Parameters from Config**: Tax rate, depreciation method, TLCF limits  
-✅ **No Hardcoding**: Flexible for different jurisdictions  
+✅ **All Parameters from Config**: Tax rate, depreciation method, TLCF limits
+✅ **No Hardcoding**: Flexible for different jurisdictions
 
 ### CASPER (Conservative Assumptions)
 
-✅ **28% Tax Rate**: Conservative for Sri Lanka (actual may be lower)  
-✅ **Straight-Line Default**: More conservative than MACRS  
-✅ **20-Year TLCF**: Standard carryforward period  
+✅ **28% Tax Rate**: Conservative for Sri Lanka (actual may be lower)
+✅ **Straight-Line Default**: More conservative than MACRS
+✅ **20-Year TLCF**: Standard carryforward period
 
 ### CCCDIR (Clear Separation)
 
-✅ **Tax Module**: `tax_schedule_v14.py` (pure tax calculation)  
-✅ **Optimization Module**: `tax_optimization_v14_enhanced.py` (uses tax module)  
-✅ **No Mixing**: Tax logic separate from distribution logic  
+✅ **Tax Module**: `tax_schedule_v14.py` (pure tax calculation)
+✅ **Optimization Module**: `tax_optimization_v14_enhanced.py` (uses tax module)
+✅ **No Mixing**: Tax logic separate from distribution logic
 
 ### TEST-01 (Regression Pins)
 
-✅ **25 Tests**: Comprehensive coverage  
-✅ **DutchBay Baseline**: $30-60M total tax, $10-35M peak TLCF  
-✅ **Edge Cases**: Loss years, TLCF exhaustion, CAFOD validation  
+✅ **25 Tests**: Comprehensive coverage
+✅ **DutchBay Baseline**: $30-60M total tax, $10-35M peak TLCF
+✅ **Edge Cases**: Loss years, TLCF exhaustion, CAFOD validation
 
 ---
 

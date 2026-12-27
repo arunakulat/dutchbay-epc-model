@@ -1,9 +1,10 @@
 """Where each module's results end up: the static scan behind the coverage map (#1751).
 
 ``docs/MODULE_COVERAGE_MAP.md`` lists every Python module under ``analytics/``,
-``finance/``, ``app/``, ``wind_resource/`` and ``solar_resource/`` with one status. This
-module computes those statuses from a LibCST import scan (``CST-01``), and
-``tests/lint/test_module_coverage_map.py`` checks the committed map against it.
+``finance/``, ``api/``, ``app/``, ``wind_resource/``, ``solar_resource/`` and
+``hydro_resource/`` with one status. This module computes those statuses from a LibCST
+import scan (``CST-01``), and ``tests/lint/test_module_coverage_map.py`` checks the
+committed map against it.
 
 Statuses, strongest first
 -------------------------
@@ -70,10 +71,11 @@ import libcst as cst
 REPO_ROOT = Path(__file__).resolve().parents[1]
 MAP_PATH = REPO_ROOT / "docs" / "MODULE_COVERAGE_MAP.md"
 
-#: Packages whose modules the map lists.
+#: Packages whose modules the map lists (mirrors the 7 `.coveragerc` / CI `--cov` packages).
 MAPPED_PACKAGES: Tuple[str, ...] = (
     "analytics",
     "finance",
+    "api",
     "app",
     "wind_resource",
     "solar_resource",

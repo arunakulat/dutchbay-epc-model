@@ -1,9 +1,11 @@
 # SPRINT 16 BOOTSTRAP - COMPLETE DOCUMENTATION INDEX
 
-**Generated:** December 19, 2025, 08:40 AM +0530  
-**Sprint:** 16 (Post-Tax Engine Cleanup)  
-**Repository:** arunakulat/dutchbay-epc-model (v14.12.2)  
-**Status:** 🟢 READY FOR IMPLEMENTATION
+> **HISTORICAL / ARCHIVED SNAPSHOT (2026-12-27, #2966):** This Sprint-16 (December 2025, `v14.12.2`) bootstrap index is **historical and superseded**. Do not use Sprint-16 bootstrap branches or retired workflow scripts; current repository workflow is governed by `go_with_the_flow_rules_v3_0_clean.csv` (`R25`, `WORKTREE-01`, `INTAKE-01`, `REVIEW-01`, `THREAD-01`, `ENV-01`) and `AGENTS.md`.
+
+**Generated:** December 19, 2025, 08:40 AM +0530
+**Sprint:** 16 (Post-Tax Engine Cleanup)
+**Repository:** arunakulat/dutchbay-epc-model (v14.12.2)
+**Status:** Archived historical Sprint-16 record (superseded by `R25`/`WORKTREE-01` workflow)
 
 ---
 

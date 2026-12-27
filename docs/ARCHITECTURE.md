@@ -285,10 +285,10 @@ to finish it rather than archive it (#1615), and it is now on the live run.
 - **CESSPIT / CCCDIR / CASPER**: config-first (no hardcoded constants), always-strict
   validation (no `strict=False` bypass in production), clean typed interfaces,
   graceful optional-dep failure.
-- **Test coverage**: the six engine packages (`analytics`, `finance`,
-  `wind_resource`, `api`, `app`, `solar_resource`) are gated at ≥95% via `--cov-fail-under=95` in CI
-  and `make test` (currently ~97%). See the README for the enforcement
-  detail (#439).
+- **Test coverage**: the seven engine/service packages (`analytics`, `finance`,
+  `wind_resource`, `api`, `app`, `solar_resource`, `hydro_resource`) are gated at ≥95% via
+  `--cov-fail-under=95` in CI and `make test`. See `.coveragerc`, `Makefile`, and
+  `docs/MODULE_COVERAGE_MAP.md` (`#439`, `#2918`, `#2966`) for the exact scope and exclusions.
 - **Auditability**: every run is stamped with a `run_manifest` (config hash,
   engine version, commit).
 

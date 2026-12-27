@@ -5,8 +5,10 @@
   computed. Parts (b) (#1476, the event calendar) and (c) (#1556, the sub-period coverage view)
   have landed.
 - **Scope:** documentation of behaviour already on `main`. No code, figure or KPI changes.
-- **F-5:** in force. Nothing here supports a covenant, lender or IC representation, and this
-  document does not record an F-5 exit. That exit keeps its own reviewer and authority path.
+- **F-5 status:** **lifted** by Owner directive on 2026-12-21 (`#2541#issuecomment-7913946984`) on the
+  verified exit evidence pack ([F5_EXIT_EVIDENCE_PACK_1893.md](F5_EXIT_EVIDENCE_PACK_1893.md)).
+  `#1110` and `v15.6.1` remain in force: nothing here supports lender reliance or a covenant, IC,
+  or Board release representation.
 
 ## 1. Where within-year rows come from
 
@@ -37,8 +39,9 @@ days. Tax and augmentation capex are still the annual figures spread by days. It
 each line `computed`, `time_accrued` or `allocated`, and every line still adds back to the
 annual figure. The rule in section 2 therefore describes the four modules above, not this
 one. With default `quarterly_sculpting.enabled=false`, annual sizing and waterfall behavior are
-unchanged; opt-in quarterly sculpting remains non-reliance and `F-5` continues to apply until
-explicitly lifted by project-owner sign-off after independent review.
+unchanged; opt-in quarterly sculpting remains non-reliance under `#1110` and `v15.6.1` (`F-5` was
+lifted by Owner directive on 2026-12-21, `#2541#issuecomment-7913946984`, while `#1110` and
+`v15.6.1` remain in force).
 
 ## 2. The rule: allocated from the annual engine, never re-computed
 
@@ -191,18 +194,17 @@ KPI. Its own minimum is named `min_subperiod_dscr`, and every sub-period DSCR ca
 
 ## 6. What a within-year figure may be used for
 
-While F-5 stands, no within-year CFADS, tax or DSCR figure may support a covenant, lender or IC
-representation. #1110 keeps its circulation HOLD. A within-year series may be used to see the
-shape of cash timing within a year, labelled as an allocation of the annual engine with declared
-or assumed dates. The assumed dates are listed by `EventCalendar.assumed` and
-`SubperiodCoverage.assumptions`.
+Although `F-5` was lifted by Owner directive on 2026-12-21 (`#2541#issuecomment-7913946984`) on
+the basis of the verified exit evidence pack, `#1110` and `v15.6.1` remain in force (`#1110` keeps
+its circulation HOLD). No within-year CFADS, tax or DSCR figure carries lender reliance or
+covenant/IC/Board release authority. A within-year series may be used to see the shape of cash
+timing within a year, labelled as an allocation of the annual engine with declared or assumed dates.
+The assumed dates are listed by `EventCalendar.assumed` and `SubperiodCoverage.assumptions`.
 
-Lifting that bar needs the evidence the #1395 "Done when" list names: dated tax, bridge and debt
-instalments from the term sheet and tax advice (#920, #1399, #1400), the reproducible verification
-pack in [F5_EXIT_EVIDENCE_PACK_1893.md](F5_EXIT_EVIDENCE_PACK_1893.md) and
-[f5_exit_evidence_1893.json](f5_exit_evidence_1893.json), and an independent finance review and
-explicit owner sign-off stating which figures may be used. This document records what the model
-does; `F-5`, `#1110`, and `v15.6.1` remain in force, and this note is not that review.
+The exit evidence pack is recorded in [F5_EXIT_EVIDENCE_PACK_1893.md](F5_EXIT_EVIDENCE_PACK_1893.md)
+and [f5_exit_evidence_1893.json](f5_exit_evidence_1893.json) (supporting the 2026-12-21 `F-5` lift);
+this document records what the model does, `#1110` and `v15.6.1` remain in force, and this note is
+not a release or covenant-reliance review.
 
 ## 7. Where each statement is pinned
 

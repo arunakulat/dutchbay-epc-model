@@ -37,22 +37,26 @@ validates again and puts the active checkout first on `PYTHONPATH`.
 
 When `DUTCHBAY_VENV` is unset, the same commands use an isolated checkout-local `.venv` as a
 portable fallback for unconfigured developer hosts and ephemeral CI/container hosts. The
-fallback is not the persistent local Codex environment and must not be created per task.
+fallback is not the persistent local governed environment and must not be created per task.
 
 `requirements.txt` is the single pinned lock; `pyproject.toml` is the abstract source of
 truth for the core dependencies and the optional extras. There is no `requirements_dev.txt`
 (retired in favour of the `[dev]` extra).
 
-### Codex project and persistent environment
+### Host-neutral project association and persistent environment (`THREAD-01`, `ENV-01`)
 
-The setup above remains the portable developer workflow. Codex tasks have an additional
-continuity requirement under GWTF `THREAD-01`: create every new task from the
-`DutchBay_EPC_Model` Codex project and use its persistent Python 3.12 environment at
+The setup above remains the portable developer workflow. Local sessions on any owner-authorized
+host (OpenAI Codex, Claude Code, Google Antigravity / Gemini, native ChatGPT, or other supported
+hosts; Codex remains a supported host, not a mandatory operational dependency) have a continuity
+requirement under GWTF `THREAD-01`: establish an independently checkable association with the
+`DutchBay_EPC_Model` project and use its persistent Python 3.12 environment at
 `/Users/aruna/Downloads/Dutchbay_EPC_Model/.venv` by setting `DUTCHBAY_VENV` to that exact
-path. Run Git and repository commands from the active checkout or dedicated worktree and put
-that checkout first on `PYTHONPATH`. Do not replace the persistent environment with a
-per-task, temporary, retired `.venv311`, bare/system, unrelated-project, or checkout-local
-environment.
+path. A named project or agent-authored receipt alone does not prove authority: verify owner
+appointment, unique session binding, actual host/runtime/repository evidence, and invalidation
+with fresh preflight on reset or host change. Run Git and repository commands from the active
+checkout or dedicated worktree and put that checkout first on `PYTHONPATH`. Do not replace the
+persistent environment with a per-task, temporary, retired `.venv311`, bare/system,
+unrelated-project, or checkout-local environment.
 
 For a shared-environment change, prove worktree independence with two clean, named-branch
 worktrees from this repository:

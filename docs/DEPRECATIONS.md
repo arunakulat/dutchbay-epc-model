@@ -1,3 +1,5 @@
+> **Scope note (updated 2026-12-27, #2966):** This register tracks active deprecation lifecycles under `REFACTOR-04` (currently `plan_debt()["raw_dscr_series"]` below). For retired modules across the codebase (e.g., `analytics.grid.ride_through_poc`, `analytics.pipeline_analytics_v14`, `analytics.sensitivity.dashboard_demo`) see [`docs/MODULE_COVERAGE_MAP.md`](MODULE_COVERAGE_MAP.md). Note that `api/` (`api/pipeline_api.py`, `api/sensitivity_api.py`, `api/path_safety.py`) is an **active** package mounted by `app/api/main.py` and consumed by `app/reports/`.
+
 # Deprecated debt-series alias
 
 `plan_debt()["raw_dscr_series"]` remains a plain-list value alias of the positional

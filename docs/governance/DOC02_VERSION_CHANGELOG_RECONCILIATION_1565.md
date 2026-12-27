@@ -1,6 +1,8 @@
 # Governance Architecture Decision Record: DOC-02 Ruleset & Workflow Reconciliation
 
-- **Status**: Accepted (Owner Option 2 Resolution)
+> **SUPERSEDED (2026-11-21 by #1826 Option B):** The Option 2 decision recorded below on 2026-11-12 has been superseded. Under Owner ruling `#1826` Option B (2026-11-21), any PR that can impact IRR, DSCR, NPV, or covenant logic **must** bump `VERSION` (and `pyproject.toml` `[project].version`) in the same PR alongside its `changelog.d/` fragment recording as-merged figures, while never editing `CHANGELOG.md` directly (release cuts compile fragments into `CHANGELOG.md`). See canonical [`go_with_the_flow_rules_v3_0_clean.csv`](../../go_with_the_flow_rules_v3_0_clean.csv) (`DOC-02`), `AGENTS.md`, `CLAUDE.md`, `Rules to follow.md`, `RELEASING.md`, and `tests/lint/test_doc02_reconciliation.py`.
+
+- **Status**: Superseded on 2026-11-21 by #1826 Option B (historical ADR retained for provenance)
 - **Date**: 2026-11-12
 - **Issue**: [#1565](https://github.com/arunakulat/dutchbay-epc-model/issues/1565)
 - **Predecessor Reference**: #1452 (Retrospective review, Finding F-1 / Remediation R-6)

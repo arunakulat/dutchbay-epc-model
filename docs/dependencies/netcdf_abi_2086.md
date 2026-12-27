@@ -1,7 +1,8 @@
 # Native netCDF4 qualification — #2086
 
-Status: tested dependency draft for WHALE #2074; independent review, owner
-exact-head approval and merge qualification remain outstanding. Base:
+> **HISTORICAL PR-DRAFT RECORD (2026-12-27, #2966):** This file preserves the point-in-time #2086 dependency qualification note drafted at base `a3352af1` for `netCDF4 1.7.5.1.post1`. For current locked dependencies see `requirements.txt` and `pyproject.toml`; for active holds see `analytics.run_identity.HOLD_UNION` (`#1110`, `v15.6.1`; `F-5` was lifted 2026-12-21 by Owner directive `#2541#issuecomment-7913946984`).
+
+Status: historical PR-draft note (#2086; retained for dependency-qualification provenance). Base:
 `a3352af1f41edcb29204b4c170da1de42c9c286e`. No actual project run or private
 source evidence is part of this change.
 
@@ -129,6 +130,7 @@ The earlier unresolved structural-load candidate was deliberately planted
 synthetic negative-control evidence: withholding an optimum was correct.
 Actual site suitability still needs qualified external load/site evidence.
 Structural constraints must never be bypassed to force a selected optimum.
-F-5, #1110, the v15.6.1 reliance boundary and every owner-specific approval and
-publication HOLD remain in force. This draft changes no finance/covenant logic
+#1110, the v15.6.1 reliance boundary, and every owner-specific approval and
+publication HOLD remain in force (F-5 was subsequently lifted on 2026-12-21 by
+Owner directive #2541#issuecomment-7913946984). This draft changes no finance/covenant logic
 or project configuration, and makes no project-specific KPI or design claim.

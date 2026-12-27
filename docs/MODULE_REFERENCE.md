@@ -6,7 +6,10 @@ each top-level package and its notable modules it states the **purpose** (what i
 methodological grounding** where any is cited in the code, and the **interfaces, optional
 extras, and limitations** the code itself discloses.
 
-- **Scope.** Describes the code at version 15.3.0 (repository `main` at commit `3012641`).
+- **Scope.** Originally compiled at version 15.3.0 (repository `main` at commit `3012641`,
+  2026-07-11); updated 2026-12-27 (`VERSION` 15.39.7, `#2966`) for active `api/` and
+  `hydro_resource/` roles and coverage-map alignment (`docs/MODULE_COVERAGE_MAP.md`). Historical
+  per-module prose from the initial 15.3.0 compilation remains marked where unedited.
 - **Audience.** Developers, model reviewers, and lender/DFI technical due-diligence readers.
 - **How to read.** Each section follows a fixed structure: path(s), purpose, design reasoning,
   a key-modules table, academic grounding, and interfaces/limitations. Standards and methods
@@ -610,9 +613,23 @@ Files read (repo-relative): `analytics/mc/{__init__,samplers,correlation,converg
 
 ---
 
+## Hydro Resource Producer (`hydro_resource/`)
+
+**Path(s):** `hydro_resource/` — `contracts.py`, `hydro_producer.py`, `cashflow_adapter.py`, plus `__init__.py`.
+
+**Purpose:** Config-first mini-hydro resource producer and frozen-export finance adapter (`#2634`), mirroring `wind_resource/` and `solar_resource/`.
+
+| Module | Role |
+| --- | --- |
+| `contracts.py` | Strict Pydantic v2 contracts (`HydroPlantSpec`, `HydrologySeriesInput`, `HydroMonthlyResult`, `HydroAssessmentExport`, `HydroPhysicalDefaults`) and SHA-256 export helpers loading `config/hydro/physical_defaults.yaml`. |
+| `hydro_producer.py` | Physics-based hydraulic power law, run-of-river dispatch, pondage storage mass-balance conservation, and flow-duration-curve (FDC) piecewise-trapezoidal integration; preserves `HOLD_UNION` and `F5_NON_RELIANCE_NOTICE`. |
+| `cashflow_adapter.py` | Pure-dict frozen-export bridge (`hydro_export_to_scenario_patch`, no producer import) writing hydro capacity factor into v14 hybrid/hydro scenarios (`pipeline` status in `docs/MODULE_COVERAGE_MAP.md`). |
+
+---
+
 ## Web service, async jobs & lender report
 
-**Path(s):** `app/api/` (`main.py`, `auth.py`, `jobs_router.py`, `surface.py`, `responses.py`, `config.py`); `app/jobs/` (`worker.py`, `runner.py`, `redis_store.py`, `store.py`, `sse.py`, `models.py`, `config.py`); `app/reports/` (`renderer.py`, `report_model.py`, `report_config.py`, `capital_risk_emit.py`, `grid_screening_emit.py`, `interaction_grid_emit.py`, `tech_comparison_emit.py`, `wind_rose_plot.py`, `solar_assessment.py`); `app/services/` (`form_edits.py`, `pipeline_service.py`, `report_global_sa.py`, `report_tornado.py`); `app/web/` (`routes.py`, `auth_cookie.py`); `app/models/inputs.py`; and the legacy `api/` package (`pipeline_api.py`, `sensitivity_api.py`, `path_safety.py`).
+**Path(s):** `app/api/` (`main.py`, `auth.py`, `jobs_router.py`, `surface.py`, `responses.py`, `config.py`); `app/jobs/` (`worker.py`, `runner.py`, `redis_store.py`, `store.py`, `sse.py`, `models.py`, `config.py`); `app/reports/` (`renderer.py`, `report_model.py`, `report_config.py`, `capital_risk_emit.py`, `grid_screening_emit.py`, `interaction_grid_emit.py`, `tech_comparison_emit.py`, `wind_rose_plot.py`, `solar_assessment.py`); `app/services/` (`form_edits.py`, `pipeline_service.py`, `report_global_sa.py`, `report_tornado.py`); `app/web/` (`routes.py`, `auth_cookie.py`); `app/models/inputs.py`; and the active `api/` package (`pipeline_api.py`, `sensitivity_api.py`, `path_safety.py`).
 
 **Purpose:** This domain is the productization layer: it exposes the canonical v14 finance engine over an authenticated HTTP API, an HTMX web wizard, and an asynchronous live-ERA5 job path, and it renders the run into a lender-grade HTML/PDF/XLSX report. It adds no finance logic — every route and emitter is a projection of, or delegation to, the canonical pipeline.
 
@@ -646,7 +663,7 @@ Files read (repo-relative): `analytics/mc/{__init__,samplers,correlation,converg
 | `app/services/report_tornado.py` / `report_global_sa.py` | Best-effort adapters that materialise the report's supplementary sensitivity blocks: the one-at-a-time tornado and the global-SA (Morris/PAWN) screening. Both write the in-memory scenario to a temp file (the canonical engines are path-based) and return `None` on failure so the core report stays fail-loud. |
 | `app/web/routes.py` / `auth_cookie.py` | The HTMX wizard backend (#843): a cookie-authenticated login + four-step case wizard at the app root. Reuses the exact in-process functions the `/v1` JSON API calls (zero duplicated finance logic). `auth_cookie` carries the same HS256 JWT in an `httpOnly`, `samesite=lax`, production-only-`secure` cookie, reusing `app.api.auth`'s crypto. |
 | `app/models/inputs.py` | `WindFarmInputs` — the friendly validated wizard form model. `to_scenario_config()` loads the committed scenario that the request names, from the list in `conf/web_base_scenarios.yaml`, and deep-merges mapped fields into a full v14 scenario dict. Mapping only; the sync path keeps the base variant's frozen `aep_summary`. |
-| `api/pipeline_api.py` / `sensitivity_api.py` | Legacy thin routers: the full-pipeline `POST /run-pipeline` (KPIs + sculpted dual-DSCR debt schedule + bankable P50/P75/P90 AEP) and the tornado `/run-tornado` surface (typed `SensitivityTornadoRow`, #841). Both delegate wholly to `analytics`/`finance`. |
+| `api/pipeline_api.py` / `sensitivity_api.py` | Active thin routers mounted by `app/api/main.py` (`/v1`, `/v1/sensitivity`) and `/run-pipeline`, `/run-tornado`: full-pipeline (KPIs + sculpted dual-DSCR debt schedule + bankable P50/P75/P90 AEP) and tornado surface (typed `SensitivityTornadoRow`, #841). Both delegate wholly to `analytics`/`finance`. |
 | `api/path_safety.py` | Confines caller-supplied scenario/AEP paths to allowed roots sourced from `config/defaults.yaml` (`defaults.api.allowed_path_roots`), rejecting `../` traversal, absolute paths, and escaping symlinks (CASPER; policy in config, not a literal). |
 
 ### Academic / methodological grounding
@@ -691,7 +708,7 @@ Files read (repo-relative): `analytics/mc/{__init__,samplers,correlation,converg
 | `scripts/ci/check_legacy_imports.py`, `ci_structure_check.py` | Structural guards: forbid production code under `analytics`/`finance`/`tests` from importing `legacy`/`dutchbay_v14chat`, and validate the expected directory layout, required `__init__.py` files, and absence of orphaned root files. Exit non-zero on violation. |
 | `scripts/ci/model_guard.py`, `validate.py`, `check_all_py_files.py` | `model_guard.py` runs `validate_parameter_ranges` against a scenario to catch negative IRR / implausible sweeps / missing values; `validate.py` is a config validator with optional jsonschema and graceful PyYAML degradation; `check_all_py_files.py` batches mypy/format checks with rich/loguru reporting. |
 | `inspect_era5.py`, `process_era5_wind_data.py` | ERA5 NetCDF tooling: `inspect_era5.py` dumps dataset dimensions/coords/variables (xarray); `process_era5_wind_data.py` reads the turbine layout and `turbine.hub_height_m` from a layout YAML (DutchBay's is `conf/dutchbay_wake_14_turbines.yaml`), processes the counted turbines, skips another project's `external_waker` turbines, and extrapolates 10 m/100 m wind to the configured hub height via a power-law shear coefficient. |
-| `module_coverage_map.py` | Writes `docs/MODULE_COVERAGE_MAP.md` (#1751) from a LibCST scan of every tracked module's imports: each module in `analytics`, `finance`, `app`, `wind_resource` and `solar_resource` is classed `pipeline`, `emitter`, `report`, `web`, `script`, `unreached` or `retired` by the strongest entry point that reaches it (a module with a `__main__` block, such as the Hydra CLIs under `analytics/cli/`, is a script entry point itself), keeping the map's hand-written notes. `check_map` is what `tests/lint/test_module_coverage_map.py` runs. A dynamic import with a computed name cannot be followed; the map lists those files. |
+| `module_coverage_map.py` | Writes `docs/MODULE_COVERAGE_MAP.md` (#1751) from a LibCST scan of every tracked module's imports: each module in `analytics`, `finance`, `api`, `app`, `wind_resource`, `solar_resource` and `hydro_resource` is classed `pipeline`, `emitter`, `report`, `web`, `script`, `unreached` or `retired` by the strongest entry point that reaches it (a module with a `__main__` block, such as the Hydra CLIs under `analytics/cli/`, is a script entry point itself), keeping the map's hand-written notes. `check_map` is what `tests/lint/test_module_coverage_map.py` runs. A dynamic import with a computed name cannot be followed; the map lists those files. |
 | `codebase_datalake_ingress.py` | Repo-local codebase indexer: reads a manifest snapshot and emits CSV indexes of files, imports, exports and calls (AST-based), plus a relevance closure seeded from `analytics/**` and `finance/**`. Never deletes snapshots; only rewrites `derived/` each run. |
 
 ### Academic / methodological grounding
