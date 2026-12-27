@@ -382,11 +382,55 @@ ALLOWED_TEXT: Dict[Tuple[str, str, str], str] = {
         "site-name",
         "blue_whale",
     ): "the names of tests, which this check does not cover",
+    (
+        "conf/pysam_energy_crosscheck_1888.yaml",
+        "site-path",
+        "scenarios/dutchbay_lendercase_2025Q4.yaml",
+    ): (
+        "pinned #1888 PySAM energy cross-check study target whose config SHA-256 is "
+        "verified against docs/wind/pysam_energy_crosscheck_1888.json "
+        "(test_method_unchanged)"
+    ),
+    (
+        "config/defaults.yaml",
+        "project-figure",
+        "fx=333.79",
+    ): (
+        "shared 2026-Q2 CBSL / open_er_api spot FX reference (pinned 2026-06-20T00:02:31Z), "
+        "not a single-project tie (#2698 item 8)"
+    ),
+    (
+        "scenarios/what_if/developer_funded_connection.yaml",
+        "other-scenario",
+        "scenarios/dutchbay_lendercase_2025Q4.yaml",
+    ): (
+        "#1403 scenario-bound what-if overlay in scenarios/what_if/; general "
+        "every_scenario overlays live in conf/what_if/ (#2772)"
+    ),
+    (
+        "scenarios/what_if/grid_connection_delay.yaml",
+        "other-scenario",
+        "scenarios/dutchbay_lendercase_2025Q4.yaml",
+    ): (
+        "#1403 scenario-bound what-if overlay in scenarios/what_if/; general "
+        "every_scenario overlays live in conf/what_if/ (#2772)"
+    ),
+    (
+        "scenarios/what_if/tariff_reference.yaml",
+        "other-scenario",
+        "scenarios/dutchbay_lendercase_2025Q4.yaml",
+    ): (
+        "#1403 scenario-bound what-if overlay in scenarios/what_if/; general "
+        "every_scenario overlays live in conf/what_if/ (#2772)"
+    ),
 }
 
 #: Files whose job is to say which committed scenarios to run or offer, with the reason. The
 #: name of a scenario is an input there and not a tie; every other rule still applies.
 RUN_LISTS: Dict[str, str] = {
+    "conf/f5_exit_evidence_1893.yaml": (
+        "audited F-5 exit evidence benchmark scenario list (#1893)"
+    ),
     "feasibility_reproduce/run_all_NOV26.sh": (
         "the November 2026 reproduction run: it passes each scenario to the general scripts"
     ),
