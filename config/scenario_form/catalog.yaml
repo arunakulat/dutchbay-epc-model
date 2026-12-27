@@ -627,6 +627,94 @@ fields:
       - {operating_year: 11, amount_usd: 600000.0}
     default_status: unknown
     tracker: "#1400"
+  # Payment-support record (#2295 T4, #1399). All inputs start as unknown so a default form
+  # omits the block; when filled in, keep enabled false because payment-support cashflows are
+  # advisory/record-only until authenticated term-sheet admission is separately wired.
+  - path: Financing_Terms.payment_support.enabled
+    section: reserves
+    label: Use payment support in engine cashflows
+    unit: bool
+    kind: bool
+    help: Keep this false. Payment-support terms are recorded for lender-terms and bankability-pack disclosure only and do not alter engine debt sizing or cashflows until authenticated term-sheet admission is wired (#2295 T4, #1399).
+    example: false
+    default_status: unknown
+    tracker: "#2295"
+  - path: Financing_Terms.payment_support.instrument_kind
+    section: reserves
+    label: Payment-support instrument
+    unit: enum
+    kind: choice
+    choices: [none, standby_lc, receivables_facility, sovereign_guarantee, escrow_account]
+    help: Kind of payment-support or receivables security instrument recorded from the term sheet or power purchase agreement (#2295 T4, #1399).
+    example: standby_lc
+    default_status: unknown
+    tracker: "#2295"
+  - path: Financing_Terms.payment_support.issuer_role
+    section: reserves
+    label: Who provides and funds the payment support
+    unit: enum
+    kind: choice
+    choices: [lender_required_borrower_funded, offtaker_provided_seller_favour]
+    help: lender_required_borrower_funded records credit support required by lenders and funded by the borrower; offtaker_provided_seller_favour records buyer-provided payment security in the seller's favour under the power purchase agreement (#1399).
+    example: lender_required_borrower_funded
+    default_status: unknown
+    tracker: "#1399"
+  - path: Financing_Terms.payment_support.currency
+    section: reserves
+    label: Payment-support currency
+    unit: enum
+    kind: choice
+    choices: [USD, LKR, EUR, JPY, GBP, OTHER]
+    help: Denomination currency of the recorded payment-support instrument (#2295 T4).
+    example: USD
+    default_status: unknown
+    tracker: "#2295"
+  - path: Financing_Terms.payment_support.coverage_months
+    section: reserves
+    label: Payment-support coverage
+    unit: months
+    kind: number
+    help: Months of scheduled debt service covered by the recorded payment-support instrument, used for advisory exposure disclosure (#2295 T4, #1399).
+    example: 6.0
+    default_status: unknown
+    tracker: "#1399"
+  - path: Financing_Terms.payment_support.annual_fee_pct
+    section: reserves
+    label: Payment-support annual fee
+    unit: percent
+    kind: number
+    help: Annual fee on the covered amount in percent per year (0 to 100; e.g. 1.5 means 1.5% per year), for advisory fee disclosure only (#2295 T4).
+    example: 1.5
+    default_status: unknown
+    tracker: "#2295"
+  - path: Financing_Terms.payment_support.upfront_fee_pct
+    section: reserves
+    label: Payment-support upfront fee
+    unit: percent
+    kind: number
+    help: One-off arrangement or issuance fee on the covered amount in percent (0 to 100; e.g. 0.5 means 0.5%), for advisory fee disclosure only (#2295 T4).
+    example: 0.5
+    default_status: unknown
+    tracker: "#2295"
+  - path: Financing_Terms.payment_support.evidence_tier
+    section: reserves
+    label: Payment-support evidence tier
+    unit: enum
+    kind: choice
+    choices: [measured, contracted, vendor_quote, benchmark, derived, assumption, placeholder]
+    help: Assumption taxonomy tier from config/evidence_register.yaml. Tiers stronger than assumption or placeholder require a non-empty source reference below (#2295 T4).
+    example: assumption
+    default_status: unknown
+    tracker: "#2295"
+  - path: Financing_Terms.payment_support.source_reference
+    section: reserves
+    label: Payment-support source reference
+    unit: text
+    kind: text
+    help: Document reference for the recorded payment-support terms (required when the evidence tier above is stronger than assumption or placeholder). Never authenticates a lender commitment (#2295 T4).
+    example: Synthetic standby LC term sheet, ref. SYN-PS-01
+    default_status: unknown
+    tracker: "#2295"
 
   - path: returns.project_discount_rate
     section: returns

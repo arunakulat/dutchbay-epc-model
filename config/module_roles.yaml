@@ -2925,6 +2925,10 @@ modules:
   pipeline_stage: core_finance
   role_description: "Default-off multi-facility schedule input schema (#2295 slice 3)."
   excel_representation: engine_table_plus_rollup
+- module_path: finance.debt.payment_support
+  pipeline_stage: core_finance
+  role_description: "Default-off payment-support record/advisory input schema and closed-form exposure reconciliation (#2295 T4, #1399)."
+  excel_representation: engine_table_plus_rollup
 - module_path: finance.debt.seasonal_sculpting
   pipeline_stage: core_finance
   role_description: "Default-off semi-annual/quarterly debt sculpting and seasonal CFADS engine (#2651)."

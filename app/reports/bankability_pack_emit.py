@@ -91,7 +91,9 @@ from app.reports.feasibility_contract_emit import (
 from finance.debt_v14 import (
     SeasonalSculptingError,
     SeasonalSculptingSpec,
+    parse_payment_support_block,
     reconcile_facility_schedule,
+    reconcile_payment_support_exposure,
     recorded_facilities_block,
     solve_seasonal_sculpted_debt,
 )
@@ -120,6 +122,7 @@ _ALLOWED_SECTIONS: frozenset[str] = frozenset(
         "feasibility_contract_surfaces",
         "fx_hedging_schedule",
         "mrm_pma_register",
+        "payment_support",
         "pillar_two_globe",
         "seasonal_sculpting",
         "subperiod_coverage",
@@ -386,6 +389,96 @@ def _eval_facility_inputs(
         "lkr_per_usd": lkr_per_usd,
         "facility_count": len(summaries),
         "summaries": summaries,
+        "authenticated_lender_commitment": False,
+        "finance_eligible": False,
+    }
+
+
+def _resolve_optional_annual_debt_service_usd(
+    pack: Mapping[str, Any],
+    pipeline_result: Mapping[str, Any] | None,
+) -> tuple[float | None, str | None]:
+    ps_pack = pack.get("payment_support")
+    if (
+        isinstance(ps_pack, Mapping)
+        and ps_pack.get("annual_debt_service_usd") is not None
+    ):
+        raw_ds = ps_pack["annual_debt_service_usd"]
+        ds_val = _require_real_float(
+            raw_ds, label="pack_config.payment_support.annual_debt_service_usd"
+        )
+        if ds_val < 0.0:
+            raise BankabilityPackError(
+                "pack_config.payment_support.annual_debt_service_usd must be >= 0.0; "
+                f"got {raw_ds!r}"
+            )
+        return ds_val, "pack_config"
+    if isinstance(pipeline_result, Mapping):
+        debt_res = pipeline_result.get("debt_result")
+        if not isinstance(debt_res, Mapping) and isinstance(
+            pipeline_result.get("scenario_result"), Mapping
+        ):
+            debt_res = pipeline_result["scenario_result"].get("debt_result")
+        if isinstance(debt_res, Mapping):
+            ds_seq = debt_res.get("debt_service_total")
+            if not isinstance(ds_seq, (str, bytes, bytearray, Mapping)) and isinstance(
+                ds_seq, Sequence
+            ):
+                positive = [
+                    _require_real_float(item, label="debt_result.debt_service_total[]")
+                    for item in ds_seq
+                    if item is not None
+                ]
+                operating = [val for val in positive if val > 0.0]
+                if operating:
+                    return max(operating), "max_scheduled_annual_debt_service_usd"
+    return None, None
+
+
+def _eval_payment_support(
+    scenario: Mapping[str, Any],
+    pack: Mapping[str, Any],
+    pipeline_result: Mapping[str, Any] | None,
+) -> dict[str, Any] | None:
+    try:
+        ps_block = parse_payment_support_block(scenario)
+    except ValueError as exc:
+        raise BankabilityPackError(
+            f"invalid Financing_Terms.payment_support: {exc}"
+        ) from exc
+    if ps_block is None:
+        return None
+    ds_usd, ds_basis = _resolve_optional_annual_debt_service_usd(pack, pipeline_result)
+    exposure: dict[str, Any] | None = None
+    if ds_usd is not None and (
+        ps_block.coverage_months is not None
+        or (
+            ps_block.instrument_kind == "none"
+            and ps_block.annual_fee_pct is None
+            and ps_block.upfront_fee_pct is None
+        )
+    ):
+        try:
+            exposure = reconcile_payment_support_exposure(ps_block, ds_usd).model_dump(
+                mode="json"
+            )
+        except ValueError as exc:
+            raise BankabilityPackError(
+                f"payment_support exposure reconciliation failed: {exc}"
+            ) from exc
+    return {
+        "enabled": ps_block.enabled,
+        "used_by_model": False,
+        "instrument_kind": ps_block.instrument_kind,
+        "issuer_role": ps_block.issuer_role,
+        "currency": ps_block.currency,
+        "coverage_months": ps_block.coverage_months,
+        "annual_fee_pct": ps_block.annual_fee_pct,
+        "upfront_fee_pct": ps_block.upfront_fee_pct,
+        "evidence_tier": ps_block.evidence_tier,
+        "source_reference": ps_block.source_reference,
+        "annual_debt_service_basis": ds_basis if exposure is not None else None,
+        "exposure_summary": exposure,
         "authenticated_lender_commitment": False,
         "finance_eligible": False,
     }
@@ -970,6 +1063,10 @@ def build_bankability_pack(
     if fac_out is not None:
         sections["facility_inputs"] = fac_out
 
+    ps_out = _eval_payment_support(scenario, pack, res)
+    if ps_out is not None:
+        sections["payment_support"] = ps_out
+
     sculpt_out = _eval_seasonal_sculpting(pack, scenario, res)
     if sculpt_out is not None:
         sections["seasonal_sculpting"] = sculpt_out
@@ -1212,6 +1309,19 @@ def _verify_nested_sections(sections: Mapping[str, dict[str, Any]]) -> None:
         ):
             raise BankabilityPackError(
                 "facility_inputs must keep authenticated_lender_commitment=False, "
+                "finance_eligible=False and used_by_model=False"
+            )
+    if "payment_support" in sections:
+        ps = sections["payment_support"]
+        if (
+            ps.get("enabled") is not False
+            or ps.get("authenticated_lender_commitment") is not False
+            or ps.get("finance_eligible") is not False
+            or ps.get("used_by_model", False) is not False
+        ):
+            raise BankabilityPackError(
+                "payment_support must keep enabled=False, "
+                "authenticated_lender_commitment=False, "
                 "finance_eligible=False and used_by_model=False"
             )
     if "feasibility_contract_surfaces" in sections:
