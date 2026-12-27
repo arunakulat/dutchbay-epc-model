@@ -557,23 +557,54 @@ def dispatch_columns(
         raise ValueError("the dispatcher needs consecutive hourly timestamps")
     if (pv < 0).any() or not np.isfinite(pv).all():
         raise ValueError("pv_base_mw must be finite and non-negative")
-    s = np.asarray(scale, dtype=np.float64)
-    e = np.asarray(energy_mwh, dtype=np.float64)
-    rte = np.asarray(round_trip_efficiency, dtype=np.float64)
+    s_raw = np.asarray(scale)
+    e_raw = np.asarray(energy_mwh)
+    rte_raw = np.asarray(round_trip_efficiency)
+    if s_raw.dtype == np.bool_ or e_raw.dtype == np.bool_ or rte_raw.dtype == np.bool_:
+        raise ValueError(
+            "scale, energy_mwh and round_trip_efficiency must not be boolean"
+        )
+    s = np.asarray(s_raw, dtype=np.float64)
+    e = np.asarray(e_raw, dtype=np.float64)
+    rte = np.asarray(rte_raw, dtype=np.float64)
     if not (s.shape == e.shape == rte.shape) or s.ndim != 1 or s.size == 0:
         raise ValueError("scale, energy_mwh and round_trip_efficiency must match")
+    if not (np.isfinite(s).all() and np.isfinite(e).all() and np.isfinite(rte).all()):
+        raise ValueError("scale, energy_mwh and round_trip_efficiency must be finite")
     if (s < 0).any() or (e <= 0).any() or (rte <= 0).any() or (rte > 1).any():
         raise ValueError("scale >= 0, energy_mwh > 0 and 0 < RTE <= 1 are required")
     if charge_efficiency is None:
         eta_c: Any = bess.charge_efficiency
+        if (
+            isinstance(eta_c, bool)
+            or not isinstance(eta_c, (int, float))
+            or not math.isfinite(float(eta_c))
+            or not 0.0 < float(eta_c) <= 1.0
+        ):
+            raise ValueError("bess.charge_efficiency must be finite and in (0, 1]")
     else:
-        eta_c = np.asarray(charge_efficiency, dtype=np.float64)
-        if eta_c.shape != s.shape or (eta_c > 1.0).any():
-            raise ValueError("charge_efficiency must match the columns and be <= 1")
+        eta_c_raw = np.asarray(charge_efficiency)
+        if eta_c_raw.dtype == np.bool_:
+            raise ValueError("charge_efficiency must not be boolean")
+        eta_c = np.asarray(eta_c_raw, dtype=np.float64)
+        if (
+            eta_c.shape != s.shape
+            or not np.isfinite(eta_c).all()
+            or (eta_c <= 0.0).any()
+            or (eta_c > 1.0).any()
+        ):
+            raise ValueError(
+                "charge_efficiency must match the columns, be finite, and be in (0, 1]"
+            )
     if (rte > eta_c + 1e-15).any():
         raise ValueError("round_trip_efficiency must not exceed charge_efficiency")
-    if not 0.0 <= curtailment_fraction < 1.0:
-        raise ValueError("curtailment_fraction must lie in [0, 1)")
+    if (
+        isinstance(curtailment_fraction, bool)
+        or not isinstance(curtailment_fraction, (int, float))
+        or not math.isfinite(float(curtailment_fraction))
+        or not 0.0 <= float(curtailment_fraction) < 1.0
+    ):
+        raise ValueError("curtailment_fraction must be finite and lie in [0, 1)")
     window = window_index(idx, cfg.windows, cfg.timezone)
     names = [w.name for w in cfg.windows]
     eta_d = rte / eta_c
@@ -858,8 +889,15 @@ class BatteryHealth:
             life, 1.0, so year ``y`` before any event is ``1 - fade * (y - 1)``), and one
             ``(year, fraction_of_nameplate_added)`` per augmentation.
         """
-        if fade_fraction < 0.0:
-            raise ValueError("battery_health: fade must be non-negative")
+        if (
+            isinstance(fade_fraction, bool)
+            or not isinstance(fade_fraction, (int, float))
+            or not math.isfinite(float(fade_fraction))
+            or float(fade_fraction) < 0.0
+        ):
+            raise ValueError("battery_health: fade must be finite and non-negative")
+        if isinstance(years, bool) or not isinstance(years, int) or years < 1:
+            raise ValueError("battery_health: years must be an integer >= 1")
         path: List[float] = []
         events: List[Tuple[int, float]] = []
         origin_year, origin_soh = 1, 1.0

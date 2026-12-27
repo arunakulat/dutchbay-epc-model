@@ -76,6 +76,7 @@ Defect references
 from __future__ import annotations
 
 import copy
+import math
 from typing import Any, Literal, Mapping, MutableMapping
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -137,6 +138,16 @@ class WindAdapterDriftError(ValueError):
         super().__init__(msg)
 
 
+def _require_finite_non_bool(value: Any, label: str) -> float:
+    """Validate that ``value`` is a finite non-boolean real number."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(f"{label} must be a finite real number; got {value!r}")
+    out = float(value)
+    if not math.isfinite(out):
+        raise ValueError(f"{label} must be finite; got {value!r}")
+    return out
+
+
 class WindCashflowExport(BaseModel):
     """Typed view of ``WindPipeline.export_for_cashflow_model`` output.
 
@@ -146,7 +157,7 @@ class WindCashflowExport(BaseModel):
     over time; the adapter only consumes the documented surface.
     """
 
-    model_config = ConfigDict(extra="allow", frozen=True)
+    model_config = ConfigDict(extra="allow", frozen=True, allow_inf_nan=False)
 
     scenario: Literal["P50", "P75", "P90"]
     annual_generation_mwh: float = Field(..., gt=0.0)
@@ -159,6 +170,25 @@ class WindCashflowExport(BaseModel):
     ppa_years: int = Field(..., gt=0)
     tariff_lkr_per_kwh: float = Field(..., gt=0.0)
     exchange_rate_lkr_usd: float = Field(..., gt=0.0)
+
+    @field_validator(
+        "annual_generation_mwh",
+        "capacity_factor_percent",
+        "revenue_annual_usd",
+        "revenue_cumulative_usd",
+        "project_capacity_mw",
+        "num_turbines",
+        "rated_capacity_per_turbine_kw",
+        "ppa_years",
+        "tariff_lkr_per_kwh",
+        "exchange_rate_lkr_usd",
+        mode="before",
+    )
+    @classmethod
+    def _reject_bool(cls, v: Any) -> Any:
+        if isinstance(v, bool):
+            raise ValueError(f"numeric field cannot be a boolean; got {v!r}")
+        return v
 
     @field_validator("capacity_factor_percent")
     @classmethod
@@ -262,6 +292,11 @@ def _drift_pct(wind_value: float, scenario_value: float) -> float:
     doesn't divide by zero, and so the result is the same regardless of
     which value is "expected".
     """
+    if not (math.isfinite(wind_value) and math.isfinite(scenario_value)):
+        raise ValueError(
+            "drift calculation requires finite numbers; "
+            f"got wind_value={wind_value!r}, scenario_value={scenario_value!r}"
+        )
     denom = max(abs(wind_value), abs(scenario_value))
     if denom == 0.0:
         return 0.0
@@ -317,8 +352,25 @@ def _write_wind_technology(
     if len(generating) == 1:
         return  # the project figures are already the wind plant's
     sized = [b for b in generating.values() if b.get("capacity_mw") is not None]
-    capacity_mw = sum(float(b["capacity_mw"]) for b in sized)
-    weighted = sum(float(b["capacity_mw"]) * float(b["capacity_factor"]) for b in sized)
+    capacity_mw = sum(
+        _require_finite_non_bool(
+            b["capacity_mw"], "generation.technologies.capacity_mw"
+        )
+        for b in sized
+    )
+    if capacity_mw <= 0.0:
+        raise ValueError(
+            f"total generating capacity_mw must be > 0 to blend capacity factor; got {capacity_mw}"
+        )
+    weighted = sum(
+        _require_finite_non_bool(
+            b["capacity_mw"], "generation.technologies.capacity_mw"
+        )
+        * _require_finite_non_bool(
+            b["capacity_factor"], "generation.technologies.capacity_factor"
+        )
+        for b in sized
+    )
     _set_nested(patched, ("project", "capacity_mw"), capacity_mw)
     _set_nested(patched, ("project", "capacity_factor"), weighted / capacity_mw)
 
@@ -386,6 +438,9 @@ def wind_export_to_scenario_patch(
             f"adapter_mode must be one of overwrite|fill_if_absent|validate_only; "
             f"got {adapter_mode!r}"
         )
+    tol = _require_finite_non_bool(tolerance_pct, "tolerance_pct")
+    if tol < 0.0:
+        raise ValueError(f"tolerance_pct must be >= 0; got {tol!r}")
 
     # --- 1. validate the export ------------------------------------------
     export = WindCashflowExport.model_validate(export_dict)
@@ -420,7 +475,7 @@ def wind_export_to_scenario_patch(
                     wind_value=wind_value,
                     scenario_value=None,
                     drift_pct=None,
-                    tolerance_pct=tolerance_pct,
+                    tolerance_pct=tol,
                     mode=adapter_mode,
                 )
             # fill_if_absent: write
@@ -429,6 +484,15 @@ def wind_export_to_scenario_patch(
 
         # scenario_value is present — both modes (fill_if_absent and
         # validate_only) compare against tolerance.
+        if isinstance(scenario_value, bool):
+            raise WindAdapterDriftError(
+                field=label,
+                wind_value=wind_value,
+                scenario_value=None,
+                drift_pct=None,
+                tolerance_pct=tol,
+                mode=adapter_mode,
+            )
         try:
             scenario_value_f = float(scenario_value)
         except (TypeError, ValueError):
@@ -437,18 +501,27 @@ def wind_export_to_scenario_patch(
                 wind_value=wind_value,
                 scenario_value=scenario_value,
                 drift_pct=None,
-                tolerance_pct=tolerance_pct,
+                tolerance_pct=tol,
                 mode=adapter_mode,
             ) from None
+        if not math.isfinite(scenario_value_f):
+            raise WindAdapterDriftError(
+                field=label,
+                wind_value=wind_value,
+                scenario_value=scenario_value_f,
+                drift_pct=None,
+                tolerance_pct=tol,
+                mode=adapter_mode,
+            )
 
         drift = _drift_pct(wind_value, scenario_value_f)
-        if drift > tolerance_pct:
+        if drift > tol:
             raise WindAdapterDriftError(
                 field=label,
                 wind_value=wind_value,
                 scenario_value=scenario_value_f,
                 drift_pct=drift,
-                tolerance_pct=tolerance_pct,
+                tolerance_pct=tol,
                 mode=adapter_mode,
             )
         # within tolerance — leave the scenario value untouched (lender
@@ -474,7 +547,7 @@ def wind_export_to_scenario_patch(
             "net_aep_mwh": float(export.annual_generation_mwh),
             "capacity_factor_decimal": float(export.capacity_factor_percent) / 100.0,
             "adapter_mode": adapter_mode,
-            "adapter_tolerance_pct": float(tolerance_pct),
+            "adapter_tolerance_pct": float(tol),
             "num_turbines": int(export.num_turbines),
             "rated_capacity_per_turbine_kw": float(
                 export.rated_capacity_per_turbine_kw

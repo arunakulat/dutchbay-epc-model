@@ -271,11 +271,17 @@ def synthetic_series_for_audit(
         seed=_positive_int(generator["reference_seed"], "generator.reference_seed"),
     )
     concurrent_reference = reference[:campaign_hours]
-    mast_rng = np.random.default_rng(int(generator["mast_seed"]))
+    mast_seed = _positive_int(generator["mast_seed"], "generator.mast_seed")
+    slope = _finite_float(bias["slope"], "mast_bias.slope")
+    intercept = _finite_float(bias["intercept"], "mast_bias.intercept")
+    noise_sigma = _finite_float(bias["noise_sigma_ms"], "mast_bias.noise_sigma_ms")
+    if noise_sigma < 0.0:
+        raise ValueError(f"mast_bias.noise_sigma_ms must be >= 0; got {noise_sigma!r}")
+    mast_rng = np.random.default_rng(mast_seed)
     synthetic_mast = np.clip(
-        float(bias["slope"]) * concurrent_reference
-        + float(bias["intercept"])
-        + mast_rng.normal(0.0, float(bias["noise_sigma_ms"]), campaign_hours),
+        slope * concurrent_reference
+        + intercept
+        + mast_rng.normal(0.0, noise_sigma, campaign_hours),
         0.0,
         None,
     )

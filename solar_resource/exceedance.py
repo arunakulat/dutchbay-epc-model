@@ -90,6 +90,8 @@ class SolarUncertaintyBudget:
             value = getattr(self, f.name)
             if not isinstance(value, (int, float)) or isinstance(value, bool):
                 raise TypeError(f"{f.name} must be numeric; got {value!r}")
+            if not math.isfinite(float(value)):
+                raise ValueError(f"{f.name} must be finite; got {value!r}")
             if value < 0.0:
                 raise ValueError(f"{f.name} must be >= 0 (percent); got {value}")
 
@@ -101,6 +103,14 @@ class SolarUncertaintyBudget:
         IEC/IEA-PVPS root-sum-of-squares baseline and rho=1 -> the fully-correlated linear
         sum. Default 0.0 preserves the RSS baseline (identical convention to the wind budget).
         """
+        if (
+            isinstance(correlation, bool)
+            or not isinstance(correlation, (int, float))
+            or not math.isfinite(float(correlation))
+        ):
+            raise ValueError(
+                f"correlation must be a finite numeric value; got {correlation!r}"
+            )
         rho = min(max(float(correlation), 0.0), 1.0)
         sigmas = (
             self.ghi_dataset_pct,
@@ -117,9 +127,16 @@ class SolarUncertaintyBudget:
 
     def combined_sigma_pct(self, life_years: float, correlation: float = 0.0) -> float:
         """Total sigma for an averaging window of ``life_years`` years."""
-        iav = self.interannual_ghi_variability_pct / math.sqrt(
-            max(float(life_years), 1.0)
-        )
+        if (
+            isinstance(life_years, bool)
+            or not isinstance(life_years, (int, float))
+            or not math.isfinite(float(life_years))
+            or float(life_years) < 1.0
+        ):
+            raise ValueError(
+                f"life_years must be a finite number >= 1; got {life_years!r}"
+            )
+        iav = self.interannual_ghi_variability_pct / math.sqrt(float(life_years))
         return math.sqrt(self.systematic_sigma_pct(correlation) ** 2 + iav**2)
 
     @classmethod
@@ -148,6 +165,26 @@ class SolarUncertaintyBudget:
 def solar_sigmas_from_shared_defaults(block: Optional[Mapping[str, Any]]) -> List[str]:
     """The one-sigma figures that the scenario leaves out, so the shared ones are used."""
     return sorted({f.name for f in fields(SolarUncertaintyBudget)} - set(block or {}))
+
+
+def _require_finite_range(
+    value: Any,
+    name: str,
+    *,
+    low: float,
+    high: Optional[float] = None,
+    upper_inclusive: bool = True,
+) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(f"{name} must be a finite numeric value; got {value!r}")
+    out = float(value)
+    if not math.isfinite(out) or out < low:
+        raise ValueError(f"{name} must be finite and >= {low}; got {value!r}")
+    if high is not None:
+        if (upper_inclusive and out > high) or (not upper_inclusive and out >= high):
+            op = "<=" if upper_inclusive else "<"
+            raise ValueError(f"{name} must satisfy {name} {op} {high}; got {value!r}")
+    return out
 
 
 def solar_uncertainty_from_config(
@@ -181,10 +218,31 @@ def solar_uncertainty_from_config(
     if block is None:
         block = {}
     unc = dict(block)
-    p50_haircut_pct = float(unc.pop("p50_haircut_pct", 0.0))
-    correlation = float(unc.pop("correlation", 0.0))
+    p50_haircut_pct = _require_finite_range(
+        unc.pop("p50_haircut_pct", 0.0),
+        "p50_haircut_pct",
+        low=0.0,
+        high=100.0,
+        upper_inclusive=False,
+    )
+    correlation = _require_finite_range(
+        unc.pop("correlation", 0.0),
+        "correlation",
+        low=0.0,
+        high=1.0,
+        upper_inclusive=True,
+    )
     stated_life = unc.pop("life_years", None)
-    life_years = None if stated_life is None else int(stated_life)
+    if stated_life is None:
+        life_years = None
+    elif (
+        isinstance(stated_life, bool)
+        or not isinstance(stated_life, int)
+        or stated_life < 1
+    ):
+        raise ValueError(f"life_years must be an integer >= 1; got {stated_life!r}")
+    else:
+        life_years = stated_life
     return (
         SolarUncertaintyBudget.from_scenario(unc),
         p50_haircut_pct,
@@ -239,11 +297,32 @@ def exceedance_levels_solar(
     Raises:
         ValueError: if ``p50_gwh`` is not positive.
     """
-    if p50_gwh <= 0.0:
-        raise ValueError(f"p50_gwh must be > 0; got {p50_gwh}")
-    p50 = p50_gwh * (1.0 - float(p50_haircut_pct) / 100.0)
-    sig1 = budget.combined_sigma_pct(1.0, correlation)
-    sigl = budget.combined_sigma_pct(life_years, correlation)
+    if (
+        isinstance(p50_gwh, bool)
+        or not isinstance(p50_gwh, (int, float))
+        or not math.isfinite(float(p50_gwh))
+        or float(p50_gwh) <= 0.0
+    ):
+        raise ValueError(f"p50_gwh must be > 0; got {p50_gwh!r}")
+    if (
+        isinstance(life_years, bool)
+        or not isinstance(life_years, int)
+        or life_years < 1
+    ):
+        raise ValueError(f"life_years must be an integer >= 1; got {life_years!r}")
+    haircut = _require_finite_range(
+        p50_haircut_pct,
+        "p50_haircut_pct",
+        low=0.0,
+        high=100.0,
+        upper_inclusive=False,
+    )
+    rho = _require_finite_range(
+        correlation, "correlation", low=0.0, high=1.0, upper_inclusive=True
+    )
+    p50 = float(p50_gwh) * (1.0 - haircut / 100.0)
+    sig1 = budget.combined_sigma_pct(1.0, rho)
+    sigl = budget.combined_sigma_pct(life_years, rho)
     return SolarExceedanceResult(
         p50_gwh=p50,
         p75_gwh=exceedance_value(p50, sig1, EXCEEDANCE_Z[75]),

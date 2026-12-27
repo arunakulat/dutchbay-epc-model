@@ -76,7 +76,10 @@ def _to_1d_array(
     expected_len: Optional[int] = None,
     non_negative: bool = False,
 ) -> FloatArray:
-    if isinstance(value, np.ndarray) and value.dtype == np.bool_:
+    if isinstance(value, np.ndarray) and (
+        value.dtype == np.bool_
+        or (value.dtype == object and any(isinstance(v, bool) for v in value.flat))
+    ):
         raise ValueError(f"{name} must not contain boolean values.")
     if not isinstance(value, np.ndarray):
         try:
@@ -430,6 +433,10 @@ def solve_commercial_bess_lp(spec: CommercialBessLpSpec) -> CommercialBessLpResu
         "capacity_charge_lkr_per_mw_month",
         min_value=0.0,
     )
+    if load is None and cap_rate > 0.0 and power_mw > 0.0 and energy_mwh <= 0.0:
+        raise ValueError(
+            "energy_mwh must be > 0 when capacity_charge_lkr_per_mw_month > 0 in tolling mode."
+        )
     avail = _require_finite_scalar(
         spec.availability_factor, "availability_factor", min_value=0.0, max_value=1.0
     )

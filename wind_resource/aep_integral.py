@@ -13,6 +13,9 @@ Context:
 
 from __future__ import annotations
 
+import math
+from typing import Any
+
 import numpy as np
 
 HOURS_PER_YEAR = 8760.0
@@ -28,6 +31,15 @@ _WS_GRID = np.arange(1e-4, 30.0001, 0.05)
 def _weibull_pdf(v: np.ndarray, a: float, k: float) -> np.ndarray:
     pdf = (k / a) * (v / a) ** (k - 1.0) * np.exp(-((v / a) ** k))
     return np.asarray(pdf, dtype=float)
+
+
+def _require_positive_finite(value: Any, name: str) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float, np.number)):
+        raise ValueError(f"{name} must be a positive finite number; got {value!r}")
+    out = float(value)
+    if not math.isfinite(out) or out <= 0.0:
+        raise ValueError(f"{name} must be finite and > 0; got {value!r}")
+    return out
 
 
 def gross_aep_farm_gwh(
@@ -55,12 +67,54 @@ def gross_aep_farm_gwh(
     should open for the live gross-AEP maths — ``bankable_aep`` carries the cross-check
     implementation, deliberately kept off the production path so it can act as its oracle.
     """
-    pdf = _weibull_pdf(_WS_GRID, weibull_a, weibull_k)
-    pdf = pdf / float(np.trapezoid(pdf, _WS_GRID))  # renormalise over the grid
-    power = np.interp(_WS_GRID, curve_ws, curve_power_kw, left=0.0, right=0.0)
-    mean_power_kw = float(np.trapezoid(power * pdf, _WS_GRID))
+    a_f = _require_positive_finite(weibull_a, "weibull_a")
+    k_f = _require_positive_finite(weibull_k, "weibull_k")
+    if isinstance(n_turbines, bool) or not isinstance(n_turbines, (int, np.integer)):
+        raise ValueError(f"n_turbines must be an integer >= 1; got {n_turbines!r}")
+    n_turb = int(n_turbines)
+    if n_turb < 1:
+        raise ValueError(f"n_turbines must be >= 1; got {n_turb}")
+
+    ws_arr = np.asarray(curve_ws)
+    pw_arr = np.asarray(curve_power_kw)
+    if ws_arr.dtype == np.bool_ or pw_arr.dtype == np.bool_:
+        raise ValueError("curve_ws and curve_power_kw must be numeric, not boolean")
+    ws_arr = np.asarray(ws_arr, dtype=float)
+    pw_arr = np.asarray(pw_arr, dtype=float)
+    if (
+        ws_arr.ndim != 1
+        or pw_arr.ndim != 1
+        or ws_arr.shape != pw_arr.shape
+        or ws_arr.size < 1
+    ):
+        raise ValueError(
+            "curve_ws and curve_power_kw must be non-empty 1-D arrays of equal length"
+        )
+    if not (np.all(np.isfinite(ws_arr)) and np.all(np.isfinite(pw_arr))):
+        raise ValueError("curve_ws and curve_power_kw must contain only finite values")
+
+    max_ws = float(ws_arr.max())
+    if max_ws <= float(_WS_GRID[-1]):
+        grid = _WS_GRID
+    else:
+        step = float(_WS_GRID[1] - _WS_GRID[0])
+        grid = np.arange(float(_WS_GRID[0]), max_ws + 2.0 * step, step)
+
+    pdf = _weibull_pdf(grid, a_f, k_f)
+    trap = float(np.trapezoid(pdf, grid))
+    if not math.isfinite(trap) or trap <= 0.0:
+        return 0.0
+    # Preserve the true analytical Weibull mass on [grid[0], grid[-1]] instead of
+    # distorting tail probability above the grid upper bound.
+    cdf_low = math.exp(-((float(grid[0]) / a_f) ** k_f))
+    cdf_high = math.exp(-((float(grid[-1]) / a_f) ** k_f))
+    target_mass = max(0.0, cdf_low - cdf_high)
+    pdf = pdf * (target_mass / trap)
+
+    power = np.interp(grid, ws_arr, pw_arr, left=0.0, right=0.0)
+    mean_power_kw = float(np.trapezoid(power * pdf, grid))
     per_turbine_gwh = mean_power_kw * HOURS_PER_YEAR / 1e6
-    return per_turbine_gwh * n_turbines
+    return per_turbine_gwh * n_turb
 
 
 __all__ = ["HOURS_PER_YEAR", "gross_aep_farm_gwh"]

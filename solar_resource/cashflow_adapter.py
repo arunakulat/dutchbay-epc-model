@@ -81,6 +81,7 @@ Adapter modes
 from __future__ import annotations
 
 import copy
+import math
 from typing import Any, Literal, Mapping, MutableMapping
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -152,6 +153,16 @@ class SolarAdapterDriftError(ValueError):
         super().__init__(msg)
 
 
+def _require_finite_non_bool(value: Any, label: str) -> float:
+    """Validate that ``value`` is a finite non-boolean real number."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(f"{label} must be a finite real number; got {value!r}")
+    out = float(value)
+    if not math.isfinite(out):
+        raise ValueError(f"{label} must be finite; got {value!r}")
+    return out
+
+
 class SolarCashflowExport(BaseModel):
     """Typed view of a frozen solar AEP export.
 
@@ -162,7 +173,7 @@ class SolarCashflowExport(BaseModel):
     via :func:`build_solar_cashflow_export`.
     """
 
-    model_config = ConfigDict(extra="allow", frozen=True)
+    model_config = ConfigDict(extra="allow", frozen=True, allow_inf_nan=False)
 
     scenario: Literal["P50", "P75", "P90"]
     technology: str = "solar"
@@ -170,6 +181,19 @@ class SolarCashflowExport(BaseModel):
     capacity_factor: float = Field(..., gt=0.0, le=1.0)  # DECIMAL against DC nameplate
     dc_capacity_mw: float = Field(..., gt=0.0)  # MWp — identity-checked vs scenario
     specific_yield_kwh_per_kwp: float | None = Field(default=None, gt=0.0)
+
+    @field_validator(
+        "annual_energy_gwh",
+        "capacity_factor",
+        "dc_capacity_mw",
+        "specific_yield_kwh_per_kwp",
+        mode="before",
+    )
+    @classmethod
+    def _reject_bool(cls, v: Any) -> Any:
+        if isinstance(v, bool):
+            raise ValueError(f"numeric field cannot be a boolean; got {v!r}")
+        return v
 
     @field_validator("capacity_factor")
     @classmethod
@@ -220,9 +244,16 @@ def build_solar_cashflow_export(
     Raises:
         ValueError: a non-P50 ``scenario`` is requested but ``result.exceedance`` is None.
     """
+    dc_mw = _require_finite_non_bool(dc_capacity_mw, "dc_capacity_mw")
+    if dc_mw <= 0.0:
+        raise ValueError(f"dc_capacity_mw must be > 0; got {dc_mw!r}")
     if scenario == "P50":
-        annual_energy_gwh = float(result.annual_energy_gwh)
-        capacity_factor = float(result.capacity_factor)
+        annual_energy_gwh = _require_finite_non_bool(
+            result.annual_energy_gwh, "result.annual_energy_gwh"
+        )
+        capacity_factor = _require_finite_non_bool(
+            result.capacity_factor, "result.capacity_factor"
+        )
     else:
         exceedance = getattr(result, "exceedance", None)
         if exceedance is None:
@@ -234,18 +265,22 @@ def build_solar_cashflow_export(
             "P75": exceedance.p75_gwh,
             "P90": exceedance.p90_1yr_gwh,
         }
-        annual_energy_gwh = float(energy_by_level[scenario])
+        annual_energy_gwh = _require_finite_non_bool(
+            energy_by_level[scenario], f"exceedance.{scenario}"
+        )
         # Recompute CF as a DECIMAL against the DC nameplate for the chosen P-level
         # (energy MWh / (MWp * 8760 h)) — the same basis as the P50 capacity_factor.
-        capacity_factor = annual_energy_gwh * 1.0e3 / (float(dc_capacity_mw) * 8760.0)
+        capacity_factor = annual_energy_gwh * 1.0e3 / (dc_mw * 8760.0)
 
     return {
         "scenario": scenario,
         "technology": technology,
         "annual_energy_gwh": annual_energy_gwh,
         "capacity_factor": capacity_factor,
-        "dc_capacity_mw": float(dc_capacity_mw),
-        "specific_yield_kwh_per_kwp": float(result.specific_yield_kwh_per_kwp),
+        "dc_capacity_mw": dc_mw,
+        "specific_yield_kwh_per_kwp": _require_finite_non_bool(
+            result.specific_yield_kwh_per_kwp, "result.specific_yield_kwh_per_kwp"
+        ),
     }
 
 
@@ -292,6 +327,11 @@ def _set_nested(d: MutableMapping[str, Any], path: tuple[str, ...], value: Any) 
 
 def _drift_pct(solar_value: float, scenario_value: float) -> float:
     """Symmetric relative drift in percent (``max(|a|, |b|)`` denominator; 0/0 → 0)."""
+    if not (math.isfinite(solar_value) and math.isfinite(scenario_value)):
+        raise ValueError(
+            "drift calculation requires finite numbers; "
+            f"got solar_value={solar_value!r}, scenario_value={scenario_value!r}"
+        )
     denom = max(abs(solar_value), abs(scenario_value))
     if denom == 0.0:
         return 0.0
@@ -319,7 +359,11 @@ def _recompute_project_capacity_factor(patched: MutableMapping[str, Any]) -> Non
     if not isinstance(techs, Mapping) or not isinstance(project, MutableMapping):
         return
     capacity_mw = project.get("capacity_mw")
-    if not isinstance(capacity_mw, (int, float)) or isinstance(capacity_mw, bool):
+    if (
+        not isinstance(capacity_mw, (int, float))
+        or isinstance(capacity_mw, bool)
+        or not math.isfinite(float(capacity_mw))
+    ):
         return
     if float(capacity_mw) <= 0:
         return
@@ -333,9 +377,17 @@ def _recompute_project_capacity_factor(patched: MutableMapping[str, Any]) -> Non
             continue
         cap = block.get("capacity_mw")
         cf = block.get("capacity_factor")
-        if not isinstance(cap, (int, float)) or isinstance(cap, bool):
+        if (
+            not isinstance(cap, (int, float))
+            or isinstance(cap, bool)
+            or not math.isfinite(float(cap))
+        ):
             continue
-        if not isinstance(cf, (int, float)) or isinstance(cf, bool):
+        if (
+            not isinstance(cf, (int, float))
+            or isinstance(cf, bool)
+            or not math.isfinite(float(cf))
+        ):
             continue
         weighted += float(cap) * float(cf)
         contributing += 1
@@ -387,6 +439,9 @@ def solar_export_to_scenario_patch(
             "adapter_mode must be one of overwrite|fill_if_absent|validate_only; "
             f"got {adapter_mode!r}"
         )
+    tol = _require_finite_non_bool(tolerance_pct, "tolerance_pct")
+    if tol < 0.0:
+        raise ValueError(f"tolerance_pct must be >= 0; got {tol!r}")
 
     # --- 1. validate the export ------------------------------------------
     export = SolarCashflowExport.model_validate(export_dict)
@@ -423,6 +478,15 @@ def solar_export_to_scenario_patch(
         # a real capacity mismatch must fail loud in every mode (overwrite included),
         # because applying a wrong-sized export silently mis-books generation.
         if subkey == "capacity_mw" and scenario_value is not None:
+            if isinstance(scenario_value, bool):
+                raise SolarAdapterDriftError(
+                    label,
+                    solar_value,
+                    None,
+                    None,
+                    tol,
+                    adapter_mode,
+                )
             try:
                 existing = float(scenario_value)
             except (TypeError, ValueError):
@@ -431,16 +495,25 @@ def solar_export_to_scenario_patch(
                     solar_value,
                     scenario_value,
                     None,
-                    tolerance_pct,
+                    tol,
                     adapter_mode,
                 ) from None
+            if not math.isfinite(existing):
+                raise SolarAdapterDriftError(
+                    label,
+                    solar_value,
+                    existing,
+                    None,
+                    tol,
+                    adapter_mode,
+                )
             if _drift_pct(solar_value, existing) > 100.0 * _CAPACITY_IDENTITY_TOL:
                 raise SolarAdapterDriftError(
                     label,
                     solar_value,
                     existing,
                     _drift_pct(solar_value, existing),
-                    tolerance_pct,
+                    tol,
                     adapter_mode,
                 )
             # Identity holds — nothing to write (capacity is not resource-derived).
@@ -454,23 +527,31 @@ def solar_export_to_scenario_patch(
         if scenario_value is None:
             if adapter_mode == "validate_only":
                 raise SolarAdapterDriftError(
-                    label, solar_value, None, None, tolerance_pct, adapter_mode
+                    label, solar_value, None, None, tol, adapter_mode
                 )
             _set_nested(patched, path, solar_value)  # fill_if_absent: write
             wrote_any = True
             continue
 
         # Present in both fill_if_absent and validate_only — compare to tolerance.
+        if isinstance(scenario_value, bool):
+            raise SolarAdapterDriftError(
+                label, solar_value, None, None, tol, adapter_mode
+            )
         try:
             scenario_value_f = float(scenario_value)
         except (TypeError, ValueError):
             raise SolarAdapterDriftError(
-                label, solar_value, scenario_value, None, tolerance_pct, adapter_mode
+                label, solar_value, scenario_value, None, tol, adapter_mode
             ) from None
-        drift = _drift_pct(solar_value, scenario_value_f)
-        if drift > tolerance_pct:
+        if not math.isfinite(scenario_value_f):
             raise SolarAdapterDriftError(
-                label, solar_value, scenario_value_f, drift, tolerance_pct, adapter_mode
+                label, solar_value, scenario_value_f, None, tol, adapter_mode
+            )
+        drift = _drift_pct(solar_value, scenario_value_f)
+        if drift > tol:
+            raise SolarAdapterDriftError(
+                label, solar_value, scenario_value_f, drift, tol, adapter_mode
             )
         # Within tolerance — leave the scenario value (the YAML stays canonical).
 
@@ -496,7 +577,7 @@ def solar_export_to_scenario_patch(
             "capacity_factor_decimal": float(export.capacity_factor),
             "dc_capacity_mw": float(export.dc_capacity_mw),
             "adapter_mode": adapter_mode,
-            "adapter_tolerance_pct": float(tolerance_pct),
+            "adapter_tolerance_pct": float(tol),
         }
     )
     if export.specific_yield_kwh_per_kwp is not None:

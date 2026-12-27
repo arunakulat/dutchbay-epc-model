@@ -29,6 +29,7 @@ GWTF: config-first, fully typed, fail-loud on bad input (CESSPIT), no ``argparse
 
 from __future__ import annotations
 
+import math
 import warnings
 from typing import Any, Dict, List, Optional, Sequence
 
@@ -225,34 +226,52 @@ def build_wind_rose(
             (fail loud — never emit an empty rose); or, when ``ws_series`` is
             supplied, if it is not the same length as ``wd_series``.
     """
-    if n_sectors < 1:
-        raise ValueError(f"n_sectors must be >= 1, got {n_sectors}")
+    if isinstance(n_sectors, bool) or not isinstance(n_sectors, int) or n_sectors < 1:
+        raise ValueError(f"n_sectors must be >= 1, got {n_sectors!r}")
+    if (
+        isinstance(calm_limit, bool)
+        or not isinstance(calm_limit, (int, float))
+        or not math.isfinite(float(calm_limit))
+        or float(calm_limit) < 0.0
+    ):
+        raise ValueError(f"calm_limit must be a finite number >= 0, got {calm_limit!r}")
+    calm_f = float(calm_limit)
 
-    arr = np.asarray(list(wd_series), dtype=float)
+    raw_wd = list(wd_series)
+    if any(isinstance(v, bool) for v in raw_wd):
+        raise ValueError("wd_series must contain numeric values, not booleans.")
+    arr = np.asarray(raw_wd, dtype=float)
+    if np.any(np.isinf(arr)):
+        raise ValueError("wd_series must not contain infinite values (+/-inf).")
 
     speeds: Optional[np.ndarray] = None
     if ws_series is not None:
-        speeds = np.asarray(list(ws_series), dtype=float)
+        raw_ws = list(ws_series)
+        if any(isinstance(v, bool) for v in raw_ws):
+            raise ValueError("ws_series must contain numeric values, not booleans.")
+        speeds = np.asarray(raw_ws, dtype=float)
         if speeds.shape != arr.shape:
             raise ValueError(
                 "ws_series must be the same length as wd_series; "
                 f"got {speeds.size} speeds for {arr.size} directions."
             )
+        if np.any(np.isinf(speeds)):
+            raise ValueError("ws_series must not contain infinite values (+/-inf).")
 
     # Drop NaN directions (and, when speeds are supplied, any sample whose speed is
     # NaN or at/below the calm cut-off) BEFORE binning — calm air has no reliable
     # direction and contributes no energy.
     if speeds is None:
-        valid = ~np.isnan(arr)
+        valid = np.isfinite(arr)
     else:
-        valid = ~np.isnan(arr) & ~np.isnan(speeds) & (speeds > calm_limit)
+        valid = np.isfinite(arr) & np.isfinite(speeds) & (speeds > calm_f)
 
     n_calm = 0
     if speeds is not None:
         # Count of dropped-as-calm samples: finite direction & speed, but calm.
         n_calm = int(
             np.count_nonzero(
-                ~np.isnan(arr) & ~np.isnan(speeds) & (speeds <= calm_limit)
+                np.isfinite(arr) & np.isfinite(speeds) & (speeds <= calm_f)
             )
         )
         speeds = speeds[valid]

@@ -79,10 +79,18 @@ def sector_index(direction_deg: npt.ArrayLike, n_sectors: int) -> IntArray:
     Raises:
         ValueError: If ``n_sectors`` is not positive.
     """
-    if n_sectors < 1:
-        raise ValueError("n_sectors must be >= 1")
+    if isinstance(n_sectors, bool) or not isinstance(n_sectors, int) or n_sectors < 1:
+        raise ValueError(f"n_sectors must be an integer >= 1; got {n_sectors!r}")
+    raw_dir = np.asarray(direction_deg)
+    if raw_dir.dtype == np.bool_ or (
+        raw_dir.dtype == object and any(isinstance(v, bool) for v in raw_dir.flat)
+    ):
+        raise ValueError("direction_deg must be numeric, not boolean")
+    arr_dir = np.asarray(raw_dir, dtype=np.float64)
+    if not np.all(np.isfinite(arr_dir)):
+        raise ValueError("direction_deg must contain only finite values")
     width = 360.0 / n_sectors
-    d = np.mod(np.asarray(direction_deg, dtype=np.float64) + width / 2.0, 360.0)
+    d = np.mod(arr_dir + width / 2.0, 360.0)
     idx = np.floor(d / width).astype(np.int64)
     return np.asarray(np.clip(idx, 0, n_sectors - 1), dtype=np.int64)
 
@@ -555,9 +563,24 @@ def sector_speed_ratio(
 
 def shear_exponent(v_low: float, v_high: float, h_low: float, h_high: float) -> float:
     """Power-law exponent between two heights from their mean speeds."""
-    if min(v_low, v_high, h_low, h_high) <= 0 or h_low == h_high:
+    for name, val in (
+        ("v_low", v_low),
+        ("v_high", v_high),
+        ("h_low", h_low),
+        ("h_high", h_high),
+    ):
+        if (
+            isinstance(val, bool)
+            or not isinstance(val, (int, float, np.number))
+            or not math.isfinite(float(val))
+            or float(val) <= 0.0
+        ):
+            raise ValueError(f"{name} must be finite and positive; got {val!r}")
+    if float(h_low) == float(h_high):
         raise ValueError("speeds and heights must be positive and heights distinct")
-    return math.log(v_high / v_low) / math.log(h_high / h_low)
+    return math.log(float(v_high) / float(v_low)) / math.log(
+        float(h_high) / float(h_low)
+    )
 
 
 def shear_table(

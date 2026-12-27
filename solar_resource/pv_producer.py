@@ -244,30 +244,74 @@ class SolarResourceConfig:
     project_life_years: Optional[int] = None
 
     def __post_init__(self) -> None:
-        if self.dc_capacity_mw <= 0:
+        def _require_num(val: Any, name: str) -> float:
+            if isinstance(val, bool) or not isinstance(val, (int, float)):
+                raise ValueError(f"{name} must be a finite numeric value; got {val!r}")
+            out = float(val)
+            if not math.isfinite(out):
+                raise ValueError(f"{name} must be finite; got {val!r}")
+            return out
+
+        dc_mw = _require_num(self.dc_capacity_mw, "dc_capacity_mw")
+        if dc_mw <= 0.0:
             raise ValueError(f"dc_capacity_mw must be > 0; got {self.dc_capacity_mw}")
-        if self.annual_ghi_kwh_m2 <= 0:
+        ghi = _require_num(self.annual_ghi_kwh_m2, "annual_ghi_kwh_m2")
+        if ghi <= 0.0:
             raise ValueError(
                 f"annual_ghi_kwh_m2 must be > 0; got {self.annual_ghi_kwh_m2}"
             )
-        if not -90.0 <= self.latitude <= 90.0:
+        lat = _require_num(self.latitude, "latitude")
+        if not -90.0 <= lat <= 90.0:
             raise ValueError(f"latitude out of range: {self.latitude}")
-        if not -180.0 <= self.longitude <= 180.0:
+        lon = _require_num(self.longitude, "longitude")
+        if not -180.0 <= lon <= 180.0:
             raise ValueError(f"longitude out of range: {self.longitude}")
-        if self.dc_ac_ratio <= 0:
+        ilr = _require_num(self.dc_ac_ratio, "dc_ac_ratio")
+        if ilr <= 0.0:
             raise ValueError(f"dc_ac_ratio must be > 0; got {self.dc_ac_ratio}")
-        if self.system_loss_pct is not None and not 0.0 <= self.system_loss_pct < 100.0:
-            raise ValueError(
-                f"system_loss_pct must be in [0, 100); got {self.system_loss_pct}"
-            )
-        if self.inverter_eff_nom is not None and not 0.0 < self.inverter_eff_nom <= 1.0:
-            raise ValueError(
-                f"inverter_eff_nom must be in (0, 1]; got {self.inverter_eff_nom}"
-            )
-        if not 0.0 <= self.azimuth_deg <= 360.0:
+        _require_num(self.altitude_m, "altitude_m")
+        if self.gamma_pdc_per_c is not None:
+            _require_num(self.gamma_pdc_per_c, "gamma_pdc_per_c")
+        if self.ambient_temp_c is not None:
+            _require_num(self.ambient_temp_c, "ambient_temp_c")
+        if self.wind_speed_ms is not None:
+            ws_val = _require_num(self.wind_speed_ms, "wind_speed_ms")
+            if ws_val < 0.0:
+                raise ValueError(
+                    f"wind_speed_ms must be >= 0; got {self.wind_speed_ms}"
+                )
+        if self.system_loss_pct is not None:
+            loss_pct = _require_num(self.system_loss_pct, "system_loss_pct")
+            if not 0.0 <= loss_pct < 100.0:
+                raise ValueError(
+                    f"system_loss_pct must be in [0, 100); got {self.system_loss_pct}"
+                )
+        if self.inverter_eff_nom is not None:
+            inv_eff = _require_num(self.inverter_eff_nom, "inverter_eff_nom")
+            if not 0.0 < inv_eff <= 1.0:
+                raise ValueError(
+                    f"inverter_eff_nom must be in (0, 1]; got {self.inverter_eff_nom}"
+                )
+        az = _require_num(self.azimuth_deg, "azimuth_deg")
+        if not 0.0 <= az <= 360.0:
             raise ValueError(f"azimuth_deg must be in [0, 360]; got {self.azimuth_deg}")
-        if not 0.0 <= self.tilt_deg <= 90.0:
+        tilt = _require_num(self.tilt_deg, "tilt_deg")
+        if not 0.0 <= tilt <= 90.0:
             raise ValueError(f"tilt_deg must be in [0, 90]; got {self.tilt_deg}")
+        if isinstance(self.reference_year, bool) or not isinstance(
+            self.reference_year, int
+        ):
+            raise ValueError(
+                f"reference_year must be an integer; got {self.reference_year!r}"
+            )
+        if self.project_life_years is not None and (
+            isinstance(self.project_life_years, bool)
+            or not isinstance(self.project_life_years, int)
+            or self.project_life_years < 1
+        ):
+            raise ValueError(
+                f"project_life_years must be an integer >= 1; got {self.project_life_years!r}"
+            )
         if self.losses is not None and not isinstance(self.losses, Mapping):
             raise TypeError(
                 "losses must be a mapping of *_pct components; got "

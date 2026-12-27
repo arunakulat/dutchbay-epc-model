@@ -33,6 +33,7 @@ Context:
 from __future__ import annotations
 
 import logging
+import math
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple, cast
 
@@ -226,12 +227,18 @@ def _apply_air_density_correction(
     rho_ref = cast(float, specs["air_density_ref_kgm3"])
     if air_density_kgm3 is None:
         air_density_kgm3 = rho_ref
-    if not (AIR_DENSITY_MIN_KGM3 <= air_density_kgm3 <= AIR_DENSITY_MAX_KGM3):
+    if (
+        isinstance(air_density_kgm3, bool)
+        or not isinstance(air_density_kgm3, (int, float))
+        or not math.isfinite(float(air_density_kgm3))
+        or not (AIR_DENSITY_MIN_KGM3 <= float(air_density_kgm3) <= AIR_DENSITY_MAX_KGM3)
+    ):
         raise ValueError(
             f"Air density must be in range "
-            f"[{AIR_DENSITY_MIN_KGM3}, {AIR_DENSITY_MAX_KGM3}] kg/m^3, "
-            f"got {air_density_kgm3}"
+            f"[{AIR_DENSITY_MIN_KGM3}, {AIR_DENSITY_MAX_KGM3}] kg/m^3 "
+            f"(finite non-boolean), got {air_density_kgm3!r}"
         )
+    air_density_kgm3 = float(air_density_kgm3)
 
     curve = base_curve.copy()
 
@@ -520,36 +527,131 @@ def compute_aep_from_curve(
     return net_aep_gwh, capacity_factor, losses_dict
 
 
-def validate_power_curve_iec_compliance(curve: pd.DataFrame) -> Dict[str, Any]:
+def validate_power_curve_iec_compliance(
+    curve: pd.DataFrame,
+    *,
+    cut_in_ms: Optional[float] = None,
+    rated_power_kw: Optional[float] = None,
+    rated_power_tolerance_pct: float = 0.0,
+) -> Dict[str, Any]:
     """Validate a power curve against IEC 61400-12-1:2022 (lightweight checks).
 
     Args:
         curve: Power curve DataFrame (``wind_speed_ms``, ``power_kw``).
+        cut_in_ms: Optional cut-in wind speed (m/s). Falls back to ``curve.attrs``
+            if present; otherwise checks that the lowest-speed point starts at zero.
+        rated_power_kw: Optional expected rated power (kW). Falls back to
+            ``curve.attrs['rated_power_mw'] * 1000`` or ``rated_power_kw``, else
+            uses the curve peak itself.
+        rated_power_tolerance_pct: Permitted percent deviation from ``rated_power_kw``
+            (default 0.0, with numerical epsilon 1e-6%).
 
     Returns:
         Dict of validation results (rated power, monotonicity, cut-in/out).
     """
-    ws = curve["wind_speed_ms"].to_numpy()
-    power = curve["power_kw"].to_numpy()
-    rated_power_kw = float(power.max())
+    if (
+        curve.empty
+        or "wind_speed_ms" not in curve.columns
+        or "power_kw" not in curve.columns
+    ):
+        raise ValueError(
+            "curve must be non-empty with 'wind_speed_ms' and 'power_kw' columns"
+        )
+    ws = curve["wind_speed_ms"].to_numpy(dtype=float)
+    power = curve["power_kw"].to_numpy(dtype=float)
+    if not (np.all(np.isfinite(ws)) and np.all(np.isfinite(power))):
+        raise ValueError(
+            "curve wind_speed_ms and power_kw must contain only finite values"
+        )
+
+    if (
+        isinstance(rated_power_tolerance_pct, bool)
+        or not isinstance(rated_power_tolerance_pct, (int, float))
+        or not math.isfinite(float(rated_power_tolerance_pct))
+        or float(rated_power_tolerance_pct) < 0.0
+    ):
+        raise ValueError(
+            f"rated_power_tolerance_pct must be finite and >= 0; got {rated_power_tolerance_pct!r}"
+        )
+    tol_pct = float(rated_power_tolerance_pct)
+
+    max_power_kw = float(power.max())
+    if rated_power_kw is not None:
+        if (
+            isinstance(rated_power_kw, bool)
+            or not isinstance(rated_power_kw, (int, float))
+            or not math.isfinite(float(rated_power_kw))
+            or float(rated_power_kw) <= 0.0
+        ):
+            raise ValueError(
+                f"rated_power_kw must be finite and > 0; got {rated_power_kw!r}"
+            )
+        target_rated_kw = float(rated_power_kw)
+    elif (
+        isinstance(curve.attrs.get("rated_power_mw"), (int, float))
+        and not isinstance(curve.attrs.get("rated_power_mw"), bool)
+        and math.isfinite(float(curve.attrs["rated_power_mw"]))
+        and float(curve.attrs["rated_power_mw"]) > 0.0
+    ):
+        target_rated_kw = float(curve.attrs["rated_power_mw"]) * 1000.0
+    elif (
+        isinstance(curve.attrs.get("rated_power_kw"), (int, float))
+        and not isinstance(curve.attrs.get("rated_power_kw"), bool)
+        and math.isfinite(float(curve.attrs["rated_power_kw"]))
+        and float(curve.attrs["rated_power_kw"]) > 0.0
+    ):
+        target_rated_kw = float(curve.attrs["rated_power_kw"])
+    else:
+        target_rated_kw = max_power_kw
+
+    diff_pct = (
+        abs(max_power_kw - target_rated_kw) / target_rated_kw * 100.0
+        if target_rated_kw > 0.0
+        else 100.0
+    )
+    effective_tol = 1e-6 if tol_pct == 0.0 else tol_pct
+    rated_power_ok = bool(
+        max_power_kw > 0.0 and target_rated_kw > 0.0 and diff_pct <= effective_tol
+    )
 
     # Monotonic non-decreasing up to the rated wind speed (index of max power).
     rated_idx = int(np.argmax(power))
     monotonic_ok = bool(np.all(np.diff(power[: rated_idx + 1]) >= -1e-6))
 
-    cutin_ok = bool(
-        power[ws <= float(ENVISION_EN171_65_SPECS["cut_in_ms"])].min() <= 1e-6
-    )
+    resolved_cut_in: Optional[float] = None
+    if cut_in_ms is not None:
+        if (
+            isinstance(cut_in_ms, bool)
+            or not isinstance(cut_in_ms, (int, float))
+            or not math.isfinite(float(cut_in_ms))
+            or float(cut_in_ms) < 0.0
+        ):
+            raise ValueError(f"cut_in_ms must be finite and >= 0; got {cut_in_ms!r}")
+        resolved_cut_in = float(cut_in_ms)
+    elif (
+        isinstance(curve.attrs.get("cut_in_ms"), (int, float))
+        and not isinstance(curve.attrs.get("cut_in_ms"), bool)
+        and math.isfinite(float(curve.attrs["cut_in_ms"]))
+        and float(curve.attrs["cut_in_ms"]) >= 0.0
+    ):
+        resolved_cut_in = float(curve.attrs["cut_in_ms"])
+
+    if resolved_cut_in is not None:
+        below_cutin = power[ws <= resolved_cut_in]
+        cutin_ok = bool(below_cutin.size > 0 and below_cutin.min() <= 1e-6)
+    else:
+        cutin_ok = bool(power[0] <= 1e-6)
+
     cutout_ok = bool(power[-1] <= 1e-6)
 
     return {
-        "compliant": bool(monotonic_ok and cutin_ok and cutout_ok),
-        "rated_power_ok": True,
+        "compliant": bool(rated_power_ok and monotonic_ok and cutin_ok and cutout_ok),
+        "rated_power_ok": rated_power_ok,
         "monotonic_ok": monotonic_ok,
         "cutin_ok": cutin_ok,
         "cutout_ok": cutout_ok,
-        "rated_power_tolerance_pct": 0.0,
-        "max_power_kw": rated_power_kw,
+        "rated_power_tolerance_pct": round(diff_pct, 4),
+        "max_power_kw": max_power_kw,
     }
 
 

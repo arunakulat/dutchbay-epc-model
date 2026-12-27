@@ -11,14 +11,34 @@ Design constraints
 
 from __future__ import annotations
 
+import math
 from pathlib import Path
-from typing import TYPE_CHECKING, List, Optional
+from typing import TYPE_CHECKING, Any, List, Optional
+
+from analytics.run_identity import F5_NON_RELIANCE_NOTICE, HOLD_UNION
 
 if TYPE_CHECKING:
     import PySAM.Windpower as wp
-else:
-    # At runtime we still import; mypy ignores missing stubs via mypy.ini
-    import PySAM.Windpower as wp  # type: ignore[import-not-found]
+
+
+def _require_pysam_windpower() -> Any:
+    """Import PySAM.Windpower lazily or raise actionable ImportError at call time."""
+    try:
+        import PySAM.Windpower as wp
+    except ImportError as exc:
+        raise ImportError(
+            "PySAM not installed. Install with: pip install NREL-PySAM==5.1.0"
+        ) from exc
+    return wp
+
+
+def _require_finite_real(value: Any, name: str) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(f"{name} must be a finite real number; got {value!r}")
+    out = float(value)
+    if not math.isfinite(out):
+        raise ValueError(f"{name} must be finite; got {value!r}")
+    return out
 
 
 class PySAMRunner:
@@ -28,6 +48,12 @@ class PySAMRunner:
     This class encapsulates PySAM's Windpower module to extract
     annual energy production (AEP) profiles for project finance modeling.
     """
+
+    bankable: bool = False
+    lender_reliance_granted: bool = False
+    screening_only: bool = True
+    hold_union: tuple[str, ...] = HOLD_UNION
+    non_reliance_notice: str = F5_NON_RELIANCE_NOTICE
 
     def __init__(self, resource_file: str, capacity_mw: float) -> None:
         """
@@ -39,18 +65,24 @@ class PySAMRunner:
 
         Raises:
             FileNotFoundError: If resource_file does not exist.
-            ValueError: If capacity_mw <= 0.
+            ValueError: If capacity_mw is non-finite, boolean, or <= 0.
         """
-        if capacity_mw <= 0:
-            raise ValueError(f"capacity_mw must be > 0, got {capacity_mw}")
+        cap_mw = _require_finite_real(capacity_mw, "capacity_mw")
+        if cap_mw <= 0.0:
+            raise ValueError(f"capacity_mw must be > 0, got {capacity_mw!r}")
 
         path = Path(resource_file)
         if not path.is_file():
             raise FileNotFoundError(f"PySAM resource file not found: {resource_file}")
 
         self.resource_file = str(path)
-        self.capacity_mw = float(capacity_mw)
+        self.capacity_mw = cap_mw
         self._model: Optional[wp.Windpower] = None
+        self.bankable = False
+        self.lender_reliance_granted = False
+        self.screening_only = True
+        self.hold_union = HOLD_UNION
+        self.non_reliance_notice = F5_NON_RELIANCE_NOTICE
 
     def get_annual_profile(
         self,
@@ -73,24 +105,31 @@ class PySAMRunner:
         Raises:
             RuntimeError: If PySAM execution fails.
         """
-        if project_life_years <= 0:
+        if (
+            isinstance(project_life_years, bool)
+            or not isinstance(project_life_years, int)
+            or project_life_years <= 0
+        ):
             raise ValueError(
-                f"project_life_years must be positive, got {project_life_years}"
+                f"project_life_years must be a positive integer, got {project_life_years!r}"
             )
 
-        if not 0.0 <= degradation_rate < 1.0:
+        deg_rate = _require_finite_real(degradation_rate, "degradation_rate")
+        if not 0.0 <= deg_rate < 1.0:
             raise ValueError(
-                f"degradation_rate must be in [0, 1), got {degradation_rate}"
+                f"degradation_rate must be in [0, 1), got {degradation_rate!r}"
             )
 
         if self._model is None:
             self._execute_pysam()
 
         assert self._model is not None  # for mypy
-        base_aep = float(self._model.Outputs.annual_energy)
+        base_aep = _require_finite_real(
+            self._model.Outputs.annual_energy, "PySAM annual_energy"
+        )
 
         return [
-            base_aep * ((1.0 - degradation_rate) ** (year - 1))
+            base_aep * ((1.0 - deg_rate) ** (year - 1))
             for year in range(1, project_life_years + 1)
         ]
 
@@ -99,11 +138,13 @@ class PySAMRunner:
         Run PySAM Windpower simulation once and cache result.
 
         Raises:
+            ImportError: If PySAM is not installed.
             RuntimeError: If PySAM execution fails.
             FileNotFoundError: If the resource file cannot be used by PySAM.
         """
+        wp_mod = _require_pysam_windpower()
         try:
-            wind = wp.default("WindPowerNone")
+            wind = wp_mod.default("WindPowerNone")
 
             # Resource file
             wind.Resource.wind_resource_filename = self.resource_file

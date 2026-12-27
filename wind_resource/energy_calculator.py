@@ -46,6 +46,7 @@ Version: tracks the repo ``VERSION`` file via ``analytics.run_manifest.engine_ve
 
 from __future__ import annotations
 
+import calendar
 import logging
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional
@@ -677,8 +678,11 @@ class EnergyCalculator:
         monthly = df.groupby("month")["power_kw"].mean().reset_index()
         monthly.columns = ["month", "avg_power_kw"]
 
-        # Hours per month (approximate)
-        monthly["hours"] = 730  # ~30.4 days * 24 hours
+        # Calendar hours per month (non-leap 8760-h reference year matching _month_of_row).
+        monthly["hours"] = monthly["month"].map(
+            lambda m: calendar.monthrange(2001, int(m))[1]
+            * 24  # arch01: non-leap calendar year
+        )
         monthly["energy_mwh"] = (
             monthly["avg_power_kw"] * monthly["hours"] * self.num_turbines / 1000
         )

@@ -65,29 +65,75 @@ def test_record_identity(record: Dict[str, Any], script: ModuleType) -> None:
     assert record["engine"]["distribution"] == "NREL-PySAM"
 
 
-def _skip_if_external_curve(block: Dict[str, Any]) -> None:
+def _scenario_curve_context(
+    block: Dict[str, Any],
+) -> tuple[bool, str, Dict[str, Any], Dict[str, Any]]:
     scenario = yaml.safe_load(
         (REPO_ROOT / block["scenario"]).read_text(encoding="utf-8")
     )
     store = yaml.safe_load(
         (REPO_ROOT / block["power_curve_store"]).read_text(encoding="utf-8")
     )
-    curve_key = scenario["resource"]["power_curve"]["curve_key"]
-    if store.get(curve_key, {}).get("external_only"):
-        pytest.skip(
-            f"PySAM crosscheck record #1888 is pinned to public IEA-10MW-198; {curve_key} is external_only"
-        )
+    curve_key = str(scenario["resource"]["power_curve"]["curve_key"])
+    is_external = bool(store.get(curve_key, {}).get("external_only"))
+    return is_external, curve_key, scenario, store
 
 
 def test_declared_inputs_unchanged(
     record: Dict[str, Any], block: Dict[str, Any], script: ModuleType
 ) -> None:
-    _skip_if_external_curve(block)
-    inputs = script.declared_inputs(block["scenario"], block["power_curve_store"])
+    is_external, _curve_key, scenario, store = _scenario_curve_context(block)
+    if not is_external:
+        inputs = script.declared_inputs(block["scenario"], block["power_curve_store"])
+        assert (
+            inputs == record["inputs"]
+        ), "a declared energy input changed: re-run the check"
+        assert script.canonical_sha256(inputs) == record["inputs_sha256"]
+        return
+
+    # Scenario uses an external_only OEM curve: verify the record's own input digest,
+    # the pinned public reference curve in the store, and every shared non-curve input.
+    rec_inputs = record["inputs"]
+    assert script.canonical_sha256(rec_inputs) == record["inputs_sha256"]
+    pinned_key = rec_inputs["power_curve"]["curve_key"]
+    pinned_entry = store[pinned_key]
+    assert not pinned_entry.get("external_only")
+    assert [float(v) for v in pinned_entry["power_curve"]["ws"]] == rec_inputs[
+        "power_curve"
+    ]["ws_ms"]
+    assert [float(v) for v in pinned_entry["power_curve"]["power"]] == rec_inputs[
+        "power_curve"
+    ]["power_kw"]
+    alt_curve_key = scenario["resource"]["power_curve"].get("alt_curve_key")
+    if alt_curve_key is not None:
+        assert alt_curve_key == pinned_key
+
+    assert block["scenario"] == rec_inputs["scenario"]
+    assert block["power_curve_store"] == rec_inputs["power_curve_store"]
+    assert scenario["resource"]["aep_summary_path"] == rec_inputs["aep_summary_path"]
+    assert scenario["turbine"]["n_turbines"] == rec_inputs["n_turbines"]
+    assert float(scenario["turbine"]["hub_height_m"]) == rec_inputs["hub_height_m"]
+    assert float(scenario["wind_resource"]["weibull_a"]) == rec_inputs["weibull_a_ms"]
+    assert float(scenario["wind_resource"]["weibull_k"]) == rec_inputs["weibull_k"]
     assert (
-        inputs == record["inputs"]
-    ), "a declared energy input changed: re-run the check"
-    assert script.canonical_sha256(inputs) == record["inputs_sha256"]
+        float(scenario["resource"]["era5"]["hub_height_m"])
+        == rec_inputs["weibull_reference_height_m"]
+    )
+    assert (
+        float(scenario["wind_resource"]["shear_exponent"])
+        == rec_inputs["shear_exponent"]
+    )
+    assert (
+        float(scenario["resource"]["power_curve"]["air_density_site_kgm3"])
+        == rec_inputs["air_density_site_kgm3"]
+    )
+    assert (
+        float(scenario["resource"]["uncertainty"]["p50_haircut_pct"])
+        == rec_inputs["p50_haircut_pct"]
+    )
+    assert {
+        k: float(v) for k, v in scenario["resource"]["losses"].items()
+    } == rec_inputs["losses_pct"]
 
 
 def test_method_unchanged(record: Dict[str, Any], script: ModuleType) -> None:
@@ -106,13 +152,55 @@ def test_pinned_release_matches_config(
 def test_committed_figures_unchanged(
     record: Dict[str, Any], block: Dict[str, Any], script: ModuleType
 ) -> None:
-    _skip_if_external_curve(block)
+    is_external, _curve_key, _scenario, _store = _scenario_curve_context(block)
     committed = script.committed_figures(record["inputs"])
-    assert committed == record["committed"], "the committed AEP summary changed"
-    # The summary is built on the scenario's own turbine count and losses, so the two
-    # runs compare like with like.
     assert committed["n_turbines"] == record["inputs"]["n_turbines"]
     assert committed["losses_pct"] == record["inputs"]["losses_pct"]
+    assert committed["total_loss_pct"] == record["committed"]["total_loss_pct"]
+    if not is_external:
+        assert committed == record["committed"], "the committed AEP summary changed"
+        return
+
+    # Scenario summary uses an external_only curve: verify the committed summary still
+    # shares the non-curve invariants AND verify the pinned public reference record
+    # against the repository's live gross/net integrators.
+    import numpy as np
+
+    from analytics.wind.losses_model import apply_losses
+    from wind_resource.aep_integral import gross_aep_farm_gwh
+    from wind_resource.bankable_aep import density_velocity_factor
+
+    rec_inputs = record["inputs"]
+    factor = density_velocity_factor(
+        rec_inputs["air_density_site_kgm3"], rec_inputs["air_density_ref_kgm3"]
+    )
+    ws = np.asarray(rec_inputs["power_curve"]["ws_ms"], dtype=float) / factor
+    pw = np.asarray(rec_inputs["power_curve"]["power_kw"], dtype=float)
+    gross = gross_aep_farm_gwh(
+        rec_inputs["weibull_a_ms"],
+        (
+            rec_inputs["weibull_k_ms"]
+            if "weibull_k_ms" in rec_inputs
+            else rec_inputs["weibull_k"]
+        ),
+        ws,
+        pw,
+        rec_inputs["n_turbines"],
+    )
+    net_modelled = apply_losses(gross, rec_inputs["losses_pct"]).net_aep_gwh
+    net_bankable = net_modelled * (1.0 - rec_inputs["p50_haircut_pct"] / 100.0)
+    assert record["committed"]["gross_gwh"] == pytest.approx(gross, abs=0.1)
+    assert record["committed"]["net_modelled_gwh"] == pytest.approx(
+        net_modelled, abs=0.1
+    )
+    assert record["committed"]["net_bankable_gwh"] == pytest.approx(
+        net_bankable, abs=0.1
+    )
+    tol = float(record["tolerance_pct"])
+    assert abs((record["pysam"]["gross_gwh"] / gross - 1.0) * 100.0) <= tol
+    assert (
+        abs((record["pysam"]["net_bankable_gwh"] / net_bankable - 1.0) * 100.0) <= tol
+    )
 
 
 def test_deltas_follow_from_the_figures(record: Dict[str, Any]) -> None:

@@ -29,6 +29,7 @@ from __future__ import annotations
 import copy
 import datetime as _dt
 import logging
+import math
 from typing import Any, Dict, Mapping
 
 import pandas as pd
@@ -177,19 +178,37 @@ def build_arco_assessment(
         KeyError: if the declared Weibull / source identity is absent from the scenario.
     """
     wind_resource = _require(scenario, "wind_resource")
-    a_declared = float(_require(wind_resource, "weibull_a"))
-    k_declared = float(_require(wind_resource, "weibull_k"))
+    a_raw = _require(wind_resource, "weibull_a")
+    k_raw = _require(wind_resource, "weibull_k")
+    for label, raw_val in (("weibull_a", a_raw), ("weibull_k", k_raw)):
+        if (
+            isinstance(raw_val, bool)
+            or not isinstance(raw_val, (int, float))
+            or not math.isfinite(float(raw_val))
+            or float(raw_val) <= 0.0
+        ):
+            raise ValueError(
+                f"wind_resource.{label} must be finite and > 0; got {raw_val!r}"
+            )
+    a_declared = float(a_raw)
+    k_declared = float(k_raw)
     wind_block = _require(_require(scenario, "resource"), "wind")
-    tol = (
-        float(drift_tolerance_pct)
+    tol_raw = (
+        drift_tolerance_pct
         if drift_tolerance_pct is not None
-        else float(
-            _require(scenario, "resource")
-            .get("era5", {})
-            .get("weibull_fit", {})
-            .get("drift_tolerance_pct", _DEFAULT_DRIFT_TOLERANCE_PCT)
-        )
+        else _require(scenario, "resource")
+        .get("era5", {})
+        .get("weibull_fit", {})
+        .get("drift_tolerance_pct", _DEFAULT_DRIFT_TOLERANCE_PCT)
     )
+    if (
+        isinstance(tol_raw, bool)
+        or not isinstance(tol_raw, (int, float))
+        or not math.isfinite(float(tol_raw))
+        or float(tol_raw) <= 0.0
+    ):
+        raise ValueError(f"drift_tolerance_pct must be finite and > 0; got {tol_raw!r}")
+    tol = float(tol_raw)
 
     fit = fit_weibull_on_series(series, ws_column)
     drift = weibull_drift(fit.weibull_a, fit.weibull_k, a_declared, k_declared, tol)

@@ -41,6 +41,7 @@ recorded so an ungraded frozen export never silently reads as investment-grade.
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from typing import Any, Dict, Mapping, Optional
 
@@ -177,8 +178,15 @@ def grade_solar_source_quality(
     Raises:
         ValueError: if ``years_of_record`` is negative.
     """
-    if years_of_record < 0.0:
-        raise ValueError(f"years_of_record must be >= 0; got {years_of_record}")
+    if (
+        isinstance(years_of_record, bool)
+        or not isinstance(years_of_record, (int, float))
+        or not math.isfinite(float(years_of_record))
+        or float(years_of_record) < 0.0
+    ):
+        raise ValueError(
+            f"years_of_record must be a finite non-negative number; got {years_of_record!r}"
+        )
 
     mtype = str(measurement_type).strip().lower()
     measurement_score = MEASUREMENT_TYPE_SCORES.get(
