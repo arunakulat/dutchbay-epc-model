@@ -14,6 +14,10 @@ it should either:
 
 from typing import Any, Dict, Mapping
 
+from analytics.core.strict_validation import (
+    require_nonnegative_finite_real,
+    require_strict_bool,
+)
 from analytics.mc.covenant import resolve_mc_section
 
 
@@ -26,7 +30,9 @@ def apply_degradation_if_enabled(
         return overrides
     if not isinstance(degr, Mapping):
         raise ValueError("invalid monte_carlo.degradation configuration")
-    enabled = bool(degr.get("enabled", False))
+    enabled = require_strict_bool(
+        degr.get("enabled", False), name="monte_carlo.degradation.enabled"
+    )
     if not enabled:
         return overrides
 
@@ -46,5 +52,30 @@ def apply_degradation_if_enabled(
     if isinstance(project_block, Mapping) and "degradation" in project_block:
         return overrides
 
-    overrides["project.degradation"] = float(degr.get("default_rate", 0.0))
+    rate = require_nonnegative_finite_real(
+        degr.get("default_rate", 0.0), name="monte_carlo.degradation.default_rate"
+    )
+    scale = degr.get("scale")
+    if scale is not None and str(scale).strip() != "pct_points":
+        raise ValueError(
+            "monte_carlo.degradation.scale must be 'pct_points' (project.degradation is "
+            f"consumed in percentage points per year, e.g. 0.5 for 0.5%/yr), got {scale!r}"
+        )
+    min_pct_points = 0.05  # arch01: unit-disambiguation guard between decimal fraction and pct-points
+    max_pct_points = (
+        25.0  # arch01: physical upper guard on annual degradation percentage points
+    )
+    if 0.0 < rate < min_pct_points and scale != "pct_points":
+        raise ValueError(
+            f"monte_carlo.degradation.default_rate={rate} looks like a decimal fraction "
+            "(e.g. 0.005 for 0.5%/yr), but project.degradation is consumed in percentage "
+            "points (0.5 means 0.5%/yr). Pass percentage points (or set scale='pct_points' "
+            "if a sub-0.05%/yr degradation rate is intentional)."
+        )
+    if rate > max_pct_points:
+        raise ValueError(
+            f"monte_carlo.degradation.default_rate={rate} exceeds plausible annual "
+            "degradation percentage points (>25%/yr)."
+        )
+    overrides["project.degradation"] = rate
     return overrides

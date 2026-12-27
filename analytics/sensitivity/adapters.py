@@ -27,6 +27,7 @@ CASPER: Contract-explicit transformations.
 
 from __future__ import annotations
 
+import math
 from typing import Any, Dict, List, Tuple
 
 from analytics.contracts_v14 import (
@@ -35,6 +36,7 @@ from analytics.contracts_v14 import (
     ShockResult,
     TornadoResult,
 )
+from analytics.core.strict_validation import is_boolean_scalar
 
 # ═══════════════════════════════════════════════════════════════════════════
 # Parameter Adapters (contracts_v14 → engine)
@@ -173,22 +175,63 @@ def engine_to_tornado_result(
     - impact_abs: float (absolute high/low swing)
     - metric_name: str (target metric key)
     """
-    # Extract low/high cases
-    low_case = None
-    high_case = None
+
+    def _coerce_case_metric(raw: Any, label_desc: str) -> float:
+        if raw is None or is_boolean_scalar(raw):
+            raise ValueError(
+                f"engine_to_tornado_result {label_desc} metric must be a real number, got {raw!r}"
+            )
+        try:
+            val = float(raw)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(
+                f"engine_to_tornado_result {label_desc} metric must be numeric, got {raw!r}"
+            ) from exc
+        if math.isinf(val):
+            raise ValueError(
+                f"engine_to_tornado_result {label_desc} metric must not be infinite, got {raw!r}"
+            )
+        return val
+
+    base_val = _coerce_case_metric(base_value, f"{parameter.variable_name!r} base")
+
+    # Extract low/high cases via explicit role or explicit '=low'/'=high' suffix
+    # (never substring `'low' in label`, which misclassifies 'cashflow', 'inflow', etc.).
+    low_case: float | None = None
+    high_case: float | None = None
 
     for c in cases:
-        label = str(c.get("label", "")).lower()
-        if "low" in label:
-            low_case = float(c.get("value", 0.0))
-        elif "high" in label:
-            high_case = float(c.get("value", 0.0))
+        role = str(c.get("role", "")).strip().lower()
+        label = str(c.get("label", "")).strip().lower()
+        is_low = role == "low" or label == "low" or label.endswith("=low")
+        is_high = role == "high" or label == "high" or label.endswith("=high")
+        if is_low and is_high:
+            raise ValueError(
+                f"Ambiguous tornado case role/label for {parameter.variable_name!r}: {c!r}"
+            )
+        if is_low:
+            if "value" not in c:
+                raise ValueError(
+                    f"Missing 'value' in low tornado case for {parameter.variable_name!r}: {c!r}"
+                )
+            low_case = _coerce_case_metric(
+                c["value"], f"{parameter.variable_name!r} low"
+            )
+        elif is_high:
+            if "value" not in c:
+                raise ValueError(
+                    f"Missing 'value' in high tornado case for {parameter.variable_name!r}: {c!r}"
+                )
+            high_case = _coerce_case_metric(
+                c["value"], f"{parameter.variable_name!r} high"
+            )
 
-    # Fallback if not found
-    if low_case is None:
-        low_case = base_value
-    if high_case is None:
-        high_case = base_value
+    if low_case is None or high_case is None:
+        observed = [c.get("label") for c in cases]
+        raise ValueError(
+            f"engine_to_tornado_result requires explicit low and high cases for "
+            f"{parameter.variable_name!r}; got case labels {observed!r}"
+        )
 
     impact = high_case - low_case
     shock = ShockResult(
@@ -196,7 +239,7 @@ def engine_to_tornado_result(
         label=parameter.label,
         low_case=low_case,
         high_case=high_case,
-        base_case=base_value,
+        base_case=base_val,
         impact=impact,
         impact_abs=abs(impact),
         metric_name=metric_key,
@@ -204,7 +247,7 @@ def engine_to_tornado_result(
 
     return TornadoResult(
         metric_name=parameter.label or parameter.variable_name,
-        base_metric=base_value,
+        base_metric=base_val,
         shock_results=[shock],
         label=parameter.label,
         impact_abs=abs(impact),

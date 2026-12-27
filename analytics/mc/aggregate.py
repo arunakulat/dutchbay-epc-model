@@ -19,6 +19,7 @@ from typing import Any, Dict, List, Mapping, Optional, Sequence
 import numpy as np
 
 from analytics.contracts_v14 import MonteCarloResult
+from analytics.core.strict_validation import is_boolean_scalar, require_strict_int
 
 logger = logging.getLogger(__name__)
 
@@ -36,22 +37,29 @@ def ranked_worst_percentiles(
     at or below the lowest defined value, and no number is taken from the defined trials
     in its place. With ``n_excluded == 0`` this equals ``np.percentile`` exactly.
     """
-    ordered = np.sort(np.asarray(defined, dtype=float))
-    total = ordered.size + int(n_excluded)
+    n_excl = require_strict_int(n_excluded, name="n_excluded", minimum=0)
+    raw_def = np.asarray(defined)
+    if raw_def.dtype == np.bool_ or (
+        raw_def.dtype == object and any(is_boolean_scalar(v) for v in raw_def.flat)
+    ):
+        raise TypeError("ranked_worst_percentiles defined values must not be boolean")
+    ordered = np.sort(np.asarray(raw_def, dtype=float))
+    total = ordered.size + n_excl
     out: Dict[int, Optional[float]] = {}
     for p in ps:
+        p_int = require_strict_int(p, name="percentile", minimum=0, maximum=100)
         if total == 0:
-            out[int(p)] = None
+            out[p_int] = None
             continue
-        position = (float(p) / 100.0) * (total - 1)
+        position = (float(p_int) / 100.0) * (total - 1)
         lo = int(np.floor(position))
         hi = int(np.ceil(position))
-        if lo < n_excluded:
-            out[int(p)] = None
+        if lo < n_excl:
+            out[p_int] = None
             continue
-        a = ordered[lo - n_excluded]
-        b = ordered[hi - n_excluded]
-        out[int(p)] = float(a + (position - lo) * (b - a))
+        a = ordered[lo - n_excl]
+        b = ordered[hi - n_excl]
+        out[p_int] = float(a + (position - lo) * (b - a))
     return out
 
 
@@ -230,7 +238,7 @@ def aggregate_trials(
     # The earlier complete-case policy solved ragged arrays (#571) by introducing
     # selection bias. Aligned nullable rows preserve both identity and coverage.
     def _num(v: Any) -> Optional[float]:
-        if v is None or isinstance(v, bool):
+        if v is None or is_boolean_scalar(v):
             return None
         try:
             f = float(v)

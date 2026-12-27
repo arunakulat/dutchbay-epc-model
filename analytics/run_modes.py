@@ -18,9 +18,9 @@ policy table says what that grade permits. The four modes:
 * ``screening`` — quick-look triage. Toy fallbacks tolerated; output is for
   sizing a question, never for showing anyone.
 * ``developer`` — day-to-day modelling and iteration. Permits everything the
-  engines permit today (toy MC fallback is engine-default-on; toy capex stays
-  engine OPT-IN — see Assumptions), so a config that declares nothing loses
-  nothing.
+  engines permit when explicitly opted in (both toy MC fallback and toy capex
+  default ``False`` in the engines and remain OPT-IN — see Assumptions), so a
+  config that declares nothing loses nothing.
 * ``lender`` — lender-/DD-grade. No toy substitution anywhere (MC trials or
   capex), and the MC sample must meet the lender-grade trial floor.
 * ``ic`` — investment-committee grade. Decision-grade rigor, identical gates to
@@ -51,9 +51,10 @@ Assumptions and limitations:
       MUST NOT apply ``allow_toy_capex=True`` as a default-on: it may only
       widen where the config already opted in, or the wiring must keep the
       debt engine's opt-in semantics.** ``False`` (lender/IC) is the hard
-      gate — it forbids the fallback even where a config opted in. The MC
-      axis has no such inversion hazard (``monte_carlo.allow_toy_fallback``
-      already defaults ``True`` in the engine).
+      gate — it forbids the fallback even where a config opted in. Both the MC
+      axis (``monte_carlo.allow_toy_fallback``, engine default ``False`` since
+      #962) and the capex axis remain opt-in per config, and ``allow_toy_fallback=True``
+      is likewise a permission ceiling only, never a default-on switch.
     - :data:`LENDER_GRADE_MIN_TRIALS` (1000) is deliberately DUPLICATED from
       ``app.reports.capital_risk_emit.LENDER_GRADE_MIN_TRIALS``: importing the
       app module drags the report stack (FastAPI response models, jinja2
@@ -120,7 +121,7 @@ class RunModePolicy:
         allow_toy_fallback: Whether the mode permits the MC engine to
             substitute a toy Gaussian trial for a failed canonical trial
             (``monte_carlo.allow_toy_fallback`` in ``analytics.mc.engine``,
-            engine default ``True``; disclosed as ``toy_fallback_count``).
+            engine default ``False`` since #962; disclosed as ``toy_fallback_count``).
         allow_toy_capex: Whether the mode permits the debt sizer's toy-capex
             fallback (``finance.debt_v14._allow_toy_capex_fallback`` — engine
             default ``False``, opt-in per config). ``True`` leaves that opt-in

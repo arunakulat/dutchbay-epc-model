@@ -136,11 +136,29 @@ def apply_headline_storage_option(config: Mapping[str, Any]) -> Dict[str, Any]:
             "with a capacity_mw to carry the battery beside"
         )
     _refuse_other_project_capacity_factor(config, wind)
-    power_mw = float(option["power_mw"])
-    energy_mwh = float(option["energy_mwh"])
-    limit_mw = float(block["grid_limits"]["export_limit_mw"])
-    combined_mw = float(wind["capacity_mw"]) + power_mw
-    if combined_mw > limit_mw:
+
+    def _finite_num(raw: Any, label: str) -> float:
+        if (
+            isinstance(raw, bool)
+            or type(raw).__name__ == "bool_"
+            or not isinstance(raw, (int, float))
+        ):
+            raise ValueError(f"{BLOCK}.{HEADLINE_KEY}: {label} must be a finite number")
+        val = float(raw)
+        if not (val == val and abs(val) != float("inf")):
+            raise ValueError(f"{BLOCK}.{HEADLINE_KEY}: {label} must be a finite number")
+        return val
+
+    wind_mw = _finite_num(
+        wind["capacity_mw"], "generation.technologies.wind.capacity_mw"
+    )
+    power_mw = _finite_num(option["power_mw"], f"option {name!r} power_mw")
+    energy_mwh = _finite_num(option["energy_mwh"], f"option {name!r} energy_mwh")
+    limit_mw = _finite_num(
+        block["grid_limits"]["export_limit_mw"], "grid_limits.export_limit_mw"
+    )
+    combined_mw = wind_mw + power_mw
+    if not (combined_mw <= limit_mw):
         raise ValueError(
             f"{BLOCK}.{HEADLINE_KEY}: the turbine plus option {name!r} is "
             f"{combined_mw:g} MW, above grid_limits.export_limit_mw {limit_mw:g} MW"
@@ -155,15 +173,26 @@ def apply_headline_storage_option(config: Mapping[str, Any]) -> Dict[str, Any]:
             "battery yet; declare capex.usd_total, or drop the headline option"
         )
     total = capex_in.get("usd_total") if isinstance(capex_in, Mapping) else None
-    if isinstance(total, bool) or not isinstance(total, (int, float)):
+    if (
+        isinstance(total, bool)
+        or type(total).__name__ == "bool_"
+        or not isinstance(total, (int, float))
+        or not (float(total) == float(total) and abs(float(total)) != float("inf"))
+    ):
         raise ValueError(
             f"{BLOCK}.{HEADLINE_KEY}: the battery's capex is added to capex.usd_total, "
-            "which this scenario does not declare as a number"
+            "which this scenario does not declare as a finite number"
         )
     battery = block["technology"]["battery"]
-    usd_per_kwh = float(battery["usd_per_kwh"]["mode"])
-    om_rate = float(battery["om_usd_per_dc_kwh_year"])
-    dc_per_nominal = float(battery["dc_per_nominal"])
+    usd_per_kwh = _finite_num(
+        battery["usd_per_kwh"]["mode"], "technology.battery.usd_per_kwh.mode"
+    )
+    om_rate = _finite_num(
+        battery["om_usd_per_dc_kwh_year"], "technology.battery.om_usd_per_dc_kwh_year"
+    )
+    dc_per_nominal = _finite_num(
+        battery["dc_per_nominal"], "technology.battery.dc_per_nominal"
+    )
     no_premium = PeakRate(0.0, 0.0)
     out = scenario_with_battery(
         config,

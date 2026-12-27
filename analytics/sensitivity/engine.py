@@ -665,6 +665,15 @@ def run_sensitivity_analysis(
     For multi-metric analysis, we'll build multiple TornadoResults and
     return them in a single SensitivitySuite.
     """
+    if isinstance(metric_keys, str) or len(metric_keys) != 1:
+        raise ValueError(
+            "run_sensitivity_analysis returns a single-metric SensitivitySuite and "
+            f"requires metric_keys to contain exactly 1 metric name; got {metric_keys!r}."
+        )
+    primary_metric = str(metric_keys[0]).strip()
+    if not primary_metric:
+        raise ValueError("metric_keys[0] must be a non-empty metric name.")
+
     base_cfg = _deepcopy_cfg(base_config)
 
     # base eval once
@@ -677,8 +686,7 @@ def run_sensitivity_analysis(
 
     tornado_results: List[TornadoResult] = []
 
-    # For each parameter, build a tornado result for the PRIMARY metric
-    primary_metric = metric_keys[0] if metric_keys else "project_irr"
+    # For each parameter, build a tornado result for the single requested metric
     base_value = _read_sweep_metric(base_kpis, primary_metric, case="the base case")
     undefined_cases: List[List[str]] = []
     not_computed_drivers: Dict[str, str] = {}

@@ -552,10 +552,16 @@ def test_the_study_leaves_the_solvers_frequency_as_it_was() -> None:
         dss.Text.Command("get DefaultBaseFrequency")
         return str(dss.Text.Result())
 
-    before = frequency()
-    assert float(before) != 50.0
-    run_feeder_study(build_feeder_package(_config(WIND), scenario=WIND))
-    assert frequency() == before
+    dss.Basic.ClearAll()
+    dss.Text.Command("Set DefaultBaseFrequency=60")
+    try:
+        before = frequency()
+        assert float(before) != 50.0
+        run_feeder_study(build_feeder_package(_config(WIND), scenario=WIND))
+        assert frequency() == before
+    finally:
+        dss.Basic.ClearAll()
+        dss.Text.Command("Set DefaultBaseFrequency=60")
 
 
 # --- the pipeline ----------------------------------------------------------------------

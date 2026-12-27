@@ -249,7 +249,9 @@ class P02AdjudicationReceipt:
 
 def _canonical_sha256(payload: object) -> str:
     return hashlib.sha256(
-        json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        json.dumps(
+            payload, sort_keys=True, separators=(",", ":"), allow_nan=False
+        ).encode("utf-8")
     ).hexdigest()
 
 
@@ -261,8 +263,20 @@ def load_finding_population() -> tuple[frozenset[str], str]:
             lacks the externally blocked finding.
     """
     try:
+        if FINDINGS_REGISTER_PATH.is_symlink():
+            raise OSError("findings register must not be a symlink")
         data = FINDINGS_REGISTER_PATH.read_bytes()
-        ids = [row["finding_id"] for row in json.loads(data)["findings"]]
+        parsed = json.loads(data)
+        if not isinstance(parsed, dict) or not isinstance(parsed.get("findings"), list):
+            raise TypeError("findings must be a JSON list")
+        ids: list[str] = []
+        for row in parsed["findings"]:
+            if not isinstance(row, dict):
+                raise TypeError("finding row must be a JSON object")
+            fid = row["finding_id"]
+            if not isinstance(fid, str) or not fid.strip():
+                raise ValueError("finding_id must be a non-empty string")
+            ids.append(fid)
     except (OSError, ValueError, KeyError, TypeError) as exc:
         raise P02AdjudicationGuardError(
             f"P02 findings register is missing or malformed: {FINDINGS_REGISTER_PATH.name}"

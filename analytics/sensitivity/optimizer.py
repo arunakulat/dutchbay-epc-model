@@ -40,6 +40,11 @@ from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 import numpy as np
 
+from analytics.core.strict_validation import (
+    is_boolean_scalar,
+    require_finite_real,
+    require_strict_int,
+)
 from analytics.evaluation_v14 import evaluate_with_overrides
 from analytics.random_seeds import SEEDS, scenario_seed
 
@@ -129,10 +134,15 @@ def _get_scalar(kpis: Mapping[str, Any], key: str) -> float:
     if key not in kpis:
         raise KeyError(f"Missing KPI '{key}' in evaluation output.")
     v = kpis[key]
+    if is_boolean_scalar(v):
+        raise TypeError(f"KPI '{key}' must not be boolean: {v!r}")
     try:
-        return float(v)
+        val = float(v)
     except Exception as e:
         raise TypeError(f"KPI '{key}' is not numeric: {v!r}") from e
+    if not np.isfinite(val):
+        raise ValueError(f"KPI '{key}' must be finite for Pareto search, got {v!r}")
+    return val
 
 
 def _normalize_for_dominance(value: float, direction: str) -> float:
@@ -161,11 +171,16 @@ def pareto_frontier(
     obj_keys = [o.metric_key for o in objectives]
     directions = [o.direction for o in objectives]
 
-    # Build normalized matrix: shape (n, m)
+    # Build normalized matrix: shape (n, m); reject bool and non-finite objectives
+    # so NaN points cannot silently remain undefeated in dominance comparisons.
     mat = np.zeros((len(points), len(objectives)), dtype=float)
     for i, p in enumerate(points):
         for j, (k, d) in enumerate(zip(obj_keys, directions, strict=True)):
-            mat[i, j] = _normalize_for_dominance(float(p.objectives[k]), d)
+            raw_obj = p.objectives[k]
+            val = require_finite_real(
+                raw_obj, name=f"ParetoPoint({p.label!r}).objectives[{k!r}]"
+            )
+            mat[i, j] = _normalize_for_dominance(val, d)
 
     n = mat.shape[0]
     is_efficient = np.ones(n, dtype=bool)
@@ -205,13 +220,17 @@ def build_grid_plan(
     if not grid:
         raise ValueError("grid must be non-empty")
 
-    sizes = [len(g.values) for g in grid]
+    max_pts = require_strict_int(max_points, name="max_points", minimum=1)
     total = 1
-    for s in sizes:
-        total *= max(1, int(s))
-    if total > int(max_points):
+    for g in grid:
+        if not g.values:
+            raise ValueError(f"ParameterGridSpec {g.name!r} values must be non-empty")
+        for v in g.values:
+            require_finite_real(v, name=f"ParameterGridSpec({g.name!r}).values")
+        total *= len(g.values)
+    if total > max_pts:
         raise ValueError(
-            f"Grid size {total} exceeds max_points={max_points}. "
+            f"Grid size {total} exceeds max_points={max_pts}. "
             "Reduce parameter values or increase max_points explicitly."
         )
 
@@ -635,9 +654,10 @@ def export_pareto_table(
     """
     Return a pandas DataFrame (if available) or list-of-dicts with key fields.
     """
-    pts = (
-        result.points_pareto if which.lower().strip() == "pareto" else result.points_all
-    )
+    mode = str(which).lower().strip()
+    if mode not in ("pareto", "all"):
+        raise ValueError(f"which must be 'pareto' or 'all', got {which!r}")
+    pts = result.points_pareto if mode == "pareto" else result.points_all
 
     rows: List[Dict[str, Any]] = []
     obj_keys = [o.metric_key for o in result.objectives]

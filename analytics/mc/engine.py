@@ -29,6 +29,12 @@ import yaml
 
 from analytics.contracts_v14 import MonteCarloResult
 from analytics.core.covenant_breach import prob_breach
+from analytics.core.strict_validation import (
+    is_boolean_scalar,
+    require_finite_real,
+    require_strict_bool,
+    require_strict_int,
+)
 from analytics.evaluation_v14 import evaluate_with_overrides, resolved_trial_config
 from analytics.mc.aggregate import aggregate_trials
 from analytics.mc.convergence import convergence_diagnostic, percentile_ci_diagnostic
@@ -36,6 +42,7 @@ from analytics.mc.correlation import (
     CorrelationSpec,
     align_correlation_to_params,
     apply_correlation_structure,
+    inspect_or_repair_correlation_psd,
     load_correlation_from_config,
 )
 
@@ -43,6 +50,10 @@ from analytics.mc.correlation import (
 # analytics.mc.covenant module (shared with the CASPER mc_risk block, which must not
 # import this heavy engine module). Re-exported here under their original private
 # names so the engine path and any existing importer are behaviorally unchanged.
+from analytics.mc.covenant import (
+    CovenantDeclarationError,
+    declared_confidence_level,
+)
 from analytics.mc.covenant import resolve_config_value as _resolve_config_value
 from analytics.mc.covenant import resolve_mc_section as _shared_resolve_mc_section
 from analytics.mc.covenant import stated_min_dscr_covenant as _stated_min_dscr_covenant
@@ -258,21 +269,28 @@ def _toy_metric_fallback(overrides: Mapping[str, Any]) -> dict[str, float]:
 def _resolve_percentiles(raw: Any) -> Optional[Tuple[int, ...]]:
     """Resolve a scenario's monte_carlo.percentiles into a sorted int tuple, else None.
 
-    Returns None (so the aggregator's documented default applies —
-    ``analytics.mc.aggregate.DEFAULT_PERCENTILES`` = (1, 5, 10, 50, 90, 95, 99),
-    raw percentiles with P99/P1 first-class per #599) when the key is absent or
-    malformed, rather than silently ignoring a well-formed request. A scenario
-    that pins ``monte_carlo.percentiles`` (all committed lender/capex scenarios
-    pin [10, 25, 50, 75, 90]) is honored exactly and is unaffected by the default.
+    Returns ``None`` only when ``raw is None`` (absent). Raises
+    :class:`MonteCarloConfigError` when ``raw`` is declared with an empty sequence,
+    non-sequence, boolean, float, or integer outside ``[0, 100]``.
     """
-    if not isinstance(raw, (list, tuple)) or not raw:
+    if raw is None:
         return None
+    if not isinstance(raw, (list, tuple)) or not raw:
+        raise MonteCarloConfigError(
+            f"monte_carlo.percentiles must be a non-empty list of integers in [0, 100], got {raw!r}."
+        )
     out: List[int] = []
     for p in raw:
-        try:
-            out.append(int(p))
-        except (TypeError, ValueError):
-            return None
+        if is_boolean_scalar(p) or not isinstance(p, (int, np.integer)):
+            raise MonteCarloConfigError(
+                f"monte_carlo.percentiles entries must be exact integers in [0, 100], got {p!r}."
+            )
+        p_int = int(p)
+        if not (0 <= p_int <= 100):
+            raise MonteCarloConfigError(
+                f"monte_carlo.percentiles entry {p_int} is outside [0, 100]."
+            )
+        out.append(p_int)
     return tuple(sorted(out))
 
 
@@ -410,6 +428,38 @@ _Z975 = (
 )
 
 
+#: Known decimal [0, 1] `*_pct` config paths vs 0-100 percentage-point `*_pct` paths (#2965).
+_DECIMAL_PCT_PATHS = frozenset(
+    {
+        "project.curtailment_pct",
+        "fx.uncertainty_pct",
+        "capex.contingency_pct",
+        "Financing_Terms.max_balloon_pct",
+        "equity_distribution.distribution_sweep_pct",
+        "equity_distribution.holdback_pct",
+    }
+)
+_PCT_POINTS_PATHS = frozenset(
+    {
+        "generation.capacity_factor_pct",
+        "project.capacity_factor_pct",
+        "capacity_factor_pct",
+        "resource.weibull_uncertainty_pct",
+        "aep_reconciliation.tolerance_pct",
+    }
+)
+#: New-style ``opex.currency_split.*_pct`` keys parsed by ``_rate_pct`` (always
+#: percentage points / 100, never routed through ``pct_to_decimal`` so there is
+#: no 1.0 cliff).
+_UNAMBIGUOUS_PCT_POINTS_PATHS = frozenset(
+    {
+        "opex.currency_split.usd_lkr_depreciation_pct",
+        "opex.currency_split.usd_escalation_pct",
+        "opex.currency_split.lkr_escalation_pct",
+    }
+)
+
+
 def _inv_cdf_shaped(u: float, kind: str, low: float, high: float, mode: float) -> float:
     """Inverse-CDF of a non-uniform shape from a unit draw u in (0,1).
 
@@ -418,6 +468,10 @@ def _inv_cdf_shaped(u: float, kind: str, low: float, high: float, mode: float) -
     the engine source it from the existing stratified-LHS / CRN / correlation machinery.
     """
     u = min(1.0 - 1e-12, max(1e-12, float(u)))
+    if kind == "lognormal" and (low <= 0.0 or high <= 0.0):
+        raise MonteCarloConfigError(
+            f"lognormal distribution requires strictly positive bounds (0 < low <= high), got [{low}, {high}]."
+        )
     if high <= low:
         return low
     if kind == "triangular":
@@ -430,9 +484,8 @@ def _inv_cdf_shaped(u: float, kind: str, low: float, high: float, mode: float) -
         sd = (high - low) / (2.0 * _Z975)
         return mean + sd * NormalDist(0.0, 1.0).inv_cdf(u) if sd > 0 else mean
     if kind == "lognormal":
-        lo = low if low > 0 else 1e-12
-        mu = 0.5 * (math.log(lo) + math.log(high))
-        sigma = (math.log(high) - math.log(lo)) / (2.0 * _Z975)
+        mu = 0.5 * (math.log(low) + math.log(high))
+        sigma = (math.log(high) - math.log(low)) / (2.0 * _Z975)
         return (
             math.exp(mu + sigma * NormalDist(0.0, 1.0).inv_cdf(u))
             if sigma > 0
@@ -525,6 +578,13 @@ class MonteCarloEngine:
             > 1
         ):
             raise MonteCarloConfigError("Choose one synthetic ANN MC plan")
+        if any(x is not None for x in (ann_tower_plan, ann_multi_plan, ann_joint_plan)):
+            early_mc = _resolve_mc_section(self._base_config)
+            if early_mc.get("fixed_debt_stress") is True:
+                raise MonteCarloConfigError(
+                    "monte_carlo.fixed_debt_stress is incompatible with synthetic ANN MC plans; "
+                    "run fixed-debt stress on the canonical scenario configuration."
+                )
         if "ann_c_joint_mc_fixture" in self._base_config:
             raise MonteCarloConfigError(
                 "Pre-existing synthetic joint ANN MC marker is not an input"
@@ -561,27 +621,41 @@ class MonteCarloEngine:
                     "Synthetic joint MC requires paired LHS without external correlation"
                 )
             self._base_config = prepare_joint_mc_base(self._base_config, ann_joint_plan)
-        self._crn = bool(common_random_numbers)
+        try:
+            self._crn = require_strict_bool(
+                common_random_numbers, name="common_random_numbers"
+            )
+        except (TypeError, ValueError) as exc:
+            raise MonteCarloConfigError(str(exc)) from exc
         # Validate and resolve the monte_carlo section up-front so malformed or
         # conflicting keys fail closed with MonteCarloConfigError before any helper
         # (correlation, parameters, breakdown reconciliation, covenant) reads it.
         _mc_cfg = _resolve_mc_section(self._base_config)
+        # Validate percentiles up-front so malformed declarations fail before sampling.
+        _resolve_percentiles(_mc_cfg.get("percentiles"))
         # ARCH-01: the scenario's own seed, or the governed one when it declares none.
-        self._seed = (
-            scenario_seed(self._base_config, "monte_carlo")
-            if seed is None
-            else int(seed)
-        )
+        if seed is None:
+            self._seed = scenario_seed(self._base_config, "monte_carlo")
+        else:
+            try:
+                self._seed = require_strict_int(seed, name="seed", minimum=0)
+            except (TypeError, ValueError) as exc:
+                raise MonteCarloConfigError(str(exc)) from exc
         # Honor an authored monte_carlo.correlation matrix by default: the complete, tested
         # correlation facility was wired into NO live path, so an enabled:true matrix in a
         # scenario was silently ignored and every driver sampled independently. An explicitly
         # passed CorrelationSpec still takes precedence; absent both, it stays None (independent
         # sampling, byte-identical for scenarios with no correlation block).
-        self._correlation = (
-            correlation
-            if correlation is not None
-            else load_correlation_from_config(self._base_config)
-        )
+        try:
+            self._correlation = (
+                correlation
+                if correlation is not None
+                else load_correlation_from_config(self._base_config)
+            )
+        except (TypeError, ValueError) as exc:
+            raise MonteCarloConfigError(str(exc)) from exc
+        self._correlation_psd_repaired: bool = False
+        self._correlation_psd_max_abs_delta: float = 0.0
 
         (
             self._param_names,
@@ -590,10 +664,28 @@ class MonteCarloEngine:
             self._dead_param_names,
             self._base_outside_bounds,
         ) = self._extract_param_definitions(self._base_config)
+        if self._param_kinds.count("fx_calibrated") > 1:
+            raise MonteCarloConfigError(
+                "monte_carlo.parameters declares multiple 'fx_calibrated' entries; "
+                "at most one calibrated FX spot driver is supported."
+            )
         self._refuse_native_capex_conflicts(
             self._base_config, self._param_names, self._param_kinds
         )
-        self._refuse_bare_capex_on_full_scenario(self._base_config, self._param_names)
+        raw_params = _mc_cfg.get("parameters")
+        raw_names = (
+            [
+                str(p["name"])
+                for p in raw_params
+                if isinstance(p, Mapping) and isinstance(p.get("name"), str)
+            ]
+            if isinstance(raw_params, Sequence)
+            and not isinstance(raw_params, (str, bytes))
+            else []
+        )
+        self._refuse_bare_capex_on_full_scenario(
+            self._base_config, raw_names or self._param_names
+        )
         # Opt-in per parameter (#1762): a swept capex.usd_total on a derive_from_breakdown
         # scenario scales the breakdown line items pro rata so the two stay reconciled.
         self._breakdown_reconciliation: Dict[str, str] = (
@@ -627,6 +719,15 @@ class MonteCarloEngine:
                 "monte_carlo.fixed_debt_stress must be a boolean"
             )
         self._fixed_debt_stress: bool = raw_fixed_debt_stress
+        if self._fixed_debt_stress and (
+            self._ann_tower_plan is not None
+            or self._ann_multi_plan is not None
+            or self._ann_joint_plan is not None
+        ):
+            raise MonteCarloConfigError(
+                "monte_carlo.fixed_debt_stress is incompatible with synthetic ANN MC plans; "
+                "run fixed-debt stress on the canonical scenario configuration."
+            )
         raw_tax_basis = _mc_cfg.get("fixed_debt_tax_basis", "trial_own_interest")
         if raw_tax_basis not in ("trial_own_interest", "committed_model_interest"):
             raise MonteCarloConfigError("unsupported monte_carlo.fixed_debt_tax_basis")
@@ -642,11 +743,15 @@ class MonteCarloEngine:
         # Off unless the config opts in (#962, owner decision 2026-11-21): a failed trial
         # stops the run rather than being replaced by a fabricated toy metric. Smoke configs
         # that exercise the toy path declare ``allow_toy_fallback: true``.
-        self._allow_toy_fallback: bool = (
-            bool(_mc_cfg.get("allow_toy_fallback", False))
-            if isinstance(_mc_cfg, Mapping)
-            else False
-        )
+        if isinstance(_mc_cfg, Mapping):
+            raw_atf = _mc_cfg.get("allow_toy_fallback", False)
+            if type(raw_atf) is not bool:
+                raise MonteCarloConfigError(
+                    f"monte_carlo.allow_toy_fallback must be a boolean, got {raw_atf!r}"
+                )
+            self._allow_toy_fallback = raw_atf
+        else:
+            self._allow_toy_fallback = False
         if self._run_mode is not None:
             self._allow_toy_fallback = (
                 self._allow_toy_fallback and POLICIES[self._run_mode].allow_toy_fallback
@@ -740,9 +845,14 @@ class MonteCarloEngine:
         )
         mc = _resolve_mc_section(self._base_config)
         fxc = mc.get("fx_calibration", {}) if isinstance(mc, Mapping) else {}
-        self._fx_drive_drift = (
-            bool(fxc.get("drive_drift", True)) if isinstance(fxc, Mapping) else True
-        )
+        if fxc is not None and not isinstance(fxc, Mapping):
+            raise MonteCarloConfigError("monte_carlo.fx_calibration must be a mapping")
+        raw_dd = fxc.get("drive_drift", True) if isinstance(fxc, Mapping) else True
+        if type(raw_dd) is not bool:
+            raise MonteCarloConfigError(
+                f"monte_carlo.fx_calibration.drive_drift must be a boolean, got {raw_dd!r}"
+            )
+        self._fx_drive_drift = raw_dd
         self._fx_calibration = calibration
         self._fx_sampler = calibration.sampler()
         logger.info(
@@ -1071,8 +1181,25 @@ class MonteCarloEngine:
             if kind == "fx_calibrated":
                 continue
             low, high = self._param_bounds[idx]
+            probes: List[Tuple[str, float]] = [("low", low), ("high", high)]
+            if kind in ("normal", "lognormal") and high > low:
+                base_val = _resolve_config_value(self._base_config, name)
+                mode_val = (
+                    base_val
+                    if (base_val is not None and low <= base_val <= high)
+                    else 0.5 * (low + high)
+                )
+                probes.extend(
+                    [
+                        ("tail_low", _inv_cdf_shaped(1e-12, kind, low, high, mode_val)),
+                        (
+                            "tail_high",
+                            _inv_cdf_shaped(1.0 - 1e-12, kind, low, high, mode_val),
+                        ),
+                    ]
+                )
             failures: List[str] = []
-            for label, value in (("low", low), ("high", high)):
+            for label, value in probes:
                 overrides = self._build_overrides_from_sample(
                     np.array([value], dtype=float), [name]
                 )
@@ -1130,6 +1257,8 @@ class MonteCarloEngine:
             )
 
         param_names: List[str] = []
+        seen_names: set[str] = set()
+        seen_segments: List[Tuple[str, Tuple[str, ...]]] = []
         bounds: List[Tuple[float, float]] = []
         kinds: List[str] = []
         dead_names: List[str] = []
@@ -1142,8 +1271,31 @@ class MonteCarloEngine:
                     f"'name' key (a dotted config path), got {type(p).__name__}: "
                     f"{p!r}."
                 )
-            name = str(p["name"])
-            kind = str(p.get("distribution", p.get("kind", "uniform")))
+            raw_name = p["name"]
+            if not isinstance(raw_name, str) or not raw_name.strip():
+                raise MonteCarloConfigError(
+                    f"monte_carlo.parameters[{idx}].name must be a non-empty string, got {raw_name!r}."
+                )
+            name = raw_name.strip()
+            if name in seen_names:
+                raise MonteCarloConfigError(
+                    f"monte_carlo.parameters[{idx}].name {name!r} duplicates an earlier parameter."
+                )
+            segs = tuple(name.split("."))
+            if any(not s for s in segs):
+                raise MonteCarloConfigError(
+                    f"monte_carlo.parameters[{idx}].name {name!r} contains an empty dotted segment."
+                )
+            for prev_name, prev_segs in seen_segments:
+                min_len = min(len(segs), len(prev_segs))
+                if segs[:min_len] == prev_segs[:min_len]:
+                    raise MonteCarloConfigError(
+                        f"monte_carlo.parameters[{idx}].name {name!r} collides on dotted path prefix "
+                        f"with earlier parameter {prev_name!r}."
+                    )
+            seen_names.add(name)
+            seen_segments.append((name, segs))
+            kind = str(p.get("distribution", p.get("kind", "uniform"))).strip()
 
             # Market-calibrated FX spot driver: the LHS samples a UNIT uniform [0,1]
             # for this dimension; _apply_fx_calibration maps it through the regime-mixture
@@ -1174,6 +1326,54 @@ class MonteCarloEngine:
                     f"monte_carlo.parameters[{idx}].name {name!r}: low ({low}) > high ({high}) "
                     "— MC bounds must be well-ordered (low <= high)."
                 )
+
+            if kind == "lognormal" and (low <= 0.0 or high <= 0.0):
+                raise MonteCarloConfigError(
+                    f"monte_carlo.parameters[{idx}].name {name!r}: distribution='lognormal' "
+                    f"requires strictly positive bounds (0 < low <= high), got [{low}, {high}]."
+                )
+
+            if name.endswith("_pct"):
+                declared_scale = p.get("scale")
+                if declared_scale is not None and declared_scale not in (
+                    "decimal",
+                    "pct_points",
+                ):
+                    raise MonteCarloConfigError(
+                        f"monte_carlo.parameters[{idx}].name {name!r}: scale must be "
+                        f"'decimal' or 'pct_points', got {declared_scale!r}."
+                    )
+                if name in _UNAMBIGUOUS_PCT_POINTS_PATHS:
+                    if declared_scale == "decimal":
+                        raise MonteCarloConfigError(
+                            f"monte_carlo.parameters[{idx}].name {name!r} uses percentage-points "
+                            "(percent per year via _rate_pct), so scale='decimal' is invalid."
+                        )
+                else:
+                    if low <= 1.0 < high:
+                        raise MonteCarloConfigError(
+                            f"monte_carlo.parameters[{idx}].name {name!r}: *_pct band [{low}, {high}] "
+                            "crosses the 1.0 decimal-vs-percentage-points boundary (pct_to_decimal "
+                            "treats <=1.0 as decimal 0-100% and >1.0 as percentage points /100, "
+                            "creating a non-monotone cliff)."
+                        )
+                    if (declared_scale == "decimal" or name in _DECIMAL_PCT_PATHS) and (
+                        declared_scale != "pct_points" and high > 1.0
+                    ):
+                        raise MonteCarloConfigError(
+                            f"monte_carlo.parameters[{idx}].name {name!r} uses decimal [0, 1] "
+                            f"scale, but high={high} > 1.0."
+                        )
+                    if (
+                        declared_scale != "pct_points"
+                        and name in _PCT_POINTS_PATHS
+                        and 0.0 < high <= 1.0
+                    ):
+                        raise MonteCarloConfigError(
+                            f"monte_carlo.parameters[{idx}].name {name!r} uses percentage-points "
+                            f"(0-100) scale, but [{low}, {high}] lies in (0, 1.0] (ambiguous decimal "
+                            "fraction; declare scale: 'pct_points' if sub-1% percentage points are intended)."
+                        )
 
             # #1898: an FX depreciation band must cite its source.
             if name in _SOURCED_BAND_PARAMS:
@@ -1260,8 +1460,9 @@ class MonteCarloEngine:
         - different values -> ``sampler`` wins (the live key is authoritative), warn that the
           alias is being ignored — never silently pick the deprecated one.
 
-        Every committed scenario carries ``sampling_method: lhs`` (== the ``sampler`` default),
-        so this resolution is byte-identical for all of them (guarded by the KPI oracle).
+        Committed scenarios select the sampler via ``sampler: lhs`` (or rely on the ``lhs``
+        default; ``sampling_method`` remains supported as a deprecated alias), so this
+        resolution is byte-identical for all of them (guarded by the KPI oracle).
         """
         if not isinstance(mc_cfg, Mapping):
             return "lhs"
@@ -1335,7 +1536,18 @@ class MonteCarloEngine:
 
     def _correlate(self, samples: np.ndarray) -> np.ndarray:
         """Apply the declared correlation; the draws pass unchanged without one."""
+        self._correlation_psd_repaired = False
+        self._correlation_psd_max_abs_delta = 0.0
         if self._correlation is not None and self._correlation.enabled:
+            if self._correlation.matrix is not None:
+                mat = np.array(self._correlation.matrix, dtype=float, copy=True)
+                _, was_repaired, max_delta, _ = inspect_or_repair_correlation_psd(
+                    mat,
+                    tol=self._correlation.tol,
+                    repair=self._correlation.repair,
+                )
+                self._correlation_psd_repaired = was_repaired
+                self._correlation_psd_max_abs_delta = max_delta
             if self._sampler == "sobol":
                 # Correlation-induced rank-reordering (Iman-Conover and the opt-in Gaussian
                 # copula alike, #601) preserves each driver's marginal but destroys the JOINT
@@ -1378,21 +1590,21 @@ class MonteCarloEngine:
 
     def repeat_draws(self, *, n_trials: int) -> Dict[str, str]:
         """The digests of the draws that :meth:`run` would record; evaluates no trial."""
+        n_req = require_strict_int(n_trials, name="n_trials", minimum=1)
         record = DrawRecorder()
-        for row in self._draw_samples(int(n_trials), record):
+        for row in self._draw_samples(n_req, record):
             self._trial_inputs(row, record)
         return record.as_dict()
 
     def describe_run(self, *, n_trials: int) -> Dict[str, Any]:
         """The ``run_meta`` block of a run: trials, seed, sampler, parameters and scenario."""
-        described = asdict(self._build_run_meta(n_trials=n_trials))
+        n_req = require_strict_int(n_trials, name="n_trials", minimum=0)
+        described = asdict(self._build_run_meta(n_trials=n_req))
         described["param_names"] = list(described["param_names"])
         return described
 
     def run(self, *, n_trials: int) -> MonteCarloResult:
-        n_requested = int(n_trials)
-        if n_requested <= 0:
-            raise ValueError("n_trials must be > 0")
+        n_requested = require_strict_int(n_trials, name="n_trials", minimum=1)
 
         record = DrawRecorder()
         samples = self._draw_samples(n_requested, record)
@@ -1622,6 +1834,9 @@ class MonteCarloEngine:
             ),
             "allow_toy_fallback": self._allow_toy_fallback,
         }
+        if self._correlation is not None and self._correlation.enabled:
+            meta["correlation_psd_repaired"] = self._correlation_psd_repaired
+            meta["correlation_psd_max_abs_delta"] = self._correlation_psd_max_abs_delta
         if self._sampler == "sobol" and n != n_requested:
             # Surface that Sobol rounded the request up to a power of two so a downstream
             # consumer never silently mistakes the effective trial count for the requested one.
@@ -1688,8 +1903,25 @@ class MonteCarloEngine:
                     "post_maturity_service": "excluded_from_scheduled_covenant_service",
                 }
             )
-        var_conf = float(mc_cfg.get("var_confidence", 0.0) or 0.0)
-        cvar_conf = float(mc_cfg.get("cvar_confidence", 0.0) or 0.0)
+        try:
+            decl_var_conf = declared_confidence_level(self._base_config)
+        except CovenantDeclarationError as exc:
+            raise MonteCarloConfigError(str(exc)) from exc
+        var_conf = float(decl_var_conf) if decl_var_conf is not None else 0.0
+        raw_cvar_conf = mc_cfg.get("cvar_confidence")
+        if raw_cvar_conf is None:
+            cvar_conf = 0.0
+        else:
+            try:
+                cvar_conf = require_finite_real(
+                    raw_cvar_conf, name="monte_carlo.cvar_confidence"
+                )
+            except (TypeError, ValueError) as exc:
+                raise MonteCarloConfigError(str(exc)) from exc
+            if not (0.0 < cvar_conf < 1.0):
+                raise MonteCarloConfigError(
+                    f"monte_carlo.cvar_confidence must be in (0, 1), got {raw_cvar_conf!r}"
+                )
         if var_conf > 0.0:
             meta["var_confidence"] = var_conf
             var_coverage: Dict[str, Any] = {}
@@ -1734,6 +1966,15 @@ class MonteCarloEngine:
                 else {"dscr_min": self._fixed_debt_covenant}
             ),
         )
+        dscr_ci = result.metadata["percentile_ci"].get("dscr_min")
+        if isinstance(dscr_ci, dict):
+            dscr_ci["dscr_basis"] = "trial_resized_sculpted"
+            if "breach_probability_ci" in dscr_ci:
+                dscr_ci["breach_basis_note"] = (
+                    "Computed on trial-resized (sculpted) dscr_min; for financial-close "
+                    "fixed-debt covenant breach probability read "
+                    "metadata['fixed_debt_stress']['breach_probability']."
+                )
         # Wire the now-truthful provenance stamp onto the result surface (#649): a JSON-safe
         # dict of (n_trials, seed, sampler, common_random_numbers, param_names, config_hash),
         # so a run manifest carries a first-class record of HOW the bands were generated
@@ -1852,16 +2093,43 @@ class MonteCarloEngine:
         schema guard raised ValidationError on every trial.
         """
         overrides: Dict[str, Any] = {}
-        for name, val in zip(param_names, sample_row.tolist(), strict=True):
+        seen: set[str] = set()
+        for raw_name, val in zip(param_names, sample_row.tolist(), strict=True):
+            name = str(raw_name).strip()
+            if not name or name in seen:
+                raise ValueError(
+                    f"Duplicate or empty Monte Carlo parameter name in sample override: {raw_name!r}"
+                )
+            seen.add(name)
             keys = name.split(".")
+            if any(not seg for seg in keys):
+                raise ValueError(
+                    f"Malformed dotted Monte Carlo parameter name: {raw_name!r}"
+                )
             if len(keys) == 1:
-                # Non-dotted name: place at top level (backward-compatible)
+                if name in overrides:
+                    raise ValueError(
+                        f"Monte Carlo parameter {name!r} collides with dotted prefix in overrides"
+                    )
                 overrides[name] = val
             else:
-                # Dot-notation: expand into nested dict
                 d = overrides
                 for k in keys[:-1]:
-                    d = d.setdefault(k, {})
+                    existing = d.get(k)
+                    if existing is None:
+                        nxt: Dict[str, Any] = {}
+                        d[k] = nxt
+                        d = nxt
+                    elif isinstance(existing, dict):
+                        d = existing
+                    else:
+                        raise ValueError(
+                            f"Monte Carlo parameter {name!r} collides with scalar prefix {k!r}"
+                        )
+                if keys[-1] in d:
+                    raise ValueError(
+                        f"Monte Carlo parameter {name!r} collides with existing override key {keys[-1]!r}"
+                    )
                 d[keys[-1]] = val
         return overrides
 
@@ -1878,6 +2146,7 @@ def run_monte_carlo_analysis(
     ann_joint_plan: SyntheticJointMcPlan | None = None,
 ) -> MonteCarloResult:
     """Stable functional entrypoint for the canonical MC engine."""
+    n_req = require_strict_int(n_trials, name="n_trials", minimum=1)
     engine = MonteCarloEngine(
         base_config=base_config,
         seed=seed,
@@ -1887,4 +2156,4 @@ def run_monte_carlo_analysis(
         ann_multi_plan=ann_multi_plan,
         ann_joint_plan=ann_joint_plan,
     )
-    return engine.run(n_trials=int(n_trials))
+    return engine.run(n_trials=n_req)

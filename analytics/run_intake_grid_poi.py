@@ -81,9 +81,21 @@ def list_grid_poi_catalog(
             for item in subs:
                 if isinstance(item, Mapping):
                     _append(item)
+
+    def _sort_voltage(row: Mapping[str, Any]) -> float:
+        raw_v = row.get("voltage_kv")
+        if (
+            raw_v is None
+            or isinstance(raw_v, bool)
+            or not isinstance(raw_v, (int, float))
+        ):
+            return 0.0
+        val = float(raw_v)
+        return val if val == val and abs(val) != float("inf") else 0.0
+
     rows.sort(
         key=lambda r: (
-            -(float(r["voltage_kv"]) if r.get("voltage_kv") is not None else 0.0),
+            -_sort_voltage(r),
             r["label"].lower(),
         )
     )

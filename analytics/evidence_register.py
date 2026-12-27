@@ -260,7 +260,15 @@ def build_evidence_report(config: Mapping[str, Any]) -> EvidenceReport:
                     f"not a canonical material assumption ({', '.join(taxonomy.assumptions)})",
                 )
             )
-        missing = [f for f in _REQUIRED_FIELDS if not rec.get(f)]
+
+        def _is_missing_field(val: Any) -> bool:
+            if isinstance(val, bool) or not val:
+                return True
+            if isinstance(val, str) and not val.strip():
+                return True
+            return False
+
+        missing = [f for f in _REQUIRED_FIELDS if _is_missing_field(rec.get(f))]
         if missing:
             findings.append(
                 EvidenceFinding(
@@ -271,7 +279,7 @@ def build_evidence_report(config: Mapping[str, Any]) -> EvidenceReport:
             )
         tier = rec.get("tier")
         if tier is not None and tier != "":
-            if str(tier) not in taxonomy.tier_rank:
+            if isinstance(tier, bool) or str(tier).strip() not in taxonomy.tier_rank:
                 findings.append(
                     EvidenceFinding(
                         "unknown_tier",

@@ -20,9 +20,12 @@ heavy MC stack into their import chain. ``analytics.mc.__init__`` is lazy
 
 from __future__ import annotations
 
+import math
 from functools import lru_cache
 from pathlib import Path
 from typing import Any, Mapping, Optional
+
+from analytics.core.strict_validation import is_boolean_scalar
 
 #: Engine precedence for the covenant floor (config-first, CESSPIT): the
 #: explicit lender covenant wins; the debt-sizing targets are successive
@@ -69,32 +72,56 @@ def resolve_mc_section(
 
 
 def resolve_config_value(cfg: Mapping[str, Any], dotted: str) -> Optional[float]:
-    """Resolve a dotted path to its float base value in cfg, or None if absent/non-numeric."""
+    """Resolve a dotted path to its finite non-bool float base value in cfg, or None."""
     cur: Any = cfg
     for k in dotted.split("."):
         if isinstance(cur, Mapping) and k in cur:
             cur = cur[k]
         else:
             return None
+    if cur is None or is_boolean_scalar(cur):
+        return None
     try:
-        return float(cur)
+        val = float(cur)
     except (TypeError, ValueError):
         return None
+    return val if math.isfinite(val) else None
+
+
+def _lookup_raw_dotted(cfg: Mapping[str, Any], dotted: str) -> tuple[bool, Any]:
+    cur: Any = cfg
+    for k in dotted.split("."):
+        if isinstance(cur, Mapping) and k in cur:
+            cur = cur[k]
+        else:
+            return False, None
+    return True, cur
 
 
 def stated_min_dscr_covenant(cfg: Mapping[str, Any]) -> Optional[float]:
     """The scenario's DSCR covenant, or ``None`` when it states none.
 
     A breach test needs a covenant that somebody set, so there is no default (#2697).
+    Fails closed with :class:`CovenantDeclarationError` when a candidate path is present
+    with a boolean, non-numeric, non-finite, or non-positive value.
     """
     for path in MIN_DSCR_COVENANT_PATHS:
         if path == "monte_carlo.min_dscr_covenant":
-            mc = resolve_mc_section(cfg)
-            v = resolve_config_value(mc, "min_dscr_covenant")
+            mc = resolve_mc_section(cfg, error_cls=CovenantDeclarationError)
+            present, raw = _lookup_raw_dotted(mc, "min_dscr_covenant")
         else:
-            v = resolve_config_value(cfg, path)
-        if v is not None:
-            return float(v)
+            present, raw = _lookup_raw_dotted(cfg, path)
+        if not present or raw is None:
+            continue
+        if is_boolean_scalar(raw):
+            raise CovenantDeclarationError(f"{path} must be a positive finite number")
+        try:
+            v = float(raw)
+        except (TypeError, ValueError):
+            continue
+        if not (math.isfinite(v) and v > 0.0):
+            raise CovenantDeclarationError(f"{path} must be a positive finite number")
+        return v
     return None
 
 
@@ -143,7 +170,7 @@ def _declared_covenant(
             continue
         raw = block[key]
         value = resolve_config_value(block, key)
-        if isinstance(raw, bool) or value is None or not value > 0:
+        if is_boolean_scalar(raw) or value is None or not value > 0:
             raise CovenantDeclarationError(f"{path} must be a positive number")
         found[path] = value
     if len(set(found.values())) > 1:
@@ -254,7 +281,7 @@ def declared_confidence_level(cfg: Mapping[str, Any]) -> Optional[float]:
             continue
         raw = block[key]
         value = resolve_config_value(block, key)
-        if isinstance(raw, bool) or value is None or not 0 < value < 1:
+        if is_boolean_scalar(raw) or value is None or not 0 < value < 1:
             raise CovenantDeclarationError(f"{path} must be a number in (0, 1)")
         found[path] = value
     if len(set(found.values())) > 1:
@@ -288,7 +315,7 @@ def require_declared_min_dscr_covenant(cfg: Mapping[str, Any]) -> float:
         )
     raw = block["min_dscr_covenant"]
     value = resolve_config_value(block, "min_dscr_covenant")
-    if isinstance(raw, bool) or value is None or not value > 0:
+    if is_boolean_scalar(raw) or value is None or not value > 0:
         raise CovenantDeclarationError(
             "constraints.min_dscr_covenant must be a positive number"
         )

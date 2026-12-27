@@ -198,32 +198,38 @@ def _validate_annual_rows_structure(
     if len(annual_rows) == 0:
         raise PipelineValidationError("annual_rows cannot be empty")
 
-    first_row = annual_rows[0]
-    if not isinstance(first_row, dict):
-        raise PipelineValidationError(
-            f"annual_rows[0] must be dict, got {type(first_row).__name__}"
-        )
-
     required_keys = {"year"}
     if require_debt_fields:
         required_keys.update({"cf_pre_debt", "debt_service_total"})
 
-    missing_keys = required_keys - set(first_row.keys())
-    if missing_keys:
-        raise PipelineValidationError(
-            f"annual_rows[0] missing required keys: {missing_keys}"
-        )
-
-    for key in required_keys:
-        if key not in first_row:
-            continue
-        try:
-            float(first_row[key])
-        except (TypeError, ValueError):
+    for idx, row in enumerate(annual_rows):
+        if not isinstance(row, dict):
             raise PipelineValidationError(
-                f"annual_rows[0]['{key}'] not convertible to float: {first_row[key]}"
-            ) from None
+                f"annual_rows[{idx}] must be dict, got {type(row).__name__}"
+            )
+        missing_keys = required_keys - set(row.keys())
+        if missing_keys:
+            raise PipelineValidationError(
+                f"annual_rows[{idx}] missing required keys: {missing_keys}"
+            )
+        for key in required_keys:
+            raw_val = row[key]
+            if isinstance(raw_val, bool) or type(raw_val).__name__ == "bool_":
+                raise PipelineValidationError(
+                    f"annual_rows[{idx}]['{key}'] must not be boolean: {raw_val!r}"
+                )
+            try:
+                f_val = float(raw_val)
+            except (TypeError, ValueError):
+                raise PipelineValidationError(
+                    f"annual_rows[{idx}]['{key}'] not convertible to float: {raw_val}"
+                ) from None
+            if not math.isfinite(f_val):
+                raise PipelineValidationError(
+                    f"annual_rows[{idx}]['{key}'] must be finite, got: {raw_val!r}"
+                )
 
+    first_row = annual_rows[0]
     logger.debug(
         "Validated annual_rows: %d rows, first_row_keys=%s",
         len(annual_rows),
@@ -247,9 +253,16 @@ def _validate_debt_result_structure(debt_result: Any) -> dict[str, Any]:
         )
 
     try:
-        float(debt_result["min_dscr"])
+        for scalar_key in ("min_dscr", "balloon_remaining"):
+            raw_val = debt_result[scalar_key]
+            if isinstance(raw_val, bool) or type(raw_val).__name__ == "bool_":
+                raise TypeError(f"{scalar_key} must not be boolean")
+            f_val = float(raw_val)
+            if not math.isfinite(f_val):
+                raise ValueError(f"{scalar_key} must be finite, got {raw_val!r}")
+        if isinstance(debt_result["dscr_series"], (str, bytes)):
+            raise TypeError("dscr_series must be a sequence, not string/bytes")
         list(debt_result["dscr_series"])
-        float(debt_result["balloon_remaining"])
     except (TypeError, ValueError) as exc:
         raise PipelineValidationError(
             f"debt_result critical field type validation failed: {exc}"
@@ -602,7 +615,14 @@ def _size_debt_on_levered_cfads(
             ``_CFADS_FIXED_POINT_MAX_ITERATIONS``.
     """
     tax_block = cfg.get("tax", {}) or {}
-    interest_deductible = bool(tax_block.get("interest_deductibility", True))
+    if not isinstance(tax_block, Mapping):
+        raise PipelineValidationError("tax block must be a mapping")
+    raw_int_ded = tax_block.get("interest_deductibility", True)
+    if type(raw_int_ded) is not bool:
+        raise PipelineValidationError(
+            f"tax.interest_deductibility must be a boolean, got {raw_int_ded!r}"
+        )
+    interest_deductible = raw_int_ded
     balloon_basis = _balloon_interest_tax_basis(cfg)
     fixed_point_tol = _cfads_fixed_point_tolerance(cfg)
 
@@ -801,8 +821,20 @@ def _equity_facing_rows(
     return ``annual_rows_enriched`` itself.
     """
     tax_block = cfg.get("tax", {}) or {}
-    interest_deductible = bool(tax_block.get("interest_deductibility", True))
-    capitalize_idc = bool(tax_block.get("capitalize_idc_in_depreciable_base", False))
+    if not isinstance(tax_block, Mapping):
+        raise PipelineValidationError("tax block must be a mapping")
+    raw_int_ded = tax_block.get("interest_deductibility", True)
+    if type(raw_int_ded) is not bool:
+        raise PipelineValidationError(
+            f"tax.interest_deductibility must be a boolean, got {raw_int_ded!r}"
+        )
+    interest_deductible = raw_int_ded
+    raw_cap_idc = tax_block.get("capitalize_idc_in_depreciable_base", False)
+    if type(raw_cap_idc) is not bool:
+        raise PipelineValidationError(
+            f"tax.capitalize_idc_in_depreciable_base must be a boolean, got {raw_cap_idc!r}"
+        )
+    capitalize_idc = raw_cap_idc
     idc_usd = float(debt_result.get("total_idc") or 0.0) if capitalize_idc else None
     if not (interest_deductible or capitalize_idc):
         return annual_rows_enriched
@@ -1131,9 +1163,21 @@ def _build_tranche_debt_profile(
     total_idc = float(debt_result.get("total_idc") or 0.0)
 
     rates = get_nested(config, ["Financing_Terms", "rates"], {}) or {}
-    lkr_rate = rates.get("lkr_nominal") or rates.get("lkr_min")
-    usd_rate = rates.get("usd_nominal") or rates.get("usd_commercial_min")
-    dfi_rate = rates.get("dfi_nominal") or rates.get("dfi_min")
+    lkr_rate = (
+        rates.get("lkr_nominal")
+        if rates.get("lkr_nominal") is not None
+        else rates.get("lkr_min")
+    )
+    usd_rate = (
+        rates.get("usd_nominal")
+        if rates.get("usd_nominal") is not None
+        else rates.get("usd_commercial_min")
+    )
+    dfi_rate = (
+        rates.get("dfi_nominal")
+        if rates.get("dfi_nominal") is not None
+        else rates.get("dfi_min")
+    )
 
     interest_only_years = int(
         get_nested(config, ["Financing_Terms", "interest_only_years"]) or 0
@@ -1320,8 +1364,20 @@ def _build_debt_covenant_snapshot(
                 else year_label
             )
 
-    balloon_remaining = float(debt_result.get("balloon_remaining") or 0.0)
-    balloon_flag = balloon_remaining > 1000.0
+    raw_balloon = debt_result.get("balloon_remaining")
+    if raw_balloon is None:
+        balloon_remaining = 0.0
+    else:
+        if isinstance(raw_balloon, bool) or type(raw_balloon).__name__ == "bool_":
+            raise PipelineValidationError(
+                f"debt_result.balloon_remaining must not be boolean: {raw_balloon!r}"
+            )
+        balloon_remaining = float(raw_balloon)
+        if not math.isfinite(balloon_remaining):
+            raise PipelineValidationError(
+                f"debt_result.balloon_remaining must be finite, got {raw_balloon!r}"
+            )
+    balloon_flag = not (balloon_remaining <= 1000.0)
 
     if years_below == 0:
         audit_status = "PASS"
@@ -1501,35 +1557,60 @@ def run_v14_pipeline_enhanced(
             raise PipelineValidationError(
                 "Pre-existing ANN synthetic binding is not an input"
             )
-        if ann_synthetic_request is not None:
-            from analytics.contracts.ann_c_pipeline import prepare_synthetic_ann_config
-
-            if mode != "strict" or not isinstance(config, Mapping):
-                raise PipelineValidationError(
-                    "ANN synthetic request requires strict inline fixture evaluation"
-                )
-            cfg, ann_binding = prepare_synthetic_ann_config(cfg, ann_synthetic_request)
+        if ann_synthetic_request is not None and (
+            mode != "strict" or not isinstance(config, Mapping)
+        ):
+            raise PipelineValidationError(
+                "ANN synthetic request requires strict inline fixture evaluation"
+            )
         # #1895: an opt-in Financing_Terms.p90_cover_min_dscr also sizes the debt against
         # the recomputed P90 case. Absent on every committed scenario, so this branch is
-        # not taken and the run below is unchanged. When declared, the gearing cap that
-        # meets the cover is found first, then the scenario is priced at that cap.
+        # not taken and the run below is unchanged. Resolve before prepare_synthetic_ann_config
+        # so the recursive call receives ann_synthetic_request cleanly and binds its receipt
+        # to the priced run without tripping the pre-existing-binding guard.
         from analytics.finance.p90_cover import resolve_p90_cover, solve_p90_cover
 
         p90_cover = resolve_p90_cover(cfg)
         if p90_cover is not None:
-            priced, cover_block = solve_p90_cover(cfg, p90_cover)
+            solve_basis = cfg
+            if ann_synthetic_request is not None:
+                from analytics.contracts.ann_c_pipeline import (
+                    prepare_synthetic_ann_config,
+                )
+
+                solve_basis, _ = prepare_synthetic_ann_config(
+                    cfg, ann_synthetic_request
+                )
+            priced, cover_block = solve_p90_cover(solve_basis, p90_cover)
+            if ann_synthetic_request is not None and isinstance(priced, dict):
+                priced = dict(priced)
+                priced.pop("ann_c_synthetic_binding", None)
             covered = run_v14_pipeline_enhanced(
                 priced,
                 validation_mode=validation_mode,
                 validation_modules=validation_modules,
                 enable_monitoring=enable_monitoring,
+                ann_synthetic_request=ann_synthetic_request,
             )
             covered["debt_result"]["p90_cover"] = cover_block
             # The priced run took a mapping; the scenario as loaded is what was gated.
-            covered["yield_reconciliation"] = build_yield_reconciliation_record(
+            # Preserve the inner run_manifest config_sha256 explicitly alongside the outer
+            # yield reconciliation record so provenance to the priced config is never lost.
+            outer_yr = build_yield_reconciliation_record(
                 cfg, gate_applied=isinstance(config, (str, Path))
             )
+            inner_manifest = covered.get("run_manifest")
+            if (
+                isinstance(inner_manifest, Mapping)
+                and "config_sha256" in inner_manifest
+            ):
+                outer_yr["evaluated_config_sha256"] = inner_manifest["config_sha256"]
+            covered["yield_reconciliation"] = outer_yr
             return covered
+        if ann_synthetic_request is not None:
+            from analytics.contracts.ann_c_pipeline import prepare_synthetic_ann_config
+
+            cfg, ann_binding = prepare_synthetic_ann_config(cfg, ann_synthetic_request)
         # #1768: describe the AEP <-> capacity-factor reconciliation on the configuration
         # exactly as loaded. A scenario file was loaded through load_scenario_config, whose
         # fail-loud gate has just passed on it; an inline mapping (an API case, or a Monte

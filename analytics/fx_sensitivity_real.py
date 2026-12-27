@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import math
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Optional, Sequence, cast
@@ -250,12 +251,19 @@ class FXSensitivityAnalyzer:
         )
         # Prefer the LIVE engine key (start_lkr_per_usd), then the scenario rates block,
         # then the legacy spot_rate, then the global config default.
-        spot = (
-            fx_config.get("start_lkr_per_usd")
-            or rates.get("lkr_per_usd")
-            or fx_config.get("spot_rate")
-        )
-        return float(spot) if spot is not None else default_fx_lkr_per_usd()
+        spot = fx_config.get("start_lkr_per_usd")
+        if spot is None:
+            spot = rates.get("lkr_per_usd")
+        if spot is None:
+            spot = fx_config.get("spot_rate")
+        if spot is None:
+            return float(default_fx_lkr_per_usd())
+        if isinstance(spot, bool) or not isinstance(spot, (int, float)):
+            raise ValueError(f"FX spot rate must be numeric, got {spot!r}")
+        spot_val = float(spot)
+        if not (math.isfinite(spot_val) and spot_val > 0.0):
+            raise ValueError(f"FX spot rate must be finite and > 0, got {spot!r}")
+        return spot_val
 
     def run(self) -> FXSensitivityResult:
         metric = self.config.target_metric
@@ -407,12 +415,52 @@ class FXSensitivityAnalyzer:
         spread_variation_bps: float = 100.0,
         spread_steps: int = 5,
     ) -> RealFXSensitivityResult:
+        if isinstance(fx_steps, bool) or not isinstance(fx_steps, int) or fx_steps < 1:
+            raise ValueError(f"fx_steps must be an int >= 1, got {fx_steps!r}")
+        if (
+            isinstance(spread_steps, bool)
+            or not isinstance(spread_steps, int)
+            or spread_steps < 1
+        ):
+            raise ValueError(f"spread_steps must be an int >= 1, got {spread_steps!r}")
+        if (
+            isinstance(fx_variation_pct, bool)
+            or not isinstance(fx_variation_pct, (int, float))
+            or not (
+                math.isfinite(float(fx_variation_pct))
+                and float(fx_variation_pct) >= 0.0
+            )
+        ):
+            raise ValueError(
+                f"fx_variation_pct must be finite and >= 0, got {fx_variation_pct!r}"
+            )
+        if (
+            isinstance(spread_variation_bps, bool)
+            or not isinstance(spread_variation_bps, (int, float))
+            or not math.isfinite(float(spread_variation_bps))
+        ):
+            raise ValueError(
+                f"spread_variation_bps must be finite, got {spread_variation_bps!r}"
+            )
         fx_config = self.base_config.get("fx", {})
         base_fx = self._base_fx()
-        # `or 0.0` (not a .get default): an explicit YAML `hedge_ratio: null` must resolve
-        # to the null hedge, not crash float(None) — mirrors run() (Fable review, 9cafb41).
-        base_hedge = float(fx_config.get("hedge_ratio") or 0.0)
-        base_spread = float(fx_config.get("spread_bps") or 0.0)
+        raw_hedge = fx_config.get("hedge_ratio")
+        raw_spread = fx_config.get("spread_bps")
+        if isinstance(raw_hedge, bool) or (
+            raw_hedge is not None and not math.isfinite(float(raw_hedge))
+        ):
+            raise ValueError(
+                f"fx.hedge_ratio must be finite numeric, got {raw_hedge!r}"
+            )
+        if isinstance(raw_spread, bool) or (
+            raw_spread is not None and not math.isfinite(float(raw_spread))
+        ):
+            raise ValueError(
+                f"fx.spread_bps must be finite numeric, got {raw_spread!r}"
+            )
+        # Explicit None check (not truthiness): YAML `hedge_ratio: null` resolves to 0.0.
+        base_hedge = 0.0 if raw_hedge is None else float(raw_hedge)
+        base_spread = 0.0 if raw_spread is None else float(raw_spread)
         if spread_variation_bps < 0.0:
             # Mirror run()'s named pre-check so a negative variation fails loud HERE with
             # the offending argument named, not deep in the engine's >= 0 gate.

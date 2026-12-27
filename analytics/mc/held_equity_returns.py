@@ -931,7 +931,12 @@ def _validate_base_debt_consistency(
     funding = base_debt.get("funding") or {}
     if not isinstance(funding, Mapping):
         raise ValueError("base.debt_result.funding must be a mapping when present")
-    fund_at_close = bool(funding.get("fund_at_close", False))
+    raw_fac = funding.get("fund_at_close", False)
+    if type(raw_fac) is not bool:
+        raise ValueError(
+            f"base.debt_result.funding.fund_at_close must be bool, got {raw_fac!r}"
+        )
+    fund_at_close = raw_fac
     raw_dsra = _nonneg_number(
         funding.get("initial_dsra_usd", 0.0),
         "base.debt_result.funding.initial_dsra_usd",
@@ -1301,8 +1306,18 @@ def freeze_held_model_financing(
         )
 
     tax_sec = _resolve_covenant_tax_section(base_evaluated_cfg)
-    interest_deduct = bool(tax_sec.get("interest_deductibility", True))
-    capitalize_idc = bool(tax_sec.get("capitalize_idc_in_depreciable_base", False))
+    raw_int_deduct = tax_sec.get("interest_deductibility", True)
+    if type(raw_int_deduct) is not bool:
+        raise ValueError(
+            f"base tax.interest_deductibility must be bool, got {raw_int_deduct!r}"
+        )
+    interest_deduct = raw_int_deduct
+    raw_cap_idc = tax_sec.get("capitalize_idc_in_depreciable_base", False)
+    if type(raw_cap_idc) is not bool:
+        raise ValueError(
+            f"base tax.capitalize_idc_in_depreciable_base must be bool, got {raw_cap_idc!r}"
+        )
+    capitalize_idc = raw_cap_idc
     balloon_tax_basis = _resolve_balloon_tax_basis(tax_sec)
 
     held_debt_template = copy.deepcopy(dict(base_debt))
@@ -1406,9 +1421,25 @@ def freeze_held_model_financing(
         min_reserve_months=float(dist_cfg.min_reserve_months),
         distribution_sweep_pct=float(dist_cfg.distribution_sweep_pct),
         holdback_pct=float(dist_cfg.holdback_pct),
-        wht_gross_up=bool(dist_cfg.wht_gross_up),
+        wht_gross_up=(
+            dist_cfg.wht_gross_up
+            if type(dist_cfg.wht_gross_up) is bool
+            else (_ for _ in ()).throw(
+                ValueError(
+                    f"dist_cfg.wht_gross_up must be bool, got {dist_cfg.wht_gross_up!r}"
+                )
+            )
+        ),
         wht_on_interest_rate=float(dist_cfg.wht_on_interest_rate),
-        wht_on_dividends_enabled=bool(dist_cfg.wht_on_dividends_enabled),
+        wht_on_dividends_enabled=(
+            dist_cfg.wht_on_dividends_enabled
+            if type(dist_cfg.wht_on_dividends_enabled) is bool
+            else (_ for _ in ()).throw(
+                ValueError(
+                    f"dist_cfg.wht_on_dividends_enabled must be bool, got {dist_cfg.wht_on_dividends_enabled!r}"
+                )
+            )
+        ),
         wht_on_dividends_rate=float(dist_cfg.wht_on_dividends_rate),
         terminal_value_usd=float(dist_cfg.terminal_value_usd),
         debt_service_total_usd=debt_service_total,
@@ -1476,20 +1507,27 @@ def _assert_trial_matches_held_terms(
         raise ValueError(
             f"{role}: bridge period presence ({has_bridge}) differs from held ({held.has_bridge_period})"
         )
-    if held.cod_year is not None and cod_year != held.cod_year:
+    if cod_year != held.cod_year:
         raise ValueError(
             f"{role}: unsupported calendar mismatch — project.cod_year={cod_year!r} differs from held {held.cod_year!r}"
         )
 
     tax_sec = _resolve_covenant_tax_section(trial_evaluated_cfg)
-    if bool(tax_sec.get("interest_deductibility", True)) != held.interest_deductibility:
+    trial_int_deduct = tax_sec.get("interest_deductibility", True)
+    if type(trial_int_deduct) is not bool:
+        raise ValueError(
+            f"{role}: trial tax.interest_deductibility must be bool, got {trial_int_deduct!r}"
+        )
+    if trial_int_deduct != held.interest_deductibility:
         raise ValueError(
             f"{role}: trial tax.interest_deductibility differs from held base financing"
         )
-    if (
-        bool(tax_sec.get("capitalize_idc_in_depreciable_base", False))
-        != held.capitalize_idc_in_depreciable_base
-    ):
+    trial_cap_idc = tax_sec.get("capitalize_idc_in_depreciable_base", False)
+    if type(trial_cap_idc) is not bool:
+        raise ValueError(
+            f"{role}: trial tax.capitalize_idc_in_depreciable_base must be bool, got {trial_cap_idc!r}"
+        )
+    if trial_cap_idc != held.capitalize_idc_in_depreciable_base:
         raise ValueError(
             f"{role}: trial tax.capitalize_idc_in_depreciable_base differs from held base financing"
         )

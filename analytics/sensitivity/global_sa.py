@@ -51,6 +51,12 @@ from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
 import numpy as np
 
+from analytics.core.strict_validation import (
+    is_boolean_scalar,
+    require_finite_real,
+    require_strict_bool,
+    require_strict_int,
+)
 from analytics.evaluation_v14 import evaluate_with_overrides
 from analytics.random_seeds import SEEDS
 from analytics.run_identity import KPI_UNIT_CONTRACTS, metric_unit
@@ -392,8 +398,8 @@ def build_problem(
                 f"{name}: global SA needs both a low/min and a high/max bound to "
                 f"sweep (got low={low_raw!r}, high={high_raw!r})."
             )
-        low = float(low_raw)
-        high = float(high_raw)
+        low = require_finite_real(low_raw, name=f"{name}.low")
+        high = require_finite_real(high_raw, name=f"{name}.high")
         if not high > low:
             raise ValueError(f"{name}: global SA needs high > low, got [{low}, {high}]")
         names.append(name)
@@ -533,6 +539,9 @@ def _validate_given_data(
             f"got given_x={'set' if given_x is not None else 'None'}, "
             f"given_y={'set' if given_y is not None else 'None'}."
         )
+    raw_x = np.asarray(given_x, dtype=object)
+    if raw_x.dtype == object and any(is_boolean_scalar(v) for v in raw_x.flat):
+        raise ValueError("given_x must not contain boolean values.")
     X = np.asarray(given_x, dtype=float)
     if X.ndim != 2 or X.shape[1] != problem.num_vars:
         raise ValueError(
@@ -570,7 +579,12 @@ def _validate_given_data(
                 f"given_y is missing metric '{m}' (has: {sorted(given_y)}); every requested "
                 "metric must carry an output vector for the reused design."
             )
-        y = np.asarray(given_y[m], dtype=float).ravel()
+        raw_y = np.asarray(given_y[m], dtype=object).ravel()
+        if any(is_boolean_scalar(v) for v in raw_y):
+            raise ValueError(f"given_y['{m}'] must not contain boolean values.")
+        y = np.asarray(
+            [float(v) if v is not None else float("nan") for v in raw_y], dtype=float
+        )
         if y.shape[0] != n_runs:
             raise ValueError(
                 f"given_y['{m}'] has {y.shape[0]} outputs but given_x has {n_runs} rows; "
@@ -603,6 +617,10 @@ def _evaluate_rows(
             _refuse_unknown_metrics(kpis, metrics)
         for m in metrics:
             v = kpis.get(m)
+            if is_boolean_scalar(v):
+                raise TypeError(
+                    f"global SA metric '{m}' returned boolean {v!r}; numeric scalar or None required."
+                )
             cols[m].append(float(v) if v is not None else float("nan"))
     return {m: np.asarray(vals, dtype=float) for m, vals in cols.items()}
 
@@ -637,11 +655,14 @@ def run_sobol(
     accuracy) only hold at powers of 2 — SALib itself merely warns and degrades, so we
     fail loud here instead (#586).
     """
-    if isinstance(n, bool) or not isinstance(n, int) or n < 1 or (n & (n - 1)) != 0:
+    calc_second_order = require_strict_bool(calc_second_order, name="calc_second_order")
+    if seed is not None:
+        seed = require_strict_int(seed, name="seed", minimum=0)
+    if isinstance(n, bool) or not isinstance(n, int) or n < 2 or (n & (n - 1)) != 0:
         raise ValueError(
-            f"run_sobol requires n to be a positive power of 2 (e.g. 128, 256, 512); "
-            f"got {n!r}. SALib's base-2 Sobol' sequence loses its balance properties "
-            f"at other sizes, silently degrading the S1/ST estimates."
+            f"run_sobol requires n to be a power of 2 >= 2 (e.g. 128, 256, 512); "
+            f"got {n!r}. SALib's base-2 Sobol' sequence requires >= 2 blocks and loses "
+            f"its balance properties at non-power-of-2 sizes."
         )
     _require_salib()
     from SALib.analyze import sobol as sobol_analyze
@@ -665,27 +686,6 @@ def run_sobol(
     block_rows = 2 * prob.num_vars + 2 if calc_second_order else prob.num_vars + 2
     per_metric: Dict[str, Any] = {}
     for m in metrics:
-        is_flat, spread = _is_flat_output(cols[m])
-        if is_flat:
-            reason = _flat_metric_reason(m)
-            logger.warning(
-                "global SA metric '%s' is structurally FLAT (range=%.2e across %d runs): "
-                "%s — emitting zeroed indices instead of undefined Sobol values.",
-                m,
-                spread,
-                len(X),
-                reason,
-            )
-            per_metric[m] = {
-                "drivers": _zeroed_sobol_drivers(prob.names),
-                # Indices are undefined on a flat output, so no interaction claim can
-                # be made either way: None = "not computed", not a definitive False.
-                "interactions_present": None,
-                "flat_metric": True,
-                "flat_metric_reason": reason,
-                "nan_poisoned": False,
-            }
-            continue
         _, y_masked, masked = _apply_finite_mask(
             "sobol",
             m,
@@ -694,17 +694,66 @@ def run_sobol(
             block_size=block_rows,
             unit_label="saltelli_block",
         )
+        retained = masked["n_units"] - masked["n_units_dropped"]
+        coverage = dict(
+            masked,
+            n_retained_blocks=retained,
+            n_analyzed_blocks=0,
+            n_analyzed_rows=0,
+        )
         if masked["nan_poisoned"]:
             per_metric[m] = {
                 "drivers": _zeroed_sobol_drivers(prob.names),
                 # Nothing was analyzed, so no interaction claim can be made either
                 # way: None = "not computed", not a definitive False.
                 "interactions_present": None,
+                "analysis_available": False,
                 "flat_metric": False,
                 "nan_poisoned": True,
                 "nan_poisoned_reason": _nan_poisoned_reason(masked),
                 "masked": masked,
+                "coverage": coverage,
             }
+            continue
+        if retained < 2:
+            per_metric[m] = {
+                "drivers": _zeroed_sobol_drivers(prob.names),
+                "interactions_present": None,
+                "analysis_available": False,
+                "analysis_unavailable_reason": (
+                    "Sobol requires at least two complete Saltelli blocks to estimate variance."
+                ),
+                "flat_metric": False,
+                "nan_poisoned": False,
+                "coverage": coverage,
+            }
+            if masked["n_units_dropped"]:
+                per_metric[m]["masked"] = masked
+            continue
+        is_flat, spread = _is_flat_output([float(value) for value in y_masked])
+        if is_flat:
+            reason = _flat_metric_reason(m)
+            logger.warning(
+                "global SA metric '%s' is structurally FLAT (range=%.2e across %d runs): "
+                "%s — emitting zeroed indices instead of undefined Sobol values.",
+                m,
+                spread,
+                len(y_masked),
+                reason,
+            )
+            per_metric[m] = {
+                "drivers": _zeroed_sobol_drivers(prob.names),
+                # Indices are undefined on a flat output, so no interaction claim can
+                # be made either way: None = "not computed", not a definitive False.
+                "interactions_present": None,
+                "analysis_available": False,
+                "flat_metric": True,
+                "flat_metric_reason": reason,
+                "nan_poisoned": False,
+                "coverage": coverage,
+            }
+            if masked["n_units_dropped"]:
+                per_metric[m]["masked"] = masked
             continue
         Si = sobol_analyze.analyze(
             salib_problem,
@@ -723,11 +772,32 @@ def run_sobol(
                 "ST_conf": float(Si["ST_conf"][i]),
                 "interactive": (st - s1) > INTERACTION_TOL,
             }
+        if not all(
+            np.isfinite(val)
+            for row in drivers.values()
+            for k, val in row.items()
+            if k != "interactive"
+        ):
+            per_metric[m] = {
+                "drivers": _zeroed_sobol_drivers(prob.names),
+                "interactions_present": None,
+                "analysis_available": False,
+                "analysis_unavailable_reason": "Sobol estimator returned non-finite indices.",
+                "flat_metric": False,
+                "nan_poisoned": False,
+                "coverage": coverage,
+            }
+            if masked["n_units_dropped"]:
+                per_metric[m]["masked"] = masked
+            continue
+        coverage.update(n_analyzed_blocks=retained, n_analyzed_rows=len(y_masked))
         entry: Dict[str, Any] = {
             "drivers": drivers,
             "interactions_present": any(d["interactive"] for d in drivers.values()),
+            "analysis_available": True,
             "flat_metric": False,
             "nan_poisoned": False,
+            "coverage": coverage,
         }
         if masked["n_units_dropped"]:
             entry["masked"] = masked
@@ -777,6 +847,11 @@ def run_morris(
     on dropped trajectories. Poisoned metrics have no influence ranking. The zeroed
     driver entries remain compatibility placeholders and must not be exported as results.
     """
+    n_trajectories = require_strict_int(
+        n_trajectories, name="n_trajectories", minimum=2
+    )
+    if seed is not None:
+        seed = require_strict_int(seed, name="seed", minimum=0)
     if optimal_trajectories is not None and (
         isinstance(optimal_trajectories, bool)
         or not isinstance(optimal_trajectories, int)
@@ -963,6 +1038,9 @@ def run_pawn(
     ``masked`` disclosure in the per-metric result; above ``_MASKED_SHARE_POISONED`` the
     metric is flagged ``nan_poisoned`` with zeroed KS (see :func:`_apply_finite_mask`).
     """
+    s = require_strict_int(s, name="s", minimum=2)
+    if seed is not None:
+        seed = require_strict_int(seed, name="seed", minimum=0)
     _require_salib()
     from SALib.analyze import pawn as pawn_analyze
     from SALib.sample import latin as latin_sample
@@ -974,6 +1052,7 @@ def run_pawn(
         X, cols = _validate_given_data(prob, given_x, given_y, metrics)
         n_effective = len(X)
     else:
+        n = require_strict_int(n, name="n", minimum=2)
         prob, evfn = _resolve(config_path, params, problem, evaluate_fn)
         salib_problem = prob.as_salib()
         X = latin_sample.sample(salib_problem, n, seed=seed)
@@ -991,25 +1070,6 @@ def run_pawn(
     }
     per_metric: Dict[str, Any] = {}
     for m in metrics:
-        is_flat, spread = _is_flat_output(cols[m])
-        if is_flat:
-            reason = _flat_metric_reason(m)
-            logger.warning(
-                "global SA metric '%s' is structurally FLAT (range=%.2e across %d runs): "
-                "%s — PAWN indices on FP jitter are spurious; emitting zeroed KS instead.",
-                m,
-                spread,
-                len(X),
-                reason,
-            )
-            per_metric[m] = {
-                "drivers": _zeroed_pawn_drivers(prob.names),
-                "ranking": list(prob.names),
-                "flat_metric": True,
-                "flat_metric_reason": reason,
-                "nan_poisoned": False,
-            }
-            continue
         x_masked, y_masked, masked = _apply_finite_mask(
             "pawn",
             m,
@@ -1018,15 +1078,61 @@ def run_pawn(
             block_size=1,
             unit_label="row",
         )
+        retained = masked["n_units"] - masked["n_units_dropped"]
+        coverage = dict(
+            masked,
+            n_retained_rows=retained,
+            n_analyzed_rows=0,
+        )
         if masked["nan_poisoned"]:
             per_metric[m] = {
                 "drivers": _zeroed_pawn_drivers(prob.names),
-                "ranking": list(prob.names),
+                "ranking": [],
+                "ranking_available": False,
                 "flat_metric": False,
                 "nan_poisoned": True,
                 "nan_poisoned_reason": _nan_poisoned_reason(masked),
                 "masked": masked,
+                "coverage": coverage,
             }
+            continue
+        if retained < 2:
+            per_metric[m] = {
+                "drivers": _zeroed_pawn_drivers(prob.names),
+                "ranking": [],
+                "ranking_available": False,
+                "ranking_unavailable_reason": (
+                    "PAWN requires at least two finite observations to estimate KS statistics."
+                ),
+                "flat_metric": False,
+                "nan_poisoned": False,
+                "coverage": coverage,
+            }
+            if masked["n_units_dropped"]:
+                per_metric[m]["masked"] = masked
+            continue
+        is_flat, spread = _is_flat_output([float(value) for value in y_masked])
+        if is_flat:
+            reason = _flat_metric_reason(m)
+            logger.warning(
+                "global SA metric '%s' is structurally FLAT (range=%.2e across %d runs): "
+                "%s — PAWN indices on FP jitter are spurious; emitting zeroed KS instead.",
+                m,
+                spread,
+                len(y_masked),
+                reason,
+            )
+            per_metric[m] = {
+                "drivers": _zeroed_pawn_drivers(prob.names),
+                "ranking": [],
+                "ranking_available": False,
+                "flat_metric": True,
+                "flat_metric_reason": reason,
+                "nan_poisoned": False,
+                "coverage": coverage,
+            }
+            if masked["n_units_dropped"]:
+                per_metric[m]["masked"] = masked
             continue
         # PAWN is deterministic given (X, Y); ``seed`` is not passed to ``analyze`` because
         # SALib forwards it to a global ``np.random.seed`` (a process-wide RNG side effect) while
@@ -1038,20 +1144,37 @@ def run_pawn(
             S=int(s),
             print_to_console=False,
         )
-        drivers = {
-            name: {
-                "median": float(Si["median"][i]),
-                "mean": float(Si["mean"][i]),
-                "cv": float(Si["CV"][i]),
+        drivers = {}
+        for i, name in enumerate(prob.names):
+            med = float(Si["median"][i])
+            mean_val = float(Si["mean"][i])
+            raw_cv = float(Si["CV"][i])
+            cv_val = 0.0 if (mean_val == 0.0 and np.isnan(raw_cv)) else raw_cv
+            drivers[name] = {"median": med, "mean": mean_val, "cv": cv_val}
+        if not all(
+            np.isfinite(val) for row in drivers.values() for val in row.values()
+        ):
+            per_metric[m] = {
+                "drivers": _zeroed_pawn_drivers(prob.names),
+                "ranking": [],
+                "ranking_available": False,
+                "ranking_unavailable_reason": "PAWN estimator returned non-finite KS statistics.",
+                "flat_metric": False,
+                "nan_poisoned": False,
+                "coverage": coverage,
             }
-            for i, name in enumerate(prob.names)
-        }
+            if masked["n_units_dropped"]:
+                per_metric[m]["masked"] = masked
+            continue
+        coverage.update(n_analyzed_rows=len(y_masked))
         ranked = sorted(drivers, key=lambda k: drivers[k]["median"], reverse=True)
         entry: Dict[str, Any] = {
             "drivers": drivers,
             "ranking": ranked,
+            "ranking_available": True,
             "flat_metric": False,
             "nan_poisoned": False,
+            "coverage": coverage,
         }
         if masked["n_units_dropped"]:
             entry["masked"] = masked

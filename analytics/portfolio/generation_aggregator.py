@@ -87,6 +87,10 @@ def resolve_tech_aep_with_source(
     for path in candidates:
         value = _nested_get(config, *path)
         if value is not None:
+            if not _finite_number(value):
+                raise ValueError(
+                    f"{'.'.join(path)} must be a finite non-boolean number, got {value!r}"
+                )
             return float(value) * GWH_TO_KWH, ".".join(path)
     return None
 
@@ -202,7 +206,13 @@ def _tech_losses(config: Mapping[str, Any], tech: str) -> Optional[Dict[str, flo
 
 def _tech_capex_usd(config: Mapping[str, Any], tech: str) -> Optional[float]:
     value = _nested_get(config, "generation", "technologies", tech, "capex_usd")
-    return float(value) if value is not None else None
+    if value is None:
+        return None
+    if not _finite_number(value):
+        raise ValueError(
+            f"generation.technologies.{tech}.capex_usd must be a finite non-boolean number, got {value!r}"
+        )
+    return float(value)
 
 
 def _run_cfads_usd(kpis: Mapping[str, Any]) -> float:
@@ -210,6 +220,10 @@ def _run_cfads_usd(kpis: Mapping[str, Any]) -> float:
     cfads = kpis.get("mean_operational_cfads_usd")
     if cfads is None:
         cfads = kpis.get("final_cfads_usd", 0.0)
+    if not _finite_number(cfads):
+        raise ValueError(
+            f"operational CFADS KPI must be a finite non-boolean number, got {cfads!r}"
+        )
     return float(cfads)
 
 
@@ -313,22 +327,16 @@ def _resolve_project_tariff_lkr_per_kwh(config: Mapping[str, Any]) -> Optional[f
     for path in _PROJECT_TARIFF_PATHS:
         value = _nested_get(config, *path)
         if value is not None:
-            try:
-                return float(value)
-            except (TypeError, ValueError):
-                return None
+            return float(value) if _finite_number(value) else None
     return None
 
 
 def _resolve_fx_start_lkr_per_usd(config: Mapping[str, Any]) -> Optional[float]:
     """Year-1 representative FX (LKR/USD) from ``fx.start_lkr_per_usd``; ``None`` if absent."""
     value = _nested_get(config, "fx", "start_lkr_per_usd")
-    if value is None:
+    if value is None or not _finite_number(value):
         return None
-    try:
-        fx = float(value)
-    except (TypeError, ValueError):
-        return None
+    fx = float(value)
     return fx if fx > 0 else None
 
 
@@ -420,7 +428,13 @@ def build_multi_tech_from_run(
     if not aeps:
         return None, None
 
+    if any(not math.isfinite(v) or v < 0.0 for v in aeps.values()):
+        raise ValueError(
+            f"Per-technology AEP values must be finite and non-negative, got {aeps!r}"
+        )
     total_aep = sum(aeps.values())
+    if not math.isfinite(total_aep) or total_aep <= 0.0:
+        return None, None
     run_cfads = _run_cfads_usd(kpis)
     # ARCH-2 (#488): apportion by operating margin when resolvable, else by AEP.
     margin_weights = _operating_margin_weights(aeps, config)
@@ -430,7 +444,7 @@ def build_multi_tech_from_run(
         if margin_weights is not None:
             cfads_alloc = run_cfads * margin_weights[tech]
         else:
-            cfads_alloc = run_cfads * (aep / total_aep) if total_aep else 0.0
+            cfads_alloc = run_cfads * (aep / total_aep)
         profile = build_tech_generation_profile(tech, aep, cfads_alloc, config)
         # Provenance (#1615): which scenario key supplied the AEP, and how CFADS was split.
         profiles.append(

@@ -60,10 +60,17 @@ def replay(
     cod = lag * 365
     n = len(rows)
     base = assess(result, None, wbs_key=wbs_key, existing_fee_overlap_usd=0)
-    if credit.principal_usd > line.usd:
+    if (
+        isinstance(credit.principal_usd, bool)
+        or not isinstance(credit.principal_usd, (int, float))
+        or not (
+            math.isfinite(float(credit.principal_usd))
+            and 0.0 < float(credit.principal_usd) <= float(line.usd)
+        )
+    ):
         raise ValueError(
-            f"the procurement of USD {credit.principal_usd:,.2f} exceeds "
-            f"capex.breakdown.{line.key}, which is USD {line.usd:,.2f}"
+            f"the procurement of USD {credit.principal_usd} must be finite, positive, "
+            f"and <= capex.breakdown.{line.key} (USD {line.usd:,.2f})"
         )
     events = credit.buyer_events()
     if any(d > cod + n * 365 for d, _, _ in events):

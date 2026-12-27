@@ -560,7 +560,13 @@ def _supplied_usd(
         native = float(line.amount_native * dict(line.owner_allocations)[reg.owner])
         if line.currency == "USD":
             usd = native
-        elif line.currency == "LKR" and isinstance(rate, (int, float)) and rate > 0:
+        elif (
+            line.currency == "LKR"
+            and isinstance(rate, (int, float))
+            and not isinstance(rate, bool)
+            and isfinite(float(rate))
+            and float(rate) > 0
+        ):
             usd = native / float(rate)
         else:
             raise CostPackageError(
@@ -704,17 +710,27 @@ def _carry_totals(
         if new <= 0:
             raise CostPackageError(f"the repriced {kind} is not above zero")
         block[total_key] = new
-        if isinstance(block.get(unit_key), (int, float)):
+        has_unit = isinstance(block.get(unit_key), (int, float)) and not isinstance(
+            block.get(unit_key), bool
+        )
+        terms = lines.config.get("Financing_Terms")
+        schedule = (
+            terms.get("construction_schedule") if isinstance(terms, dict) else None
+        )
+        needs_ratio = has_unit or (
+            kind == "capex" and isinstance(terms, dict) and isinstance(schedule, list)
+        )
+        if needs_ratio and (not isfinite(old[kind]) or old[kind] <= 0.0):
+            raise CostPackageError(
+                f"cannot proportionally scale {kind} from non-positive base total ({old[kind]})"
+            )
+        if has_unit:
             block[unit_key] = block[unit_key] * new / old[kind]
         if kind == "opex":
             continue
         if len(lines.techs) == 1:
             tech = next(iter(lines.techs.values()))
             tech["capex_usd"] = _number(tech["capex_usd"], "capex_usd") + change[kind]
-        terms = lines.config.get("Financing_Terms")
-        schedule = (
-            terms.get("construction_schedule") if isinstance(terms, dict) else None
-        )
         if isinstance(terms, dict) and isinstance(schedule, list):
             terms["construction_schedule"] = [v * new / old[kind] for v in schedule]
 

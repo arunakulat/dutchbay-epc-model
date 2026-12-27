@@ -1,12 +1,14 @@
-# Minimal Monte Carlo config
-seed: 42
-n_scenarios: 1000
-parameters:
-  - name: capacity_factor
-    distribution: normal
-    mean: 0.40
-    std: 0.05
-  - name: tariff_lkr_per_kwh
-    distribution: normal
-    mean: 20.3
-    std: 2.0
+# Minimal Monte Carlo config (canonical MonteCarloEngine v14 schema)
+monte_carlo:
+  seed: 42
+  n_trials: 1000
+  sampler: lhs
+  parameters:
+    - name: project.capacity_factor
+      distribution: normal
+      low: 0.30
+      high: 0.50
+    - name: tariff.lkr_per_kwh
+      distribution: normal
+      low: 18.3
+      high: 22.3

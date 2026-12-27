@@ -303,6 +303,8 @@ def _resolve_ref_path(raw_path: str, config_path: str | Path | None) -> Path:
 def _relative_delta_pct(billed: float, ref: float) -> float:
     if billed == 0.0 and ref == 0.0:
         return 0.0
+    if ref == 0.0:
+        return float("inf")
     return abs(billed - ref) / ref * _PCT_SCALE
 
 
@@ -1133,6 +1135,18 @@ def _build_bess_check(
             audited_tolerance_override=audited_override,
             status="FAILED",
             detail="expected_discharge_gwh must be non-negative",
+        )
+    if exp_gwh == 0.0 and discharge_gwh > 0.0:
+        return TechYieldCheck(
+            technology="bess",
+            billed_year1_gwh=discharge_gwh,
+            reference_net_aep_gwh=exp_gwh,
+            reference_source_locator="bess_dispatch.expected_discharge_gwh",
+            relative_delta_pct=None,
+            tolerance_pct=tolerance_pct,
+            audited_tolerance_override=audited_override,
+            status="FAILED",
+            detail="expected_discharge_gwh is 0.0 while discharge_gwh > 0.0",
         )
     delta = _relative_delta_pct(discharge_gwh, exp_gwh)
     ok = delta <= tolerance_pct
