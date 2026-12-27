@@ -29,6 +29,7 @@ variants:
   dutchbay_solar_only_2025Q4: scenarios/dutchbay_solar_only_2025Q4.yaml
   dutchbay_spv_blue_whale_basis_2026: scenarios/dutchbay_spv_blue_whale_basis_2026.yaml
   dutchbay_spv_t15_10mw_2032: scenarios/dutchbay_spv_t15_10mw_2032.yaml
+  dutchbay_wind_bess_2026: scenarios/dutchbay_wind_bess_2026.yaml
   edge_extreme_stress: scenarios/edge_extreme_stress.yaml
   kalpitiya_lendercase_160m_fitted: scenarios/kalpitiya_lendercase_160m_fitted.yaml
   mullikulam_2x50mw_mannar: scenarios/mullikulam_2x50mw_mannar.yaml
