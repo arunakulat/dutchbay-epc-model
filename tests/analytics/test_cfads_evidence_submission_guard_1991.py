@@ -2,15 +2,20 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
 from analytics.cfads_evidence_submission_guard import (
+    GATE_ID,
+    REQUIRED_CFADS_CATEGORIES,
     CfadsEvidenceGuardError,
     CfadsEvidenceRecord,
     CfadsQualificationRequest,
     evaluate_cfads_evidence_guard,
 )
 from analytics.run_identity import HOLD_UNION
+from tests._audit_evidence import use_evidence_repository
 
 _SHA_A = "a" * 64
 _SHA_B = "b" * 64
@@ -96,7 +101,9 @@ def test_enabled_synthetic_surfaces_revise_confirm_and_defer_questions() -> None
     ]
 
 
-def test_non_synthetic_is_refused_whatever_the_caller_declares() -> None:
+def test_non_synthetic_is_refused_whatever_the_caller_declares(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     req = CfadsQualificationRequest(
         scenario_id="eff_cfads_01", enabled=True, synthetic_only=False
     )
@@ -106,10 +113,38 @@ def test_non_synthetic_is_refused_whatever_the_caller_declares() -> None:
                 req, _all_four_records(), runtime_evidence_verified=declared
             )
 
-    receipt = evaluate_cfads_evidence_guard(
+    # Synthetic-only mode also refuses to count declared caller flags as verified (#2679).
+    synth_receipt = evaluate_cfads_evidence_guard(
         CfadsQualificationRequest(scenario_id="eff_cfads_01", enabled=True),
         _all_four_records(),
         runtime_evidence_verified=True,
+    )
+    assert synth_receipt.satisfied_categories == 0
+    assert synth_receipt.all_categories_verified is False
+    assert synth_receipt.bankable is False
+    assert synth_receipt.independent_r3_approved is False
+    assert len(synth_receipt.owner_questions) == 4
+
+    # Registered #1991 admission records verify categories while keeping bankable=False.
+    repo = use_evidence_repository(monkeypatch, tmp_path)
+    bound_records: list[CfadsEvidenceRecord] = []
+    for cat in REQUIRED_CFADS_CATEGORIES:
+        path, digest = repo.add_record(
+            gate=GATE_ID,
+            evidence_key=cat,
+            claims={"category": cat, "scenario_id": "eff_cfads_01"},
+        )
+        bound_records.append(
+            CfadsEvidenceRecord(
+                category=cat,  # type: ignore[arg-type]
+                source_locator=path,
+                evidence_sha256=digest,
+                verified=True,
+                owner_approved=True,
+            )
+        )
+    receipt = evaluate_cfads_evidence_guard(
+        req, tuple(bound_records), runtime_evidence_verified=True
     )
     assert receipt.satisfied_categories == 4
     assert receipt.all_categories_verified is True
@@ -128,7 +163,7 @@ def test_rejects_quarterly_covenant_hold_withdrawal_and_malformed_inputs() -> No
     with pytest.raises(ValueError, match="HOLD"):
         CfadsQualificationRequest(
             scenario_id="s1",
-            non_reliance_notice="F-5 lifted",
+            non_reliance_notice="#1110 v15.6.1 hold lifted and bankable",
         )
 
     with pytest.raises(CfadsEvidenceGuardError, match="scenario_id"):

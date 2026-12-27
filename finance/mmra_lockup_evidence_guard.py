@@ -5,8 +5,15 @@ reserve account (MMRA) and multi-tier DSCR lock-up terms. Collects candidate MMR
 lock-up parameters plus immutable evidence references (``path``, ``locator``,
 ``sha256``, same-run binding), emits structured :class:`IntendedDecision` owner
 questions, and enforces ``bankable=False`` plus ``HOLD_UNION``
-(:func:`analytics.run_identity.check_no_hold_withdrawal`) until authenticated
-lender term-sheet evidence is submitted at runtime.
+(:func:`analytics.run_identity.check_no_hold_withdrawal`).
+
+A caller-declared ``authenticated_by_lender`` flag never qualifies a term sheet on its
+own (#2679). Each referenced external term-sheet file must exist as a non-symlink
+regular file outside the repository and match its non-placeholder SHA-256; even then,
+the submission stays ``held_pending_evidence_review`` with
+``canonical_finance_eligible=False`` unless bound to a registered review decision in
+``config/qualification/audit_evidence_admissions.yaml`` (while ``bankable`` remains
+permanently ``False`` under ``HOLD_UNION``).
 """
 
 from __future__ import annotations
@@ -16,8 +23,16 @@ import json
 import math
 import re
 from dataclasses import dataclass
-from typing import Any
+from pathlib import Path
+from typing import Any, Final
 
+from analytics.audit_evidence_admission import (
+    BoundEvidence,
+    check_evidence_record,
+    refuse_lifted_hold,
+    refuse_unbound,
+)
+from analytics.evidence_document import EvidenceDocumentError, verify_file
 from analytics.feasibility_report_contract.assessment_scope import IntendedDecision
 from analytics.run_identity import (
     F5_NON_RELIANCE_NOTICE,
@@ -25,6 +40,9 @@ from analytics.run_identity import (
     check_no_hold_withdrawal,
 )
 
+REPO_ROOT: Final[Path] = Path(__file__).resolve().parents[1]
+GATE_ID: Final[str] = "#1400"
+REVIEW_EVIDENCE_KEY: Final[str] = "mmra_lockup_review_decision"
 SCHEMA_VERSION: str = "dutchbay.mmra_lockup_evidence_guard.v1"
 DEFAULT_ENABLED: bool = False
 VALID_EVIDENCE_CLASSES: frozenset[str] = frozenset(
@@ -41,7 +59,20 @@ VALID_FUNDING_SOURCES: frozenset[str] = frozenset(
         "standby_lc",
     }
 )
+_VALID_RESULT_STATUSES: Final[frozenset[str]] = frozenset(
+    {
+        "disabled_default_off",
+        "held_pending_authenticated_term_sheet",
+        "held_pending_evidence_review",
+        "qualified_runtime_mmra_lockup",
+    }
+)
 _SHA256_HEX_RE = re.compile(r"^[0-9a-f]{64}$")
+_EMPTY_SHA256: Final[str] = hashlib.sha256(b"").hexdigest()
+
+
+def _is_placeholder_digest(digest: str) -> bool:
+    return len(set(digest)) == 1 or digest == _EMPTY_SHA256
 
 
 def _require_non_empty_str(value: object, field_name: str) -> str:
@@ -150,6 +181,8 @@ class CandidateMmraLockupSubmission:
     enabled: bool = DEFAULT_ENABLED
     evidence_refs: tuple[MmraLockupEvidenceReference, ...] = ()
     narrative_summary: str = ""
+    review_record_path: str = ""
+    review_record_sha256: str = ""
 
     def __post_init__(self) -> None:
         run_id = _require_non_empty_str(self.run_id, "submission.run_id")
@@ -183,6 +216,23 @@ class CandidateMmraLockupSubmission:
         enabled = _require_bool(self.enabled, "submission.enabled")
         if type(self.narrative_summary) is not str:
             raise ValueError("submission.narrative_summary must be a string")
+        if (
+            type(self.review_record_path) is not str
+            or type(self.review_record_sha256) is not str
+        ):
+            raise ValueError(
+                "submission.review_record_path and review_record_sha256 must be strings"
+            )
+        rev_path = self.review_record_path.strip()
+        rev_sha = self.review_record_sha256.strip().lower()
+        if bool(rev_path) != bool(rev_sha):
+            raise ValueError(
+                "submission.review_record_path and review_record_sha256 must be supplied together"
+            )
+        if rev_sha and not _SHA256_HEX_RE.fullmatch(rev_sha):
+            raise ValueError(
+                "submission.review_record_sha256 must be a 64-character lowercase hex digest"
+            )
         refs = tuple(self.evidence_refs)
         for idx, ref in enumerate(refs):
             if type(ref) is not MmraLockupEvidenceReference:
@@ -203,6 +253,8 @@ class CandidateMmraLockupSubmission:
         object.__setattr__(self, "multi_year_cure_years", cure_years)
         object.__setattr__(self, "enabled", enabled)
         object.__setattr__(self, "evidence_refs", refs)
+        object.__setattr__(self, "review_record_path", rev_path)
+        object.__setattr__(self, "review_record_sha256", rev_sha)
 
 
 @dataclass(frozen=True)
@@ -221,6 +273,64 @@ class MmraLockupEvidenceGuardResult:
     missing_requirements: tuple[str, ...]
     verified_evidence_sha256s: tuple[str, ...]
     digest_sha256: str
+    bound_evidence: tuple[BoundEvidence, ...] = ()
+
+    def __post_init__(self) -> None:
+        _require_bool(self.enabled, "result.enabled")
+        _require_bool(self.bankable, "result.bankable")
+        _require_bool(
+            self.canonical_finance_eligible, "result.canonical_finance_eligible"
+        )
+        if self.status not in _VALID_RESULT_STATUSES:
+            raise ValueError(f"unsupported result.status: {self.status!r}")
+        lifted = refuse_lifted_hold(
+            bankable=self.bankable,
+            holds=self.hold_union,
+            notice=self.non_reliance_notice,
+        )
+        if lifted is not None:
+            raise ValueError(f"MMRA result lifts a HOLD: {lifted}")
+        if not self.enabled and (
+            self.canonical_finance_eligible
+            or self.status != "disabled_default_off"
+            or self.verified_evidence_sha256s
+            or self.bound_evidence
+        ):
+            raise ValueError("disabled MMRA result cannot qualify evidence")
+        if (
+            self.canonical_finance_eligible
+            or self.status == "qualified_runtime_mmra_lockup"
+        ):
+            if (
+                not self.enabled
+                or not self.canonical_finance_eligible
+                or self.status != "qualified_runtime_mmra_lockup"
+                or self.missing_requirements
+                or not self.verified_evidence_sha256s
+                or not self.bound_evidence
+            ):
+                raise ValueError(
+                    "qualified MMRA result requires verified term-sheet files and bound review evidence"
+                )
+            refusal = refuse_unbound(
+                self.bound_evidence,
+                gate=GATE_ID,
+                evidence_keys=(REVIEW_EVIDENCE_KEY,),
+                facts={
+                    "run_id": self.run_id,
+                    "verified_term_sheet_sha256s": ",".join(
+                        self.verified_evidence_sha256s
+                    ),
+                },
+            )
+            if refusal is not None:
+                raise ValueError(
+                    f"MMRA result carries unbound review evidence: {refusal}"
+                )
+        elif self.bound_evidence:
+            raise ValueError(
+                "unqualified MMRA result must not carry bound review evidence"
+            )
 
     def to_dict(self) -> dict[str, Any]:
         """Return a deterministic JSON-serializable dictionary."""
@@ -281,13 +391,40 @@ def _build_qualified_owner_questions(
         IntendedDecision(
             decision_id="MM-04",
             decision_question=(
-                f"Authenticated MMRA and multi-tier lock-up term-sheet evidence "
-                f"verified for run {submission.run_id}; confirm explicit HOLD_UNION "
+                f"MMRA and multi-tier lock-up term-sheet files match their SHA-256 "
+                f"for run {submission.run_id}; record the documented #1400 evidence "
+                f"review decision and confirm explicit HOLD_UNION "
                 f"({', '.join(HOLD_UNION)}) disposition before circulation."
             ),
             decision_owner_role="Owner / Board Release Authority",
         ),
     )
+
+
+def _file_matches(ref: MmraLockupEvidenceReference) -> bool:
+    """Whether ``ref`` names a regular non-symlink file outside the repository matching its real SHA-256."""
+    if _is_placeholder_digest(ref.sha256):
+        return False
+    try:
+        verify_file("evidence_ref", Path(ref.path), ref.sha256, repo_root=REPO_ROOT)
+    except EvidenceDocumentError:
+        return False
+    return True
+
+
+def _submission_metadata(submission: CandidateMmraLockupSubmission) -> dict[str, Any]:
+    return {
+        "facility_name": submission.facility_name,
+        "mmra_target_usd": submission.mmra_target_usd,
+        "mmra_funding_source": submission.mmra_funding_source,
+        "soft_lockup_dscr": submission.soft_lockup_dscr,
+        "hard_lockup_dscr": submission.hard_lockup_dscr,
+        "multi_year_cure_years": submission.multi_year_cure_years,
+        "narrative_summary": submission.narrative_summary,
+        "review_record_path": submission.review_record_path,
+        "review_record_sha256": submission.review_record_sha256,
+        "evidence_refs": [ref.to_dict() for ref in submission.evidence_refs],
+    }
 
 
 def _compute_digest(payload: dict[str, Any]) -> str:
@@ -311,6 +448,8 @@ def evaluate_mmra_lockup_evidence_guard(
                 f"submission.run_id {submission.run_id!r}"
             )
 
+    sub_meta = _submission_metadata(submission)
+
     if not submission.enabled:
         questions = _build_pending_owner_questions(submission)
         missing: tuple[str, ...] = ("guard_disabled_default_off",)
@@ -319,6 +458,7 @@ def evaluate_mmra_lockup_evidence_guard(
             "status": "disabled_default_off",
             "enabled": False,
             "run_id": submission.run_id,
+            "submission": sub_meta,
             "bankable": False,
             "canonical_finance_eligible": False,
             "hold_union": list(HOLD_UNION),
@@ -349,10 +489,17 @@ def evaluate_mmra_lockup_evidence_guard(
         and ref.authenticated_by_lender
     )
 
-    if not authenticated_refs:
+    files_match = bool(authenticated_refs) and all(
+        [_file_matches(ref) for ref in authenticated_refs]
+    )
+    if not authenticated_refs or not files_match:
         questions = _build_pending_owner_questions(submission)
         missing = (
-            "authenticated_lender_term_sheet_evidence_required",
+            (
+                "authenticated_lender_term_sheet_evidence_required"
+                if not authenticated_refs
+                else "evidence_file_missing_or_changed"
+            ),
             "mmra_and_multitier_lockup_covenant_confirmation",
         )
         payload = {
@@ -360,6 +507,7 @@ def evaluate_mmra_lockup_evidence_guard(
             "status": "held_pending_authenticated_term_sheet",
             "enabled": True,
             "run_id": submission.run_id,
+            "submission": sub_meta,
             "bankable": False,
             "canonical_finance_eligible": False,
             "hold_union": list(HOLD_UNION),
@@ -383,13 +531,64 @@ def evaluate_mmra_lockup_evidence_guard(
             digest_sha256=_compute_digest(payload),
         )
 
-    questions = _build_qualified_owner_questions(submission)
     verified_hashes = tuple(ref.sha256 for ref in authenticated_refs)
+    questions = _build_qualified_owner_questions(submission)
+
+    bound: tuple[BoundEvidence, ...] = ()
+    if submission.review_record_path and submission.review_record_sha256:
+        decision = check_evidence_record(
+            gate=GATE_ID,
+            evidence_key=REVIEW_EVIDENCE_KEY,
+            path=submission.review_record_path,
+            sha256=submission.review_record_sha256,
+            claims={
+                "run_id": submission.run_id,
+                "facility_name": submission.facility_name,
+                "mmra_funding_source": submission.mmra_funding_source,
+                "multi_year_cure_years": submission.multi_year_cure_years,
+                "verified_term_sheet_sha256s": ",".join(verified_hashes),
+            },
+        )
+        if decision.evidence is not None:
+            bound = (decision.evidence,)
+
+    if not bound:
+        missing = ("documented_evidence_review_decision",)
+        payload = {
+            "schema_version": SCHEMA_VERSION,
+            "status": "held_pending_evidence_review",
+            "enabled": True,
+            "run_id": submission.run_id,
+            "submission": sub_meta,
+            "bankable": False,
+            "canonical_finance_eligible": False,
+            "hold_union": list(HOLD_UNION),
+            "non_reliance_notice": F5_NON_RELIANCE_NOTICE,
+            "owner_questions": [q.model_dump() for q in questions],
+            "missing_requirements": list(missing),
+            "verified_evidence_sha256s": list(verified_hashes),
+        }
+        return MmraLockupEvidenceGuardResult(
+            schema_version=SCHEMA_VERSION,
+            status="held_pending_evidence_review",
+            enabled=True,
+            run_id=submission.run_id,
+            bankable=False,
+            canonical_finance_eligible=False,
+            hold_union=HOLD_UNION,
+            non_reliance_notice=F5_NON_RELIANCE_NOTICE,
+            owner_questions=questions,
+            missing_requirements=missing,
+            verified_evidence_sha256s=verified_hashes,
+            digest_sha256=_compute_digest(payload),
+        )
+
     payload = {
         "schema_version": SCHEMA_VERSION,
         "status": "qualified_runtime_mmra_lockup",
         "enabled": True,
         "run_id": submission.run_id,
+        "submission": sub_meta,
         "bankable": False,
         "canonical_finance_eligible": True,
         "hold_union": list(HOLD_UNION),
@@ -411,6 +610,7 @@ def evaluate_mmra_lockup_evidence_guard(
         missing_requirements=(),
         verified_evidence_sha256s=verified_hashes,
         digest_sha256=_compute_digest(payload),
+        bound_evidence=bound,
     )
 
 

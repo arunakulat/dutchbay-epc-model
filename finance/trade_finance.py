@@ -17,6 +17,13 @@ from math import isfinite
 from pathlib import Path
 from typing import Any, Sequence
 
+from analytics.audit_evidence_admission import refuse_unbound
+from finance.trade_finance_evidence_guard import GATE_ID as _TF_GATE_ID
+from finance.trade_finance_evidence_guard import (
+    REQUIRED_QUOTE_CATEGORIES,
+    TradeFinanceEvidenceReceipt,
+)
+
 MAX_SYNTHETIC_QUOTE_BYTES = 64 * 1024
 _ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
@@ -72,11 +79,12 @@ class Terms:
     evidence_ref: str = ""
     eligibility_verified: bool = False
     evidence_kind: EvidenceKind = EvidenceKind.UNSPECIFIED
+    verification_receipt: TradeFinanceEvidenceReceipt | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.instrument, Instrument):
             raise ValueError("instrument must be an Instrument")
-        if not isinstance(self.eligibility_verified, bool):
+        if type(self.eligibility_verified) is not bool:
             raise ValueError("eligibility_verified must be boolean")
         for name in (
             "principal_usd",
@@ -149,14 +157,34 @@ class Terms:
         if self.evidence_kind is EvidenceKind.SUPPLIED_NOT_AUTHENTICATED:
             if not self.evidence_ref.startswith("TF-QTE-"):
                 raise ValueError("supplied quotations require a TF-QTE reference")
-        if self.eligibility_verified and (
-            self.evidence_kind is not EvidenceKind.EXTERNAL_BANK_AUTHENTICATED
-            or not self.evidence_ref.strip()
-            or self.evidence_ref.strip().upper().startswith("TF-SYN-")
+        if self.verification_receipt is not None and not isinstance(
+            self.verification_receipt, TradeFinanceEvidenceReceipt
         ):
             raise ValueError(
-                "verified eligibility requires authenticated external bank evidence"
+                "verification_receipt must be a TradeFinanceEvidenceReceipt or None"
             )
+        if self.eligibility_verified:
+            if (
+                self.evidence_kind is not EvidenceKind.EXTERNAL_BANK_AUTHENTICATED
+                or not self.evidence_ref.strip()
+                or self.evidence_ref.strip().upper().startswith(("TF-SYN-", "TF-QTE-"))
+                or self.verification_receipt is None
+                or self.verification_receipt.all_quotations_verified is not True
+                or self.verification_receipt.satisfied_categories
+                != len(REQUIRED_QUOTE_CATEGORIES)
+                or self.evidence_ref.strip() != self.verification_receipt.guard_sha256
+                or refuse_unbound(
+                    self.verification_receipt.bound_evidence,
+                    gate=_TF_GATE_ID,
+                    evidence_keys=REQUIRED_QUOTE_CATEGORIES,
+                    facts={},
+                )
+                is not None
+            ):
+                raise ValueError(
+                    "verified eligibility requires authenticated external bank evidence "
+                    "bound to a verified TradeFinanceEvidenceReceipt (#2679)"
+                )
 
 
 @dataclass(frozen=True)
@@ -186,10 +214,39 @@ class Screen:
     scenario_eligible: bool = False
 
 
-def evaluate(terms: Terms, *, require_verified: bool = False) -> Screen:
+def evaluate(
+    terms: Terms,
+    *,
+    require_verified: bool = False,
+    verification_receipt: TradeFinanceEvidenceReceipt | None = None,
+) -> Screen:
     """Calculate ACT/365 simple fees and a conservative gross collateral ledger."""
-    if require_verified and not terms.eligibility_verified:
-        raise ValueError("transaction eligibility is not verified")
+    if type(require_verified) is not bool:
+        raise ValueError("require_verified must be boolean")
+    effective_receipt = (
+        verification_receipt
+        if verification_receipt is not None
+        else terms.verification_receipt
+    )
+    if require_verified:
+        if (
+            not terms.eligibility_verified
+            or terms.evidence_kind is not EvidenceKind.EXTERNAL_BANK_AUTHENTICATED
+            or not isinstance(effective_receipt, TradeFinanceEvidenceReceipt)
+            or effective_receipt.all_quotations_verified is not True
+            or effective_receipt.satisfied_categories != len(REQUIRED_QUOTE_CATEGORIES)
+            or terms.evidence_ref.strip() != effective_receipt.guard_sha256
+            or refuse_unbound(
+                effective_receipt.bound_evidence,
+                gate=_TF_GATE_ID,
+                evidence_keys=REQUIRED_QUOTE_CATEGORIES,
+                facts={},
+            )
+            is not None
+        ):
+            raise ValueError(
+                "transaction eligibility is not verified by a bound TradeFinanceEvidenceReceipt"
+            )
     face = terms.principal_usd * terms.security_pct / 100
     margin = face * terms.margin_pct / 100
     fees = (
@@ -274,6 +331,7 @@ def sensitivity(
                 eligibility_verified=False,
                 evidence_ref="",
                 evidence_kind=EvidenceKind.UNSPECIFIED,
+                verification_receipt=None,
             )
         )
         for fee, margin, expiry in product(
@@ -422,6 +480,7 @@ def parse_synthetic_quote_bytes(data: bytes) -> SyntheticQuote:
         "evidence_ref",
         "evidence_kind",
         "eligibility_verified",
+        "verification_receipt",
     }
     if not isinstance(values, dict) or set(values) != expected_terms:
         raise ValueError("invalid synthetic quote terms")

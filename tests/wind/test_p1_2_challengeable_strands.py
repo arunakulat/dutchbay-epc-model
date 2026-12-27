@@ -5,10 +5,15 @@ Covers Issue #1425 and Milestone P1.2.
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
+import wind_resource.resource_assurance as ra_mod
+from tests._audit_evidence import use_evidence_repository
 from wind_resource.resource_assurance import (
     EVIDENCE_REQUEST_REGISTER,
+    GATE_ID,
     STRAND_SPECS,
     EnergyYieldStrand,
     EvidenceRequest,
@@ -112,13 +117,57 @@ def test_labelled_fixture_guard_rejects_unfulfilled_bankable_claim() -> None:
         )
 
 
-def test_labelled_fixture_guard_accepts_verified_bankable() -> None:
-    """When all mandatory evidence requests are fulfilled, CERTIFIED_BANKABLE is accepted."""
+def test_labelled_fixture_guard_accepts_verified_bankable(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """CERTIFIED_BANKABLE requires registered #1425 artifacts and refuses active HOLD_UNION (#2679)."""
+    # Bare satisfied_evidence_requests list without registered evidence_references fails closed (#2679).
+    with pytest.raises(ValueError, match="evidence_references"):
+        assert_labelled_fixture_only(
+            {
+                "site": "DutchBay",
+                "evidence_status": ResourceEvidenceStatus.CERTIFIED_BANKABLE,
+                "satisfied_evidence_requests": ["EV-REQ-01", "EV-REQ-02", "EV-REQ-03"],
+            }
+        )
+
+    repo = use_evidence_repository(monkeypatch, tmp_path)
+    ev_refs: dict[str, dict[str, str]] = {}
+    for req_id in ("EV-REQ-01", "EV-REQ-02", "EV-REQ-03"):
+        path, digest = repo.add_record(
+            gate=GATE_ID,
+            evidence_key=req_id.lower().replace("-", "_"),
+            claims={
+                "request_id": req_id,
+                "site": "DutchBay",
+                "locator": f"annex:{req_id}",
+            },
+        )
+        ev_refs[req_id] = {
+            "path": path,
+            "sha256": digest,
+            "locator": f"annex:{req_id}",
+        }
+
+    # Even with all 3 #1425 evidence records registered, active HOLD_UNION blocks CERTIFIED_BANKABLE.
+    with pytest.raises(ValueError, match="HOLD_UNION"):
+        assert_labelled_fixture_only(
+            {
+                "site": "DutchBay",
+                "evidence_status": ResourceEvidenceStatus.CERTIFIED_BANKABLE,
+                "satisfied_evidence_requests": ["EV-REQ-01", "EV-REQ-02", "EV-REQ-03"],
+                "evidence_references": ev_refs,
+            }
+        )
+
+    # Once HOLD_UNION is cleared, registered #1425 artifacts pass verification.
+    monkeypatch.setattr(ra_mod, "HOLD_UNION", ())
     assert_labelled_fixture_only(
         {
             "site": "DutchBay",
             "evidence_status": ResourceEvidenceStatus.CERTIFIED_BANKABLE,
             "satisfied_evidence_requests": ["EV-REQ-01", "EV-REQ-02", "EV-REQ-03"],
+            "evidence_references": ev_refs,
         }
     )
 

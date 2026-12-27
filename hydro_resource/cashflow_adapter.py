@@ -8,6 +8,9 @@ stdlib, ``yaml``, ``pydantic`` and ``finance.tech_types.is_storage_type`` are im
 from __future__ import annotations
 
 import copy
+import hashlib
+import hmac
+import json
 import math
 import re
 from collections.abc import Mapping
@@ -46,8 +49,34 @@ _DEFAULTS_PATH = (
     Path(__file__).resolve().parents[1] / "config" / "hydro" / "physical_defaults.yaml"
 )
 _HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
+_EMPTY_SHA256 = hashlib.sha256(b"").hexdigest()
+_UPSTREAM_EXPORT_SCHEMA_ID = "dutchbay.hydro_assessment_export.v1"
 _VALID_MODES = frozenset({"overwrite", "fill_if_absent", "validate_only"})
 _VALID_SCENARIOS = frozenset({"P50", "P75", "P90"})
+
+
+def _is_placeholder_digest(digest: str) -> bool:
+    return len(set(digest)) == 1 or digest == _EMPTY_SHA256
+
+
+def _canonical_json_bytes(payload: Mapping[str, Any]) -> bytes:
+    return json.dumps(
+        payload,
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=True,
+        allow_nan=False,
+    ).encode("utf-8")
+
+
+def _compute_upstream_export_sha256(payload: Mapping[str, Any]) -> str:
+    body = {k: v for k, v in payload.items() if k != "export_sha256"}
+    return hashlib.sha256(_canonical_json_bytes(body)).hexdigest()
+
+
+def _compute_cashflow_export_sha256(payload: Mapping[str, Any]) -> str:
+    body = {k: v for k, v in payload.items() if k != "cashflow_export_sha256"}
+    return hashlib.sha256(_canonical_json_bytes(body)).hexdigest()
 
 
 class _AdapterUniqueSafeLoader(yaml.SafeLoader):
@@ -160,6 +189,7 @@ class HydroCashflowExport(BaseModel):
     capacity_factor_p90_decimal: float
     annual_hours: StrictInt
     export_sha256: StrictStr
+    cashflow_export_sha256: StrictStr
     bankable: StrictBool
     data_mode: Literal["synthetic_screening", "authenticated_gauge"]
     scenario: HydroScenarioLevel = "P50"
@@ -183,12 +213,12 @@ class HydroCashflowExport(BaseModel):
             raise ValueError("hydro export numeric field must be finite and non-bool")
         return float(value)
 
-    @field_validator("export_sha256")
+    @field_validator("export_sha256", "cashflow_export_sha256")
     @classmethod
     def _validate_sha(cls, value: str) -> str:
-        if not _HEX64_RE.fullmatch(value):
+        if not _HEX64_RE.fullmatch(value) or _is_placeholder_digest(value):
             raise ValueError(
-                "export_sha256 must be a 64-character lowercase hex SHA-256"
+                "export_sha256 and cashflow_export_sha256 must be real non-placeholder 64-character lowercase hex SHA-256 digests"
             )
         return value
 
@@ -235,10 +265,34 @@ class HydroCashflowExport(BaseModel):
             raise ValueError(
                 "non_reliance_notice disagrees with F5_NON_RELIANCE_NOTICE"
             )
-        expected_bankable = self.data_mode == "authenticated_gauge"
-        if self.bankable is not expected_bankable:
+        if self.hold_union and self.bankable:
+            raise ValueError("bankable must remain False while HOLD_UNION is active")
+        if self.data_mode != "authenticated_gauge" and self.bankable:
             raise ValueError(
                 f"bankable ({self.bankable}) disagrees with data_mode ({self.data_mode!r})"
+            )
+        expected_cf_sha = _compute_cashflow_export_sha256(
+            {
+                "rated_capacity_mw": self.rated_capacity_mw,
+                "net_aep_p50_gwh": self.net_aep_p50_gwh,
+                "net_aep_p75_gwh": self.net_aep_p75_gwh,
+                "net_aep_p90_gwh": self.net_aep_p90_gwh,
+                "capacity_factor_p50_decimal": self.capacity_factor_p50_decimal,
+                "capacity_factor_p75_decimal": self.capacity_factor_p75_decimal,
+                "capacity_factor_p90_decimal": self.capacity_factor_p90_decimal,
+                "annual_hours": self.annual_hours,
+                "export_sha256": self.export_sha256,
+                "bankable": self.bankable,
+                "data_mode": self.data_mode,
+                "scenario": self.scenario,
+                "hold_union": list(self.hold_union),
+                "non_reliance_notice": self.non_reliance_notice,
+                "release_authorized": self.release_authorized,
+            }
+        )
+        if not hmac.compare_digest(self.cashflow_export_sha256, expected_cf_sha):
+            raise ValueError(
+                "cashflow_export_sha256 mismatch: hydro cashflow export payload or export_sha256 was forged or altered"
             )
         return self
 
@@ -253,6 +307,28 @@ def build_hydro_cashflow_export(
         raise ValueError(f"unsupported scenario level: {scenario!r}")
     if not isinstance(export, Mapping):
         raise ValueError("export must be a mapping")
+    if export.get("schema_id") != _UPSTREAM_EXPORT_SCHEMA_ID:
+        raise ValueError(
+            "invalid hydro assessment export: missing or unsupported schema_id"
+        )
+    raw_export_sha = export.get("export_sha256")
+    if (
+        type(raw_export_sha) is not str
+        or not _HEX64_RE.fullmatch(raw_export_sha)
+        or _is_placeholder_digest(raw_export_sha)
+    ):
+        raise ValueError(
+            "invalid hydro assessment export: export_sha256 must be a non-placeholder 64-hex SHA-256"
+        )
+    try:
+        recomputed_upstream_sha = _compute_upstream_export_sha256(export)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"invalid hydro assessment export: {exc}") from exc
+    if not hmac.compare_digest(raw_export_sha, recomputed_upstream_sha):
+        raise ValueError(
+            "invalid hydro assessment export: export_sha256 mismatch with upstream export payload"
+        )
+
     payload: dict[str, Any] = {
         "rated_capacity_mw": export.get("rated_capacity_mw"),
         "net_aep_p50_gwh": export.get("net_aep_p50_gwh"),
@@ -262,20 +338,20 @@ def build_hydro_cashflow_export(
         "capacity_factor_p75_decimal": export.get("capacity_factor_p75_decimal"),
         "capacity_factor_p90_decimal": export.get("capacity_factor_p90_decimal"),
         "annual_hours": export.get("annual_hours"),
-        "export_sha256": export.get("export_sha256"),
+        "export_sha256": raw_export_sha,
         "bankable": export.get("bankable"),
         "data_mode": export.get("data_mode"),
         "scenario": scenario,
+        "hold_union": list(export.get("hold_union", HOLD_UNION)),
+        "non_reliance_notice": export.get(
+            "non_reliance_notice", F5_NON_RELIANCE_NOTICE
+        ),
+        "release_authorized": export.get("release_authorized", False),
     }
-    if "hold_union" in export:
-        payload["hold_union"] = export["hold_union"]
-    if "non_reliance_notice" in export:
-        payload["non_reliance_notice"] = export["non_reliance_notice"]
-    if "release_authorized" in export:
-        payload["release_authorized"] = export["release_authorized"]
     try:
+        payload["cashflow_export_sha256"] = _compute_cashflow_export_sha256(payload)
         validated = HydroCashflowExport.model_validate(payload)
-    except ValidationError as exc:
+    except (TypeError, ValueError, ValidationError) as exc:
         raise ValueError(f"invalid hydro assessment export: {exc}") from exc
     return validated.model_dump(mode="json")
 
@@ -343,6 +419,7 @@ def hydro_export_to_scenario_patch(
     tolerance_pct: float | None = None,
     tech_key: str = "hydro",
     scenario: HydroScenarioLevel = "P50",
+    upstream_export: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Patch ``generation.technologies.<tech_key>`` from a frozen hydro export."""
     if not isinstance(scenario_config, Mapping):
@@ -364,8 +441,22 @@ def hydro_export_to_scenario_patch(
             raise ValueError("tolerance_pct must be a finite non-negative number")
         tol = float(tolerance_pct)
 
+    export_input: Mapping[str, Any] = hydro_export
+    if hydro_export.get("schema_id") == _UPSTREAM_EXPORT_SCHEMA_ID:
+        export_input = build_hydro_cashflow_export(hydro_export, scenario=scenario)
+    elif upstream_export is not None:
+        if not isinstance(upstream_export, Mapping):
+            raise ValueError("upstream_export must be a mapping or None")
+        rebuilt = build_hydro_cashflow_export(upstream_export, scenario=scenario)
+        if not hmac.compare_digest(
+            str(hydro_export.get("export_sha256", "")), rebuilt["export_sha256"]
+        ):
+            raise ValueError(
+                "hydro_export export_sha256 disagrees with recomputed upstream_export digest"
+            )
+
     try:
-        parsed = HydroCashflowExport.model_validate(dict(hydro_export))
+        parsed = HydroCashflowExport.model_validate(dict(export_input))
     except ValidationError as exc:
         raise ValueError(f"invalid hydro_export payload: {exc}") from exc
     if parsed.scenario != scenario:

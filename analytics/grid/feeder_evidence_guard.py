@@ -22,6 +22,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from analytics.audit_evidence_admission import refuse_lifted_hold
 from analytics.evidence_document import EvidenceDocumentError, verify_file
 from analytics.feasibility_report_contract.assessment_scope import IntendedDecision
 from analytics.run_identity import (
@@ -41,6 +42,18 @@ VALID_EVIDENCE_CLASSES: frozenset[str] = frozenset(
     }
 )
 _SHA256_HEX_RE = re.compile(r"^[0-9a-f]{64}$")
+_EMPTY_SHA256 = hashlib.sha256(b"").hexdigest()
+_VALID_FEEDER_STATUSES = frozenset(
+    {
+        "disabled_default_off",
+        "held_pending_authenticated_feeder",
+        "held_pending_evidence_review",
+    }
+)
+
+
+def _is_placeholder_digest(digest: str) -> bool:
+    return len(set(digest)) == 1 or digest == _EMPTY_SHA256
 
 
 def _require_non_empty_str(value: object, field_name: str) -> str:
@@ -200,6 +213,24 @@ class FeederEvidenceGuardResult:
     verified_evidence_sha256s: tuple[str, ...]
     digest_sha256: str
 
+    def __post_init__(self) -> None:
+        _require_bool(self.enabled, "result.enabled")
+        _require_bool(self.bankable, "result.bankable")
+        _require_bool(
+            self.canonical_finance_eligible, "result.canonical_finance_eligible"
+        )
+        if self.status not in _VALID_FEEDER_STATUSES:
+            raise ValueError(f"unsupported feeder guard status: {self.status!r}")
+        lifted = refuse_lifted_hold(
+            bankable=self.bankable,
+            holds=self.hold_union,
+            notice=self.non_reliance_notice,
+        )
+        if lifted is None and self.canonical_finance_eligible is not False:
+            lifted = "result_claims_canonical_finance_eligible_without_review_route"
+        if lifted is not None:
+            raise ValueError(f"feeder guard result violates HOLD/review gate: {lifted}")
+
     def to_dict(self) -> dict[str, Any]:
         """Return a deterministic JSON-serializable dictionary."""
         return {
@@ -270,11 +301,25 @@ def _build_review_owner_questions(
 
 def _file_matches(ref: FeederEvidenceReference) -> bool:
     """Whether the named file exists, outside the repository, with these bytes."""
+    if _is_placeholder_digest(ref.sha256):
+        return False
     try:
         verify_file("evidence_ref", Path(ref.path), ref.sha256, repo_root=REPO_ROOT)
     except EvidenceDocumentError:
         return False
     return True
+
+
+def _submission_metadata(submission: CandidateFeederSubmission) -> dict[str, Any]:
+    return {
+        "candidate_utility": submission.candidate_utility,
+        "poc_bus_or_feeder": submission.poc_bus_or_feeder,
+        "export_cap_mw": submission.export_cap_mw,
+        "qsts_timestep_hours": submission.qsts_timestep_hours,
+        "bess_pcs_mw": submission.bess_pcs_mw,
+        "narrative_summary": submission.narrative_summary,
+        "evidence_refs": [ref.to_dict() for ref in submission.evidence_refs],
+    }
 
 
 def _compute_digest(payload: dict[str, Any]) -> str:
@@ -298,6 +343,8 @@ def evaluate_feeder_evidence_guard(
                 f"submission.run_id {submission.run_id!r}"
             )
 
+    sub_meta = _submission_metadata(submission)
+
     if not submission.enabled:
         questions = _build_pending_owner_questions(submission)
         missing: tuple[str, ...] = ("guard_disabled_default_off",)
@@ -306,6 +353,7 @@ def evaluate_feeder_evidence_guard(
             "status": "disabled_default_off",
             "enabled": False,
             "run_id": submission.run_id,
+            "submission": sub_meta,
             "bankable": False,
             "canonical_finance_eligible": False,
             "hold_union": list(HOLD_UNION),
@@ -352,6 +400,7 @@ def evaluate_feeder_evidence_guard(
             "status": "held_pending_authenticated_feeder",
             "enabled": True,
             "run_id": submission.run_id,
+            "submission": sub_meta,
             "bankable": False,
             "canonical_finance_eligible": False,
             "hold_union": list(HOLD_UNION),
@@ -383,6 +432,7 @@ def evaluate_feeder_evidence_guard(
         "status": "held_pending_evidence_review",
         "enabled": True,
         "run_id": submission.run_id,
+        "submission": sub_meta,
         "bankable": False,
         "canonical_finance_eligible": False,
         "hold_union": list(HOLD_UNION),

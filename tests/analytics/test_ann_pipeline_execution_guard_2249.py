@@ -2,19 +2,25 @@
 
 from __future__ import annotations
 
+import hashlib
+from pathlib import Path
+
 import pytest
 
 from analytics.ann_pipeline_execution_guard import (
+    GATE_ID,
     AnnPipelineExecutionGuardError,
     AnnPipelineExecutionRequest,
     AnnProducerExecutionRecord,
     evaluate_ann_pipeline_execution,
+    package_evidence_key,
 )
 from analytics.run_identity import HOLD_UNION
+from tests._audit_evidence import use_evidence_repository
 
-_SHA_A = "a" * 64
-_SHA_B = "b" * 64
-_SHA_C = "c" * 64
+_SHA_A = hashlib.sha256(b"ann-engine-v1").hexdigest()
+_SHA_B = hashlib.sha256(b"ann-config-v1").hexdigest()
+_SHA_C = hashlib.sha256(b"ann-a01-register-v1").hexdigest()
 
 
 def _request(
@@ -80,19 +86,53 @@ def test_enabled_synthetic_surfaces_questions_for_held_not_run_and_unapproved() 
     ]
 
 
-def test_effective_admission_requires_verified_runtime_evidence_and_approval() -> None:
+def test_effective_admission_requires_verified_runtime_evidence_and_approval(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    req = _request(enabled=True, synthetic_only=False)
     with pytest.raises(
         AnnPipelineExecutionGuardError, match="Effective ANN admission refused"
     ):
         evaluate_ann_pipeline_execution(
-            _request(enabled=True, synthetic_only=False),
+            req,
             (_executed_record("ANN-C-A01", approved=True),),
             runtime_evidence_verified=False,
         )
 
+    # Unregistered caller-asserted record is refused even with runtime_evidence_verified=True (#2679).
+    with pytest.raises(
+        AnnPipelineExecutionGuardError, match="Effective ANN admission refused"
+    ):
+        evaluate_ann_pipeline_execution(
+            req,
+            (_executed_record("ANN-C-A01", approved=True),),
+            runtime_evidence_verified=True,
+        )
+
+    repo = use_evidence_repository(monkeypatch, tmp_path)
+    rec_path, rec_sha = repo.add_record(
+        gate=GATE_ID,
+        evidence_key=package_evidence_key("ANN-C-A01"),
+        claims={
+            "package_id": "ANN-C-A01",
+            "scenario_id": req.scenario_id,
+            "engine_sha256": req.engine_sha256,
+            "resolved_config_sha256": req.resolved_config_sha256,
+            "a01_register_sha256": req.a01_register_sha256,
+            "output_sha256": _SHA_B,
+        },
+    )
+    bound_rec = AnnProducerExecutionRecord(
+        package_id="ANN-C-A01",
+        status="EXECUTED",
+        source_path=rec_path,
+        source_sha256=rec_sha,
+        output_sha256=_SHA_B,
+        owner_approved=True,
+    )
     receipt = evaluate_ann_pipeline_execution(
-        _request(enabled=True, synthetic_only=False),
-        (_executed_record("ANN-C-A01", approved=True),),
+        req,
+        (bound_rec,),
         runtime_evidence_verified=True,
     )
     assert receipt.effective_admitted is True

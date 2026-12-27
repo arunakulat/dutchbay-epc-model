@@ -19,11 +19,15 @@ from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 import yaml
 
 from analytics.ann_pipeline_execution_guard import (
+    AnnPipelineExecutionGuardError,
     AnnPipelineExecutionRequest,
     AnnProducerExecutionRecord,
     evaluate_ann_pipeline_execution,
 )
-from analytics.ann_residual_harness_guard import evaluate_ann_residual_harness_guard
+from analytics.ann_residual_harness_guard import (
+    ResidualHarnessGateError,
+    evaluate_ann_residual_harness_guard,
+)
 from analytics.cfads_evidence_submission_guard import (
     CfadsEvidenceGuardError,
     CfadsEvidenceRecord,
@@ -47,7 +51,11 @@ from analytics.grid.qsts_engineering_validation_guard import (
 )
 from analytics.p03_claim_object_guard import evaluate_p03_claim_object_guard
 from analytics.run_identity import F5_NON_RELIANCE_NOTICE, HOLD_UNION
-from finance.aep_qsts_wiring_guard import evaluate_aep_qsts_wiring_guard
+from finance.aep_qsts_wiring_guard import (
+    AepQstsWiringGateError,
+    evaluate_aep_qsts_wiring_guard,
+)
+from finance.covenant_replay_verify import CovenantReplayReceipt
 from finance.lender_terms_intake_guard import (
     LenderTermsCandidate,
     LenderTermsIntakeGuardError,
@@ -67,6 +75,7 @@ from finance.native_currency_fx_guard import (
 from finance.r10_settlement_intake_guard import (
     R10EvidenceRef,
     R10SettlementCandidate,
+    R10SettlementIntakeGuardError,
     evaluate_r10_settlement_intake_guard,
 )
 from finance.wbs_lifecycle_evidence_guard import (
@@ -401,16 +410,20 @@ def _eval_ann_pipeline(payload: Optional[Mapping[str, Any]]) -> _GuardOutcome:
             accepted=True,
             guard_result_status="admitted_hold_active",
             reason=(
-                "Schema submitted (caller-asserted DTO; not independently file-authenticated; "
-                f"{receipt.executed_count}/{receipt.total_packages} packages declared executed; HOLDs preserved)"
+                "Independently file-verified ("
+                f"{receipt.executed_count}/{receipt.total_packages} packages bound via #2249 register; HOLDs preserved)"
             ),
-            verification_tier="caller_asserted_dto",
+            verification_tier="independently_file_verified",
         )
+    tier = "refused_2679" if request.synthetic_only else "invalid_payload"
     return _GuardOutcome(
         accepted=False,
         guard_result_status="incomplete",
-        reason=f"Incomplete execution ({receipt.executed_count}/{receipt.total_packages} executed, effective_admitted={receipt.effective_admitted})",
-        verification_tier="invalid_payload",
+        reason=(
+            f"Incomplete execution ({receipt.executed_count}/{receipt.total_packages} executed, "
+            f"effective_admitted={receipt.effective_admitted}, synthetic_only={request.synthetic_only})"
+        ),
+        verification_tier=tier,
     )
 
 
@@ -441,16 +454,17 @@ def _eval_ann_residual_harness(payload: Optional[Mapping[str, Any]]) -> _GuardOu
             accepted=True,
             guard_result_status=decision.status,
             reason=(
-                "Schema submitted (caller-asserted DTO; not independently file-authenticated; "
-                f"{len(decision.authenticated_lots)} lot(s) declared authenticated; HOLDs preserved)"
+                "Independently file-verified ("
+                f"{len(decision.authenticated_lots)}/{len(decision.required_lots)} lot(s) bound via #2403 register; HOLDs preserved)"
             ),
-            verification_tier="caller_asserted_dto",
+            verification_tier="independently_file_verified",
         )
+    claimed_auth = any(r.authenticated for r in decision.candidate_references)
     return _GuardOutcome(
         accepted=False,
         guard_result_status=decision.status,
         reason=f"Incomplete (missing lots: {', '.join(decision.missing_lots) or 'none'})",
-        verification_tier="invalid_payload",
+        verification_tier="refused_2679" if claimed_auth else "invalid_payload",
         missing_requirements=tuple(decision.missing_lots),
     )
 
@@ -496,26 +510,19 @@ def _eval_cfads(payload: Optional[Mapping[str, Any]]) -> _GuardOutcome:
             guard_result_status="refused_synthetic_only_2679",
             reason=(
                 "Synthetic-only CFADS submission refused (#2679): "
-                f"{receipt.satisfied_categories}/4 categories declared verified, "
+                f"{receipt.satisfied_categories}/4 categories verified, "
                 "synthetic_only=True; non-synthetic authenticated file evidence is required"
             ),
             verification_tier="refused_2679",
         )
-    if receipt.all_categories_verified:
-        return _GuardOutcome(
-            accepted=True,
-            guard_result_status="verified_hold_active",
-            reason=(
-                "Schema submitted (caller-asserted DTO; not independently file-authenticated; "
-                f"{receipt.satisfied_categories} CFADS categories declared verified; HOLDs preserved)"
-            ),
-            verification_tier="caller_asserted_dto",
-        )
     return _GuardOutcome(
-        accepted=False,
-        guard_result_status="incomplete",
-        reason=f"Incomplete ({receipt.satisfied_categories} verified; {len(receipt.owner_questions)} category question(s) open)",
-        verification_tier="invalid_payload",
+        accepted=True,
+        guard_result_status="verified_hold_active",
+        reason=(
+            "Independently file-verified ("
+            f"{receipt.satisfied_categories}/4 CFADS categories bound via #1991 register; HOLDs preserved)"
+        ),
+        verification_tier="independently_file_verified",
     )
 
 
@@ -669,16 +676,23 @@ def _eval_qsts_validation(payload: Optional[Mapping[str, Any]]) -> _GuardOutcome
             accepted=True,
             guard_result_status="engineering_validated_hold_active",
             reason=(
-                "Schema submitted (caller-asserted DTO; not independently file-authenticated; "
-                "telemetry & engineer attestation declared valid; HOLDs preserved)"
+                "Independently file-verified (QSTS telemetry & #1076 engineering validation record bound; HOLDs preserved)"
             ),
-            verification_tier="caller_asserted_dto",
+            verification_tier="independently_file_verified",
         )
+    claimed_unverified = (
+        request.engineering_review_attested
+        and request.owner_approved
+        and not receipt.bound_evidence
+    )
     return _GuardOutcome(
         accepted=False,
         guard_result_status="incomplete",
-        reason=f"Incomplete (telemetry_verified={receipt.telemetry_verified}, engineering_validated={receipt.engineering_validated})",
-        verification_tier="invalid_payload",
+        reason=(
+            f"Incomplete (telemetry_verified={receipt.telemetry_verified}, "
+            f"engineering_validated={receipt.engineering_validated}; #2679 record required)"
+        ),
+        verification_tier="refused_2679" if claimed_unverified else "invalid_payload",
     )
 
 
@@ -749,16 +763,16 @@ def _eval_aep_qsts_wiring(payload: Optional[Mapping[str, Any]]) -> _GuardOutcome
             accepted=True,
             guard_result_status=decision.status,
             reason=(
-                "Schema submitted (caller-asserted DTO; not independently file-authenticated; "
-                "AEP/QSTS wiring fields declared complete; HOLDs preserved)"
+                "Independently file-verified (AEP/QSTS #1078 wiring outcome bound via register; HOLDs preserved)"
             ),
-            verification_tier="caller_asserted_dto",
+            verification_tier="independently_file_verified",
         )
+    claimed_auth = any(r.authenticated for r in decision.outcome_references)
     return _GuardOutcome(
         accepted=False,
         guard_result_status=decision.status,
         reason=f"Incomplete (upstream_1075={decision.upstream_1075_accepted}, upstream_1076={decision.upstream_1076_accepted}, {len(decision.owner_questions)} question(s) open)",
-        verification_tier="invalid_payload",
+        verification_tier="refused_2679" if claimed_auth else "invalid_payload",
     )
 
 
@@ -849,10 +863,24 @@ def _eval_mmra_lockup(payload: Optional[Mapping[str, Any]]) -> _GuardOutcome:
             accepted=True,
             guard_result_status=result.status,
             reason=(
-                "Schema submitted (caller-asserted DTO; not independently file-authenticated; "
-                f"{len(result.verified_evidence_sha256s)} lender-declared ref(s); HOLDs preserved)"
+                "Independently file-verified ("
+                f"{len(result.verified_evidence_sha256s)} lender file(s) + #1400 review record bound; HOLDs preserved)"
             ),
-            verification_tier="caller_asserted_dto",
+            verification_tier="independently_file_verified",
+        )
+    if result.status == "held_pending_evidence_review":
+        missing_list = ", ".join(result.missing_requirements) or "none"
+        return _GuardOutcome(
+            accepted=False,
+            guard_result_status=result.status,
+            reason=(
+                f"Pending evidence review ({len(result.verified_evidence_sha256s)} file(s) "
+                f"SHA-256 verified on disk; #1400 missing={missing_list}; "
+                f"canonical_finance_eligible={result.canonical_finance_eligible}; HOLDs preserved)"
+            ),
+            verification_tier="file_sha256_verified_pending_review",
+            row_status="pending_review",
+            missing_requirements=tuple(result.missing_requirements),
         )
     tier = (
         "disabled_default_off"
@@ -936,7 +964,11 @@ def _eval_r10_settlement(payload: Optional[Mapping[str, Any]]) -> _GuardOutcome:
     req_auth = payload.get("require_authenticated_evidence", True)
     if type(req_auth) is not bool or not req_auth:
         raise ValueError("require_authenticated_evidence must remain true")
-    candidate = R10SettlementCandidate(**dict(cand_raw))
+    cand_dict = dict(cand_raw)
+    crr_raw = cand_dict.get("covenant_replay_receipt")
+    if isinstance(crr_raw, Mapping):
+        cand_dict["covenant_replay_receipt"] = CovenantReplayReceipt(**dict(crr_raw))
+    candidate = R10SettlementCandidate(**cand_dict)
     refs = tuple(
         R10EvidenceRef(**dict(_require_mapping(r, f"evidence_refs[{i}]")))
         for i, r in enumerate(refs_raw)
@@ -959,10 +991,10 @@ def _eval_r10_settlement(payload: Optional[Mapping[str, Any]]) -> _GuardOutcome:
             accepted=True,
             guard_result_status="verified_hold_active",
             reason=(
-                "Schema submitted (caller-asserted DTO; not independently file-authenticated; "
-                f"{receipt.evidence_count_satisfied} R10 settlement evidence items declared; HOLDs preserved)"
+                "Independently file-verified ("
+                f"{receipt.evidence_count_satisfied} R10 settlement evidence items bound via #2049 register; HOLDs preserved)"
             ),
-            verification_tier="caller_asserted_dto",
+            verification_tier="independently_file_verified",
         )
     return _GuardOutcome(
         accepted=False,
@@ -1004,16 +1036,17 @@ def _eval_wbs_lifecycle(payload: Optional[Mapping[str, Any]]) -> _GuardOutcome:
             accepted=True,
             guard_result_status="verified_hold_active",
             reason=(
-                "Schema submitted (caller-asserted DTO; not independently file-authenticated; "
-                f"{len(assessment.verified_categories)} WBS categories declared; HOLDs preserved)"
+                "Independently file-verified ("
+                f"{len(assessment.verified_categories)} WBS categories bound via #2226 register; HOLDs preserved)"
             ),
-            verification_tier="caller_asserted_dto",
+            verification_tier="independently_file_verified",
         )
+    claimed_wbs = any(s.authenticated and s.owner_approved for s in submissions)
     return _GuardOutcome(
         accepted=False,
         guard_result_status="incomplete",
-        reason=f"Incomplete (missing categories: {', '.join(assessment.missing_categories)})",
-        verification_tier="invalid_payload",
+        reason=f"Incomplete (missing categories: {', '.join(assessment.missing_categories)}; #2679 record required)",
+        verification_tier="refused_2679" if claimed_wbs else "invalid_payload",
         missing_requirements=tuple(assessment.missing_categories),
     )
 
@@ -1158,7 +1191,15 @@ def evaluate_step2_evidence_guards(
                 tier = (
                     "refused_2679"
                     if isinstance(
-                        exc, (CfadsEvidenceGuardError, LenderTermsIntakeGuardError)
+                        exc,
+                        (
+                            CfadsEvidenceGuardError,
+                            LenderTermsIntakeGuardError,
+                            AnnPipelineExecutionGuardError,
+                            ResidualHarnessGateError,
+                            AepQstsWiringGateError,
+                            R10SettlementIntakeGuardError,
+                        ),
                     )
                     and "refused" in str(exc).lower()
                     else "invalid_payload"

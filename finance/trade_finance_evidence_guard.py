@@ -3,9 +3,10 @@
 Collects candidate confirming-bank, LC, and procurement-security inputs alongside
 authenticated bank-quotation evidence references (``path``, ``locator``,
 ``sha256``), emits structured ``IntendedDecision``-style owner questions, and
-enforces ``bankable=False`` and ``HOLD_UNION`` non-reliance. The ``authenticated`` and
-``owner_approved`` flags are declarations by the caller. No category is satisfied by them,
-because this module does not yet check a retrievable record of either (#2679).
+enforces ``bankable=False`` and ``HOLD_UNION`` non-reliance. Caller-supplied
+``authenticated`` and ``owner_approved`` flags never satisfy any category on
+their own (#2679); a category is satisfied only when bound to a registered,
+hash-verified record in ``config/qualification/audit_evidence_admissions.yaml``.
 
 This module never alters canonical KPIs, withdraws active HOLDs, or grants
 independent R3 approval.
@@ -21,8 +22,15 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Final, Literal
 
+from analytics.audit_evidence_admission import (
+    BoundEvidence,
+    check_evidence_record,
+    refuse_lifted_hold,
+    refuse_unbound,
+)
 from analytics.run_identity import HOLD_UNION, check_no_hold_withdrawal
 
+GATE_ID: Final[str] = "#2060"
 REQUIRED_QUOTE_CATEGORIES: Final[tuple[str, ...]] = (
     "confirming_bank",
     "lc_terms",
@@ -67,17 +75,29 @@ class BankQuotationEvidence:
             raise TradeFinanceEvidenceGuardError(
                 f"Unsupported quotation category: {self.category!r}"
             )
-        if not self.institution_name.strip():
+        if type(self.institution_name) is not str or not self.institution_name.strip():
             raise TradeFinanceEvidenceGuardError(
                 f"{self.category} requires a non-empty institution_name"
             )
-        if not self.path.strip() or not self.locator.strip():
+        if (
+            type(self.path) is not str
+            or type(self.locator) is not str
+            or not self.path.strip()
+            or not self.locator.strip()
+        ):
             raise TradeFinanceEvidenceGuardError(
                 f"{self.category} requires non-empty path and locator"
             )
-        if not _HEX64_RE.fullmatch(self.sha256):
+        if type(self.sha256) is not str or not _HEX64_RE.fullmatch(self.sha256):
             raise TradeFinanceEvidenceGuardError(
                 f"{self.category} requires a 64-char lowercase hex sha256"
+            )
+        if (
+            type(self.authenticated) is not bool
+            or type(self.owner_approved) is not bool
+        ):
+            raise TradeFinanceEvidenceGuardError(
+                f"{self.category} authenticated and owner_approved must be booleans"
             )
 
 
@@ -95,10 +115,17 @@ class TradeFinanceCandidateInput:
     )
 
     def __post_init__(self) -> None:
-        if isinstance(self.lc_tenor_days, bool) or self.lc_tenor_days < 0:
+        if type(self.confirming_bank_name) is not str:
+            raise TradeFinanceEvidenceGuardError(
+                "confirming_bank_name must be a string"
+            )
+        if type(self.lc_tenor_days) is not int or self.lc_tenor_days < 0:
             raise TradeFinanceEvidenceGuardError("lc_tenor_days must be >= 0")
+        if type(self.synthetic_only) is not bool:
+            raise TradeFinanceEvidenceGuardError("synthetic_only must be a bool")
         if (
             isinstance(self.lc_confirmation_fee_bps, bool)
+            or not isinstance(self.lc_confirmation_fee_bps, (int, float))
             or not math.isfinite(self.lc_confirmation_fee_bps)
             or self.lc_confirmation_fee_bps < 0.0
         ):
@@ -107,13 +134,28 @@ class TradeFinanceCandidateInput:
             )
         if (
             isinstance(self.procurement_security_pct, bool)
+            or not isinstance(self.procurement_security_pct, (int, float))
             or not math.isfinite(self.procurement_security_pct)
             or not (0.0 <= self.procurement_security_pct <= 100.0)
         ):
             raise TradeFinanceEvidenceGuardError(
                 "procurement_security_pct must be finite and in [0, 100]"
             )
+        if (
+            type(self.non_reliance_notice) is not str
+            or not self.non_reliance_notice.strip()
+        ):
+            raise TradeFinanceEvidenceGuardError(
+                "non_reliance_notice must be a non-empty string"
+            )
         check_no_hold_withdrawal(self.non_reliance_notice, "trade_finance_candidate")
+        missing_tokens = [
+            tok for tok in HOLD_UNION if tok not in self.non_reliance_notice
+        ]
+        if missing_tokens:
+            raise TradeFinanceEvidenceGuardError(
+                f"non_reliance_notice missing HOLD_UNION tokens: {', '.join(missing_tokens)}"
+            )
 
 
 @dataclass(frozen=True, slots=True)
@@ -140,6 +182,58 @@ class TradeFinanceEvidenceReceipt:
     owner_questions: tuple[TradeFinanceOwnerQuestion, ...]
     hold_union: tuple[str, ...]
     guard_sha256: str
+    bound_evidence: tuple[BoundEvidence, ...] = ()
+
+    def __post_init__(self) -> None:
+        for bname, bval in (
+            ("all_quotations_verified", self.all_quotations_verified),
+            ("bankable", self.bankable),
+            ("independent_r3_approved", self.independent_r3_approved),
+        ):
+            if type(bval) is not bool:
+                raise TradeFinanceEvidenceGuardError(f"receipt.{bname} must be a bool")
+        if type(self.satisfied_categories) is not int:
+            raise TradeFinanceEvidenceGuardError(
+                "receipt.satisfied_categories must be an int"
+            )
+        if type(self.guard_sha256) is not str or not _HEX64_RE.fullmatch(
+            self.guard_sha256
+        ):
+            raise TradeFinanceEvidenceGuardError(
+                "receipt.guard_sha256 must be a 64-char lowercase hex SHA-256"
+            )
+        lifted = refuse_lifted_hold(bankable=self.bankable, holds=self.hold_union)
+        if lifted is None and self.independent_r3_approved is not False:
+            lifted = "result_claims_independent_r3_approved"
+        if lifted is not None:
+            raise TradeFinanceEvidenceGuardError(f"receipt lifts a HOLD: {lifted}")
+
+        keys = [item.evidence_key for item in self.bound_evidence]
+        if len(set(keys)) != len(keys) or len(keys) != self.satisfied_categories:
+            raise TradeFinanceEvidenceGuardError(
+                "receipt counts trade-finance evidence that it does not carry"
+            )
+        if self.bound_evidence:
+            refusal = refuse_unbound(
+                self.bound_evidence,
+                gate=GATE_ID,
+                evidence_keys=keys,
+                facts={},
+            )
+            if refusal is not None or not set(keys) <= set(REQUIRED_QUOTE_CATEGORIES):
+                raise TradeFinanceEvidenceGuardError(
+                    f"receipt carries unbound trade-finance evidence: {refusal}"
+                )
+        expected_all = len(keys) == len(REQUIRED_QUOTE_CATEGORIES)
+        asked_cats = [q.category for q in self.owner_questions]
+        expected_open = [cat for cat in REQUIRED_QUOTE_CATEGORIES if cat not in keys]
+        if (
+            self.all_quotations_verified is not expected_all
+            or asked_cats != expected_open
+        ):
+            raise TradeFinanceEvidenceGuardError(
+                "receipt status disagrees with bound trade-finance evidence"
+            )
 
 
 def evaluate_trade_finance_evidence_guard(
@@ -152,6 +246,10 @@ def evaluate_trade_finance_evidence_guard(
     if not isinstance(candidate, TradeFinanceCandidateInput):
         raise TradeFinanceEvidenceGuardError(
             "candidate must be a TradeFinanceCandidateInput instance"
+        )
+    if type(require_authenticated_quotations) is not bool:
+        raise TradeFinanceEvidenceGuardError(
+            "require_authenticated_quotations must be a bool"
         )
     check_no_hold_withdrawal(candidate.non_reliance_notice, "trade_finance_candidate")
 
@@ -168,6 +266,7 @@ def evaluate_trade_finance_evidence_guard(
         by_category[item.category] = item
 
     questions: list[TradeFinanceOwnerQuestion] = []
+    bound: list[BoundEvidence] = []
     for category in REQUIRED_QUOTE_CATEGORIES:
         qid, qtext = _QUESTION_TEMPLATES[category]
         record = by_category.get(category)
@@ -202,8 +301,20 @@ def evaluate_trade_finance_evidence_guard(
                 )
             )
         else:
-            # Both flags are typed by the caller, and nothing here opens a record that
-            # proves them, so they cannot satisfy a category (#2679).
+            decision = check_evidence_record(
+                gate=GATE_ID,
+                evidence_key=category,
+                path=record.path,
+                sha256=record.sha256,
+                claims={
+                    "category": category,
+                    "institution_name": record.institution_name.strip(),
+                    "locator": record.locator.strip(),
+                },
+            )
+            if decision.evidence is not None:
+                bound.append(decision.evidence)
+                continue
             questions.append(
                 TradeFinanceOwnerQuestion(
                     question_id=qid,
@@ -217,8 +328,8 @@ def evaluate_trade_finance_evidence_guard(
                 )
             )
 
-    satisfied = 0
-    all_verified = False
+    satisfied = len(bound)
+    all_verified = satisfied == len(REQUIRED_QUOTE_CATEGORIES)
     if (
         not all_verified
         and require_authenticated_quotations
@@ -261,4 +372,5 @@ def evaluate_trade_finance_evidence_guard(
         owner_questions=tuple(questions),
         hold_union=HOLD_UNION,
         guard_sha256=digest,
+        bound_evidence=tuple(bound),
     )

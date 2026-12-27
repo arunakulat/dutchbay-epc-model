@@ -190,10 +190,8 @@ def test_weibull_excluded_pct_scale_guard_and_conflict_rejection() -> None:
     conflict["storage_options"] = {"uncertainty": {"wind_yield_sigma": 0.08}}
     with pytest.raises(ValueError, match="Conflicting declared net-AEP"):
         resolve_p90_basis(conflict)
-    assert (
-        assess_scenario_resource_assurance(conflict)["has_declared_uncertainty"]
-        is False
-    )
+    with pytest.raises(ValueError, match="Conflicting declared net-AEP"):
+        assess_scenario_resource_assurance(conflict)
 
     agree = copy.deepcopy(base)
     agree["wind_resource"] = {
@@ -210,9 +208,11 @@ def test_screening_blank_provenance_word_boundaries_and_wake_security(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # A2873-02: missing/blank data_confidence or data_source -> screening hold!
-    base = {
+    base: dict[str, Any] = {
         "generation": {"technologies": {"wind": {"type": "wind"}}},
-        "wake_basis": {"study_output": "docs/wind/study.json"},
+        "wake_basis": {
+            "study_output": "docs/wind/dutchbay_14_pad_150m_wake_study.json"
+        },
         "wind_resource": {
             "data_confidence": "bankable",
             "data_source": "met_mast_12m_calibrated",

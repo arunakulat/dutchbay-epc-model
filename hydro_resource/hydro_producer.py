@@ -28,7 +28,10 @@ from hydro_resource.contracts import (
     HydroPlantSpec,
     canonical_json_bytes,
     compute_hydro_export_sha256,
+    is_placeholder_digest,
     load_hydro_physical_defaults,
+    read_regular_file_bytes,
+    resolve_gauge_source_path,
 )
 
 _DAYS_LEAP: int = 366  # arch01: calendar days in a leap year
@@ -326,6 +329,30 @@ def _run_chronological(
     )
 
 
+def _verify_authenticated_gauge_bytes(
+    source_locator: str, declared_sha256: str
+) -> None:
+    """Read regular non-symlink gauge file bytes and verify SHA-256 (#2679)."""
+    gauge_path = resolve_gauge_source_path(source_locator)
+    if is_placeholder_digest(declared_sha256):
+        raise HydroError(
+            "data_mode='authenticated_gauge' refuses placeholder hydrology_sha256"
+        )
+    raw = read_regular_file_bytes(
+        gauge_path, label="authenticated_gauge source_locator"
+    )
+    if not raw:
+        raise HydroError(
+            f"authenticated_gauge source_locator file must not be empty: {gauge_path}"
+        )
+    actual_sha = hashlib.sha256(raw).hexdigest()
+    if not hmac.compare_digest(actual_sha, declared_sha256):
+        raise HydroError(
+            f"authenticated_gauge hydrology_sha256 mismatch for {gauge_path}: "
+            f"declared={declared_sha256}, actual={actual_sha}"
+        )
+
+
 def compute_hydro_assessment(
     plant: HydroPlantSpec,
     hydrology: HydrologySeriesInput,
@@ -339,7 +366,7 @@ def compute_hydro_assessment(
         raise HydroError("plant must be a HydroPlantSpec instance")
     if not isinstance(hydrology, HydrologySeriesInput):
         raise HydroError("hydrology must be a HydrologySeriesInput instance")
-    if not isinstance(allow_authenticated_gauge, bool):
+    if type(allow_authenticated_gauge) is not bool:
         raise HydroError("allow_authenticated_gauge must be a bool")
     if hydrology.data_mode == "authenticated_gauge":
         if not allow_authenticated_gauge:
@@ -347,12 +374,9 @@ def compute_hydro_assessment(
                 "data_mode='authenticated_gauge' requires explicit "
                 "allow_authenticated_gauge=True opt-in"
             )
-        loc_lower = hydrology.source_locator.strip().lower()
-        if loc_lower.startswith("synthetic://") or "synthetic" in loc_lower:
-            raise HydroError(
-                "data_mode='authenticated_gauge' refuses synthetic source_locator: "
-                f"{hydrology.source_locator!r}"
-            )
+        _verify_authenticated_gauge_bytes(
+            hydrology.source_locator, hydrology.hydrology_sha256
+        )
 
     pct = defs.pct_scale
     net_head_m = plant.gross_head_m * (1.0 - plant.penstock_head_loss_pct / pct)
@@ -416,12 +440,15 @@ def compute_hydro_assessment(
         )
     ).hexdigest()
 
-    bankable = hydrology.data_mode == "authenticated_gauge"
+    # Active HOLD_UNION (#1110, v15.6.1) forbids bankable=True even on verified gauge bytes.
+    bankable = False
     unsigned: dict[str, Any] = {
         "schema_id": HYDRO_EXPORT_SCHEMA_ID,
         "rated_capacity_mw": plant.rated_capacity_mw,
         "scheme_type": plant.scheme_type,
         "net_head_m": net_head_m,
+        "pondage_active_storage_m3": plant.pondage_active_storage_m3,
+        "initial_pondage_storage_m3": plant.initial_pondage_storage_m3,
         "monthly_results": [r.model_dump(mode="json") for r in monthly_rows],
         "net_aep_p50_gwh": net_p50_gwh,
         "net_aep_p75_gwh": net_p75_gwh,
@@ -438,6 +465,7 @@ def compute_hydro_assessment(
         "transformer_availability_pct": plant.transformer_availability_pct,
         "max_mass_balance_residual_m3": max_residual,
         "data_mode": hydrology.data_mode,
+        "source_locator": hydrology.source_locator,
         "hydrology_sha256": hydrology.hydrology_sha256,
         "config_sha256": cfg_sha,
         "hold_union": list(HOLD_UNION),
@@ -461,7 +489,7 @@ def verify_hydro_assessment_export(
 ) -> HydroAssessmentExport:
     """Verify invariants, single-calendar CF/AEP parity, conservation and SHA-256."""
     defs = load_hydro_physical_defaults() if defaults is None else defaults
-    if not isinstance(allow_authenticated_gauge, bool):
+    if type(allow_authenticated_gauge) is not bool:
         raise HydroError("allow_authenticated_gauge must be a bool")
     if isinstance(export_or_mapping, HydroAssessmentExport):
         export = export_or_mapping
@@ -481,15 +509,18 @@ def verify_hydro_assessment_export(
         raise HydroError("non_reliance_notice disagrees with F5_NON_RELIANCE_NOTICE")
     if export.release_authorized is not False:
         raise HydroError("release_authorized must be False")
-    expected_bankable = export.data_mode == "authenticated_gauge"
-    if export.bankable is not expected_bankable:
-        raise HydroError("bankable disagrees with data_mode")
-    if (
-        export.data_mode == "authenticated_gauge" or export.bankable
-    ) and not allow_authenticated_gauge:
+    if export.bankable is not False:
         raise HydroError(
-            "authenticated_gauge / bankable=True export refused without "
-            "allow_authenticated_gauge=True"
+            "bankable disagrees with active HOLD_UNION: bankable must remain False"
+        )
+    if export.data_mode == "authenticated_gauge":
+        if not allow_authenticated_gauge:
+            raise HydroError(
+                "authenticated_gauge export refused without "
+                "allow_authenticated_gauge=True"
+            )
+        _verify_authenticated_gauge_bytes(
+            export.source_locator, export.hydrology_sha256
         )
 
     tol = 1e-9  # arch01: float parity verification tolerance
@@ -566,11 +597,23 @@ def verify_hydro_assessment_export(
             days = list(defs.days_per_month)
             if export.annual_hours == defs.hours_per_year + defs.hours_per_day:
                 days[1] += 1
-            for idx in range(1, len(export.monthly_results)):
-                prev_row = export.monthly_results[idx - 1]
-                row = export.monthly_results[idx]
+            for idx, row in enumerate(export.monthly_results):
+                prev_storage_m3 = (
+                    export.initial_pondage_storage_m3
+                    if idx == 0
+                    else export.monthly_results[idx - 1].end_storage_m3
+                )
+                if (
+                    export.pondage_active_storage_m3 is not None
+                    and row.end_storage_m3
+                    > export.pondage_active_storage_m3 + defs.mass_balance_tol_m3
+                ):
+                    raise HydroError(
+                        f"pondage month {row.month} end_storage_m3 ({row.end_storage_m3}) "
+                        f"exceeds pondage_active_storage_m3 ({export.pondage_active_storage_m3})"
+                    )
                 dt_sec = days[idx] * defs.hours_per_day * defs.seconds_per_hour
-                dv_storage = row.end_storage_m3 - prev_row.end_storage_m3
+                dv_storage = row.end_storage_m3 - prev_storage_m3
                 dv_flux = (
                     row.mean_inflow_m3s
                     - row.mean_turbined_flow_m3s
@@ -579,7 +622,7 @@ def verify_hydro_assessment_export(
                 ) * dt_sec
                 scale = max(
                     abs(row.end_storage_m3),
-                    abs(prev_row.end_storage_m3),
+                    abs(prev_storage_m3),
                     abs(row.mean_inflow_m3s * dt_sec),
                     1.0,
                 )

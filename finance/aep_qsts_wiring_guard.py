@@ -7,9 +7,12 @@ guard without touching ``analytics/pipeline_v14_enhanced.py``:
    ``aep_qsts_wiring_guard`` is absent or ``enabled: false`` (returns ``None``).
 2. Validates authenticated AEP/QSTS financial-outcome references (``run_id``,
    ``path``, ``locator``, ``sha256``, ``authenticated``).
-3. Enforces ``#1075`` and ``#1076`` upstream acceptance, a before/after financial
-   oracle digest (``before_after_oracle_sha256``), and an explicit
-   ``owner_signoff_id`` before ``wired_with_owner_signoff`` is permitted.
+3. Enforces ``#1075`` and ``#1076`` upstream acceptance, a non-placeholder
+   before/after financial oracle digest (``before_after_oracle_sha256``), an
+   explicit ``owner_signoff_id``, and a registered on-disk ``#1078`` admission
+   record in ``config/qualification/audit_evidence_admissions.yaml`` (#2679)
+   before ``EVIDENCE_ADMITTED_HOLD_ACTIVE`` or ``finance_wired=True`` is
+   permitted.
 4. Refuses ``allow_inferred_revenue`` and ``allow_synthetic_feeder_in_finance``.
 5. Emits structured owner questions compatible with
    :class:`analytics.feasibility_report_contract.assessment_scope.IntendedDecision`
@@ -19,11 +22,21 @@ guard without touching ``analytics/pipeline_v14_enhanced.py``:
 
 from __future__ import annotations
 
+import hashlib
 import re
 from dataclasses import dataclass
-from typing import Any, Literal, Mapping, Sequence
+from typing import Any, Final, Literal, Mapping, Sequence
 
+from analytics.audit_evidence_admission import (
+    BoundEvidence,
+    check_evidence_record,
+    refuse_lifted_hold,
+    refuse_unbound,
+)
 from analytics.run_identity import HOLD_UNION, check_no_hold_withdrawal
+
+GATE_ID: Final[str] = "#1078"
+OUTCOME_EVIDENCE_KEY: Final[str] = "aep_qsts_wiring_outcome"
 
 WIRING_MODES: tuple[str, ...] = (
     "off",
@@ -40,6 +53,7 @@ DEFAULT_NON_RELIANCE_NOTICE = (
 )
 
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+_EMPTY_SHA256: Final[str] = hashlib.sha256(b"").hexdigest()
 _REF_KEYS = frozenset({"run_id", "path", "locator", "sha256", "authenticated"})
 _GUARD_KEYS = frozenset(
     {
@@ -61,6 +75,10 @@ _GUARD_KEYS = frozenset(
 
 class AepQstsWiringGateError(ValueError):
     """Raised when the fail-closed #1078 finance-wiring guard blocks execution."""
+
+
+def _is_placeholder_digest(digest: str) -> bool:
+    return len(set(digest)) == 1 or digest == _EMPTY_SHA256
 
 
 @dataclass(frozen=True, slots=True)
@@ -131,6 +149,73 @@ class AepQstsWiringDecision:
     owner_questions: tuple[OwnerWiringQuestion, ...]
     hold_union: tuple[str, ...]
     non_reliance_notice: str
+    bound_evidence: tuple[BoundEvidence, ...] = ()
+
+    def __post_init__(self) -> None:
+        for bname, bval in (
+            ("enabled", self.enabled),
+            ("bankable", self.bankable),
+            ("finance_wired", self.finance_wired),
+            ("upstream_1075_accepted", self.upstream_1075_accepted),
+            ("upstream_1076_accepted", self.upstream_1076_accepted),
+        ):
+            if type(bval) is not bool:
+                raise ValueError(f"decision.{bname} must be a bool")
+        if self.status not in ("HELD_UNAUTHENTICATED", "EVIDENCE_ADMITTED_HOLD_ACTIVE"):
+            raise ValueError(f"unsupported decision.status: {self.status!r}")
+        if self.finance_wiring_mode not in WIRING_MODES:
+            raise ValueError(
+                f"unsupported finance_wiring_mode: {self.finance_wiring_mode!r}"
+            )
+        lifted = refuse_lifted_hold(
+            bankable=self.bankable,
+            holds=self.hold_union,
+            notice=self.non_reliance_notice,
+        )
+        if lifted is not None:
+            raise ValueError(f"AEP/QSTS wiring decision lifts a HOLD: {lifted}")
+        if self.status == "EVIDENCE_ADMITTED_HOLD_ACTIVE" or self.finance_wired:
+            if (
+                not self.enabled
+                or self.status != "EVIDENCE_ADMITTED_HOLD_ACTIVE"
+                or self.owner_questions
+                or not self.upstream_1075_accepted
+                or not self.upstream_1076_accepted
+                or not self.before_after_oracle_sha256
+                or _is_placeholder_digest(self.before_after_oracle_sha256)
+                or not self.owner_signoff_id
+                or not self.bound_evidence
+            ):
+                raise ValueError(
+                    "admitted/wired AEP-QSTS decision requires bound #1078 evidence and all prerequisites"
+                )
+            refusal = refuse_unbound(
+                self.bound_evidence,
+                gate=GATE_ID,
+                evidence_keys=(OUTCOME_EVIDENCE_KEY,),
+                facts={
+                    "finance_wiring_mode": self.finance_wiring_mode,
+                    "upstream_1075_accepted": 1,
+                    "upstream_1076_accepted": 1,
+                    "before_after_oracle_sha256": self.before_after_oracle_sha256,
+                    "owner_signoff_id": self.owner_signoff_id,
+                },
+            )
+            if refusal is not None:
+                raise ValueError(
+                    f"decision carries unbound #1078 wiring evidence: {refusal}"
+                )
+            if (
+                self.finance_wired
+                and self.finance_wiring_mode != "wired_with_owner_signoff"
+            ):
+                raise ValueError(
+                    "finance_wired=True requires finance_wiring_mode='wired_with_owner_signoff'"
+                )
+        elif self.bound_evidence:
+            raise ValueError(
+                "unauthenticated AEP/QSTS wiring decision must not carry bound evidence"
+            )
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize decision metadata for runtime payloads and reports."""
@@ -304,8 +389,8 @@ def build_owner_wiring_questions(
                 prerequisite="authenticated_outcome_reference",
                 issue_ref="#1078",
                 decision_question=(
-                    "Submit authenticated AEP/QSTS financial-outcome reference "
-                    "(run_id, path, locator, sha256) for #1078."
+                    "Submit authenticated, registered AEP/QSTS financial-outcome "
+                    "reference (run_id, path, locator, sha256) for #1078 (#2679)."
                 ),
                 decision_owner_role=role,
             )
@@ -317,8 +402,8 @@ def build_owner_wiring_questions(
                 prerequisite="before_after_oracle_sha256",
                 issue_ref="#1078",
                 decision_question=(
-                    "Provide SHA-256 of the before/after financial oracle diff "
-                    "comparing baseline vs real-feeder AEP/QSTS wiring."
+                    "Provide non-placeholder SHA-256 of the before/after financial "
+                    "oracle diff comparing baseline vs real-feeder AEP/QSTS wiring."
                 ),
                 decision_owner_role=role,
             )
@@ -354,6 +439,16 @@ def evaluate_aep_qsts_wiring_gate(
     owner_role: str = DEFAULT_OWNER_ROLE,
 ) -> AepQstsWiringDecision:
     """Evaluate the runtime #1078 AEP/QSTS finance-wiring evidence gate."""
+    for bkey, bval in (
+        ("upstream_1075_accepted", upstream_1075_accepted),
+        ("upstream_1076_accepted", upstream_1076_accepted),
+        ("fail_closed", fail_closed),
+        ("allow_inferred_revenue", allow_inferred_revenue),
+        ("allow_synthetic_feeder_in_finance", allow_synthetic_feeder_in_finance),
+    ):
+        if type(bval) is not bool:
+            raise ValueError(f"{bkey} must be a bool, got {bval!r}")
+
     if allow_inferred_revenue:
         raise ValueError(
             "aep_qsts_wiring_guard: inferred revenue from unauthenticated AEP/QSTS "
@@ -379,6 +474,8 @@ def evaluate_aep_qsts_wiring_gate(
                 "before_after_oracle_sha256 must be a 64-character lowercase hex "
                 f"digest, got {before_after_oracle_sha256!r}"
             )
+    if owner_signoff_id is not None and not isinstance(owner_signoff_id, str):
+        raise ValueError("owner_signoff_id must be a string or None")
     clean_signoff = (
         owner_signoff_id.strip()
         if isinstance(owner_signoff_id, str) and owner_signoff_id.strip()
@@ -387,9 +484,43 @@ def evaluate_aep_qsts_wiring_gate(
 
     notice = _validate_notice(non_reliance_notice)
     refs = collect_aep_qsts_outcome_references(outcome_references)
-    has_auth_outcome = any(r.authenticated for r in refs)
-    has_oracle = before_after_oracle_sha256 is not None
+    has_oracle = before_after_oracle_sha256 is not None and not _is_placeholder_digest(
+        before_after_oracle_sha256
+    )
     has_signoff = clean_signoff is not None
+
+    bound: list[BoundEvidence] = []
+    if (
+        upstream_1075_accepted
+        and upstream_1076_accepted
+        and has_oracle
+        and has_signoff
+        and before_after_oracle_sha256 is not None
+        and clean_signoff is not None
+    ):
+        for r in refs:
+            if not r.authenticated:
+                continue
+            ev_decision = check_evidence_record(
+                gate=GATE_ID,
+                evidence_key=OUTCOME_EVIDENCE_KEY,
+                path=r.path,
+                sha256=r.sha256,
+                claims={
+                    "run_id": r.run_id,
+                    "locator": r.locator,
+                    "finance_wiring_mode": finance_wiring_mode,
+                    "upstream_1075_accepted": 1,
+                    "upstream_1076_accepted": 1,
+                    "before_after_oracle_sha256": before_after_oracle_sha256,
+                    "owner_signoff_id": clean_signoff,
+                },
+            )
+            if ev_decision.evidence is not None:
+                bound = [ev_decision.evidence]
+                break
+
+    has_auth_outcome = bool(bound)
 
     questions = build_owner_wiring_questions(
         upstream_1075_accepted=upstream_1075_accepted,
@@ -403,12 +534,16 @@ def evaluate_aep_qsts_wiring_gate(
     if fail_closed and questions:
         q_ids = ", ".join(q.decision_id for q in questions)
         raise AepQstsWiringGateError(
-            f"AEP/QSTS finance-wiring gate blocked (bankable=False, "
-            f"HOLD_UNION={list(HOLD_UNION)}): missing prerequisite(s); "
+            f"AEP/QSTS finance-wiring gate blocked / refused (#2679, bankable=False, "
+            f"HOLD_UNION={list(HOLD_UNION)}): missing or unverified prerequisite(s); "
             f"owner question(s): [{q_ids}]"
         )
 
-    finance_wired = finance_wiring_mode == "wired_with_owner_signoff" and not questions
+    finance_wired = (
+        finance_wiring_mode == "wired_with_owner_signoff"
+        and not questions
+        and has_auth_outcome
+    )
     status: Literal["HELD_UNAUTHENTICATED", "EVIDENCE_ADMITTED_HOLD_ACTIVE"] = (
         "HELD_UNAUTHENTICATED" if questions else "EVIDENCE_ADMITTED_HOLD_ACTIVE"
     )
@@ -426,6 +561,7 @@ def evaluate_aep_qsts_wiring_gate(
         owner_questions=questions,
         hold_union=HOLD_UNION,
         non_reliance_notice=notice,
+        bound_evidence=tuple(bound),
     )
 
 
@@ -498,6 +634,8 @@ __all__ = [
     "AepQstsWiringGateError",
     "DEFAULT_NON_RELIANCE_NOTICE",
     "DEFAULT_OWNER_ROLE",
+    "GATE_ID",
+    "OUTCOME_EVIDENCE_KEY",
     "OwnerWiringQuestion",
     "WIRING_MODES",
     "build_owner_wiring_questions",

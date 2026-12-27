@@ -94,7 +94,9 @@ def _resign_export(payload: dict[str, Any]) -> dict[str, Any]:
     return copy_d
 
 
-def test_constant_flow_monthly_and_flat_fdc_closed_form_oracle() -> None:
+def test_constant_flow_monthly_and_flat_fdc_closed_form_oracle(
+    tmp_path: Path,
+) -> None:
     """TEST-01 oracle: hand-derived hydraulic power law for constant monthly & flat FDC."""
     plant = _ror_plant()
     q_const = 6.0  # Q_eco=1.0 -> Q_above_eco=5.0 (>= Q_min=2.0, <= Q_design=10.0)
@@ -116,11 +118,16 @@ def test_constant_flow_monthly_and_flat_fdc_closed_form_oracle() -> None:
             data_mode="synthetic_screening",
         ),
     )
+    gauge_csv = tmp_path / "gauge_2025.csv"
+    gauge_bytes = b"quantile,flow_m3s\nQ5,6.0\nQ50,6.0\nQ95,6.0\n"
+    gauge_csv.write_bytes(gauge_bytes)
+    gauge_sha = hashlib.sha256(gauge_bytes).hexdigest()
+
     auth_hydrology = HydrologySeriesInput(
         series_mode="fdc_quantiles_m3s",
         fdc_quantiles_m3s={"Q5": q_const, "Q50": q_const, "Q95": q_const},
-        source_locator="file:///var/data/gauge_2025.csv",
-        hydrology_sha256=HYDRO_SHA,
+        source_locator=gauge_csv.as_uri(),
+        hydrology_sha256=gauge_sha,
         data_mode="authenticated_gauge",
     )
     # Default-off gate refuses authenticated_gauge without explicit opt-in
@@ -166,7 +173,7 @@ def test_constant_flow_monthly_and_flat_fdc_closed_form_oracle() -> None:
         )
 
     assert monthly_res.bankable is False
-    assert fdc_res.bankable is True
+    assert fdc_res.bankable is False  # active HOLD_UNION keeps bankable=False (#2958)
     assert len(monthly_res.monthly_results) == 12
     assert fdc_res.monthly_results == ()
 
@@ -1350,13 +1357,18 @@ def test_comprehensive_branch_guards_2634(
     good_plant_json.write_text(
         json.dumps(plant.model_dump(mode="json")), encoding="utf-8"
     )
+    auth_gauge_csv = tmp_path / "g.csv"
+    auth_gauge_bytes = b"month,flow_m3s\n1,5.0\n"
+    auth_gauge_csv.write_bytes(auth_gauge_bytes)
+    auth_gauge_sha = hashlib.sha256(auth_gauge_bytes).hexdigest()
     auth_h_json = tmp_path / "auth_h.json"
     auth_h_json.write_text(
         json.dumps(
             {
                 **base_h,
                 "data_mode": "authenticated_gauge",
-                "source_locator": "file:///var/data/g.csv",
+                "source_locator": auth_gauge_csv.as_uri(),
+                "hydrology_sha256": auth_gauge_sha,
             }
         ),
         encoding="utf-8",
@@ -1377,7 +1389,7 @@ def test_comprehensive_branch_guards_2634(
         )
     )
     assert cli_code == 0
-    assert cli_payload["export"]["bankable"] is True
+    assert cli_payload["export"]["bankable"] is False
 
     # 5. Cycle 2 hardening: pondage conservation, CF/AEP/extra, defaults loader, pipeline IO
     import run_full_pipeline_v14 as rfp
