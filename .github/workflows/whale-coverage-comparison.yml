@@ -8,6 +8,7 @@ permissions:
   contents: read
 env:
   DUTCHBAY_TEST_MODE: full
+  COVERAGE_CORE: sysmon
 jobs:
   preflight:
     if: github.event_name == 'workflow_dispatch' || github.event.label.name == 'ci-whale-compare'
@@ -64,11 +65,16 @@ jobs:
         run: |
           python -m pip install -r requirements.txt
           python -m pip install -e '.[wind,gis,solar]'
+      - name: Install the PDF font library of the product image
+        run: bash scripts/ci/install_pdf_font_library.sh
       - name: Measure test-context coverage
         env:
           PROFILE: ${{ matrix.profile }}
           SHARD: ${{ matrix.shard }}
           COVERAGE_FILE: .coverage.${{ matrix.profile }}.${{ matrix.shard }}
+          # Dynamic per-test contexts (--cov-context=test) require ctrace so
+          # coverage.py records every test hitting shared lines (no-sysmon-context).
+          COVERAGE_CORE: ctrace
         run: |
           selection=()
           if [ "$PROFILE" = core ]; then
