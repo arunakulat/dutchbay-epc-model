@@ -40,6 +40,7 @@ imports and runs this plug-in cleanly (``method="closed_form"``).
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from typing import Any, Mapping, TypeGuard
 
@@ -66,8 +67,22 @@ _BESS_CAPABILITY_PROVENANCE = (
 
 
 def _is_number(value: Any) -> TypeGuard[int | float]:
-    """True iff ``value`` is a real (non-bool) int/float (narrows the type for mypy)."""
-    return isinstance(value, (int, float)) and not isinstance(value, bool)
+    """True iff ``value`` is a finite real (non-bool) int/float (narrows the type for mypy)."""
+    return (
+        isinstance(value, (int, float))
+        and not isinstance(value, bool)
+        and type(value).__name__ != "bool_"
+        and math.isfinite(float(value))
+    )
+
+
+def _require_nonneg(value: Any, field: str) -> float:
+    """Return ``value`` as a non-negative finite float or raise a CESSPIT config error."""
+    if not _is_number(value) or float(value) < 0.0:
+        raise ValueError(
+            f"BESS grid capability requires {field} to be a finite number >= 0, got {value!r}."
+        )
+    return float(value)
 
 
 def _require_positive(value: Any, field: str) -> float:
@@ -132,6 +147,16 @@ def _soh_at_reference_year(
 
     parsed: dict[int, float] = {}
     for raw_year, raw_soh in soh_curve.items():
+        if isinstance(raw_year, bool) or type(raw_year).__name__ == "bool_":
+            raise ValueError(
+                f"BESS grid.soh_curve has a non-integer year key {raw_year!r}."
+            )
+        if isinstance(raw_year, float) and (
+            not math.isfinite(raw_year) or not raw_year.is_integer()
+        ):
+            raise ValueError(
+                f"BESS grid.soh_curve has a non-integer year key {raw_year!r}."
+            )
         try:
             year = int(raw_year)
         except (TypeError, ValueError):
@@ -151,6 +176,14 @@ def _soh_at_reference_year(
         parsed[year] = soh
 
     if reference_year is not None:
+        if (
+            isinstance(reference_year, bool)
+            or type(reference_year).__name__ == "bool_"
+            or not isinstance(reference_year, int)
+        ):
+            raise ValueError(
+                f"BESS reference_year must be an integer or None, got {reference_year!r}."
+            )
         if reference_year not in parsed:
             raise ValueError(
                 f"BESS grid.soh_curve has no entry for reference_year={reference_year} "
@@ -193,7 +226,12 @@ def _resolve_q_rated_mvar_bol(grid: Mapping[str, Any], rated_mva: float) -> floa
     ``rated_mva * tan(acos(pf))``. STRICT (CESSPIT): neither form present raises.
     """
     q_rated = grid.get("q_rated_mvar")
-    if _is_number(q_rated):
+    if q_rated is not None:
+        if not _is_number(q_rated):
+            raise ValueError(
+                "BESS grid.q_rated_mvar must be a finite non-zero reactive rating (Mvar), "
+                f"got {q_rated!r}."
+            )
         q = abs(float(q_rated))
         if q <= 0.0:
             raise ValueError(
@@ -236,7 +274,7 @@ def degrade_bess_rating(
     reactive-capability case. No grid library; grid-free testable.
     """
     rated_mva = grid.get("rated_mva")
-    if not _is_number(rated_mva):
+    if rated_mva is None:
         rated_mva = grid.get(
             "rated_mw"
         )  # MW ≈ MVA rating fallback for the converter base
@@ -327,7 +365,14 @@ def screen_bess_capability(
         # Declared values only (GWTF ARCH-01, owner REAL-YAML-first): the source R/X
         # and the connection reactance used to be filled with 0.1 and 0.5 ohm.
         source_rx=_require_positive(grid.get("source_rx"), "grid.source_rx"),
-        connection_r_ohm=float(grid.get("connection_r_ohm", 0.0)),
+        connection_r_ohm=_require_nonneg(
+            (
+                0.0
+                if grid.get("connection_r_ohm") is None
+                else grid.get("connection_r_ohm")
+            ),
+            "grid.connection_r_ohm",
+        ),
         connection_x_ohm=_require_positive(
             grid.get("connection_x_ohm"), "grid.connection_x_ohm"
         ),

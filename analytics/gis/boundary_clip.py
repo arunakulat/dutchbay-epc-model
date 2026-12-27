@@ -27,6 +27,7 @@ output paths are all argument/config supplied; nothing site-specific is hardcode
 from __future__ import annotations
 
 import json
+import math
 import numbers
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Union
@@ -34,7 +35,6 @@ from typing import Any, Dict, List, Mapping, Optional, Sequence, Union
 import numpy as np
 
 from analytics.gis.geotiff_export import (
-    DEFAULT_CRS,
     BBox,
     _require_rasterio,
     append_manifest,
@@ -66,12 +66,24 @@ def _check_coordinate_tree(node: Any) -> None:
         )
     if len(node) == 0:
         raise ValueError("malformed geometry coordinates: empty coordinate list")
-    # A position leaf is a sequence of real numbers: (lon, lat) or (lon, lat, z).
-    if all(isinstance(x, numbers.Real) and not isinstance(x, bool) for x in node):
+    # A position leaf is a sequence of finite real numbers: (lon, lat) or (lon, lat, z).
+    if all(
+        isinstance(x, numbers.Real)
+        and not isinstance(x, bool)
+        and not (
+            type(x).__name__ in ("bool", "bool_")
+            and type(x).__module__.startswith("numpy")
+        )
+        for x in node
+    ):
         if len(node) < 2:
             raise ValueError(
                 f"malformed geometry coordinates: position {list(node)!r} has fewer "
                 "than two ordinates"
+            )
+        if not all(math.isfinite(float(x)) for x in node):
+            raise ValueError(
+                f"malformed geometry coordinates: non-finite ordinate in {list(node)!r}"
             )
         return
     # Otherwise a nesting level (polygons / rings): recurse into each child.
@@ -294,11 +306,16 @@ def clip_to_polygon(
 
     src_path = Path(raster_path)
     with rasterio.open(src_path) as src:
-        src_crs = src.crs.to_string() if src.crs is not None else DEFAULT_CRS
+        if src.crs is None:
+            raise ValueError(
+                f"source GeoTIFF {src_path} has no CRS; clip_to_polygon requires an "
+                "explicit raster CRS rather than assuming EPSG:4326"
+            )
+        src_crs = src.crs.to_string()
         # CESSPIT / fail-loud: `crs` is an output LABEL, not a reprojection. If the caller
         # passes a CRS that disagrees with the raster's actual CRS, refuse rather than write
         # a mislabeled GeoTIFF (tag says one CRS while the transform stays in another).
-        if crs is not None and src.crs is not None:
+        if crs is not None:
             if CRS.from_string(str(crs)) != src.crs:
                 raise ValueError(
                     f"crs override {crs!r} disagrees with the source raster CRS "

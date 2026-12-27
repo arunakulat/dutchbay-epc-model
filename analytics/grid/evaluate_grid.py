@@ -37,6 +37,7 @@ fall back to their closed-form paths (or, for SCR, the closed-form Thevenin fall
 
 from __future__ import annotations
 
+import math
 from typing import Any, Mapping
 
 from analytics.contracts_v14 import (
@@ -58,7 +59,23 @@ _STUDY_PROVENANCE = (
 
 
 def _is_number(value: Any) -> bool:
-    return isinstance(value, (int, float)) and not isinstance(value, bool)
+    return (
+        isinstance(value, (int, float))
+        and not isinstance(value, bool)
+        and type(value).__name__ != "bool_"
+        and math.isfinite(float(value))
+    )
+
+
+def _require_grid_float(grid: Mapping[str, Any], key: str) -> float:
+    if key not in grid:
+        raise KeyError(key)
+    value = grid[key]
+    if not _is_number(value):
+        raise ValueError(
+            f"grid.{key} must be a finite real number (not bool), got {value!r}."
+        )
+    return float(value)
 
 
 def _run_strength_screen(
@@ -66,12 +83,12 @@ def _run_strength_screen(
 ) -> GridStrengthResult:
     """Run the D1 SCR@POC screen from the grid config's flat-core inputs."""
     return screen_grid_strength(
-        poc_voltage_kv=float(grid["poc_voltage_kv"]),
-        source_fault_level_mva=float(grid["source_fault_level_mva"]),
-        source_rx=float(grid["source_rx"]),
-        connection_r_ohm=float(grid["connection_r_ohm"]),
-        connection_x_ohm=float(grid["connection_x_ohm"]),
-        plant_rating_mva=float(grid["plant_rating_mva"]),
+        poc_voltage_kv=_require_grid_float(grid, "poc_voltage_kv"),
+        source_fault_level_mva=_require_grid_float(grid, "source_fault_level_mva"),
+        source_rx=_require_grid_float(grid, "source_rx"),
+        connection_r_ohm=_require_grid_float(grid, "connection_r_ohm"),
+        connection_x_ohm=_require_grid_float(grid, "connection_x_ohm"),
+        plant_rating_mva=_require_grid_float(grid, "plant_rating_mva"),
         nominal_frequency_hz=nominal_frequency_hz(grid),
         use_pandapower=use_pandapower,
     )

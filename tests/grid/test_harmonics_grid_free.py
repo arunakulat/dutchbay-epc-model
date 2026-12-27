@@ -263,10 +263,13 @@ def test_screen_no_spectrum_reports_harmonic_not_run() -> None:
 
 def test_screen_disabled_flicker_reports_not_run() -> None:
     grid = dict(_GRID)
-    grid["flicker_coefficient"] = -1.0  # explicit invalid → disables the flicker screen
+    grid["flicker_enabled"] = False
     r = screen_harmonics(grid, scr=5.0, capacity_factor=0.3, use_pandapower=False)
     assert r.flicker_pst is None
     assert r.flicker_within_limits is None
+    bad = dict(_GRID, flicker_coefficient=-1.0)
+    with pytest.raises(ValueError, match="flicker_coefficient"):
+        screen_harmonics(bad, scr=5.0, capacity_factor=0.3, use_pandapower=False)
 
 
 def test_screen_default_flicker_coefficient_when_absent() -> None:
@@ -375,12 +378,12 @@ def test_screen_missing_mva_raises() -> None:
         )
 
 
-def test_screen_capacity_factor_clamped() -> None:
-    # Out-of-range cf is clamped (not raised) at the screen level so a report never crashes.
-    r = screen_harmonics(_GRID, scr=5.0, capacity_factor=2.0, use_pandapower=False)
-    assert r.energy_foregone_mwh_yr == pytest.approx(
-        r.freq_response_headroom_mw * 1.0 * 8760.0
-    )
+def test_screen_capacity_factor_out_of_range_raises() -> None:
+    for bad_cf in (-0.1, 1.5, 2.0, float("nan"), float("inf"), True):
+        with pytest.raises(ValueError, match="capacity_factor"):
+            screen_harmonics(
+                _GRID, scr=5.0, capacity_factor=bad_cf, use_pandapower=False
+            )
 
 
 def test_screen_use_pandapower_true_falls_back_when_absent(

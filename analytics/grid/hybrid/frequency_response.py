@@ -147,7 +147,8 @@ def _is_number(value: Any) -> TypeGuard[int | float]:
     return (
         isinstance(value, (int, float))
         and not isinstance(value, bool)
-        and math.isfinite(value)
+        and type(value).__name__ != "bool_"
+        and math.isfinite(float(value))
     )
 
 
@@ -230,6 +231,11 @@ def _resolve_priority_order(
     active-power dispatch order; a silent default (e.g. declaration order) would hide a
     mis-specified controller, so it is required and fully validated.
     """
+    if len(set(group_names)) != len(group_names):
+        raise ValueError(
+            "hybrid frequency response ppc.groups must have unique group names; "
+            f"got duplicates in {list(group_names)!r}."
+        )
     order = ppc.get("p_priority_order")
     if not isinstance(order, Sequence) or isinstance(order, (str, bytes)):
         raise ValueError(
@@ -237,7 +243,9 @@ def _resolve_priority_order(
             "active-power dispatch order (a list of the group names)."
         )
     order_list = [str(name) for name in order]
-    if sorted(order_list) != sorted(group_names):
+    if len(set(order_list)) != len(order_list) or sorted(order_list) != sorted(
+        group_names
+    ):
         raise ValueError(
             "hybrid frequency response ppc.p_priority_order must name EXACTLY the "
             f"ppc.groups once each. Groups={sorted(group_names)!r}, "
@@ -277,7 +285,12 @@ def _group_current_output_mw(
     the notes, not a silent pass.
     """
     output = group.get("output_mw")
-    if _is_number(output):
+    if output is not None:
+        if not _is_number(output):
+            raise ValueError(
+                f"hybrid frequency response ppc.groups[{index}].output_mw must be a "
+                f"finite number, got {output!r}."
+            )
         out = float(output)
     else:
         frac = group.get("dispatch_fraction")
@@ -450,21 +463,35 @@ def compute_group_droop_split(
     Raises:
         ValueError: on any strict input failure (CESSPIT — no silent defaults).
     """
-    if nominal_hz <= 0.0:
+    if not _is_number(nominal_hz) or float(nominal_hz) <= 0.0:
         raise ValueError(f"nominal_hz must be > 0, got {nominal_hz!r}.")
     if not _is_number(deviation_hz):
         raise ValueError(
             f"hybrid frequency response requires deviation_hz to be a finite number, got "
             f"{deviation_hz!r}."
         )
-    if float(sustain_s) <= 0.0:
+    if not _is_number(sustain_s) or float(sustain_s) <= 0.0:
         raise ValueError(f"sustain_s must be > 0 (seconds), got {sustain_s!r}.")
+    nominal_hz = float(nominal_hz)
+    sustain_s = float(sustain_s)
 
     groups = _iter_groups(ppc)
     resolved: list[dict[str, Any]] = []
     names: list[str] = []
+    seen_names: set[str] = set()
     for index, group in enumerate(groups):
-        name = str(group.get("name", f"group_{index}"))
+        raw_name = group.get("name", f"group_{index}")
+        name = str(raw_name).strip()
+        if not name:
+            raise ValueError(
+                f"hybrid frequency response ppc.groups[{index}].name must be non-empty."
+            )
+        if name in seen_names:
+            raise ValueError(
+                f"hybrid frequency response ppc.groups contains duplicate group name {name!r}; "
+                "every ENPPC dispatch group must have a unique name."
+            )
+        seen_names.add(name)
         tech = _group_tech(group, index)
         rated_mw = _require_positive(
             group.get("rated_mw", group.get("rated_mva")),
@@ -638,6 +665,10 @@ def run_hybrid_frequency_response(
         nominal_hz = nominal_frequency_hz(grid)
         if grid.get("nominal_frequency_hz") is None:
             shared.append("nominal_frequency_hz")
+    elif not _is_number(nominal_hz) or float(nominal_hz) <= 0.0:
+        raise ValueError(f"nominal_hz must be a finite number > 0, got {nominal_hz!r}.")
+    else:
+        nominal_hz = float(nominal_hz)
     if grid.get("freq_response_sustain_s") is None:
         shared.append("frequency_response_sustain_s")
     assumed = shared_figures_note(shared)

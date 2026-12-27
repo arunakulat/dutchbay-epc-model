@@ -51,6 +51,8 @@ Index table; a matrix is accepted when ``CR <= 0.10``.
 
 from __future__ import annotations
 
+import math
+import numbers
 from pathlib import Path
 from typing import Any, Dict, Mapping, Optional, Sequence, Tuple
 
@@ -129,7 +131,19 @@ def normalise_criterion(
         raise ValueError(
             f"direction must be one of {_VALID_DIRECTIONS!r}, got {direction!r}"
         )
-    if high == low:
+    if (
+        isinstance(low, bool)
+        or not isinstance(low, numbers.Real)
+        or not math.isfinite(float(low))
+        or isinstance(high, bool)
+        or not isinstance(high, numbers.Real)
+        or not math.isfinite(float(high))
+    ):
+        raise ValueError(
+            f"normalisation breakpoints must be finite real numbers (not bool), "
+            f"got low={low!r}, high={high!r}"
+        )
+    if float(high) == float(low):
         raise ValueError(
             f"normalisation breakpoints must differ (low={low}, high={high})"
         )
@@ -174,14 +188,23 @@ def ahp_priority_vector(
     Raises:
         ValueError: if ``matrix`` is not square 2-D, not positive, or has no RI entry.
     """
-    a = np.asarray(matrix, dtype="float64")
+    raw_arr = np.asarray(matrix)
+    if raw_arr.dtype == np.bool_:
+        raise ValueError("pairwise-comparison matrix must not have boolean dtype")
+    a = np.asarray(raw_arr, dtype="float64")
     if a.ndim != 2 or a.shape[0] != a.shape[1]:
         raise ValueError(f"pairwise matrix must be square 2-D, got shape {a.shape}")
     n = a.shape[0]
     if n == 0:
         raise ValueError("pairwise matrix must be non-empty")
-    if not np.all(a > 0):
-        raise ValueError("pairwise-comparison entries must all be positive")
+    if not np.all(np.isfinite(a)) or not np.all(a > 0):
+        raise ValueError("pairwise-comparison entries must all be finite and positive")
+    if not np.allclose(np.diag(a), 1.0, rtol=1e-6, atol=1e-6):
+        raise ValueError("pairwise-comparison matrix diagonal entries must equal 1.0")
+    if not np.allclose(a * a.T, 1.0, rtol=1e-3, atol=1e-3):
+        raise ValueError(
+            "pairwise-comparison matrix must be reciprocal (a_ji == 1 / a_ij)"
+        )
     if n not in SAATY_RANDOM_INDEX:
         raise ValueError(
             f"no Saaty Random Index for n={n}; supported n in "
@@ -247,6 +270,14 @@ def weighted_linear_combination(
             )
     acc = np.zeros(shape, dtype="float64")
     for w, r in zip(weights, stack, strict=True):
+        if (
+            isinstance(w, bool)
+            or not isinstance(w, numbers.Real)
+            or not math.isfinite(float(w))
+        ):
+            raise ValueError(
+                f"weight must be a finite real number (not bool), got {w!r}"
+            )
         acc = acc + float(w) * r
     return acc.astype("float32")
 

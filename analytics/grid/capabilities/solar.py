@@ -52,6 +52,7 @@ stay byte-identical (KPI-neutral). Where an input is missing/ill-formed the plug
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from typing import Any, Mapping
 
@@ -264,10 +265,17 @@ def screen_solar_capability(
     # ``pf_capability`` (a tighter inverter Q-envelope) overrides it when declared.
     pf_capability = grid_tech_block.get("pf_capability")
     pf_cap = pf_required
-    if _is_number(pf_capability):
+    if pf_capability is not None:
+        if not _is_number(pf_capability):
+            raise ValueError(
+                f"solar grid.pf_capability must be a finite number in (0, 1], got {pf_capability!r}."
+            )
         pf_cap_candidate = abs(_coerce_float(pf_capability))
-        if 0.0 < pf_cap_candidate <= 1.0:
-            pf_cap = pf_cap_candidate
+        if not (0.0 < pf_cap_candidate <= 1.0):
+            raise ValueError(
+                f"solar grid.pf_capability magnitude must be in (0, 1], got {pf_capability!r}."
+            )
+        pf_cap = pf_cap_candidate
 
     # Reactive figures at the AC export rating (P ≈ AC rating at unity-ish export). The
     # DEMAND is Q at the required pf; the AVAILABLE headroom is Q at the inverter pf.
@@ -308,8 +316,13 @@ def _coerce_float(value: Any) -> float:
 
 
 def _is_number(value: Any) -> bool:
-    """True for a real int/float (never a bool)."""
-    return isinstance(value, (int, float)) and not isinstance(value, bool)
+    """True for a finite real int/float (never a bool)."""
+    return (
+        isinstance(value, (int, float))
+        and not isinstance(value, bool)
+        and type(value).__name__ != "bool_"
+        and math.isfinite(float(value))
+    )
 
 
 def _is_positive_number(value: Any) -> bool:

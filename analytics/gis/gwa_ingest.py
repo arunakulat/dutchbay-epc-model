@@ -31,7 +31,9 @@ import numpy as np
 from analytics.gis.geotiff_export import (
     DEFAULT_CRS,
     BBox,
+    _is_geographic_crs,
     _require_rasterio,
+    _validate_bbox,
     append_manifest,
     build_manifest_entry,
     write_geotiff,
@@ -102,32 +104,47 @@ def _clip_reproject(
     from rasterio.warp import Resampling, reproject, transform_bounds
     from rasterio.windows import from_bounds as window_from_bounds
 
-    west, south, east, north = bbox
-    if west >= east or south >= north:
-        raise ValueError(
-            f"bbox must be (west, south, east, north) with west<east and south<north, "
-            f"got {bbox!r}"
-        )
+    west, south, east, north = _validate_bbox(bbox)
 
     with rasterio.open(source_path) as src:
         src_crs = src.crs
+        if src_crs is None:
+            raise ValueError(
+                f"GWA GeoTIFF {source_path} has no CRS; an explicit raster CRS is required"
+            )
         target = CRS.from_string(dst_crs)
-        reprojecting = src_crs is not None and src_crs != target
+        reprojecting = src_crs != target
 
         if not reprojecting:
-            # Same CRS: a plain pixel-aligned window read is exact and cheap.
+            # Same CRS: require positive overlap with the source tile before reading.
+            b = src.bounds
+            if max(west, b.left) >= min(east, b.right) or max(south, b.bottom) >= min(
+                north, b.top
+            ):
+                raise ValueError(
+                    f"requested bbox {bbox!r} does not overlap GWA raster extent "
+                    f"{(b.left, b.bottom, b.right, b.top)!r}"
+                )
             window = window_from_bounds(
                 west, south, east, north, transform=src.transform
             )
             arr = src.read(1, window=window, boundless=True, fill_value=float("nan"))
             win_transform = src.window_transform(window)
             rows, cols = arr.shape
-            s_w, s_n = win_transform * (0, 0)
-            s_e, s_s = win_transform * (cols, rows)
+            s_w, s_n = win_transform @ (0, 0)
+            s_e, s_s = win_transform @ (cols, rows)
             out = np.asarray(arr, dtype="float32")
             return out, (float(s_w), float(s_s), float(s_e), float(s_n))
 
-        # Differing CRS: warp the source pixels into the target CRS, then crop to bbox.
+        # Differing CRS: verify the requested bbox actually overlaps the warped source tile.
+        full_tgt_bounds = transform_bounds(src_crs, target, *src.bounds)
+        if max(west, full_tgt_bounds[0]) >= min(east, full_tgt_bounds[2]) or max(
+            south, full_tgt_bounds[1]
+        ) >= min(north, full_tgt_bounds[3]):
+            raise ValueError(
+                f"requested bbox {bbox!r} in {dst_crs} does not overlap warped GWA "
+                f"extent {full_tgt_bounds!r}"
+            )
         # Read the source window covering the requested bbox (expressed in source CRS),
         # so we only warp the relevant pixels rather than the whole tile.
         src_bounds = transform_bounds(target, src_crs, west, south, east, north)
@@ -146,6 +163,10 @@ def _clip_reproject(
         t_s = max(south, tgt_bounds[1])
         t_e = min(east, tgt_bounds[2])
         t_n = min(north, tgt_bounds[3])
+        if t_w >= t_e or t_s >= t_n:
+            raise ValueError(
+                f"requested bbox {bbox!r} in {dst_crs} produced a degenerate warped window"
+            )
         src_rows, src_cols = src_arr.shape
         # Preserve the source pixel count so the warp keeps the native resolution.
         dst_cols = max(1, src_cols)
@@ -228,13 +249,7 @@ def run_gwa_ingest(gwa_cfg: Mapping[str, Any]) -> Dict[str, Any]:
             defaults for the site geometry or the source files).
     """
     crs = str(gwa_cfg.get("crs", DEFAULT_CRS))
-    bbox_raw = gwa_cfg["bbox"]
-    bbox: BBox = (
-        float(bbox_raw[0]),
-        float(bbox_raw[1]),
-        float(bbox_raw[2]),
-        float(bbox_raw[3]),
-    )
+    bbox = _validate_bbox(gwa_cfg["bbox"])
     out_dir = Path(gwa_cfg["out_dir"])
     manifest_path = gwa_cfg["manifest_path"]
     manifest_name = str(gwa_cfg.get("manifest_name", "DutchBay/GIS/gwa_250m_reference"))
@@ -265,10 +280,15 @@ def run_gwa_ingest(gwa_cfg: Mapping[str, Any]) -> Dict[str, Any]:
         layer_summ[name] = result
         layer_prov[variable] = result["provenance"]
 
+    manifest_res = (
+        _metres_to_deg(GWA_RESOLUTION_M, bbox)
+        if _is_geographic_crs(crs)
+        else GWA_RESOLUTION_M
+    )
     entry = build_manifest_entry(
         name=manifest_name,
         bbox=bbox,
-        resolution_deg=_metres_to_deg(GWA_RESOLUTION_M, bbox),
+        resolution_deg=manifest_res,
         variables=tuple(variables),
         paths=paths,
         provenance={

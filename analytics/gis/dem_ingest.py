@@ -156,25 +156,43 @@ def slope_aspect_hillshade(
         clockwise from north (the downslope-facing direction). Hillshade is the standard
         Lambertian shaded relief.
     """
+    for param_name, param_val, must_be_pos in (
+        ("dx", dx, True),
+        ("dy", dy, True),
+        ("z_factor", z_factor, True),
+        ("sun_azimuth_deg", sun_azimuth_deg, False),
+        ("sun_altitude_deg", sun_altitude_deg, False),
+    ):
+        if (
+            _is_bool_scalar(param_val)
+            or not isinstance(param_val, numbers.Real)
+            or not math.isfinite(float(param_val))
+            or (must_be_pos and float(param_val) <= 0.0)
+        ):
+            raise ValueError(
+                f"{param_name} must be a {'positive ' if must_be_pos else ''}finite real "
+                f"number (not bool), got {param_val!r}"
+            )
     z = np.asarray(elevation, dtype="float64") * float(z_factor)
     if z.ndim != 2:
         raise ValueError(f"expected a 2-D elevation grid, got shape {z.shape}")
 
-    dz_dx, dz_dy = _horn_gradients(z, dx, dy)
+    dz_dx, dz_dy = _horn_gradients(z, float(dx), float(dy))
 
     grad = np.hypot(dz_dx, dz_dy)
     slope_rad = np.arctan(grad)
     slope_deg = np.degrees(slope_rad)
 
-    # Aspect: compass bearing (deg clockwise from north) the slope faces. GDAL convention:
-    # aspect = 90 - atan2(dz_dy, -dz_dx), wrapped to [0, 360); a flat cell -> -1.
-    aspect = np.mod(90.0 - np.degrees(np.arctan2(dz_dy, -dz_dx)), 360.0)
+    # Aspect: compass bearing (deg clockwise from north) the slope faces. _horn_gradients
+    # defines dz_dy positive northward, whereas GDAL's atan2(dz_dy_south, -dz_dx) convention
+    # defines dz_dy positive southward (-dz_dy): aspect = 90 - atan2(-dz_dy, -dz_dx) mod 360.
+    aspect = np.mod(90.0 - np.degrees(np.arctan2(-dz_dy, -dz_dx)), 360.0)
     aspect = np.where(grad == 0.0, -1.0, aspect)
 
     # Standard Lambertian hillshade (GDAL formula), clamped to 0-255.
-    zenith_rad = math.radians(90.0 - sun_altitude_deg)
-    azimuth_rad = math.radians(360.0 - sun_azimuth_deg + 90.0)
-    aspect_rad = np.arctan2(dz_dy, -dz_dx)
+    zenith_rad = math.radians(90.0 - float(sun_altitude_deg))
+    azimuth_rad = math.radians(360.0 - float(sun_azimuth_deg) + 90.0)
+    aspect_rad = np.arctan2(-dz_dy, -dz_dx)
     shaded = math.cos(zenith_rad) * np.cos(slope_rad) + math.sin(zenith_rad) * np.sin(
         slope_rad
     ) * np.cos(azimuth_rad - aspect_rad)
@@ -301,8 +319,8 @@ def load_dem(
                     )
                 win_transform = src.window_transform(window)
                 nrows, ncols = raw_arr.shape
-                w, n = win_transform * (0, 0)
-                e, s = win_transform * (ncols, nrows)
+                w, n = win_transform @ (0, 0)
+                e, s = win_transform @ (ncols, nrows)
                 out_bbox = _validate_finite_bbox(
                     (w, s, e, n), field="clipped DEM bounds"
                 )
@@ -332,8 +350,8 @@ def load_dem(
                 dst_nodata=float("nan"),
                 resampling=Resampling.bilinear,
             )
-            w, n = full_dst_transform * (0, 0)
-            e, s = full_dst_transform * (dst_cols_i, dst_rows_i)
+            w, n = full_dst_transform @ (0, 0)
+            e, s = full_dst_transform @ (dst_cols_i, dst_rows_i)
             return (
                 dst_arr,
                 _validate_finite_bbox((w, s, e, n), field="warped DEM bounds"),

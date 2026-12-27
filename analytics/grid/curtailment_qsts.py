@@ -817,7 +817,8 @@ def split_curtailment(
         hours_total=len(gen),
         method="opendss_qsts",
         reason=(
-            f"QSTS over {len(gen)} timestep(s) @ {step_h:g} h against feeder "
+            f"QSTS over {len(gen)} timestep(s) @ {step_h:g} h "
+            f"({len(gen) * step_h:g} elapsed h) against feeder "
             f"'{feeder_source}': gross {gross_energy:.3f} MWh; curtailed "
             f"{curtailed_total:.3f} = deemed-paid {deemed_paid:.3f} (grid-instructed → PAID "
             f"as deemed energy, KPI-neutral) + self-shed {self_pre_bess:.3f}; BESS absorbed "
@@ -828,6 +829,8 @@ def split_curtailment(
             "Advisory QSTS curtailment split — deemed-paid is grid-instructed (paid as "
             "deemed energy, does NOT haircut revenue); self-curtailed is the physical "
             "export-cap loss AFTER BESS recovery (the sole future KPI-mover, wired by D6b). "
+            f"Legacy hours_total/hours_self_curtailed fields record timestep counts (@ {step_h:g} h/step; "
+            f"elapsed_hours = {len(gen) * step_h:g} h). "
             "NOT the utility-accepted hosting-capacity study."
         ),
     )
@@ -1267,17 +1270,18 @@ def run_qsts_curtailment(
                 )
         step_hours = verified_runtime.timestep_hours
     else:
-        configured_step = (
-            qsts.get("timestep_hours") if chronological_bess is not None else None
-        )
+        configured_step = qsts.get("timestep_hours")
         if configured_step is not None:
             step_hours = _require_positive(configured_step, "grid.qsts.timestep_hours")
             if (
                 timestep_hours is not None
-                and _require_positive(timestep_hours, "timestep_hours") != step_hours
+                and abs(
+                    _require_positive(timestep_hours, "timestep_hours") - step_hours
+                )
+                > _MWH_TOL
             ):
                 raise ValueError(
-                    "timestep_hours conflicts with configured chronological timestep."
+                    "timestep_hours conflicts with configured grid.qsts.timestep_hours."
                 )
         else:
             step_hours = _require_positive(

@@ -158,6 +158,16 @@ def build_setback_zone(
     from shapely.geometry import GeometryCollection
     from shapely.ops import unary_union
 
+    if (
+        _is_bool_scalar(setback_distance)
+        or not isinstance(setback_distance, numbers.Real)
+        or not math.isfinite(float(setback_distance))
+        or float(setback_distance) < 0.0
+    ):
+        raise ValueError(
+            f"setback_distance must be a finite non-negative number (not bool), "
+            f"got {setback_distance!r}"
+        )
     if not features:
         return GeometryCollection()
     buffered = [
@@ -190,7 +200,18 @@ def build_exclusion_geometry(
     pieces: List[Any] = []
     for cls_name, spec in (setbacks or {}).items():
         feats = spec.get("features", [])
-        dist = float(spec.get("distance", 0.0))
+        raw_dist = spec.get("distance", 0.0)
+        if (
+            _is_bool_scalar(raw_dist)
+            or not isinstance(raw_dist, numbers.Real)
+            or not math.isfinite(float(raw_dist))
+            or float(raw_dist) < 0.0
+        ):
+            raise ValueError(
+                f"setback class {cls_name!r} distance must be a finite non-negative "
+                f"number (not bool), got {raw_dist!r}"
+            )
+        dist = float(raw_dist)
         zone = build_setback_zone(feats, dist)
         if not zone.is_empty:
             pieces.append(zone)
@@ -369,6 +390,16 @@ def build_buildable_mask(
         same shape as the slope grid; ``diagnostics`` records per-constraint excluded-cell
         counts and the resulting buildable fraction for provenance/audit.
     """
+    if (
+        _is_bool_scalar(slope_max)
+        or not isinstance(slope_max, numbers.Real)
+        or not math.isfinite(float(slope_max))
+        or float(slope_max) < 0.0
+    ):
+        raise ValueError(
+            f"slope_max must be a finite non-negative degree threshold (not bool), "
+            f"got {slope_max!r}"
+        )
     bbox = _validate_finite_bbox(bbox)
     slope_arr = _load_slope_array(slope, expected_bbox=bbox, expected_crs=crs)
     shape = slope_arr.shape
@@ -481,7 +512,18 @@ def run_exclusion_mask(cfg: Mapping[str, Any]) -> Dict[str, Any]:
         raise KeyError("exclusion mask config needs 'slope_path' or 'slope_array'")
 
     bbox = _validate_finite_bbox(cfg["bbox"])
-    slope_max = float(cfg["slope_max"])
+    raw_slope_max = cfg["slope_max"]
+    if (
+        _is_bool_scalar(raw_slope_max)
+        or not isinstance(raw_slope_max, numbers.Real)
+        or not math.isfinite(float(raw_slope_max))
+        or float(raw_slope_max) < 0.0
+    ):
+        raise ValueError(
+            f"slope_max must be a finite non-negative degree threshold (not bool), "
+            f"got {raw_slope_max!r}"
+        )
+    slope_max = float(raw_slope_max)
     out_path = Path(cfg["out_path"])
     manifest_path = cfg["manifest_path"]
 

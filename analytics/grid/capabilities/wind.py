@@ -99,6 +99,20 @@ class WindConverterSpec:
     rated_mva: float
     q_max_mvar: float
 
+    def __post_init__(self) -> None:
+        if not isinstance(self.is_full_converter, bool):
+            raise ValueError(
+                f"WindConverterSpec.is_full_converter must be bool, got {self.is_full_converter!r}."
+            )
+        if not _is_finite_number(self.rated_mva) or float(self.rated_mva) < 0.0:
+            raise ValueError(
+                f"WindConverterSpec.rated_mva must be a finite number >= 0, got {self.rated_mva!r}."
+            )
+        if not _is_finite_number(self.q_max_mvar) or float(self.q_max_mvar) < 0.0:
+            raise ValueError(
+                f"WindConverterSpec.q_max_mvar must be a finite number >= 0, got {self.q_max_mvar!r}."
+            )
+
 
 def resolve_wind_converter_spec(grid: Mapping[str, Any]) -> WindConverterSpec:
     """Parse the wind converter descriptor from a per-tech ``grid`` block (pure Python).
@@ -156,7 +170,12 @@ def _resolve_q_max_mvar(
     """Resolve the ±Q reactive rating (Mvar) at RATED active power (strict, pure Python)."""
     cap = grid.get("reactive_capability")
     if isinstance(cap, Mapping) and "max_q_mvar" in cap:
-        q_max = abs(float(cap["max_q_mvar"]))
+        raw_q = cap["max_q_mvar"]
+        if not _is_finite_number(raw_q):
+            raise ValueError(
+                f"wind reactive_capability.max_q_mvar must be a finite number > 0, got {raw_q!r}."
+            )
+        q_max = abs(float(raw_q))
         if q_max <= 0.0:
             raise ValueError(
                 f"wind reactive_capability.max_q_mvar must be > 0, got {cap['max_q_mvar']!r}."
@@ -168,11 +187,13 @@ def _resolve_q_max_mvar(
         isinstance(pf_range, Sequence)
         and not isinstance(pf_range, (str, bytes))
         and len(pf_range) == 2
+        and all(_is_finite_number(v) for v in pf_range)
     ):
+        pf0, pf1 = float(pf_range[0]), float(pf_range[1])
         # The BINDING reactive rating is the tighter (smaller |pf|) endpoint — the pf the
         # plant must hold demands the most Mvar there.
-        pf_binding = min(abs(float(pf_range[0])), abs(float(pf_range[1])))
-        if pf_binding <= 0.0 or pf_binding > 1.0:
+        pf_binding = min(abs(pf0), abs(pf1))
+        if not (0.0 < pf_binding <= 1.0):
             raise ValueError(
                 f"wind turbine.pf_range endpoints must have magnitude in (0, 1], got "
                 f"{pf_range!r}."
@@ -206,6 +227,8 @@ def q_capability_mvar_at_p(spec: WindConverterSpec, p_mw: float) -> float:
     Returns:
         The ±Q magnitude (Mvar) available at that operating point (>= 0).
     """
+    if not _is_finite_number(p_mw):
+        raise ValueError(f"p_mw must be a finite real number, got {p_mw!r}.")
     rated = spec.rated_mva
     frac = 0.0 if rated <= 0.0 else max(0.0, min(1.0, abs(float(p_mw)) / rated))
     if spec.is_full_converter:
@@ -256,11 +279,18 @@ def build_wind_pq_envelope(
     Raises:
         ValueError: if ``pf_required`` is not a power-factor magnitude in (0, 1].
     """
-    if not (0.0 < float(pf_required) <= 1.0):
+    if not _is_finite_number(pf_required) or not (0.0 < float(pf_required) <= 1.0):
         raise ValueError(
             f"pf_required must be a power-factor magnitude in (0, 1], got {pf_required!r}."
         )
-    qp_ratio = pf_to_qp_ratio(pf_required)
+    if (
+        isinstance(p_steps, bool)
+        or type(p_steps).__name__ == "bool_"
+        or not isinstance(p_steps, int)
+        or p_steps < 1
+    ):
+        raise ValueError(f"p_steps must be a positive integer, got {p_steps!r}.")
+    qp_ratio = pf_to_qp_ratio(float(pf_required))
     steps = max(2, int(p_steps))
     points: list[WindPQEnvelopePoint] = []
     for i in range(steps):
@@ -295,6 +325,7 @@ def _binding_pf_magnitude(grid: Mapping[str, Any]) -> tuple[float, float, float]
         not isinstance(pf_range, Sequence)
         or isinstance(pf_range, (str, bytes))
         or len(pf_range) != 2
+        or not all(_is_finite_number(v) for v in pf_range)
     ):
         raise ValueError(
             "wind capability screen requires grid.gridcode.pf_range [pf_lag, pf_lead] "
@@ -438,13 +469,19 @@ def screen_wind_capability(
     )
 
 
-def _is_positive_number(value: Any) -> TypeGuard[float]:
-    """True iff ``value`` is a real (non-bool) number strictly greater than zero."""
+def _is_finite_number(value: Any) -> TypeGuard[float]:
+    """True iff ``value`` is a finite real (non-bool) number."""
     return (
         isinstance(value, (int, float))
         and not isinstance(value, bool)
-        and float(value) > 0.0
+        and type(value).__name__ != "bool_"
+        and math.isfinite(float(value))
     )
+
+
+def _is_positive_number(value: Any) -> TypeGuard[float]:
+    """True iff ``value`` is a finite real (non-bool) number strictly greater than zero."""
+    return _is_finite_number(value) and float(value) > 0.0
 
 
 __all__ = [

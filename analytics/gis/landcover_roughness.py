@@ -315,8 +315,8 @@ def _read_landcover_geotiff(
                     )
                 wt = src.window_transform(window)
                 rows, cols = raw_classes.shape
-                w, n = wt * (0, 0)
-                e, s = wt * (cols, rows)
+                w, n = wt @ (0, 0)
+                e, s = wt @ (cols, rows)
                 out_bbox = _validate_finite_bbox(
                     (w, s, e, n), field="clipped land-cover bounds"
                 )
@@ -355,8 +355,8 @@ def _read_landcover_geotiff(
                 dst_nodata=nodata_sentinel,
                 resampling=Resampling.nearest,
             )
-            w, n = full_dst_transform * (0, 0)
-            e, s = full_dst_transform * (dst_cols_i, dst_rows_i)
+            w, n = full_dst_transform @ (0, 0)
+            e, s = full_dst_transform @ (dst_cols_i, dst_rows_i)
             out_bbox = _validate_finite_bbox(
                 (w, s, e, n), field="warped land-cover bounds"
             )

@@ -75,6 +75,7 @@ from analytics.grid.capabilities.wind import (
     resolve_wind_converter_spec,
 )
 from analytics.grid.reactive_screen import pf_to_qp_ratio
+from analytics.grid.short_circuit import _closed_form_fault_level_mva
 
 #: The technology classes this aggregator can dispatch to a per-tech plug-in. Keyed on the
 #: shared classifiers (:mod:`finance.tech_types` / the wind/solar/bess plug-ins), so the
@@ -91,6 +92,7 @@ def _is_number(value: Any) -> TypeGuard[int | float]:
     return (
         isinstance(value, (int, float))
         and not isinstance(value, bool)
+        and type(value).__name__ != "bool_"
         and math.isfinite(float(value))
     )
 
@@ -329,13 +331,21 @@ def _solar_pf_capability(resource: Mapping[str, Any]) -> float:
 
     Prefers an explicit ``pf_capability`` (the inverter Q-envelope); otherwise the binding
     (tighter) endpoint of the grid-code ``gridcode.pf_range`` — a PV plant is typically
-    specified to deliver exactly the code pf. Strict (CESSPIT) when neither is present.
+    specified to deliver exactly the code pf. Strict (CESSPIT) when neither is present or
+    when an explicit ``pf_capability`` is malformed or out of ``(0, 1]``.
     """
     pf_capability = resource.get("pf_capability")
-    if _is_number(pf_capability):
+    if pf_capability is not None:
+        if not _is_number(pf_capability):
+            raise ValueError(
+                f"solar resource pf_capability must be a finite number in (0, 1], got {pf_capability!r}."
+            )
         pf = abs(float(pf_capability))
-        if 0.0 < pf <= 1.0:
-            return pf
+        if not (0.0 < pf <= 1.0):
+            raise ValueError(
+                f"solar resource pf_capability magnitude must be in (0, 1], got {pf_capability!r}."
+            )
+        return pf
     pf_binding, _, _ = _binding_pf_range(resource)
     return pf_binding
 
@@ -416,6 +426,18 @@ def resource_contribution(
     Raises:
         ValueError: on an unrecognised tech or any strict per-tech input failure (CESSPIT).
     """
+    if not _is_number(p_fraction):
+        raise ValueError(
+            f"p_fraction must be a finite real number, got {p_fraction!r}."
+        )
+    if reference_year is not None and (
+        isinstance(reference_year, bool)
+        or type(reference_year).__name__ == "bool_"
+        or not isinstance(reference_year, int)
+    ):
+        raise ValueError(
+            f"reference_year must be an integer or None, got {reference_year!r}."
+        )
     frac = max(0.0, min(1.0, float(p_fraction)))
     tech = _resource_tech(resource)  # guaranteed one of wind | solar | bess
     if tech == _WIND_TECH:
@@ -527,13 +549,31 @@ def aggregate_poc_capability(
             "with a 'resources' list) — the hybrid POC and its resource fleet."
         )
 
+    if not _is_number(p_fraction):
+        raise ValueError(
+            f"p_fraction must be a finite real number, got {p_fraction!r}."
+        )
+    if reference_year is not None and (
+        isinstance(reference_year, bool)
+        or type(reference_year).__name__ == "bool_"
+        or not isinstance(reference_year, int)
+    ):
+        raise ValueError(
+            f"reference_year must be an integer or None, got {reference_year!r}."
+        )
+    scr_weak_below = _require_positive(scr_weak_below, "scr_weak_below")
+    scr_strong_above = _require_positive(scr_strong_above, "scr_strong_above")
+    if scr_strong_above <= scr_weak_below:
+        raise ValueError(
+            "scr_strong_above must be > scr_weak_below, "
+            f"got ({scr_weak_below!r}, {scr_strong_above!r})."
+        )
     poc_kv = _require_positive(grid.get("poc_voltage_kv"), "grid.poc_voltage_kv")
     source_fault_mva = _require_positive(
         grid.get("source_fault_level_mva"), "grid.source_fault_level_mva"
     )
     pf_binding, pf_min, pf_max = _binding_pf_range(grid)
     frac = max(0.0, min(1.0, float(p_fraction)))
-
     resources = _iter_resources(grid)
     require_explicit_mw = any("rated_mw" in r for r in resources)
     contributions: list[ResourceReactiveContribution] = []
@@ -561,7 +601,36 @@ def aggregate_poc_capability(
             f"denominator); got {total_ibr_mva!r} — check the resource ratings."
         )
     resource_fault_mva = sum(c.fault_mva_contribution for c in contributions)
-    aggregate_fault_level_mva = source_fault_mva + resource_fault_mva
+    upstream_fault_mva = source_fault_mva + resource_fault_mva
+    raw_conn_x = grid.get("connection_x_ohm")
+    raw_conn_r = grid.get("connection_r_ohm")
+    if raw_conn_x is not None or raw_conn_r is not None:
+        conn_r = (
+            0.0
+            if raw_conn_r is None
+            else _require_nonneg_conn(raw_conn_r, "grid.connection_r_ohm")
+        )
+        conn_x = (
+            0.0
+            if raw_conn_x is None
+            else _require_nonneg_conn(raw_conn_x, "grid.connection_x_ohm")
+        )
+        raw_rx = grid.get("source_rx", 0.0)
+        src_rx = (
+            0.0 if raw_rx is None else _require_nonneg_conn(raw_rx, "grid.source_rx")
+        )
+        if conn_r > 0.0 or conn_x > 0.0:
+            aggregate_fault_level_mva = _closed_form_fault_level_mva(
+                poc_voltage_kv=poc_kv,
+                source_fault_level_mva=upstream_fault_mva,
+                source_rx=src_rx,
+                connection_r_ohm=conn_r,
+                connection_x_ohm=conn_x,
+            )
+        else:
+            aggregate_fault_level_mva = upstream_fault_mva
+    else:
+        aggregate_fault_level_mva = upstream_fault_mva
     composite_scr = aggregate_fault_level_mva / total_ibr_mva
     band = grid_scr_band(
         composite_scr, weak_below=scr_weak_below, strong_above=scr_strong_above
@@ -624,6 +693,14 @@ def aggregate_poc_capability(
         total_rated_mw=total_rated_mw,
         active_power_basis=active_power_basis,
     )
+
+
+def _require_nonneg_conn(value: Any, field: str) -> float:
+    if not _is_number(value) or float(value) < 0.0:
+        raise ValueError(
+            f"hybrid POC aggregation requires {field} to be a finite number >= 0, got {value!r}."
+        )
+    return float(value)
 
 
 def _tech_summary(contributions: Sequence[ResourceReactiveContribution]) -> str:

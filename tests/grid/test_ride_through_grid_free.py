@@ -392,9 +392,9 @@ def test_lvrt_verdict_none_when_recovery_unknown() -> None:
 
 
 def test_lvrt_verdict_none_when_trip_status_unknown_but_recovered() -> None:
-    """Trip-status unknown (None) with a good recovery is still a pass (no trip seen)."""
+    """Trip-status unknown (None) refuses to certify a pass off unreadable protection state."""
     ev = LvrtEvidence(min_voltage_pu=0.30, recovered_voltage_pu=0.99, ibr_tripped=None)
-    assert lvrt_rode_through(ev, _env()) is True
+    assert lvrt_rode_through(ev, _env()) is None
 
 
 def test_lvrt_verdict_respects_recovery_margin() -> None:
@@ -567,9 +567,9 @@ def test_hvrt_verdict_respects_settle_margin() -> None:
 
 
 def test_hvrt_verdict_none_when_trip_unknown_but_settled() -> None:
-    """Trip-status unknown (None) with a good settle is still a pass (no trip seen)."""
+    """Trip-status unknown (None) refuses to certify a pass off unreadable protection state."""
     ev = HvrtEvidence(max_voltage_pu=1.18, settled_voltage_pu=1.02, ibr_tripped=None)
-    assert hvrt_rode_through(ev, _env()) is True
+    assert hvrt_rode_through(ev, _env()) is None
 
 
 # ---- HVRT dynamic reducer (_hvrt_dynamic_verdict): PURE, grid-free -----------
