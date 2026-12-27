@@ -58,6 +58,11 @@ from typing import Any, Dict, Mapping, Optional, Sequence, Tuple
 
 import numpy as np
 
+from analytics.analysis_ranges import (
+    load_analysis_ranges_defaults,
+    resolve_mcdm_suitability_ranges,
+    validate_cr_threshold,
+)
 from analytics.gis.geotiff_export import (
     DEFAULT_CRS,
     BBox,
@@ -74,8 +79,8 @@ from analytics.gis.geotiff_export import (
 SAATY_RANDOM_INDEX: Dict[int, float] = {
     1: 0.00,
     2: 0.00,
-    3: 0.58,
-    4: 0.90,
+    3: 0.58,  # arch01: Saaty (1980) AHP random consistency index RI(n)
+    4: 0.90,  # arch01: Saaty (1980) AHP random consistency index RI(n)
     5: 1.12,
     6: 1.24,
     7: 1.32,
@@ -84,9 +89,11 @@ SAATY_RANDOM_INDEX: Dict[int, float] = {
     10: 1.49,
 }
 
-#: Saaty's acceptance threshold for the Consistency Ratio: matrices with ``CR <= 0.10`` are
-#: deemed acceptably consistent; above it the pairwise judgements should be revised.
-CR_ACCEPTANCE_THRESHOLD = 0.10
+#: Saaty's acceptance threshold for the Consistency Ratio: matrices with ``CR <= threshold``
+#: are deemed acceptably consistent; above it the pairwise judgements should be revised.
+CR_ACCEPTANCE_THRESHOLD: float = (
+    load_analysis_ranges_defaults().mcdm_suitability.cr_acceptance_threshold
+)
 
 #: Allowed per-criterion directions of preference.
 BENEFIT = "benefit"  # higher raw value -> more suitable (e.g. wind speed)
@@ -315,6 +322,17 @@ def apply_exclusion_veto(
     return out.astype("float32")
 
 
+def _resolve_cr_threshold(
+    cr_threshold: Optional[float], scenario: Optional[Mapping[str, Any]]
+) -> float:
+    """Resolve AHP CR acceptance threshold from kwarg, scenario override, or defaults."""
+    if cr_threshold is not None:
+        return validate_cr_threshold(cr_threshold, source="cr_threshold")
+    if scenario is not None:
+        return resolve_mcdm_suitability_ranges(scenario).cr_acceptance_threshold
+    return CR_ACCEPTANCE_THRESHOLD
+
+
 def build_suitability_surface(
     criteria: Mapping[str, np.ndarray],
     directions: Mapping[str, str],
@@ -323,6 +341,9 @@ def build_suitability_surface(
     criterion_order: Sequence[str],
     exclusion_mask: Optional[np.ndarray] = None,
     excluded_value: bool = True,
+    *,
+    cr_threshold: Optional[float] = None,
+    scenario: Optional[Mapping[str, Any]] = None,
 ) -> Dict[str, Any]:
     """End-to-end GIS-MCDM: normalise -> AHP-weight -> WLC -> exclusion veto.
 
@@ -381,6 +402,8 @@ def build_suitability_surface(
         [weights[name] for name in order],
     )
 
+    threshold = _resolve_cr_threshold(cr_threshold, scenario)
+
     if exclusion_mask is not None:
         suitability = apply_exclusion_veto(
             suitability, exclusion_mask, excluded_value=excluded_value
@@ -392,7 +415,7 @@ def build_suitability_surface(
         "consistency_ratio": cr,
         "consistency_index": ci,
         "lambda_max": lam,
-        "consistency_ok": cr <= CR_ACCEPTANCE_THRESHOLD,
+        "consistency_ok": cr <= threshold,
         "normalised": normalised,
         "criterion_order": order,
     }
@@ -411,6 +434,9 @@ def export_suitability_surface(
     crs: str = DEFAULT_CRS,
     manifest_path: Optional[str | Path] = None,
     manifest_name: str = "DutchBay/GIS/suitability",
+    *,
+    cr_threshold: Optional[float] = None,
+    scenario: Optional[Mapping[str, Any]] = None,
 ) -> Dict[str, Any]:
     """Compute the MCDM suitability surface and export a provenance-stamped GeoTIFF.
 
@@ -426,13 +452,16 @@ def export_suitability_surface(
         crs: CRS for the export (default EPSG:4326).
         manifest_path: If given, append/refresh a manifest entry.
         manifest_name: Dataset name for the manifest entry.
+        cr_threshold: Optional AHP consistency-ratio threshold override in ``(0, 1]``.
+        scenario: Optional scenario mapping with ``analysis_ranges.mcdm_suitability``.
 
     Returns:
         The :func:`build_suitability_surface` result dict augmented with
         ``suitability_path``, ``bbox``, ``crs``, ``consistency_warning`` (a message string
-        when ``CR > 0.10``, else ``None``) and, if written, ``manifest_path``. The raster
+        when ``CR > threshold``, else ``None``) and, if written, ``manifest_path``. The raster
         arrays (``suitability`` and ``normalised``) remain available to the caller.
     """
+    threshold = _resolve_cr_threshold(cr_threshold, scenario)
     result = build_suitability_surface(
         criteria=criteria,
         directions=directions,
@@ -441,14 +470,15 @@ def export_suitability_surface(
         criterion_order=criterion_order,
         exclusion_mask=exclusion_mask,
         excluded_value=excluded_value,
+        cr_threshold=threshold,
     )
 
     cr = result["consistency_ratio"]
     consistency_warning: Optional[str] = None
-    if cr > CR_ACCEPTANCE_THRESHOLD:
+    if cr > threshold:
         consistency_warning = (
             f"AHP consistency ratio CR={cr:.4f} exceeds Saaty's "
-            f"{CR_ACCEPTANCE_THRESHOLD:.2f} threshold; revise the pairwise judgements "
+            f"{threshold:.2f} threshold; revise the pairwise judgements "
             "before trusting these weights."
         )
 
@@ -466,7 +496,7 @@ def export_suitability_surface(
         "ahp_consistency_ratio": f"{cr:.6f}",
         "ahp_consistency_ok": str(result["consistency_ok"]),
         "ahp_priority_method": "normalised_column_mean",
-        "cr_threshold": f"{CR_ACCEPTANCE_THRESHOLD:.2f}",
+        "cr_threshold": f"{threshold:.2f}",
         "exclusion_applied": str(exclusion_mask is not None),
         "note": (
             "KPI-neutral GIS-MCDM siting-suitability surface (AHP weights + WLC, Boolean "

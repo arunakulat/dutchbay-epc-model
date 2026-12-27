@@ -11,7 +11,14 @@ from typing import Any, Optional, Sequence, cast
 import numpy as np
 import yaml
 
+from analytics.analysis_ranges import (
+    load_analysis_ranges_defaults,
+    resolve_fx_sensitivity_ranges,
+)
+
 logger = logging.getLogger(__name__)
+
+_FX_DEFAULTS = load_analysis_ranges_defaults().fx_sensitivity
 
 VALID_TARGET_METRICS = {
     "project_irr",
@@ -41,15 +48,25 @@ class FXSensitivityConfig:
     """
 
     fx_rate_shocks: list[float] = field(
-        default_factory=lambda: [-0.10, -0.05, 0.0, 0.05, 0.10]
+        default_factory=lambda: list(_FX_DEFAULTS.fx_rate_shocks)
     )
-    hedge_ratio_values: list[float] = field(default_factory=lambda: [0.0, 0.5, 1.0])
-    spread_shocks_bps: list[float] = field(default_factory=lambda: [0.0, 50.0, 100.0])
+    hedge_ratio_values: list[float] = field(
+        default_factory=lambda: list(_FX_DEFAULTS.hedge_ratio_values)
+    )
+    spread_shocks_bps: list[float] = field(
+        default_factory=lambda: list(_FX_DEFAULTS.spread_shocks_bps)
+    )
     target_metric: str = "project_irr"
-    confidence_level: float = 0.95
+    confidence_level: float = _FX_DEFAULTS.confidence_level
 
     def __post_init__(self) -> None:
-        if not 0.0 < self.confidence_level < 1.0:
+        if (
+            isinstance(self.confidence_level, bool)
+            or type(self.confidence_level).__name__ == "bool_"
+            or not isinstance(self.confidence_level, (int, float))
+            or not math.isfinite(float(self.confidence_level))
+            or not 0.0 < float(self.confidence_level) < 1.0
+        ):
             raise ValueError("confidence_level must be between 0 and 1")
         if self.target_metric not in VALID_TARGET_METRICS:
             raise ValueError(
@@ -229,12 +246,23 @@ class FXSensitivityAnalyzer:
             raise ValueError("Either config_path or base_config_path is required")
         self.base_config_path = str(resolved)
         self.config_path = Path(resolved)
-        self.config = config or FXSensitivityConfig()
         self.base_config: dict[str, Any] = {}
         if self.config_path.exists():
             loaded = yaml.safe_load(self.config_path.read_text())
             if isinstance(loaded, dict):
                 self.base_config = loaded
+        if config is not None:
+            self.config = config
+        else:
+            ranges = resolve_fx_sensitivity_ranges(
+                self.base_config if self.base_config else None
+            )
+            self.config = FXSensitivityConfig(
+                fx_rate_shocks=list(ranges.fx_rate_shocks),
+                hedge_ratio_values=list(ranges.hedge_ratio_values),
+                spread_shocks_bps=list(ranges.spread_shocks_bps),
+                confidence_level=ranges.confidence_level,
+            )
 
     def _base_fx(self) -> float:
         """Resolve the base USD/LKR rate to anchor FX shocks.
@@ -409,38 +437,61 @@ class FXSensitivityAnalyzer:
 
     def analyze_fx_sensitivity(
         self,
-        fx_variation_pct: float = 10.0,
-        fx_steps: int = 5,
+        fx_variation_pct: Optional[float] = None,
+        fx_steps: Optional[int] = None,
         hedge_ratio_steps: Optional[list[float]] = None,
-        spread_variation_bps: float = 100.0,
-        spread_steps: int = 5,
+        spread_variation_bps: Optional[float] = None,
+        spread_steps: Optional[int] = None,
     ) -> RealFXSensitivityResult:
-        if isinstance(fx_steps, bool) or not isinstance(fx_steps, int) or fx_steps < 1:
-            raise ValueError(f"fx_steps must be an int >= 1, got {fx_steps!r}")
+        ranges = resolve_fx_sensitivity_ranges(
+            self.base_config if self.base_config else None
+        )
+        eff_fx_variation_pct = (
+            ranges.fx_variation_pct if fx_variation_pct is None else fx_variation_pct
+        )
+        eff_fx_steps = ranges.fx_steps if fx_steps is None else fx_steps
+        eff_spread_variation_bps = (
+            ranges.spread_variation_bps
+            if spread_variation_bps is None
+            else spread_variation_bps
+        )
+        eff_spread_steps = ranges.spread_steps if spread_steps is None else spread_steps
         if (
-            isinstance(spread_steps, bool)
-            or not isinstance(spread_steps, int)
-            or spread_steps < 1
+            isinstance(eff_fx_steps, bool)
+            or type(eff_fx_steps).__name__ == "bool_"
+            or not isinstance(eff_fx_steps, int)
+            or eff_fx_steps < 1
         ):
-            raise ValueError(f"spread_steps must be an int >= 1, got {spread_steps!r}")
+            raise ValueError(f"fx_steps must be an int >= 1, got {eff_fx_steps!r}")
         if (
-            isinstance(fx_variation_pct, bool)
-            or not isinstance(fx_variation_pct, (int, float))
+            isinstance(eff_spread_steps, bool)
+            or type(eff_spread_steps).__name__ == "bool_"
+            or not isinstance(eff_spread_steps, int)
+            or eff_spread_steps < 1
+        ):
+            raise ValueError(
+                f"spread_steps must be an int >= 1, got {eff_spread_steps!r}"
+            )
+        if (
+            isinstance(eff_fx_variation_pct, bool)
+            or type(eff_fx_variation_pct).__name__ == "bool_"
+            or not isinstance(eff_fx_variation_pct, (int, float))
             or not (
-                math.isfinite(float(fx_variation_pct))
-                and float(fx_variation_pct) >= 0.0
+                math.isfinite(float(eff_fx_variation_pct))
+                and float(eff_fx_variation_pct) >= 0.0
             )
         ):
             raise ValueError(
-                f"fx_variation_pct must be finite and >= 0, got {fx_variation_pct!r}"
+                f"fx_variation_pct must be finite and >= 0, got {eff_fx_variation_pct!r}"
             )
         if (
-            isinstance(spread_variation_bps, bool)
-            or not isinstance(spread_variation_bps, (int, float))
-            or not math.isfinite(float(spread_variation_bps))
+            isinstance(eff_spread_variation_bps, bool)
+            or type(eff_spread_variation_bps).__name__ == "bool_"
+            or not isinstance(eff_spread_variation_bps, (int, float))
+            or not math.isfinite(float(eff_spread_variation_bps))
         ):
             raise ValueError(
-                f"spread_variation_bps must be finite, got {spread_variation_bps!r}"
+                f"spread_variation_bps must be finite, got {eff_spread_variation_bps!r}"
             )
         fx_config = self.base_config.get("fx", {})
         base_fx = self._base_fx()
@@ -461,11 +512,11 @@ class FXSensitivityAnalyzer:
         # Explicit None check (not truthiness): YAML `hedge_ratio: null` resolves to 0.0.
         base_hedge = 0.0 if raw_hedge is None else float(raw_hedge)
         base_spread = 0.0 if raw_spread is None else float(raw_spread)
-        if spread_variation_bps < 0.0:
+        if eff_spread_variation_bps < 0.0:
             # Mirror run()'s named pre-check so a negative variation fails loud HERE with
             # the offending argument named, not deep in the engine's >= 0 gate.
             raise ValueError(
-                f"spread_variation_bps must be >= 0 (got {spread_variation_bps:g}); "
+                f"spread_variation_bps must be >= 0 (got {eff_spread_variation_bps:g}); "
                 "the sweep walks upward deltas from the base fx.spread_bps and the "
                 "engine rejects negative spreads."
             )
@@ -485,9 +536,9 @@ class FXSensitivityAnalyzer:
             base_dscr,
         )
         for fx_rate in np.linspace(
-            base_fx * (1 - fx_variation_pct / 100),
-            base_fx * (1 + fx_variation_pct / 100),
-            fx_steps,
+            base_fx * (1 - eff_fx_variation_pct / 100),
+            base_fx * (1 + eff_fx_variation_pct / 100),
+            eff_fx_steps,
         ):
             out = self._run_pipeline_with_fx_params(
                 float(fx_rate), base_hedge, base_spread
@@ -511,7 +562,7 @@ class FXSensitivityAnalyzer:
         hedge_steps = (
             [float(h) for h in hedge_ratio_steps]
             if hedge_ratio_steps is not None
-            else [0.0, 0.25, 0.5, 0.75, 1.0]
+            else list(ranges.hedge_ratio_steps)
         )
         for hedge in hedge_steps:
             out = self._run_pipeline_with_fx_params(base_fx, hedge, base_spread)
@@ -545,7 +596,7 @@ class FXSensitivityAnalyzer:
                 base_hedge,
             )
         for spread in np.linspace(
-            base_spread, base_spread + spread_variation_bps, spread_steps
+            base_spread, base_spread + eff_spread_variation_bps, eff_spread_steps
         ):
             out = self._run_pipeline_with_fx_params(base_fx, ref_hedge, float(spread))
             irr, npv, equity_irr, equity_npv, dscr = self._extract_metrics(out)

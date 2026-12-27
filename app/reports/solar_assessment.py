@@ -32,23 +32,102 @@ import urllib.request
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence
 
+from analytics.analysis_ranges import (
+    SolarAssessmentRanges,
+    load_analysis_ranges_defaults,
+    resolve_solar_assessment_ranges,
+)
 from app.reports.report_config import declared_lockup_threshold
 
 #: The gearing and DSCR-target optimisations rank on equity NPV (#1456, #1522 A-3):
 #: ``optimize_parameter`` warns when a caller ranks on IRR.
 OPTIMISATION_OBJECTIVE = "equity_npv"
 
+_SOLAR_RANGES = load_analysis_ranges_defaults().solar_assessment
+
 #: Multiples of the scenario's own tariff and capex that the sweeps visit.
-TARIFF_FACTORS = (0.6, 0.8, 1.0, 1.2, 1.5, 2.0, 2.5, 3.0, 4.0)
-CAPEX_FACTORS = (0.75, 0.875, 1.0, 1.1, 1.25)
+TARIFF_FACTORS = _SOLAR_RANGES.tariff_factors
+CAPEX_FACTORS = _SOLAR_RANGES.capex_factors
 #: The breakeven search brackets, as multiples of the scenario's tariff. The second is tried
 #: when the first fails, for a scenario whose IRR is undefined at the lower bound.
-BREAKEVEN_BRACKETS = ((0.5, 6.0), (1.0, 6.0))
-GEARING_RANGE = (0.30, 0.75)
-DSCR_TARGETS = (1.05, 1.10, 1.20, 1.30, 1.40, 1.50, 1.60)
+BREAKEVEN_BRACKETS = _SOLAR_RANGES.breakeven_brackets
+GEARING_RANGE = _SOLAR_RANGES.gearing_range
+GEARING_N_STEPS = _SOLAR_RANGES.gearing_n_steps
+DSCR_TARGETS = _SOLAR_RANGES.dscr_targets
+DSCR_N_STEPS = _SOLAR_RANGES.dscr_n_steps
 #: Regional map window: half-width and grid step in degrees around the site.
-MAP_HALF_WIDTH_DEG = 1.5
-MAP_STEP_DEG = 0.5
+MAP_HALF_WIDTH_DEG = _SOLAR_RANGES.map_half_width_deg
+MAP_STEP_DEG = _SOLAR_RANGES.map_step_deg
+
+
+def _effective_solar_ranges(cfg: Optional[Mapping[str, Any]]) -> SolarAssessmentRanges:
+    """Resolve solar assessment sweep ranges from scenario ``analysis_ranges`` or module globals."""
+    defaults = SolarAssessmentRanges(
+        tariff_factors=tuple(TARIFF_FACTORS),
+        capex_factors=tuple(CAPEX_FACTORS),
+        breakeven_brackets=tuple(BREAKEVEN_BRACKETS),
+        gearing_range=(float(GEARING_RANGE[0]), float(GEARING_RANGE[1])),
+        gearing_n_steps=int(GEARING_N_STEPS),
+        dscr_targets=tuple(DSCR_TARGETS),
+        dscr_n_steps=int(DSCR_N_STEPS),
+        map_half_width_deg=float(MAP_HALF_WIDTH_DEG),
+        map_step_deg=float(MAP_STEP_DEG),
+    )
+    if not isinstance(cfg, Mapping) or cfg.get("analysis_ranges") is None:
+        return defaults
+    resolved = resolve_solar_assessment_ranges(cfg)
+    raw_ar = cfg.get("analysis_ranges")
+    raw_solar = raw_ar.get("solar_assessment") if isinstance(raw_ar, Mapping) else None
+    if not isinstance(raw_solar, Mapping):
+        return defaults
+    return SolarAssessmentRanges(
+        tariff_factors=(
+            resolved.tariff_factors
+            if "tariff_factors" in raw_solar
+            else defaults.tariff_factors
+        ),
+        capex_factors=(
+            resolved.capex_factors
+            if "capex_factors" in raw_solar
+            else defaults.capex_factors
+        ),
+        breakeven_brackets=(
+            resolved.breakeven_brackets
+            if "breakeven_brackets" in raw_solar
+            else defaults.breakeven_brackets
+        ),
+        gearing_range=(
+            resolved.gearing_range
+            if "gearing_range" in raw_solar
+            else defaults.gearing_range
+        ),
+        gearing_n_steps=(
+            resolved.gearing_n_steps
+            if "gearing_n_steps" in raw_solar
+            else defaults.gearing_n_steps
+        ),
+        dscr_targets=(
+            resolved.dscr_targets
+            if "dscr_targets" in raw_solar
+            else defaults.dscr_targets
+        ),
+        dscr_n_steps=(
+            resolved.dscr_n_steps
+            if "dscr_n_steps" in raw_solar
+            else defaults.dscr_n_steps
+        ),
+        map_half_width_deg=(
+            resolved.map_half_width_deg
+            if "map_half_width_deg" in raw_solar
+            else defaults.map_half_width_deg
+        ),
+        map_step_deg=(
+            resolved.map_step_deg
+            if "map_step_deg" in raw_solar
+            else defaults.map_step_deg
+        ),
+    )
+
 
 _KPI_KEYS = (
     "project_irr",
@@ -281,8 +360,9 @@ def _resource(cfg: Mapping[str, Any]) -> Dict[str, Any]:
 
 def _tariff_sweep(cfg: Mapping[str, Any]) -> List[Dict[str, Any]]:
     base = scenario_tariff(cfg)
+    factors = _effective_solar_ranges(cfg).tariff_factors
     rows = []
-    for factor in TARIFF_FACTORS:
+    for factor in factors:
         k = kpis(with_tariff(cfg, base * factor))
         rows.append(
             {
@@ -321,10 +401,11 @@ def _breakevens(
                 f"Project IRR = base-case discount rate ({hurdle:.2%})",
             ),
         )
+    brackets = _effective_solar_ranges(cfg).breakeven_brackets
     out: Dict[str, Any] = {}
     for metric, target, label in targets:
         result = None
-        for lo, hi in BREAKEVEN_BRACKETS:
+        for lo, hi in brackets:
             result = solve_tariff_breakeven(
                 scenario_path,
                 metric=metric,
@@ -342,8 +423,8 @@ def _breakevens(
             "bracket": list(
                 result.bracket
                 or (
-                    tariff * BREAKEVEN_BRACKETS[-1][0],
-                    tariff * BREAKEVEN_BRACKETS[-1][1],
+                    tariff * brackets[-1][0],
+                    tariff * brackets[-1][1],
                 )
             ),
         }
@@ -352,8 +433,9 @@ def _breakevens(
 
 def _capex_sweep(cfg: Mapping[str, Any]) -> List[Dict[str, Any]]:
     capex = scenario_capex(cfg)
+    factors = _effective_solar_ranges(cfg).capex_factors
     rows = []
-    for factor in CAPEX_FACTORS:
+    for factor in factors:
         k = kpis(with_capex_factor(cfg, factor))
         rows.append(
             {
@@ -416,7 +498,9 @@ def _sensitivity(scenario_path: str, cfg: Mapping[str, Any]) -> List[Dict[str, A
 
 #: Two debt-ratio ceilings whose debt raised differs by less than this share of capex raise
 #: the same debt: the ceiling does not bind between them.
-CEILING_BIND_TOLERANCE = 1e-4
+CEILING_BIND_TOLERANCE = (
+    1e-4  # arch01: numerical tie tolerance for debt-ceiling binding comparison
+)
 
 
 def _gearing(scenario_path: str, cfg: Mapping[str, Any]) -> Dict[str, Any]:
@@ -432,6 +516,7 @@ def _gearing(scenario_path: str, cfg: Mapping[str, Any]) -> Dict[str, Any]:
 
     covenant = scenario_covenant(cfg)
     capex = scenario_capex(cfg)
+    ranges = _effective_solar_ranges(cfg)
     terms = cfg.get("Financing_Terms")
     sizing = terms.get("debt_sizing") if isinstance(terms, Mapping) else None
     # Constrain on the per-period sculpt floor (min_dscr_period), not the fold-corrected
@@ -441,10 +526,10 @@ def _gearing(scenario_path: str, cfg: Mapping[str, Any]) -> Dict[str, Any]:
         scenario_path,
         param_path="Financing_Terms.debt_ratio",
         objective_key=OPTIMISATION_OBJECTIVE,
-        lower=GEARING_RANGE[0],
-        upper=GEARING_RANGE[1],
+        lower=ranges.gearing_range[0],
+        upper=ranges.gearing_range[1],
         direction="max",
-        n_steps=10,
+        n_steps=ranges.gearing_n_steps,
         constraint_key="min_dscr_period",
         constraint_min=covenant,
     )
@@ -493,10 +578,12 @@ def _dscr_targets(cfg: Mapping[str, Any], work_dir: Path) -> Dict[str, Any]:
     from analytics.optimization_v14 import optimize_parameter
 
     capex = scenario_capex(cfg)
+    ranges = _effective_solar_ranges(cfg)
+    targets = ranges.dscr_targets
     sculpt = copy.deepcopy(dict(cfg))
     sculpt["Financing_Terms"]["debt_sizing"] = "dual_dscr"
     sweep = []
-    for target in DSCR_TARGETS:
+    for target in targets:
         c = copy.deepcopy(sculpt)
         c["Financing_Terms"]["target_dscr"] = target
         k = kpis(c)
@@ -520,10 +607,10 @@ def _dscr_targets(cfg: Mapping[str, Any], work_dir: Path) -> Dict[str, Any]:
         str(path),
         param_path="Financing_Terms.target_dscr",
         objective_key=OPTIMISATION_OBJECTIVE,
-        lower=DSCR_TARGETS[0],
-        upper=DSCR_TARGETS[-1],
+        lower=targets[0],
+        upper=targets[-1],
         direction="max",
-        n_steps=12,
+        n_steps=ranges.dscr_n_steps,
     )
     best = (
         {"target": float(opt.best.value), "obj": float(opt.best.objective)}
@@ -538,6 +625,7 @@ def _dscr_targets(cfg: Mapping[str, Any], work_dir: Path) -> Dict[str, Any]:
         "best": best,
         "lockup_covenant": lockups[0] if lockups else None,
         "lockup_declared": lockup_declared,
+        "targets": list(targets),
     }
 
 
@@ -611,12 +699,14 @@ def make_location_map(
     charts: Path,
     *,
     fetch: Callable[[float, float], float] = _nasa_power_annual_ghi,
+    scenario: Optional[Mapping[str, Any]] = None,
 ) -> Path:
     """Map regional annual GHI around the site and write the grid as a GeoTIFF.
 
-    The grid is NASA POWER's all-sky climatology at ``MAP_STEP_DEG`` spacing within
-    ``MAP_HALF_WIDTH_DEG`` of the site. Raises when the source is unreachable, so the
-    caller lists the map as not drawn.
+    The grid is NASA POWER's all-sky climatology at ``map_step_deg`` spacing within
+    ``map_half_width_deg`` of the site (resolved from ``scenario`` when provided, else
+    ``MAP_STEP_DEG`` / ``MAP_HALF_WIDTH_DEG``). Raises when the source is unreachable,
+    so the caller lists the map as not drawn.
     """
     import matplotlib
 
@@ -626,11 +716,14 @@ def make_location_map(
 
     from analytics.gis.geotiff_export import write_geotiff
 
-    n = int(round(2 * MAP_HALF_WIDTH_DEG / MAP_STEP_DEG)) + 1
-    lats = lat - MAP_HALF_WIDTH_DEG + MAP_STEP_DEG * np.arange(n)
-    lons = lon - MAP_HALF_WIDTH_DEG + MAP_STEP_DEG * np.arange(n)
+    ranges = _effective_solar_ranges(scenario)
+    half_width = ranges.map_half_width_deg
+    step_deg = ranges.map_step_deg
+    n = int(round(2 * half_width / step_deg)) + 1
+    lats = lat - half_width + step_deg * np.arange(n)
+    lons = lon - half_width + step_deg * np.arange(n)
     grid = np.array([[fetch(float(la), float(lo)) for lo in lons] for la in lats])
-    half = MAP_STEP_DEG / 2
+    half = step_deg / 2
     bbox = (lons[0] - half, lats[0] - half, lons[-1] + half, lats[-1] + half)
     write_geotiff(
         grid[::-1, :].astype("float32"),
@@ -661,7 +754,12 @@ def make_location_map(
         fontsize=8,
         color="#1f3a5f",
     )
-    fig.colorbar(im, ax=ax, fraction=0.04, pad=0.02).set_label("Annual GHI (kWh/m2/yr)")
+    fig.colorbar(
+        im,
+        ax=ax,
+        fraction=0.04,  # arch01: matplotlib colorbar width fraction
+        pad=0.02,
+    ).set_label("Annual GHI (kWh/m2/yr)")
     ax.set_xlabel("Longitude (deg)")
     ax.set_ylabel("Latitude (deg)")
     out = charts / "00_location_map.png"
@@ -679,7 +777,7 @@ def make_site_context_map(lat: float, lon: float, charts: Path) -> Path:
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
 
-    half = 0.018  # about 2 km either side
+    half = 0.018  # arch01: matplotlib basemap viewport half-width (~2 km in degrees)
     fig, ax = plt.subplots(figsize=(6.0, 6.0))
     ax.set_xlim(lon - half, lon + half)
     ax.set_ylim(lat - half, lat + half)
@@ -704,22 +802,33 @@ def make_site_context_map(lat: float, lon: float, charts: Path) -> Path:
     return out
 
 
-def make_maps(R: Dict[str, Any], charts: Path) -> Dict[str, Path]:
+def make_maps(
+    R: Dict[str, Any],
+    charts: Path,
+    *,
+    scenario: Optional[Mapping[str, Any]] = None,
+) -> Dict[str, Path]:
     """Draw the maps the resource step allows; list each one that cannot be drawn."""
     resource = R.get("resource")
     if not resource:
         return {}
     maps: Dict[str, Path] = {}
-    for key, label, fn in (
-        ("location", "Regional GHI map", make_location_map),
-        ("context", "Site imagery map", make_site_context_map),
-    ):
-        try:
-            maps[key] = fn(resource["latitude"], resource["longitude"], charts)
-        except Exception as exc:
-            R["not_run"].append(
-                {"analysis": label, "reason": f"{type(exc).__name__}: {exc}"}
-            )
+    try:
+        maps["location"] = make_location_map(
+            resource["latitude"], resource["longitude"], charts, scenario=scenario
+        )
+    except Exception as exc:
+        R["not_run"].append(
+            {"analysis": "Regional GHI map", "reason": f"{type(exc).__name__}: {exc}"}
+        )
+    try:
+        maps["context"] = make_site_context_map(
+            resource["latitude"], resource["longitude"], charts
+        )
+    except Exception as exc:
+        R["not_run"].append(
+            {"analysis": "Site imagery map", "reason": f"{type(exc).__name__}: {exc}"}
+        )
     return maps
 
 
@@ -750,7 +859,7 @@ def make_charts(R: Mapping[str, Any], charts: Path) -> Dict[str, Path]:
         {
             "font.size": 9,
             "axes.grid": True,
-            "grid.alpha": 0.3,
+            "grid.alpha": 0.3,  # arch01: matplotlib chart grid alpha
             "axes.spines.top": False,
             "axes.spines.right": False,
         }
@@ -919,7 +1028,7 @@ def make_charts(R: Mapping[str, Any], charts: Path) -> Dict[str, Path]:
 UNDEFINED = "undefined"
 
 
-def fmt_pct(x: Any, dp: int = 1) -> str:
+def fmt_pct(x: Any, dp: int = 1) -> str:  # arch01: default display decimal places
     value = _number(x)
     return UNDEFINED if value is None else f"{value * 100:.{dp}f}%"
 
@@ -936,7 +1045,7 @@ def fmt_x(x: Any) -> str:
     return UNDEFINED if value is None else f"{value:.2f}x"
 
 
-def fmt_num(x: Any, dp: int = 2) -> str:
+def fmt_num(x: Any, dp: int = 2) -> str:  # arch01: default display decimal places
     value = _number(x)
     return UNDEFINED if value is None else f"{value:,.{dp}f}"
 
@@ -981,10 +1090,14 @@ def dscr_target_caption(dscr: Mapping[str, Any]) -> str:
         return "No DSCR target in the sweep gives a defined equity NPV optimum."
     target = float(best["target"])
     text = f"Best target on equity NPV: {target:.2f}x ({fmt_usd_m(best['obj'])})."
-    edges = (DSCR_TARGETS[0], DSCR_TARGETS[-1])
+    targets = dscr.get("targets")
+    if targets:
+        edges = (float(targets[0]), float(targets[-1]))
+    else:
+        edges = (DSCR_TARGETS[0], DSCR_TARGETS[-1])
     if any(math.isclose(target, e) for e in edges):
         text += (
-            f" It sits at the edge of the {DSCR_TARGETS[0]:.2f}x-{DSCR_TARGETS[-1]:.2f}x "
+            f" It sits at the edge of the {edges[0]:.2f}x-{edges[1]:.2f}x "
             "sweep, so the sweep does not bracket an optimum."
         )
     lockup = _number(dscr.get("lockup_covenant"))

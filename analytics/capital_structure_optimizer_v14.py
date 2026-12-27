@@ -60,6 +60,10 @@ from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 import numpy as np
 
+from analytics.analysis_ranges import (
+    load_scenario_mapping,
+    resolve_capital_structure_optimizer_ranges,
+)
 from analytics.contracts_v14 import (
     CapitalStructureOptimizationResult,
     CapitalStructurePoint,
@@ -312,9 +316,9 @@ def optimize_debt_mix(
     objective_key: str = DEFAULT_OBJECTIVE_KEY,
     direction: str = "max",
     constraints: Optional[Sequence[CovenantConstraint]] = None,
-    lkr_bounds: Tuple[float, float] = (0.0, 1.0),
-    dfi_bounds: Tuple[float, float] = (0.0, 1.0),
-    n_steps: int = 6,
+    lkr_bounds: Optional[Tuple[float, float]] = None,
+    dfi_bounds: Optional[Tuple[float, float]] = None,
+    n_steps: Optional[int] = None,
     base_overrides: Optional[Mapping[str, Any]] = None,
 ) -> CapitalStructureOptimizationResult:
     """Optimize the debt tranche MIX (lkr/usd/dfi split) under covenant constraints.
@@ -356,10 +360,30 @@ def optimize_debt_mix(
     """
     if direction not in _DIRECTIONS:
         raise ValueError(f"direction must be one of {_DIRECTIONS}, got {direction!r}")
-    if n_steps < 2:
-        raise ValueError(f"n_steps must be >= 2, got {n_steps}")
-    for name, (lo, hi) in (("lkr_bounds", lkr_bounds), ("dfi_bounds", dfi_bounds)):
-        if not (math.isfinite(lo) and math.isfinite(hi)):
+    ranges = resolve_capital_structure_optimizer_ranges(
+        load_scenario_mapping(config_path)
+    )
+    eff_lkr_bounds = ranges.lkr_bounds if lkr_bounds is None else lkr_bounds
+    eff_dfi_bounds = ranges.dfi_bounds if dfi_bounds is None else dfi_bounds
+    eff_n_steps = ranges.debt_mix_n_steps if n_steps is None else n_steps
+    if (
+        isinstance(eff_n_steps, bool)
+        or type(eff_n_steps).__name__ == "bool_"
+        or not isinstance(eff_n_steps, int)
+        or eff_n_steps < 2
+    ):
+        raise ValueError(f"n_steps must be >= 2, got {eff_n_steps!r}")
+    for name, (lo, hi) in (
+        ("lkr_bounds", eff_lkr_bounds),
+        ("dfi_bounds", eff_dfi_bounds),
+    ):
+        if (
+            isinstance(lo, bool)
+            or isinstance(hi, bool)
+            or type(lo).__name__ == "bool_"
+            or type(hi).__name__ == "bool_"
+            or not (math.isfinite(float(lo)) and math.isfinite(float(hi)))
+        ):
             raise ValueError(f"{name} must be finite, got ({lo!r}, {hi!r})")
         if not 0.0 <= lo <= hi <= 1.0:
             raise ValueError(
@@ -371,8 +395,8 @@ def optimize_debt_mix(
     base = dict(base_overrides or {})
 
     curve: List[CapitalStructurePoint] = []
-    for lkr in np.linspace(lkr_bounds[0], lkr_bounds[1], n_steps):
-        for dfi in np.linspace(dfi_bounds[0], dfi_bounds[1], n_steps):
+    for lkr in np.linspace(eff_lkr_bounds[0], eff_lkr_bounds[1], eff_n_steps):
+        for dfi in np.linspace(eff_dfi_bounds[0], eff_dfi_bounds[1], eff_n_steps):
             lkr_f = float(lkr)
             dfi_f = float(dfi)
             usd_f = 1.0 - lkr_f - dfi_f
@@ -426,8 +450,8 @@ def optimize_capex_contingency(
     objective_key: str = DEFAULT_OBJECTIVE_KEY,
     direction: str = "max",
     constraints: Optional[Sequence[CovenantConstraint]] = None,
-    contingency_bounds: Tuple[float, float] = (0.0, 0.20),
-    n_steps: int = 11,
+    contingency_bounds: Optional[Tuple[float, float]] = None,
+    n_steps: Optional[int] = None,
     base_overrides: Optional[Mapping[str, Any]] = None,
 ) -> CapitalStructureOptimizationResult:
     """Optimize the capex CONTINGENCY fraction under covenant constraints.
@@ -470,8 +494,20 @@ def optimize_capex_contingency(
     """
     if direction not in _DIRECTIONS:
         raise ValueError(f"direction must be one of {_DIRECTIONS}, got {direction!r}")
-    if isinstance(n_steps, bool) or not isinstance(n_steps, int) or n_steps < 2:
-        raise ValueError(f"n_steps must be an int >= 2, got {n_steps!r}")
+    ranges = resolve_capital_structure_optimizer_ranges(
+        load_scenario_mapping(config_path)
+    )
+    eff_bounds = (
+        ranges.contingency_bounds if contingency_bounds is None else contingency_bounds
+    )
+    eff_n_steps = ranges.contingency_n_steps if n_steps is None else n_steps
+    if (
+        isinstance(eff_n_steps, bool)
+        or type(eff_n_steps).__name__ == "bool_"
+        or not isinstance(eff_n_steps, int)
+        or eff_n_steps < 2
+    ):
+        raise ValueError(f"n_steps must be an int >= 2, got {eff_n_steps!r}")
     if (
         isinstance(base_capex_usd, bool)
         or type(base_capex_usd).__name__ == "bool_"
@@ -481,7 +517,7 @@ def optimize_capex_contingency(
         raise ValueError(
             f"base_capex_usd must be finite non-boolean and > 0, got {base_capex_usd!r}"
         )
-    lo, hi = contingency_bounds
+    lo, hi = eff_bounds
     if (
         isinstance(lo, bool)
         or isinstance(hi, bool)
@@ -500,7 +536,7 @@ def optimize_capex_contingency(
     base = dict(base_overrides or {})
 
     curve: List[CapitalStructurePoint] = []
-    for frac in np.linspace(lo, hi, n_steps):
+    for frac in np.linspace(lo, hi, eff_n_steps):
         frac_f = float(frac)
         total = base_capex_usd * (1.0 + frac_f)
         overrides = {_CAPEX_TOTAL_PATH: total}

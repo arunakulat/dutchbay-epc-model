@@ -41,6 +41,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple, Union
 
+from analytics.analysis_ranges import (
+    load_analysis_ranges_defaults,
+    resolve_capital_structure_section_ranges,
+)
 from app.reports.report_model import (
     CapitalStructureBlock,
     CapitalStructureCandidate,
@@ -83,54 +87,148 @@ class _Covenant:
     source: str
 
 
+_DEFAULT_SECTION_RANGES = load_analysis_ranges_defaults().capital_structure_section
+
+
 @dataclass(frozen=True)
 class CapitalStructureSettings:
     """The search lattice: analysis settings, not site inputs (``lender_report.capital_structure``)."""
 
     enabled: bool = False
-    lkr_bounds: Tuple[float, float] = (0.0, 0.6)
-    dfi_bounds: Tuple[float, float] = (0.0, 0.4)
-    mix_steps: int = 6
-    contingency_bounds: Tuple[float, float] = (0.0, 0.20)
-    contingency_steps: int = 11
-    gearing_bounds: Tuple[float, float] = (0.30, 0.80)
-    gearing_steps: int = 11
+    lkr_bounds: Tuple[float, float] = _DEFAULT_SECTION_RANGES.lkr_bounds
+    dfi_bounds: Tuple[float, float] = _DEFAULT_SECTION_RANGES.dfi_bounds
+    mix_steps: int = _DEFAULT_SECTION_RANGES.mix_steps
+    contingency_bounds: Tuple[float, float] = _DEFAULT_SECTION_RANGES.contingency_bounds
+    contingency_steps: int = _DEFAULT_SECTION_RANGES.contingency_steps
+    gearing_bounds: Tuple[float, float] = _DEFAULT_SECTION_RANGES.gearing_bounds
+    gearing_steps: int = _DEFAULT_SECTION_RANGES.gearing_steps
 
 
 #: Off by default (#1825: each analytics section is opt-in).
 DEFAULT_CAPITAL_STRUCTURE_SETTINGS = CapitalStructureSettings()
 
 
+def _is_bool_like(value: Any) -> bool:
+    return isinstance(value, bool) or type(value).__name__ == "bool_"
+
+
 def _pair(raw: Any, name: str, default: Tuple[float, float]) -> Tuple[float, float]:
     if raw is None:
         return default
+    if isinstance(raw, (str, bytes, bytearray)) or not isinstance(raw, Sequence):
+        raise ValueError(f"lender_report.capital_structure.{name} must be [low, high]")
     seq = list(raw)
     if len(seq) != 2:
         raise ValueError(f"lender_report.capital_structure.{name} must be [low, high]")
-    return float(seq[0]), float(seq[1])
+    for item in seq:
+        if (
+            _is_bool_like(item)
+            or not isinstance(item, (int, float))
+            or not math.isfinite(float(item))
+        ):
+            raise ValueError(
+                f"lender_report.capital_structure.{name} entries must be finite numbers"
+            )
+    lo, hi = float(seq[0]), float(seq[1])
+    if lo > hi:
+        raise ValueError(
+            f"lender_report.capital_structure.{name} must satisfy low <= high"
+        )
+    return lo, hi
 
 
-def settings_from_config(raw: Optional[Mapping[str, Any]]) -> CapitalStructureSettings:
+def _steps(raw: Any, name: str, default: int) -> int:
+    if raw is None:
+        return default
+    if _is_bool_like(raw) or not isinstance(raw, int) or raw < 2:
+        raise ValueError(
+            f"lender_report.capital_structure.{name} must be an integer >= 2, got {raw!r}"
+        )
+    return int(raw)
+
+
+def settings_from_config(
+    raw: Optional[Mapping[str, Any]],
+    *,
+    scenario: Optional[Mapping[str, Any]] = None,
+) -> CapitalStructureSettings:
     """Read ``lender_report.capital_structure`` from the run configuration.
 
-    ``None`` or an empty block keeps every default (switched off).
+    ``None`` or an empty block keeps every default (switched off), unless ``scenario``
+    declares ``analysis_ranges.capital_structure_section`` overrides.
     """
-    if not raw:
+    has_scenario_ranges = (
+        isinstance(scenario, Mapping) and scenario.get("analysis_ranges") is not None
+    )
+    if not raw and not has_scenario_ranges:
         return DEFAULT_CAPITAL_STRUCTURE_SETTINGS
+    base = resolve_capital_structure_section_ranges(scenario)
+    cfg = raw or {}
+    return CapitalStructureSettings(
+        enabled=bool(cfg.get("enabled", False)),
+        lkr_bounds=_pair(cfg.get("lkr_bounds"), "lkr_bounds", base.lkr_bounds),
+        dfi_bounds=_pair(cfg.get("dfi_bounds"), "dfi_bounds", base.dfi_bounds),
+        mix_steps=_steps(cfg.get("mix_steps"), "mix_steps", base.mix_steps),
+        contingency_bounds=_pair(
+            cfg.get("contingency_bounds"),
+            "contingency_bounds",
+            base.contingency_bounds,
+        ),
+        contingency_steps=_steps(
+            cfg.get("contingency_steps"), "contingency_steps", base.contingency_steps
+        ),
+        gearing_bounds=_pair(
+            cfg.get("gearing_bounds"), "gearing_bounds", base.gearing_bounds
+        ),
+        gearing_steps=_steps(
+            cfg.get("gearing_steps"), "gearing_steps", base.gearing_steps
+        ),
+    )
+
+
+def _apply_scenario_ranges(
+    settings: CapitalStructureSettings, scenario: Mapping[str, Any]
+) -> CapitalStructureSettings:
+    """Apply scenario ``analysis_ranges.capital_structure_section`` overrides to default fields."""
+    resolved = resolve_capital_structure_section_ranges(scenario)
     d = DEFAULT_CAPITAL_STRUCTURE_SETTINGS
     return CapitalStructureSettings(
-        enabled=bool(raw.get("enabled", d.enabled)),
-        lkr_bounds=_pair(raw.get("lkr_bounds"), "lkr_bounds", d.lkr_bounds),
-        dfi_bounds=_pair(raw.get("dfi_bounds"), "dfi_bounds", d.dfi_bounds),
-        mix_steps=int(raw.get("mix_steps", d.mix_steps)),
-        contingency_bounds=_pair(
-            raw.get("contingency_bounds"), "contingency_bounds", d.contingency_bounds
+        enabled=settings.enabled,
+        lkr_bounds=(
+            resolved.lkr_bounds
+            if settings.lkr_bounds == d.lkr_bounds
+            else settings.lkr_bounds
         ),
-        contingency_steps=int(raw.get("contingency_steps", d.contingency_steps)),
-        gearing_bounds=_pair(
-            raw.get("gearing_bounds"), "gearing_bounds", d.gearing_bounds
+        dfi_bounds=(
+            resolved.dfi_bounds
+            if settings.dfi_bounds == d.dfi_bounds
+            else settings.dfi_bounds
         ),
-        gearing_steps=int(raw.get("gearing_steps", d.gearing_steps)),
+        mix_steps=(
+            resolved.mix_steps
+            if settings.mix_steps == d.mix_steps
+            else settings.mix_steps
+        ),
+        contingency_bounds=(
+            resolved.contingency_bounds
+            if settings.contingency_bounds == d.contingency_bounds
+            else settings.contingency_bounds
+        ),
+        contingency_steps=(
+            resolved.contingency_steps
+            if settings.contingency_steps == d.contingency_steps
+            else settings.contingency_steps
+        ),
+        gearing_bounds=(
+            resolved.gearing_bounds
+            if settings.gearing_bounds == d.gearing_bounds
+            else settings.gearing_bounds
+        ),
+        gearing_steps=(
+            resolved.gearing_steps
+            if settings.gearing_steps == d.gearing_steps
+            else settings.gearing_steps
+        ),
     )
 
 
@@ -705,6 +803,7 @@ def build_capital_structure_section(
             "not run: switched off (lender_report.capital_structure.enabled is false; "
             "the section is opt-in, #1825)"
         )
+    settings = _apply_scenario_ranges(settings, scenario)
     constraints = _covenants(scenario)
     if isinstance(constraints, str):
         return constraints
