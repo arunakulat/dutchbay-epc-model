@@ -13,16 +13,30 @@ merely a 200 — so an accidental field rename/retype/removal is caught.
 
 from __future__ import annotations
 
-from typing import Any, Dict
+import copy
+from pathlib import Path
+from typing import Any, Dict, cast
 
+import pytest
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
+from analytics.evaluation_v14 import evaluate_with_overrides
+from analytics.yield_consistency import build_yield_consistency_certificate
 from api.pipeline_api import RunPipelineResponse
 from api.sensitivity_api import SensitivityTornadoRow
-from app.api.jobs_router import JobAccepted
+from app.api import jobs_router
+from app.api.auth import create_access_token, hash_password
+from app.api.config import load_serving_security_limits
+from app.api.jobs_router import JobAccepted, JobAuditEntry, JobAuditListResponse
 from app.api.main import API_V1_PREFIX, TokenResponse, app
 from app.api.responses import API_CONTRACT_VERSION, AnalysisResult, CaseResult
-from app.jobs.models import JobRecord
+from app.jobs.audit_ledger import LEDGER_SCHEMA, AuditingJobStore, JobAuditLedger
+from app.jobs.models import JobProgress, JobRecord, JobState, utc_now_iso
+from app.jobs.store import InMemoryJobStore
+from app.reports.feasibility_contract_projection_emit import (
+    build_feasibility_contract_projection,
+)
 
 client = TestClient(app)
 
@@ -88,6 +102,27 @@ def test_job_accepted_public_field_set_is_frozen() -> None:
         "state",
         "status_url",
         "events_url",
+    }
+
+
+def test_job_audit_public_field_sets_are_frozen() -> None:
+    assert set(JobAuditEntry.model_fields) == {
+        "ledger_schema",
+        "job_id",
+        "owner",
+        "state",
+        "created_at",
+        "finished_at",
+        "error",
+        "result_sha256",
+        "run_manifest_sha256",
+        "artifact_paths",
+    }
+    assert JobAuditEntry.model_fields["ledger_schema"].alias == "schema"
+    assert set(JobAuditListResponse.model_fields) == {
+        "entries",
+        "count",
+        "limit",
     }
 
 
@@ -198,6 +233,8 @@ def test_public_endpoints_are_routed_under_v1() -> None:
         ("POST", f"{API_V1_PREFIX}/run-pipeline"),
         ("POST", f"{API_V1_PREFIX}/sensitivity/run-tornado/"),
         ("POST", f"{API_V1_PREFIX}/jobs"),
+        ("GET", f"{API_V1_PREFIX}/jobs/audit"),
+        ("GET", f"{API_V1_PREFIX}/jobs/audit/some-id"),
         ("GET", f"{API_V1_PREFIX}/jobs/some-id"),
     ):
         resp = client.request(method, path, json={} if method == "POST" else None)
@@ -285,3 +322,352 @@ def test_openapi_case_response_is_typed_caseresult() -> None:
     assert ref.endswith("/CaseResult"), ref
     props = schema["components"]["schemas"]["CaseResult"]["properties"]
     assert {"status", "scenario_variant", "kpis", "contract_version"} <= set(props)
+
+
+def test_openapi_jobs_audit_routes_and_schemas_are_exposed() -> None:
+    schema = _schema()
+    paths = schema["paths"]
+    assert f"{API_V1_PREFIX}/jobs/audit" in paths
+    assert f"{API_V1_PREFIX}/jobs/audit/{{job_id}}" in paths
+    list_ref = paths[f"{API_V1_PREFIX}/jobs/audit"]["get"]["responses"]["200"][
+        "content"
+    ]["application/json"]["schema"]["$ref"]
+    assert list_ref.endswith("/JobAuditListResponse"), list_ref
+    entry_ref = paths[f"{API_V1_PREFIX}/jobs/audit/{{job_id}}"]["get"]["responses"][
+        "200"
+    ]["content"]["application/json"]["schema"]["$ref"]
+    assert entry_ref.endswith("/JobAuditEntry"), entry_ref
+    entry_props = schema["components"]["schemas"]["JobAuditEntry"]["properties"]
+    assert {
+        "schema",
+        "job_id",
+        "owner",
+        "state",
+        "created_at",
+        "finished_at",
+        "result_sha256",
+        "run_manifest_sha256",
+    } <= set(entry_props)
+
+
+def test_jobs_audit_two_tenant_post_ttl_isolation_contract(
+    tmp_path: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    secret = "contract-audit-test-signing-secret-0123456789abcdef"
+    monkeypatch.delenv("DUTCHBAY_ENV", raising=False)
+    monkeypatch.delenv("DUTCHBAY_JWT_ISSUER", raising=False)
+    monkeypatch.delenv("DUTCHBAY_JWT_AUDIENCE", raising=False)
+    monkeypatch.setenv("DUTCHBAY_JWT_SECRET", secret)
+    monkeypatch.setenv(
+        "DUTCHBAY_API_USERS",
+        f"alice:{hash_password('pw-a')},bob:{hash_password('pw-b')}",
+    )
+    ledger_path = tmp_path / "contract_audit.jsonl"
+    monkeypatch.setenv("DUTCHBAY_JOBS_AUDIT_LOG", str(ledger_path))
+
+    # Write Alice's terminal record to the ledger via AuditingJobStore, then replace
+    # the live store with an empty one to model post-TTL Redis expiry.
+    writer_store = AuditingJobStore(InMemoryJobStore(), JobAuditLedger(ledger_path))
+    alice_job = JobRecord(
+        job_id="alice-post-ttl-1",
+        owner="alice",
+        state=JobState.QUEUED,
+        progress=JobProgress(step=0, total_steps=4, message="Queued"),
+        created_at="2026-12-27T00:00:00Z",
+        updated_at="2026-12-27T00:00:00Z",
+    )
+    writer_store.create(alice_job)
+    writer_store.update(
+        "alice-post-ttl-1",
+        state=JobState.SUCCEEDED,
+        result={"run_manifest": {"config_sha256": "deadbeef1234"}},
+    )
+
+    app.dependency_overrides[jobs_router.get_store] = lambda: InMemoryJobStore()
+    try:
+        alice_hdr = {
+            "Authorization": f"Bearer {create_access_token('alice', secret=secret)}"
+        }
+        bob_hdr = {
+            "Authorization": f"Bearer {create_access_token('bob', secret=secret)}"
+        }
+        # Expired from live store -> 404 on /v1/jobs/{id}
+        assert (
+            client.get(
+                f"{API_V1_PREFIX}/jobs/alice-post-ttl-1", headers=alice_hdr
+            ).status_code
+            == 404
+        )
+        # Alice reads her post-TTL entry + manifest SHA-256
+        alice_item = client.get(
+            f"{API_V1_PREFIX}/jobs/audit/alice-post-ttl-1", headers=alice_hdr
+        )
+        assert alice_item.status_code == 200
+        assert alice_item.json()["schema"] == LEDGER_SCHEMA
+        assert alice_item.json()["run_manifest_sha256"] == "deadbeef1234"
+        # Bob receives 404 on Alice's job_id and 0 leaked items on GET /v1/jobs/audit
+        assert (
+            client.get(
+                f"{API_V1_PREFIX}/jobs/audit/alice-post-ttl-1", headers=bob_hdr
+            ).status_code
+            == 404
+        )
+        bob_list = client.get(f"{API_V1_PREFIX}/jobs/audit", headers=bob_hdr)
+        assert bob_list.status_code == 200
+        assert bob_list.json()["entries"] == []
+        assert bob_list.json()["count"] == 0
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_jobs_http_lifecycle_quota_and_artifacts_contract(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    secret = "contract-jobs-lifecycle-secret-0123456789abcdef"
+    monkeypatch.delenv("DUTCHBAY_ENV", raising=False)
+    monkeypatch.delenv("DUTCHBAY_JWT_ISSUER", raising=False)
+    monkeypatch.delenv("DUTCHBAY_JWT_AUDIENCE", raising=False)
+    monkeypatch.setenv("DUTCHBAY_JWT_SECRET", secret)
+    monkeypatch.setenv(
+        "DUTCHBAY_API_USERS",
+        f"alice:{hash_password('pw-a')},bob:{hash_password('pw-b')}",
+    )
+    monkeypatch.setenv("DUTCHBAY_MAX_ACTIVE_JOBS_PER_SUBJECT", "2")
+    monkeypatch.setattr(jobs_router, "JOBS_BACKEND", "memory")
+    monkeypatch.setattr(jobs_router, "run_wind_job", lambda *_a, **_kw: None)
+    monkeypatch.setattr(jobs_router, "run_analysis_job", lambda *_a, **_kw: None)
+
+    wind_payload = {
+        "inputs": {
+            "scenario_variant": "lendercase",
+            "site_name": "Dutch Bay",
+            "capacity_mw": 150.0,
+            "capacity_factor": 0.339,
+            "project_life_years": 20,
+            "ppa_price_lkr_per_kwh": 26.0,
+            "ppa_term_years": 20,
+            "capex_total_usd": 195_000_000,
+            "opex_annual_usd": 6_000_000,
+            "fx_start_lkr_per_usd": 333.79,
+        },
+        "site_lat": 8.33,
+        "site_lon": 79.76,
+        "turbine_model": "iea_reference_10mw",
+        "num_turbines": 15,
+        "hub_height_m": 119.0,
+    }
+    analysis_payload = {
+        "analysis_type": "mc",
+        "n_trials": 200,
+        "wind": {
+            **wind_payload,
+            "resource_mode": "weibull",
+            "weibull_a": 8.199,
+            "weibull_k": 2.665,
+        },
+    }
+
+    store = InMemoryJobStore()
+    alice_hdr = {
+        "Authorization": f"Bearer {create_access_token('alice', secret=secret)}"
+    }
+    bob_hdr = {"Authorization": f"Bearer {create_access_token('bob', secret=secret)}"}
+
+    app.dependency_overrides[jobs_router.get_store] = lambda: store
+    try:
+        r_wind = client.post(
+            f"{API_V1_PREFIX}/jobs", json=wind_payload, headers=alice_hdr
+        )
+        assert r_wind.status_code == 202
+        wind_body = r_wind.json()
+        assert wind_body["status_url"].endswith(
+            f"{API_V1_PREFIX}/jobs/{wind_body['job_id']}"
+        )
+        assert wind_body["events_url"].endswith(
+            f"{API_V1_PREFIX}/jobs/{wind_body['job_id']}/events"
+        )
+
+        r_ana = client.post(
+            f"{API_V1_PREFIX}/jobs/analysis", json=analysis_payload, headers=alice_hdr
+        )
+        assert r_ana.status_code == 202
+
+        # 3rd active job exceeds max_active_jobs_per_subject=2 -> 429 with Retry-After.
+        r_quota = client.post(
+            f"{API_V1_PREFIX}/jobs", json=wind_payload, headers=alice_hdr
+        )
+        assert r_quota.status_code == 429
+        assert "Retry-After" in r_quota.headers
+
+        # Fallback quota path for stores without create_with_owner_quota.
+        class _QuotaFallbackStore:
+            def __init__(self) -> None:
+                self.rows: dict[str, JobRecord] = {}
+
+            def count_active_for_owner(self, owner: str) -> int:
+                return sum(1 for r in self.rows.values() if r.owner == owner)
+
+            def create(self, record: JobRecord) -> None:
+                self.rows[record.job_id] = record
+
+            def get(self, job_id: str) -> JobRecord | None:
+                return self.rows.get(job_id)
+
+            def update(self, job_id: str, **changes: Any) -> JobRecord:
+                cur = self.rows[job_id]
+                nxt = cur.model_copy(update=changes)
+                self.rows[job_id] = nxt
+                return nxt
+
+        fallback_store = _QuotaFallbackStore()
+        limits = load_serving_security_limits()
+        now = utc_now_iso()
+        for idx in range(3):
+            rec = JobRecord(
+                job_id=f"fb-{idx}",
+                owner="alice",
+                state=JobState.QUEUED,
+                progress=JobProgress(step=0, total_steps=1, message="q"),
+                created_at=now,
+                updated_at=now,
+            )
+            if idx < 2:
+                jobs_router._create_queued_record_with_quota(
+                    fallback_store, rec, limits
+                )
+            else:
+                with pytest.raises(HTTPException) as exc_429:
+                    jobs_router._create_queued_record_with_quota(
+                        fallback_store, rec, limits
+                    )
+                assert exc_429.value.status_code == 429
+
+        # Status & SSE stream routes enforce owner isolation; finish job before SSE stream.
+        jid = wind_body["job_id"]
+        assert (
+            client.get(f"{API_V1_PREFIX}/jobs/{jid}", headers=alice_hdr).status_code
+            == 200
+        )
+        assert (
+            client.get(f"{API_V1_PREFIX}/jobs/{jid}", headers=bob_hdr).status_code
+            == 404
+        )
+        assert (
+            client.get(
+                f"{API_V1_PREFIX}/jobs/{jid}/events", headers=bob_hdr
+            ).status_code
+            == 404
+        )
+        # Non-succeeded job -> 409 on artifact endpoints.
+        assert (
+            client.get(
+                f"{API_V1_PREFIX}/jobs/{jid}/contract-projection", headers=alice_hdr
+            ).status_code
+            == 409
+        )
+
+        # Mark succeeded with real verified projection + yield certificate.
+        lender_scenario = (
+            Path(__file__).resolve().parents[2]
+            / "scenarios"
+            / "dutchbay_lendercase_2025Q4.yaml"
+        )
+        lender_res = cast(
+            dict[str, Any],
+            evaluate_with_overrides(lender_scenario, return_full_result=True),
+        )
+        eff_cfg = lender_res["scenario_result"]["config"]
+        cert = build_yield_consistency_certificate(
+            eff_cfg, config_path=lender_scenario, pipeline_result=lender_res
+        )
+        proj = build_feasibility_contract_projection(
+            lender_res, eff_cfg, yield_certificate=cert
+        )
+        proj_dict = proj.model_dump(mode="json")
+        cert_dict = cert.model_dump(mode="json")
+
+        store.update(
+            jid,
+            state=JobState.SUCCEEDED,
+            result={"contract_projection": proj_dict, "yield_consistency": cert_dict},
+        )
+        sse_resp = client.get(f"{API_V1_PREFIX}/jobs/{jid}/events", headers=alice_hdr)
+        assert sse_resp.status_code == 200
+        assert "text/event-stream" in sse_resp.headers["content-type"]
+
+        cp_ok = client.get(
+            f"{API_V1_PREFIX}/jobs/{jid}/contract-projection",
+            params={"fiscal_year_start_month": 4, "reporting_currency": "LKR"},
+            headers=alice_hdr,
+        )
+        assert cp_ok.status_code == 200
+        assert cp_ok.json()["localization"]["reporting_currency"] == "LKR"
+
+        yc_ok = client.get(
+            f"{API_V1_PREFIX}/jobs/{jid}/yield-certificate", headers=alice_hdr
+        )
+        assert yc_ok.status_code == 200
+
+        # Invalid localization spec default triggers 422 in contract-projection.
+        class _BadDefaults:
+            def model_dump(self) -> dict[str, Any]:
+                return {
+                    "fiscal_year_start_month": 99,
+                    "reporting_currency": "USD",
+                    "accounting_standard_label": "IFRS",
+                    "market_tariff_regime": "PPA",
+                }
+
+        monkeypatch.setattr(
+            jobs_router, "load_default_localization_spec", lambda: _BadDefaults()
+        )
+        assert (
+            client.get(
+                f"{API_V1_PREFIX}/jobs/{jid}/contract-projection", headers=alice_hdr
+            ).status_code
+            == 422
+        )
+
+        # Missing / tampered artifacts -> 409 / 422; no result dict -> 409.
+        store.update(jid, result=None)
+        assert (
+            client.get(
+                f"{API_V1_PREFIX}/jobs/{jid}/contract-projection", headers=alice_hdr
+            ).status_code
+            == 409
+        )
+        store.update(jid, result={"kpis": {}})
+        assert (
+            client.get(
+                f"{API_V1_PREFIX}/jobs/{jid}/contract-projection", headers=alice_hdr
+            ).status_code
+            == 409
+        )
+        assert (
+            client.get(
+                f"{API_V1_PREFIX}/jobs/{jid}/yield-certificate", headers=alice_hdr
+            ).status_code
+            == 409
+        )
+        bad_proj = copy.deepcopy(proj_dict)
+        bad_proj["kpi_headline"]["min_dscr"] = 999.0
+        bad_cert = copy.deepcopy(cert_dict)
+        bad_cert["overall_status"] = "FAILED"
+        store.update(
+            jid,
+            result={"contract_projection": bad_proj, "yield_consistency": bad_cert},
+        )
+        assert (
+            client.get(
+                f"{API_V1_PREFIX}/jobs/{jid}/contract-projection", headers=alice_hdr
+            ).status_code
+            == 422
+        )
+        assert (
+            client.get(
+                f"{API_V1_PREFIX}/jobs/{jid}/yield-certificate", headers=alice_hdr
+            ).status_code
+            == 422
+        )
+    finally:
+        app.dependency_overrides.clear()

@@ -5,6 +5,10 @@ physical_bounds:
 jobs_quota:
   max_active_jobs_per_subject: 4
   quota_retry_after_seconds: 5
+jobs_audit:
+  max_audit_ledger_bytes: 10485760
+  default_audit_read_limit: 50
+  max_audit_read_limit: 200
 login_rate_limit:
   max_failed_attempts: 5
   window_seconds: 60.0
