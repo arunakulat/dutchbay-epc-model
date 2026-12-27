@@ -127,7 +127,8 @@ def _is_number(value: Any) -> TypeGuard[float]:
     return (
         isinstance(value, (int, float))
         and not isinstance(value, bool)
-        and math.isfinite(value)
+        and type(value).__name__ != "bool_"
+        and math.isfinite(float(value))
     )
 
 
@@ -201,9 +202,7 @@ def _extremal_clearing_setpoint(rows: Any, *, longest: bool) -> float | None:
         if (
             isinstance(row, (list, tuple))
             and len(row) == 2
-            and all(
-                isinstance(v, (int, float)) and not isinstance(v, bool) for v in row
-            )
+            and all(_is_number(v) for v in row)
         ):
             setpoint, clearing = float(row[0]), float(row[1])
             if (longest and clearing > best_time) or (
@@ -290,6 +289,40 @@ class RideThroughEnvelope:
     freq_trip_hz: tuple[float, float] = _DEFAULT_FREQ_TRIP_HZ
     #: System frequency (Hz) that the frequency case is measured against (#2697).
     nominal_hz: float = NOMINAL_FREQ_HZ
+
+    def __post_init__(self) -> None:
+        for field_name, val, positive in (
+            ("lvrt_enter_pu", self.lvrt_enter_pu, True),
+            ("hvrt_enter_pu", self.hvrt_enter_pu, True),
+            ("lvrt_k_factor", self.lvrt_k_factor, False),
+            ("hvrt_k_factor", self.hvrt_k_factor, False),
+            ("ov_trip_pu", self.ov_trip_pu, True),
+            ("nominal_hz", self.nominal_hz, True),
+        ):
+            if not _is_number(val):
+                raise ValueError(
+                    f"RideThroughEnvelope.{field_name} must be a finite real number, got {val!r}."
+                )
+            if positive and float(val) <= 0.0:
+                raise ValueError(
+                    f"RideThroughEnvelope.{field_name} must be > 0, got {val!r}."
+                )
+            if not positive and float(val) < 0.0:
+                raise ValueError(
+                    f"RideThroughEnvelope.{field_name} must be >= 0, got {val!r}."
+                )
+        for tuple_name, pair in (
+            ("freq_continuous_hz", self.freq_continuous_hz),
+            ("freq_trip_hz", self.freq_trip_hz),
+        ):
+            if (
+                not isinstance(pair, (list, tuple))
+                or len(pair) != 2
+                or not all(_is_number(v) and float(v) > 0.0 for v in pair)
+            ):
+                raise ValueError(
+                    f"RideThroughEnvelope.{tuple_name} must be two finite positive Hz numbers, got {pair!r}."
+                )
 
 
 def _pcs_block(fixture_path: Path | str | None) -> tuple[Mapping[str, Any], str]:
@@ -551,7 +584,7 @@ def envelope_from_grid(grid: Mapping[str, Any]) -> RideThroughEnvelope:
 
 def _as_float(value: Any, default: float) -> float:
     """Coerce a fixture scalar to float, falling back to ``default`` when unusable."""
-    if isinstance(value, (int, float)) and not isinstance(value, bool):
+    if _is_number(value):
         return float(value)
     return default
 
@@ -743,18 +776,34 @@ def lvrt_rode_through(
         recovery_margin_pu: extra pu the recovered voltage must clear the entry threshold
             by (default 0.0 — recovery to the entry pu counts).
     """
+    if not _is_number(recovery_margin_pu) or float(recovery_margin_pu) < 0.0:
+        raise ValueError(
+            f"recovery_margin_pu must be a finite number >= 0, got {recovery_margin_pu!r}."
+        )
+    if not _is_number(envelope.lvrt_enter_pu) or float(envelope.lvrt_enter_pu) <= 0.0:
+        raise ValueError(
+            f"envelope.lvrt_enter_pu must be a finite number > 0, got {envelope.lvrt_enter_pu!r}."
+        )
+    if evidence.ibr_tripped is not None and not isinstance(evidence.ibr_tripped, bool):
+        raise ValueError(
+            f"evidence.ibr_tripped must be bool or None, got {evidence.ibr_tripped!r}."
+        )
     vmin = evidence.min_voltage_pu
     vrec = evidence.recovered_voltage_pu
-    enter = envelope.lvrt_enter_pu
+    enter = float(envelope.lvrt_enter_pu)
     # NOT-RUN: no measurable dip below the entry pu means the ride-through path was never
     # exercised, so there is nothing to certify. Return an honest None.
-    if vmin is None or vmin >= enter:
+    if vmin is None or not _is_number(vmin) or float(vmin) >= enter:
         return None
-    if vrec is None:
+    if vrec is None or not _is_number(vrec):
         return None
-    if evidence.ibr_tripped:
+    if evidence.ibr_tripped is True:
         return False
-    return bool(vrec >= enter + recovery_margin_pu)
+    if float(vrec) < enter + float(recovery_margin_pu):
+        return False
+    if evidence.ibr_tripped is None:
+        return None
+    return True
 
 
 def _lvrt_dynamic_verdict(
@@ -856,22 +905,44 @@ def hvrt_rode_through(
         settle_margin_pu: extra pu the settled voltage must clear BELOW the entry threshold
             by (default 0.0 — a settle to the entry pu counts as recovered).
     """
+    if not _is_number(settle_margin_pu) or float(settle_margin_pu) < 0.0:
+        raise ValueError(
+            f"settle_margin_pu must be a finite number >= 0, got {settle_margin_pu!r}."
+        )
+    if (
+        not _is_number(envelope.hvrt_enter_pu)
+        or not _is_number(envelope.ov_trip_pu)
+        or float(envelope.hvrt_enter_pu) <= 0.0
+        or float(envelope.ov_trip_pu) < float(envelope.hvrt_enter_pu)
+    ):
+        raise ValueError(
+            "envelope HVRT thresholds must be finite numbers with 0 < hvrt_enter_pu <= ov_trip_pu, "
+            f"got ({envelope.hvrt_enter_pu!r}, {envelope.ov_trip_pu!r})."
+        )
+    if evidence.ibr_tripped is not None and not isinstance(evidence.ibr_tripped, bool):
+        raise ValueError(
+            f"evidence.ibr_tripped must be bool or None, got {evidence.ibr_tripped!r}."
+        )
     vmax = evidence.max_voltage_pu
     vset = evidence.settled_voltage_pu
-    enter = envelope.hvrt_enter_pu
+    enter = float(envelope.hvrt_enter_pu)
     # NOT-RUN: no swell above the entry pu means the over-voltage path was never exercised.
-    if vmax is None or vmax <= enter:
+    if vmax is None or not _is_number(vmax) or float(vmax) <= enter:
         return None
-    if vset is None:
+    if vset is None or not _is_number(vset):
         return None
-    if evidence.ibr_tripped:
+    if evidence.ibr_tripped is True:
         return False
     # The peak reached the over-voltage instantaneous-trip edge: a hard disconnect breach.
-    if vmax >= envelope.ov_trip_pu:
+    if float(vmax) >= float(envelope.ov_trip_pu):
         return False
     # The bus must settle back at/below the continuous HVRT entry pu (a lingering swell is
     # a breach). A margin can DEMAND it settle strictly below the entry pu.
-    return bool(vset <= enter - settle_margin_pu)
+    if float(vset) > enter - float(settle_margin_pu):
+        return False
+    if evidence.ibr_tripped is None:
+        return None
+    return True
 
 
 def _hvrt_dynamic_verdict(
@@ -938,12 +1009,18 @@ def freq_extreme_hz(evidence: FreqEvidence, *, nominal_hz: float) -> float | Non
     Returns whichever of ``nadir_hz`` / ``zenith_hz`` deviates MORE from ``nominal_hz`` (the
     excursion the ride-through envelope must contain). ``None`` when neither is measured.
     """
+    if not _is_number(nominal_hz) or float(nominal_hz) <= 0.0:
+        raise ValueError(f"nominal_hz must be a finite number > 0, got {nominal_hz!r}.")
     nadir = evidence.nadir_hz
     zenith = evidence.zenith_hz
-    candidates = [f for f in (nadir, zenith) if f is not None]
+    if nadir is not None and not _is_number(nadir):
+        return None
+    if zenith is not None and not _is_number(zenith):
+        return None
+    candidates = [float(f) for f in (nadir, zenith) if f is not None]
     if not candidates:
         return None
-    return max(candidates, key=lambda f: abs(f - nominal_hz))
+    return max(candidates, key=lambda f: abs(f - float(nominal_hz)))
 
 
 def frequency_rode_through(
@@ -972,22 +1049,43 @@ def frequency_rode_through(
         nominal_hz: nominal system frequency (Hz) — the reference the extreme is measured
             against.
     """
-    extreme = freq_extreme_hz(evidence, nominal_hz=nominal_hz)
-    settled = evidence.settled_hz
+    if evidence.ibr_tripped is not None and not isinstance(evidence.ibr_tripped, bool):
+        raise ValueError(
+            f"evidence.ibr_tripped must be bool or None, got {evidence.ibr_tripped!r}."
+        )
     cont_lo, cont_hi = envelope.freq_continuous_hz
     trip_lo, trip_hi = envelope.freq_trip_hz
+    if (
+        not all(
+            _is_number(v) and float(v) > 0.0
+            for v in (cont_lo, cont_hi, trip_lo, trip_hi)
+        )
+        or float(cont_lo) >= float(cont_hi)
+        or float(trip_lo) > float(cont_lo)
+        or float(trip_hi) < float(cont_hi)
+    ):
+        raise ValueError(
+            "envelope frequency bands must satisfy 0 < trip_lo <= cont_lo < cont_hi <= trip_hi, "
+            f"got continuous={envelope.freq_continuous_hz!r}, trip={envelope.freq_trip_hz!r}."
+        )
+    extreme = freq_extreme_hz(evidence, nominal_hz=nominal_hz)
+    settled = evidence.settled_hz
     # NOT-RUN: the frequency never left the continuous band → the path was not exercised.
-    if extreme is None or cont_lo <= extreme <= cont_hi:
+    if extreme is None or float(cont_lo) <= extreme <= float(cont_hi):
         return None
-    if settled is None:
+    if settled is None or not _is_number(settled):
         return None
-    if evidence.ibr_tripped:
+    if evidence.ibr_tripped is True:
         return False
     # The extreme reached the instantaneous under/over-frequency trip edge → a hard breach.
-    if extreme <= trip_lo or extreme >= trip_hi:
+    if extreme <= float(trip_lo) or extreme >= float(trip_hi):
         return False
     # The frequency must settle back inside the continuous ride-through band.
-    return bool(cont_lo <= settled <= cont_hi)
+    if not (float(cont_lo) <= float(settled) <= float(cont_hi)):
+        return False
+    if evidence.ibr_tripped is None:
+        return None
+    return True
 
 
 def _frequency_dynamic_verdict(

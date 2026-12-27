@@ -81,12 +81,14 @@ _RUNTIME_KEYS = {
 }
 _PROFILE_KEYS = {"schema", "unit", "values"}
 _PACKAGE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
-_DSS_REDIRECT_RE = re.compile(
-    r"^\s*(?:redirect|compile)\s+(?:\"([^\"]+)\"|'([^']+)'|([^\s!]+))",
+_DSS_COMMAND_REF_RE = re.compile(
+    r"(?:^|[;\s])(?:redirect|compile|buscoords|latlongcoords|cd)\s+"
+    r"(?:\"([^\"]+)\"|'([^']+)'|([^\s!;]+))",
     re.IGNORECASE,
 )
 _DSS_FILE_RE = re.compile(
-    r"(?:csvfile|dblfile|sngfile|file)\s*=\s*(?:\"([^\"]+)\"|'([^']+)'|([^\s,)!]+))",
+    r"\b(?:csvfile|dblfile|sngfile|file|datapath)\s*=\s*"
+    r"(?:\"([^\"]+)\"|'([^']+)'|([^\s,)!;]+))",
     re.IGNORECASE,
 )
 _MAX_PAYLOAD_COUNT = 512
@@ -235,15 +237,70 @@ def _load_json_bytes(payload: bytes, field: str) -> Any:
         ) from exc
 
 
+def _is_allowed_host_mount_symlink(ancestor: Path) -> bool:
+    """Allow macOS /private firmlinks and direct /Users/<user>/<mount> -> /Volumes/... symlinks."""
+    try:
+        resolved = ancestor.resolve()
+    except (OSError, RuntimeError):
+        return False
+    if ancestor.parent == Path("/") and resolved == Path("/private") / ancestor.name:
+        return True
+    return (
+        ancestor.parent.parent == Path("/Users")
+        and ancestor.is_dir()
+        and resolved.parts[:2] == ("/", "Volumes")
+        and resolved != Path("/Volumes")
+    )
+
+
+def _reject_symlink_ancestors(path: Path, field: str) -> None:
+    """Reject non-system symlinked ancestors above an evidence package root."""
+    candidate = path.absolute()
+    for ancestor in (candidate, *candidate.parents):
+        if (
+            ancestor.exists()
+            and ancestor.is_symlink()
+            and not _is_allowed_host_mount_symlink(ancestor)
+        ):
+            raise QSTSEvidenceError(
+                f"{field} resolves through symlink {ancestor}; evidence payloads must be "
+                "ordinary package files."
+            )
+
+
+def _normalize_path_within_root(path: Path, root: Path, field: str) -> Path:
+    """Map ``path`` onto resolved ``root`` without resolving interior package symlinks."""
+    candidate = path.absolute()
+    try:
+        rel = candidate.relative_to(root)
+        return root.joinpath(*rel.parts)
+    except ValueError:
+        pass
+    for ancestor in candidate.parents:
+        if ancestor.is_symlink():
+            if not _is_allowed_host_mount_symlink(ancestor):
+                raise QSTSEvidenceError(
+                    f"{field} resolves through symlink {ancestor}; evidence payloads must be "
+                    "ordinary package files."
+                )
+        try:
+            resolved_ancestor = ancestor.resolve()
+        except (OSError, RuntimeError):
+            continue
+        if resolved_ancestor == root:
+            _reject_symlink_ancestors(ancestor, field)
+            rel = candidate.relative_to(ancestor)
+            return root.joinpath(*rel.parts)
+    raise QSTSEvidenceError(
+        f"{field} must resolve inside evidence package root {root}, got {path}."
+    )
+
+
 def _reject_symlink_path(path: Path, root: Path, field: str) -> None:
     """Reject a payload or any existing package-relative ancestor that is a symlink."""
 
-    try:
-        relative_parts = path.relative_to(root).parts
-    except ValueError as exc:
-        raise QSTSEvidenceError(
-            f"{field} must resolve inside evidence package root {root}, got {path}."
-        ) from exc
+    normalized = _normalize_path_within_root(path, root, field)
+    relative_parts = normalized.relative_to(root).parts
     current = root
     for part in relative_parts:
         current = current / part
@@ -331,6 +388,58 @@ def _resolve_dss_reference(current_path: str, reference: str) -> str:
     return _safe_relative_path(combined, f"DSS reference from {current_path!r}")
 
 
+def _strip_dss_comments(text: str) -> str:
+    """Strip OpenDSS ``/* ... */`` block comments and ``!`` / ``//`` line comments outside quotes."""
+    out: list[str] = []
+    i = 0
+    n = len(text)
+    in_quote: str | None = None
+    in_block = False
+    in_line = False
+    while i < n:
+        ch = text[i]
+        nxt = text[i + 1] if i + 1 < n else ""
+        if in_block:
+            if ch == "*" and nxt == "/":
+                in_block = False
+                i += 2
+                continue
+            if ch == "\n":
+                out.append("\n")
+            i += 1
+            continue
+        if in_line:
+            if ch == "\n":
+                in_line = False
+                out.append("\n")
+            i += 1
+            continue
+        if in_quote is not None:
+            if ch == in_quote:
+                in_quote = None
+            elif ch == "\n":
+                in_quote = None
+            out.append(ch)
+            i += 1
+            continue
+        if ch in ('"', "'"):
+            in_quote = ch
+            out.append(ch)
+            i += 1
+            continue
+        if ch == "/" and nxt == "*":
+            in_block = True
+            i += 2
+            continue
+        if ch == "!" or (ch == "/" and nxt == "/"):
+            in_line = True
+            i += 2 if ch == "/" else 1
+            continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
 def _validate_dss_references(
     payloads: tuple[VerifiedQSTSPayload, ...], payload_paths: set[str]
 ) -> None:
@@ -345,12 +454,11 @@ def _validate_dss_references(
             raise QSTSEvidenceError(
                 f"DSS payload {payload.relative_path!r} must be UTF-8 text."
             ) from exc
-        for raw_line in text.splitlines():
-            line = raw_line.split("!", 1)[0]
-            redirect = _DSS_REDIRECT_RE.search(line)
+        cleaned_text = _strip_dss_comments(text)
+        for line in cleaned_text.splitlines():
             references: list[str] = []
-            if redirect is not None:
-                references.append(next(group for group in redirect.groups() if group))
+            for match in _DSS_COMMAND_REF_RE.finditer(line):
+                references.append(next(group for group in match.groups() if group))
             for match in _DSS_FILE_RE.finditer(line):
                 references.append(next(group for group in match.groups() if group))
             for reference in references:
@@ -513,6 +621,7 @@ def verify_qsts_evidence_package(
                 "payload_sha256."
             )
 
+    _reject_symlink_ancestors(manifest.parent, "QSTS evidence manifest directory")
     root = manifest.parent.resolve()
     configured_master = Path(configured_master_path)
     configured_master_absolute = (
@@ -520,15 +629,18 @@ def verify_qsts_evidence_package(
         if configured_master.is_absolute()
         else (Path.cwd() / configured_master)
     ).absolute()
-    _reject_symlink_path(
+    normalized_master = _normalize_path_within_root(
         configured_master_absolute,
         root,
         "grid.qsts.feeder_model_path",
     )
+    _reject_symlink_path(
+        normalized_master,
+        root,
+        "grid.qsts.feeder_model_path",
+    )
     expected_master = root.joinpath(*PurePosixPath(master_relative_path).parts)
-    if configured_master_absolute.resolve(strict=False) != expected_master.resolve(
-        strict=False
-    ):
+    if normalized_master != expected_master:
         raise QSTSEvidenceError(
             "grid.qsts.feeder_model_path does not match the externally pinned evidence "
             f"manifest: configured={configured_master}, expected={expected_master}."

@@ -300,10 +300,30 @@ def _canonical_json(value: Mapping[str, Any]) -> bytes:
     ).encode("utf-8")
 
 
+def _is_allowed_host_mount_symlink(ancestor: Path) -> bool:
+    """Allow macOS /private firmlinks and direct /Users/<user>/<mount> -> /Volumes/... symlinks."""
+    try:
+        resolved = ancestor.resolve()
+    except (OSError, RuntimeError):
+        return False
+    if ancestor.parent == Path("/") and resolved == Path("/private") / ancestor.name:
+        return True
+    return (
+        ancestor.parent.parent == Path("/Users")
+        and ancestor.is_dir()
+        and resolved.parts[:2] == ("/", "Volumes")
+        and resolved != Path("/Volumes")
+    )
+
+
 def _reject_symlink_ancestors(path: Path, field: str) -> None:
+    """Refuse a path that is or traverses a symlinked ancestor."""
+
     candidate = path.absolute()
-    for ancestor in (candidate, *candidate.parents):
-        if ancestor.exists() and ancestor.is_symlink():
+    if candidate.is_symlink():
+        raise ValueError(f"{field} must not traverse a symlinked ancestor.")
+    for ancestor in candidate.parents:
+        if ancestor.is_symlink() and not _is_allowed_host_mount_symlink(ancestor):
             raise ValueError(f"{field} must not traverse a symlinked ancestor.")
 
 

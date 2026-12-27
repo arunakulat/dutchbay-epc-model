@@ -27,7 +27,7 @@ from __future__ import annotations
 
 import math
 from pathlib import Path
-from typing import Any, Mapping, Sequence, cast
+from typing import Any, Mapping, Sequence, TypeGuard, cast
 
 import yaml
 
@@ -107,18 +107,34 @@ def load_reactive_screen_defaults(
     return values
 
 
+def _is_finite_number(value: Any) -> TypeGuard[int | float]:
+    """True for a finite real int/float, excluding bool and numpy bool_."""
+    return (
+        isinstance(value, (int, float))
+        and not isinstance(value, bool)
+        and type(value).__name__ != "bool_"
+        and math.isfinite(float(value))
+    )
+
+
 def _series_impedance(
     poc_transformer: Mapping[str, Any] | None, collector: Mapping[str, Any] | None
 ) -> dict[str, float]:
     """The scenario's series impedances, with the governed value for each it leaves out."""
     values = load_reactive_screen_defaults()
-    for prefix, declared in (
-        ("poc_transformer", poc_transformer),
-        ("collector", collector),
+    for prefix, block_label, declared in (
+        ("poc_transformer", "poc_transformer", poc_transformer),
+        ("collector", "collector_equivalent", collector),
     ):
         for part in ("r_ohm", "x_ohm"):
             if isinstance(declared, Mapping) and part in declared:
-                values[f"{prefix}_{part}"] = float(declared[part])
+                raw_val = declared[part]
+                if not _is_finite_number(raw_val) or float(raw_val) < 0.0:
+                    raise ValueError(
+                        f"grid.{block_label}.{part} must be a finite number >= 0, "
+                        f"got {raw_val!r}."
+                    )
+                values[f"{prefix}_{part}"] = float(raw_val)
     return values
 
 
@@ -179,6 +195,10 @@ def pf_to_qp_ratio(power_factor: float) -> float:
     A pf of 0.95 → 0.3287 Mvar per MW. The sign convention (lagging/leading) is carried
     by the caller; this returns the magnitude ratio only.
     """
+    if not _is_finite_number(power_factor):
+        raise ValueError(
+            f"power_factor magnitude must be in (0, 1], got {power_factor!r}."
+        )
     pf = abs(float(power_factor))
     if pf <= 0.0 or pf > 1.0:
         raise ValueError(
@@ -198,8 +218,15 @@ def _resource_q_limits_mvar(resource: Mapping[str, Any]) -> tuple[float, float]:
     """
     cap = resource.get("reactive_capability")
     if isinstance(cap, Mapping) and "min_q_mvar" in cap and "max_q_mvar" in cap:
-        min_q = float(cap["min_q_mvar"])
-        max_q = float(cap["max_q_mvar"])
+        raw_min = cap["min_q_mvar"]
+        raw_max = cap["max_q_mvar"]
+        if not _is_finite_number(raw_min) or not _is_finite_number(raw_max):
+            raise ValueError(
+                "reactive_capability min_q_mvar and max_q_mvar must be finite numbers, "
+                f"got ({raw_min!r}, {raw_max!r})."
+            )
+        min_q = float(raw_min)
+        max_q = float(raw_max)
         if min_q > max_q:
             raise ValueError(
                 f"reactive_capability min_q_mvar ({min_q}) must be <= max_q_mvar ({max_q})."
@@ -212,8 +239,8 @@ def _resource_q_limits_mvar(resource: Mapping[str, Any]) -> tuple[float, float]:
         isinstance(pf_range, Sequence)
         and not isinstance(pf_range, (str, bytes))
         and len(pf_range) == 2
-        and isinstance(rated_mva, (int, float))
-        and not isinstance(rated_mva, bool)
+        and all(_is_finite_number(v) for v in pf_range)
+        and _is_finite_number(rated_mva)
         and float(rated_mva) > 0.0
     ):
         pf_lag, pf_lead = float(pf_range[0]), float(pf_range[1])
@@ -251,6 +278,7 @@ def _grid_voltage_window(grid: Mapping[str, Any]) -> tuple[float, float]:
             isinstance(window, Sequence)
             and not isinstance(window, (str, bytes))
             and len(window) == 2
+            and all(_is_finite_number(v) and float(v) > 0.0 for v in window)
         ):
             lo, hi = float(window[0]), float(window[1])
             if lo < hi:
@@ -276,13 +304,17 @@ def _required_pf_magnitude(grid: Mapping[str, Any]) -> tuple[float, float, float
             "grid.gridcode.pf_range [pf_lag, pf_lead] is required for the reactive screen "
             "(the grid-code power-factor envelope the plant must hold at the POC)."
         )
+    if not all(_is_finite_number(v) for v in pf_range):
+        raise ValueError(
+            f"grid.gridcode.pf_range endpoints must be finite numbers in (0, 1], got {pf_range!r}."
+        )
     pf_min, pf_max = float(pf_range[0]), float(pf_range[1])
-    # The binding pf magnitude is the smaller |pf| (the tighter reactive demand).
-    pf_required = min(abs(pf_min), abs(pf_max))
-    if pf_required <= 0.0 or pf_required > 1.0:
+    if not (0.0 < abs(pf_min) <= 1.0 and 0.0 < abs(pf_max) <= 1.0):
         raise ValueError(
             f"grid.gridcode.pf_range endpoints must have magnitude in (0, 1], got {pf_range!r}."
         )
+    # The binding pf magnitude is the smaller |pf| (the tighter reactive demand).
+    pf_required = min(abs(pf_min), abs(pf_max))
     return pf_required, pf_min, pf_max
 
 
@@ -366,16 +398,29 @@ def _build_network(  # pragma: no cover - requires [grid] extra
     b_grid = pp.create_bus(net, vn_kv=poc_kv, name="GRID")
     b_poc = pp.create_bus(net, vn_kv=poc_kv, name="POC")
 
-    collector_kv = (
-        float(collector.get("nominal_kv", poc_kv))
+    raw_coll_kv = (
+        collector.get("nominal_kv", poc_kv)
         if isinstance(collector, Mapping)
         else poc_kv
     )
-    b_coll = pp.create_bus(net, vn_kv=collector_kv, name="COLLECTOR")
+    if raw_coll_kv is None:
+        raw_coll_kv = poc_kv
+    if not _is_finite_number(raw_coll_kv) or float(raw_coll_kv) <= 0.0:
+        raise ValueError(
+            f"grid.collector_equivalent.nominal_kv must be a finite number > 0, got {raw_coll_kv!r}."
+        )
+    collector_kv = float(raw_coll_kv)
+    # Refer the collector equivalent series impedance (declared in ohms at collector_kv)
+    # onto the POC voltage base ``poc_kv`` so pandapower's per-unitization uses the exact
+    # ``(V_poc / V_collector)^2`` step-up impedance referral instead of mixing unmatched
+    # bus nominal voltages across a transformerless line (which previously mis-scaled by
+    # ``(poc_kv / collector_kv)^2``, e.g. 16x on a 132/33 kV plant).
+    b_coll = pp.create_bus(net, vn_kv=poc_kv, name="COLLECTOR")
 
     pp.create_ext_grid(net, b_grid, vm_pu=grid_v_pu, name="upstream")
 
     impedance = _series_impedance(poc_transformer, collector)
+    base_scale = (poc_kv / collector_kv) ** 2
 
     # POC interconnection transformer: series R/X (ohms @ poc_kv).
     pp.create_line_from_parameters(
@@ -383,20 +428,20 @@ def _build_network(  # pragma: no cover - requires [grid] extra
         from_bus=b_grid,
         to_bus=b_poc,
         length_km=1.0,
-        r_ohm_per_km=max(impedance["poc_transformer_r_ohm"], 0.0),
+        r_ohm_per_km=impedance["poc_transformer_r_ohm"],
         x_ohm_per_km=max(impedance["poc_transformer_x_ohm"], 1e-6),
         c_nf_per_km=0.0,
         max_i_ka=10.0,
     )
 
-    # Collector equivalent: series R/X (ohms @ collector_kv) POC → collector bus.
+    # Collector equivalent: series R/X referred to poc_kv (ohms @ poc_kv) POC → collector bus.
     pp.create_line_from_parameters(
         net,
         from_bus=b_poc,
         to_bus=b_coll,
         length_km=1.0,
-        r_ohm_per_km=max(impedance["collector_r_ohm"], 0.0),
-        x_ohm_per_km=max(impedance["collector_x_ohm"], 1e-6),
+        r_ohm_per_km=impedance["collector_r_ohm"] * base_scale,
+        x_ohm_per_km=max(impedance["collector_x_ohm"] * base_scale, 1e-6),
         c_nf_per_km=0.0,
         max_i_ka=10.0,
     )
@@ -464,12 +509,19 @@ def screen_reactive_capability(
         poc_kv = grid.get("poc_voltage_kv")
     if plant_mva is None:
         plant_mva = grid.get("plant_rating_mva")
-    if not isinstance(poc_kv, (int, float)) or float(poc_kv) <= 0.0:
+    if not _is_finite_number(poc_kv) or float(poc_kv) <= 0.0:
         raise ValueError("reactive screen requires grid.poc.nominal_kv (kV; > 0).")
-    if not isinstance(plant_mva, (int, float)) or float(plant_mva) <= 0.0:
+    if not _is_finite_number(plant_mva) or float(plant_mva) <= 0.0:
         raise ValueError(
             "reactive screen requires grid.poc.plant_rated_mva (MVA; > 0)."
         )
+    if (
+        isinstance(p_steps, bool)
+        or type(p_steps).__name__ == "bool_"
+        or not isinstance(p_steps, int)
+        or p_steps < 1
+    ):
+        raise ValueError(f"p_steps must be a positive integer, got {p_steps!r}.")
     poc_kv = float(poc_kv)
     plant_mva = float(plant_mva)
     f_hz = _resolve_grid_frequency_hz(grid)
@@ -478,14 +530,26 @@ def screen_reactive_capability(
     v_lo, v_hi = _grid_voltage_window(grid)
     resources = _iter_resources(grid)
 
-    # Aggregate reactive headroom (Mvar) available = sum of per-resource +Q limits
-    # (leading; the direction the grid code typically demands at max export). The
-    # capability box is symmetric enough for a screen; the tighter side governs.
+    poc_transformer = grid.get("poc_transformer")
+    collector = grid.get("collector_equivalent")
+    series_imp = _series_impedance(
+        poc_transformer if isinstance(poc_transformer, Mapping) else None,
+        collector if isinstance(collector, Mapping) else None,
+    )
+    if isinstance(collector, Mapping) and collector.get("nominal_kv") is not None:
+        raw_ckv = collector.get("nominal_kv")
+        if not _is_finite_number(raw_ckv) or float(raw_ckv) <= 0.0:
+            raise ValueError(
+                f"grid.collector_equivalent.nominal_kv must be a finite number > 0, got {raw_ckv!r}."
+            )
+
+    # Aggregate reactive headroom (Mvar) available in leading (+Q, voltage-supporting) and
+    # lagging (-Q, overvoltage-absorbing) directions.
     q_limits = [_resource_q_limits_mvar(r) for r in resources]
-    mvar_available = sum(max_q for (_min_q, max_q) in q_limits)
-    mvar_available_lag = sum(-min_q for (min_q, _max_q) in q_limits)
-    # The binding available headroom is the smaller of the two directions.
-    mvar_available = min(mvar_available, mvar_available_lag)
+    mvar_available_lead = max(0.0, sum(max_q for (_min_q, max_q) in q_limits))
+    mvar_available_lag = max(0.0, sum(-min_q for (min_q, _max_q) in q_limits))
+    # The binding symmetric available headroom is the smaller of the two directions.
+    mvar_available = min(mvar_available_lead, mvar_available_lag)
 
     p_steps = max(2, int(p_steps))
     p_points = [plant_mva * i / (p_steps - 1) for i in range(p_steps)]
@@ -507,10 +571,7 @@ def screen_reactive_capability(
             ),
         )
 
-    poc_transformer = grid.get("poc_transformer")
-    collector = grid.get("collector_equivalent")
-
-    worst_shortfall = -1.0
+    best_rank: tuple[float, float, float, float] | None = None
     governing_p: float | None = None
     governing_v: float | None = None
     governing_pf_poc = 1.0
@@ -518,16 +579,25 @@ def screen_reactive_capability(
     governing_converged = True
     governing_pf_result: PowerFlowResult | None = None
     method = "pandapower_runpp" if pp is not None else "closed_form"
+    tx_x_ohm = max(series_imp["poc_transformer_x_ohm"], 1e-6)
 
     for p_mw in p_points:
         mvar_req = _required_mvar_at_p(p_mw, pf_required)
-        # Command the aggregate plant to the reactive limit that best serves the code:
-        # supply up to the available headroom (leading), capped at what's demanded.
-        q_cmd = min(mvar_available, mvar_req)
         shortfall = max(0.0, mvar_req - mvar_available)
 
         if pp is not None:  # pragma: no cover - requires [grid] extra
             for grid_v in v_points:
+                # Voltage-coordinated reactive dispatch: absorb lagging (-Q) on high grid
+                # voltage (grid_v > 1.0 pu) so the plant opposes overvoltage rather than
+                # driving POC above v_hi, and inject leading (+Q) at/below nominal voltage.
+                if grid_v > 1.0:
+                    q_cmd = -min(mvar_available_lag, mvar_req)
+                    dir_avail = mvar_available_lag
+                else:
+                    q_cmd = min(mvar_available_lead, mvar_req)
+                    dir_avail = mvar_available_lead
+                dir_shortfall = max(0.0, mvar_req - dir_avail)
+
                 net, poc_bus, _coll = _build_network(
                     pp,
                     poc_kv=poc_kv,
@@ -544,17 +614,69 @@ def screen_reactive_capability(
                 )
                 converged, poc_v, p_poc, q_poc = _poc_pf_and_voltage(pp, net, poc_bus)
                 pf_poc = _pf_from_pq(p_poc, q_poc)
-                # A non-converged corner is treated as a binding failure (screen can't
-                # place the operating point) so it surfaces rather than passing silently.
-                effective_shortfall = (
-                    shortfall if converged else max(shortfall, mvar_req)
-                )
-                if effective_shortfall > worst_shortfall:
-                    worst_shortfall = effective_shortfall
+                point_mvar_req = mvar_req
+                if not converged:
+                    effective_shortfall = max(shortfall, dir_shortfall, mvar_req, 1e-6)
+                    voltage_margin = -float("inf")
+                else:
+                    v_excess = max(0.0, poc_v - v_hi, v_lo - poc_v)
+                    if v_excess > 1e-9 and (
+                        (poc_v > v_hi and q_cmd > -mvar_available_lag + 1e-9)
+                        or (poc_v < v_lo and q_cmd < mvar_available_lead - 1e-9)
+                    ):
+                        # Re-solve using full directional reactive capability to verify
+                        # whether the plant's remaining Q reserve can hold [v_lo, v_hi].
+                        q_full = (
+                            -mvar_available_lag if poc_v > v_hi else mvar_available_lead
+                        )
+                        net_f, poc_bus_f, _ = _build_network(
+                            pp,
+                            poc_kv=poc_kv,
+                            p_mw=p_mw,
+                            q_mvar_total=q_full,
+                            grid_v_pu=grid_v,
+                            poc_transformer=(
+                                poc_transformer
+                                if isinstance(poc_transformer, Mapping)
+                                else None
+                            ),
+                            collector=(
+                                collector if isinstance(collector, Mapping) else None
+                            ),
+                            f_hz=f_hz,
+                        )
+                        conv_f, poc_v_f, p_poc_f, q_poc_f = _poc_pf_and_voltage(
+                            pp, net_f, poc_bus_f
+                        )
+                        if conv_f:
+                            net, poc_bus = net_f, poc_bus_f
+                            converged, poc_v, p_poc, q_poc = (
+                                conv_f,
+                                poc_v_f,
+                                p_poc_f,
+                                q_poc_f,
+                            )
+                            pf_poc = _pf_from_pq(p_poc, q_poc)
+                            v_excess = max(0.0, poc_v - v_hi, v_lo - poc_v)
+                    if v_excess > 1e-9:
+                        v_shortfall = max(1e-6, v_excess * (poc_kv**2) / tx_x_ohm)
+                        point_mvar_req = max(mvar_req, mvar_available + v_shortfall)
+                        effective_shortfall = point_mvar_req - mvar_available
+                    else:
+                        effective_shortfall = max(shortfall, dir_shortfall)
+                        if effective_shortfall > 0.0:
+                            point_mvar_req = max(
+                                mvar_req, mvar_available + effective_shortfall
+                            )
+                    voltage_margin = min(poc_v - v_lo, v_hi - poc_v)
+
+                rank = (effective_shortfall, point_mvar_req, -voltage_margin, p_mw)
+                if best_rank is None or rank > best_rank:
+                    best_rank = rank
                     governing_p = p_mw
                     governing_v = grid_v
                     governing_pf_poc = pf_poc
-                    governing_mvar_req = mvar_req
+                    governing_mvar_req = point_mvar_req
                     governing_converged = converged
                     governing_pf_result = PowerFlowResult(
                         converged=converged,
@@ -575,9 +697,11 @@ def screen_reactive_capability(
                         provenance=provenance,
                     )
         else:
-            # Closed-form fallback: no load-flow; the shortfall is the P-swept reactive gap.
-            if shortfall > worst_shortfall:
-                worst_shortfall = shortfall
+            # Closed-form fallback: break zero-shortfall ties by highest reactive demand / P
+            # so a feasible sweep reports the tightest active operating point, not P=0.
+            rank_cf = (shortfall, mvar_req, 0.0, p_mw)
+            if best_rank is None or rank_cf > best_rank:
+                best_rank = rank_cf
                 governing_p = p_mw
                 governing_v = None
                 governing_mvar_req = mvar_req

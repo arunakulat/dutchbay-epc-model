@@ -99,6 +99,22 @@ def _strict_kwargs(cls: type, raw: Mapping[str, Any], where: str) -> Dict[str, A
     return {name: raw[name] for name in names}
 
 
+def _require_finite_scalar(value: Any, where: str) -> float:
+    if (
+        isinstance(value, bool)
+        or (
+            type(value).__name__ in ("bool", "bool_")
+            and type(value).__module__.startswith("numpy")
+        )
+        or not isinstance(value, (int, float))
+        or not math.isfinite(float(value))
+    ):
+        raise ValueError(
+            f"{where} must be a finite real number (not bool); got {value!r}"
+        )
+    return float(value)
+
+
 @dataclass(frozen=True)
 class TurbineGeometry:
     """Rotor geometry of one turbine.
@@ -112,10 +128,12 @@ class TurbineGeometry:
     rotor_diameter_m: float
 
     def __post_init__(self) -> None:
-        """Reject non-physical geometry."""
-        if self.rotor_diameter_m <= 0 or self.hub_height_m <= 0:
+        """Reject non-physical or non-finite geometry."""
+        hub = _require_finite_scalar(self.hub_height_m, "hub_height_m")
+        diam = _require_finite_scalar(self.rotor_diameter_m, "rotor_diameter_m")
+        if diam <= 0 or hub <= 0:
             raise ValueError("hub height and rotor diameter must be positive")
-        if self.rotor_diameter_m / 2.0 >= self.hub_height_m:
+        if diam / 2.0 >= hub:
             raise ValueError("rotor radius must be below hub height (tip clearance)")
 
     @property
@@ -159,7 +177,7 @@ class CoastalSetbackConfig:
             "seaward_reference_offset_m",
             "foundation_clearance_m",
         ):
-            kw[key] = float(kw[key])
+            kw[key] = _require_finite_scalar(kw[key], f"coastal_setback.{key}")
             if kw[key] < 0:
                 raise ValueError(f"coastal_setback.{key} must be >= 0")
         kw["source"] = str(kw["source"])
@@ -196,7 +214,9 @@ class TipSetbackConfig:
     def from_mapping(cls, raw: Mapping[str, Any]) -> "TipSetbackConfig":
         """Build from a config mapping, refusing missing or unknown keys."""
         kw = _strict_kwargs(cls, raw, "tip_setback")
-        kw["tip_height_multiple"] = float(kw["tip_height_multiple"])
+        kw["tip_height_multiple"] = _require_finite_scalar(
+            kw["tip_height_multiple"], "tip_setback.tip_height_multiple"
+        )
         if kw["tip_height_multiple"] <= 0:
             raise ValueError("tip_setback.tip_height_multiple must be positive")
         kw["source"] = str(kw["source"])
@@ -246,8 +266,17 @@ class ShadowFlickerConfig:
     def from_mapping(cls, raw: Mapping[str, Any]) -> "ShadowFlickerConfig":
         """Build from a config mapping, refusing missing or unknown keys."""
         kw = _strict_kwargs(cls, raw, "shadow_flicker")
-        kw["year"] = int(kw["year"])
-        kw["time_step_minutes"] = int(kw["time_step_minutes"])
+        if isinstance(kw["year"], bool) or not isinstance(kw["year"], int):
+            raise ValueError(
+                f"shadow_flicker.year must be an integer; got {kw['year']!r}"
+            )
+        if isinstance(kw["time_step_minutes"], bool) or not isinstance(
+            kw["time_step_minutes"], int
+        ):
+            raise ValueError(
+                f"shadow_flicker.time_step_minutes must be an integer; "
+                f"got {kw['time_step_minutes']!r}"
+            )
         if kw["time_step_minutes"] <= 0 or 1440 % kw["time_step_minutes"]:
             raise ValueError("shadow_flicker.time_step_minutes must divide 1440")
         for key in (
@@ -261,7 +290,7 @@ class ShadowFlickerConfig:
             "expected_hours_per_year_limit",
             "sunshine_dni_threshold_wm2",
         ):
-            kw[key] = float(kw[key])
+            kw[key] = _require_finite_scalar(kw[key], f"shadow_flicker.{key}")
         if kw["grid_spacing_m"] <= 0 or kw["grid_half_width_m"] < 0:
             raise ValueError("shadow_flicker grid spacing must be > 0, half-width >= 0")
         kw["timezone"] = str(kw["timezone"])
@@ -1193,11 +1222,26 @@ def sunny_steps(sun: SunPath, tmy_csv: str, dni_threshold_wm2: float) -> BoolArr
     """
     import pandas as pd
 
+    dni_thresh = _require_finite_scalar(dni_threshold_wm2, "dni_threshold_wm2")
     rec = pd.read_csv(tmy_csv)
     t = pd.to_datetime(rec["time"], utc=True)
     keys = (t.dt.month * 10000 + t.dt.day * 100 + t.dt.hour).to_numpy(dtype=np.int64)
-    sunny = rec["dni"].to_numpy(dtype=np.float64) >= dni_threshold_wm2
-    lookup = dict(zip(keys.tolist(), sunny.tolist(), strict=True))
+    dni_vals = rec["dni"].to_numpy(dtype=np.float64)
+    if not np.all(np.isfinite(dni_vals)):
+        raise ValueError("sunshine record contains non-finite DNI values")
+    sunny = dni_vals >= dni_thresh
+    keys_list = keys.tolist()
+    if len(set(keys_list)) != len(keys_list):
+        seen_keys: set[int] = set()
+        dups: list[int] = []
+        for k in keys_list:
+            if k in seen_keys and k not in dups:
+                dups.append(k)
+            seen_keys.add(k)
+        raise ValueError(
+            f"sunshine record contains duplicate UTC (month, day, hour) keys: {dups[:5]}"
+        )
+    lookup = dict(zip(keys_list, sunny.tolist(), strict=True))
     missing = sorted(set(sun.utc_hour_key.tolist()) - set(lookup))
     if missing:
         raise ValueError(
@@ -1284,14 +1328,10 @@ def receptor_flicker(
     expected: Optional[float] = None
     exceeds_expected: Optional[bool] = None
     if sunny is not None and operating_probability is not None:
-        if not 0.0 <= operating_probability <= 1.0:
+        op_prob = _require_finite_scalar(operating_probability, "operating_probability")
+        if not 0.0 <= op_prob <= 1.0:
             raise ValueError("operating_probability must lie in [0, 1]")
-        expected = (
-            float((mask & sunny).sum())
-            * sun.step_minutes
-            / 60.0
-            * operating_probability
-        )
+        expected = float((mask & sunny).sum()) * sun.step_minutes / 60.0 * op_prob
         exceeds_expected = expected > cfg.expected_hours_per_year_limit
     de = receptor_en[0] - tower_en[0]
     dn = receptor_en[1] - tower_en[1]
@@ -1334,12 +1374,25 @@ def flicker_grid(
     """
     n = int(round(cfg.grid_half_width_m / cfg.grid_spacing_m))
     offsets = [i * cfg.grid_spacing_m for i in range(-n, n + 1)]
+    int_labels = [f"{val:+.0f}" for val in offsets]
+    use_int_fmt = len(set(int_labels)) == len(offsets) and all(
+        abs(val - round(val)) <= 1e-9 for val in offsets
+    )
     out: List[ReceptorFlicker] = []
+    seen_names: set[str] = set()
     for dn in offsets:
         for de in offsets:
+            node_name = (
+                f"grid_{de:+.0f}_{dn:+.0f}"
+                if use_int_fmt
+                else f"grid_{de:+.6g}_{dn:+.6g}"
+            )
+            if node_name in seen_names:
+                raise ValueError(f"flicker_grid node name collision: {node_name!r}")
+            seen_names.add(node_name)
             out.append(
                 receptor_flicker(
-                    f"grid_{de:+.0f}_{dn:+.0f}",
+                    node_name,
                     (tower_en[0] + de, tower_en[1] + dn),
                     tower_en=tower_en,
                     turbine=turbine,

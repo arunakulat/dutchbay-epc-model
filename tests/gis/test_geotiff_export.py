@@ -35,7 +35,7 @@ def test_write_geotiff_roundtrip(tmp_path):
         assert np.array_equal(src.read(1), arr)
         assert [round(b, 3) for b in src.bounds] == [round(b, 3) for b in BBOX]
         # north-up: upper-left pixel (col=0,row=0) maps to (west, north)
-        west, north = src.transform * (0, 0)
+        west, north = src.transform @ (0, 0)
         assert (round(west, 3), round(north, 3)) == (BBOX[0], BBOX[3])
     prov = json.loads(Path(f"{out}.prov.json").read_text())
     assert prov["method"] == "test"

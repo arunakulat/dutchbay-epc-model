@@ -76,8 +76,17 @@ def _strict(cls: type, raw: Mapping[str, Any], where: str) -> Dict[str, Any]:
     return {name: raw[name] for name in names}
 
 
+def _is_bool_scalar(value: Any) -> bool:
+    return isinstance(value, bool) or (
+        type(value).__name__ in ("bool", "bool_")
+        and type(value).__module__.startswith("numpy")
+    )
+
+
 def _positive(value: Any, where: str) -> float:
-    """Coerce to float and require it to be finite and positive."""
+    """Coerce to float and require it to be finite and positive (rejecting booleans)."""
+    if _is_bool_scalar(value) or not isinstance(value, (int, float)):
+        raise ValueError(f"{where} must be a positive number (not bool); got {value!r}")
     out = float(value)
     if not math.isfinite(out) or out <= 0:
         raise ValueError(f"{where} must be a positive number; got {value!r}")
@@ -85,7 +94,11 @@ def _positive(value: Any, where: str) -> float:
 
 
 def _non_negative(value: Any, where: str) -> float:
-    """Coerce to float and require it to be finite and non-negative."""
+    """Coerce to float and require it to be finite and non-negative (rejecting booleans)."""
+    if _is_bool_scalar(value) or not isinstance(value, (int, float)):
+        raise ValueError(
+            f"{where} must be a non-negative number (not bool); got {value!r}"
+        )
     out = float(value)
     if not math.isfinite(out) or out < 0:
         raise ValueError(f"{where} must be a non-negative number; got {value!r}")
@@ -94,7 +107,13 @@ def _non_negative(value: Any, where: str) -> float:
 
 def _whole(value: Any, where: str) -> int:
     """Require a positive whole number."""
-    if isinstance(value, bool) or float(value) != int(value) or int(value) < 1:
+    if (
+        _is_bool_scalar(value)
+        or not isinstance(value, (int, float))
+        or not math.isfinite(float(value))
+        or float(value) != int(value)
+        or int(value) < 1
+    ):
         raise ValueError(f"{where} must be a positive whole number; got {value!r}")
     return int(value)
 

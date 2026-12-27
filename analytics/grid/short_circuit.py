@@ -70,29 +70,64 @@ def _resolve_frequency_hz(nominal_frequency_hz: float | None) -> float:
     return float(nominal_frequency_hz)
 
 
+def _require_finite_number(
+    value: Any,
+    field: str,
+    *,
+    strictly_positive: bool = False,
+) -> float:
+    """Validate a finite real non-bool float parameter."""
+    if (
+        isinstance(value, bool)
+        or type(value).__name__ == "bool_"
+        or not isinstance(value, (int, float))
+        or not math.isfinite(float(value))
+    ):
+        raise ValueError(f"{field} must be a finite real number, got {value!r}.")
+    out = float(value)
+    if strictly_positive and out <= 0.0:
+        raise ValueError(f"{field} must be > 0, got {value!r}.")
+    if not strictly_positive and out < 0.0:
+        raise ValueError(f"{field} must be >= 0, got {value!r}.")
+    return out
+
+
 def _closed_form_fault_level_mva(
     *,
     poc_voltage_kv: float,
     source_fault_level_mva: float,
     connection_r_ohm: float,
     connection_x_ohm: float,
+    source_rx: float = 0.0,
 ) -> float:
-    """Closed-form Thevenin fault level at the POC (MVA).
+    """Closed-form Thevenin fault level at the POC (MVA) using complex phasor sum.
 
-    Series-adds the source Thevenin impedance (from its own fault level) and the
-    connection impedance, both referred to the POC voltage, then
-    S_sc(POC) = V_poc^2 / |Z_total|. Used when pandapower is unavailable so the screen
-    still runs. Magnitude-only (an RX-consistent approximation adequate for screening).
+    Series-adds the complex source Thevenin impedance ``Z_src = R_src + j X_src`` (from
+    ``S_sc,src`` and ``R/X = source_rx``) and the complex connection impedance
+    ``Z_conn = R_conn + j X_conn``, both referred to the POC voltage, then evaluates
+    ``S_sc(POC) = V_poc^2 / |Z_src + Z_conn|``.
     """
-    if source_fault_level_mva <= 0.0 or poc_voltage_kv <= 0.0:
-        return 0.0
-    # Source Thevenin magnitude referred to POC voltage: |Z_src| = V^2 / S_sc.
-    z_src = (poc_voltage_kv**2) / source_fault_level_mva
-    z_conn = math.hypot(connection_r_ohm, connection_x_ohm)
-    z_total = z_src + z_conn
+    poc_kv = _require_finite_number(
+        poc_voltage_kv, "poc_voltage_kv", strictly_positive=True
+    )
+    src_mva = _require_finite_number(
+        source_fault_level_mva, "source_fault_level_mva", strictly_positive=True
+    )
+    rx = _require_finite_number(source_rx, "source_rx", strictly_positive=False)
+    r_conn = _require_finite_number(
+        connection_r_ohm, "connection_r_ohm", strictly_positive=False
+    )
+    x_conn = _require_finite_number(
+        connection_x_ohm, "connection_x_ohm", strictly_positive=False
+    )
+    # Source Thevenin phasor referred to POC voltage: |Z_src| = V^2 / S_sc.
+    z_src = (poc_kv**2) / src_mva
+    x_src = z_src / math.sqrt(1.0 + rx * rx)
+    r_src = x_src * rx
+    z_total = math.hypot(r_src + r_conn, x_src + x_conn)
     if z_total <= 0.0:
         return float("inf")
-    return (poc_voltage_kv**2) / z_total
+    return (poc_kv**2) / z_total
 
 
 def _pandapower_fault_level_mva(
@@ -186,8 +221,36 @@ def screen_grid_strength(
     Returns:
         GridStrengthResult — advisory SCR/band/GFL-GFM/EMT screen (``bankable=False``).
     """
-    if plant_rating_mva <= 0.0:
-        raise ValueError("plant_rating_mva must be > 0 to compute an SCR.")
+    poc_voltage_kv = _require_finite_number(
+        poc_voltage_kv, "poc_voltage_kv", strictly_positive=True
+    )
+    source_fault_level_mva = _require_finite_number(
+        source_fault_level_mva, "source_fault_level_mva", strictly_positive=True
+    )
+    source_rx = _require_finite_number(source_rx, "source_rx", strictly_positive=False)
+    connection_r_ohm = _require_finite_number(
+        connection_r_ohm, "connection_r_ohm", strictly_positive=False
+    )
+    connection_x_ohm = _require_finite_number(
+        connection_x_ohm, "connection_x_ohm", strictly_positive=False
+    )
+    plant_rating_mva = _require_finite_number(
+        plant_rating_mva, "plant_rating_mva", strictly_positive=True
+    )
+    scr_weak_below = _require_finite_number(
+        scr_weak_below, "scr_weak_below", strictly_positive=True
+    )
+    scr_strong_above = _require_finite_number(
+        scr_strong_above, "scr_strong_above", strictly_positive=True
+    )
+    if scr_strong_above <= scr_weak_below:
+        raise ValueError(
+            "scr_strong_above must be > scr_weak_below, "
+            f"got ({scr_weak_below!r}, {scr_strong_above!r})."
+        )
+    emt_confirmation_scr = _require_finite_number(
+        emt_confirmation_scr, "emt_confirmation_scr", strictly_positive=True
+    )
     resolved_f_hz = _resolve_frequency_hz(nominal_frequency_hz)
 
     method = "closed_form"
@@ -247,6 +310,7 @@ def screen_grid_strength(
             fault_min_mva = _closed_form_fault_level_mva(
                 poc_voltage_kv=poc_voltage_kv,
                 source_fault_level_mva=source_fault_level_mva,
+                source_rx=source_rx,
                 connection_r_ohm=connection_r_ohm,
                 connection_x_ohm=connection_x_ohm,
             )
@@ -255,6 +319,7 @@ def screen_grid_strength(
         fault_min_mva = _closed_form_fault_level_mva(
             poc_voltage_kv=poc_voltage_kv,
             source_fault_level_mva=source_fault_level_mva,
+            source_rx=source_rx,
             connection_r_ohm=connection_r_ohm,
             connection_x_ohm=connection_x_ohm,
         )

@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import logging
 import math
+import numbers
 from dataclasses import asdict, dataclass, field
 from typing import Any, Dict, List, Mapping, Sequence, Tuple
 
@@ -55,13 +56,41 @@ DEFAULT_DELTA_RIX_THRESHOLD = 0.05
 Point = Tuple[float, float]  # (row, col) in the slope raster's index space
 
 
+def _require_finite_real(
+    value: Any,
+    name: str,
+    *,
+    minimum: float | None = None,
+    strict_positive: bool = False,
+) -> float:
+    if (
+        isinstance(value, bool)
+        or (
+            type(value).__name__ in ("bool", "bool_")
+            and type(value).__module__.startswith("numpy")
+        )
+        or not isinstance(value, numbers.Real)
+        or not math.isfinite(float(value))
+    ):
+        raise ValueError(
+            f"{name} must be a finite real number (not bool), got {value!r}"
+        )
+    val = float(value)
+    if strict_positive and val <= 0.0:
+        raise ValueError(f"{name} must be positive, got {value!r}")
+    if minimum is not None and val < minimum:
+        raise ValueError(f"{name} must be >= {minimum}, got {value!r}")
+    return val
+
+
 def critical_slope_ratio_to_degrees(critical_slope: float) -> float:
     """Convert a rise/run critical-slope RATIO to the degree threshold of the raster.
 
     The DEM slope raster is in degrees, so a ratio critical slope (e.g. 0.3) is compared
     as ``atan(0.3) ≈ 16.7°``. A caller who already has a degree threshold can bypass this.
     """
-    return math.degrees(math.atan(float(critical_slope)))
+    ratio = _require_finite_real(critical_slope, "critical_slope", minimum=0.0)
+    return math.degrees(math.atan(ratio))
 
 
 def rix_at_point(
@@ -105,23 +134,23 @@ def rix_at_point(
     arr = np.asarray(slope, dtype="float64")
     if arr.ndim != 2:
         raise ValueError(f"expected a 2-D slope raster, got shape {arr.shape}")
-    if radius <= 0.0:
-        raise ValueError(f"radius must be positive, got {radius}")
+    rad = _require_finite_real(radius, "radius", strict_positive=True)
+    crit = _require_finite_real(critical_slope, "critical_slope", minimum=0.0)
 
     threshold_deg = (
-        float(critical_slope)
-        if critical_slope_is_degrees
-        else critical_slope_ratio_to_degrees(critical_slope)
+        crit if critical_slope_is_degrees else critical_slope_ratio_to_degrees(crit)
     )
 
     nrows, ncols = arr.shape
-    row0, col0 = float(center[0]), float(center[1])
-    drow, dcol = float(pixel_size[0]), float(pixel_size[1])
+    row0 = _require_finite_real(center[0], "center[0]")
+    col0 = _require_finite_real(center[1], "center[1]")
+    drow = _require_finite_real(pixel_size[0], "pixel_size[0]", strict_positive=True)
+    dcol = _require_finite_real(pixel_size[1], "pixel_size[1]", strict_positive=True)
 
     rows = np.arange(nrows, dtype="float64")[:, None]
     cols = np.arange(ncols, dtype="float64")[None, :]
     dist = np.hypot((rows - row0) * drow, (cols - col0) * dcol)
-    window = dist <= radius
+    window = dist <= rad
 
     valid = window & np.isfinite(arr)
     denom = int(valid.sum())
@@ -138,7 +167,9 @@ def delta_rix(rix_predictor: float, rix_target: float) -> float:
     was measured/modelled at, so the (linear-flow) prediction tends to UNDER-predict —
     this is the WAsP RIX-correction sign convention (Mortensen et al. 2006).
     """
-    return float(rix_target) - float(rix_predictor)
+    pred = _require_finite_real(rix_predictor, "rix_predictor")
+    targ = _require_finite_real(rix_target, "rix_target")
+    return targ - pred
 
 
 @dataclass(frozen=True)
@@ -200,17 +231,20 @@ def assess_delta_rix(
     arg-supplied. The ``critical_slope`` / ``radius`` are carried through only for
     provenance (they must match the values RIX was computed with).
     """
+    thr = _require_finite_real(threshold, "threshold", minimum=0.0)
+    crit = _require_finite_real(critical_slope, "critical_slope", minimum=0.0)
+    rad = _require_finite_real(radius, "radius", strict_positive=True)
     d = delta_rix(rix_predictor, rix_target)
-    exceeds = abs(d) > float(threshold)
+    exceeds = abs(d) > thr
     return RixDisclosure(
         rix_predictor=float(rix_predictor),
         rix_target=float(rix_target),
         delta_rix=d,
-        threshold=float(threshold),
+        threshold=thr,
         exceeds_threshold=exceeds,
-        critical_slope=float(critical_slope),
-        radius=float(radius),
-        note=_envelope_note(exceeds, d, float(threshold)),
+        critical_slope=crit,
+        radius=rad,
+        note=_envelope_note(exceeds, d, thr),
         target_label=str(target_label),
     )
 

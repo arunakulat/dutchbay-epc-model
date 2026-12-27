@@ -22,6 +22,7 @@ nothing here feeds the finance engine (committed scenarios stay byte-identical).
 
 from __future__ import annotations
 
+import math
 import re
 from dataclasses import dataclass
 from typing import Any, Mapping, Sequence
@@ -93,7 +94,12 @@ class FrequencyResponseHeadroom:
 
 
 def _is_number(value: Any) -> bool:
-    return isinstance(value, (int, float)) and not isinstance(value, bool)
+    return (
+        isinstance(value, (int, float))
+        and not isinstance(value, bool)
+        and type(value).__name__ != "bool_"
+        and math.isfinite(float(value))
+    )
 
 
 def _longest_clearing_setpoint(rows: Any) -> float | None:
@@ -217,13 +223,27 @@ def droop_reserve_fraction(
         ValueError: for a non-positive droop or nominal frequency (CESSPIT — no silent
             default that would hide a mis-specified droop).
     """
-    if droop <= 0.0:
+    if not _is_number(droop) or float(droop) <= 0.0:
         raise ValueError(f"droop must be > 0 (a fraction, e.g. 0.04), got {droop!r}.")
-    if nominal_hz <= 0.0:
+    if not _is_number(nominal_hz) or float(nominal_hz) <= 0.0:
         raise ValueError(f"nominal_hz must be > 0, got {nominal_hz!r}.")
-    excursion_hz = max(0.0, over_freq_edge_hz - nominal_hz - max(0.0, deadband_hz))
-    delta_hz = min(excursion_hz, max(0.0, response_band_hz))
-    frac = (delta_hz / nominal_hz) / droop
+    if not _is_number(over_freq_edge_hz) or float(over_freq_edge_hz) <= 0.0:
+        raise ValueError(
+            f"over_freq_edge_hz must be a finite number > 0, got {over_freq_edge_hz!r}."
+        )
+    if not _is_number(deadband_hz) or float(deadband_hz) < 0.0:
+        raise ValueError(
+            f"deadband_hz must be a finite number >= 0, got {deadband_hz!r}."
+        )
+    if not _is_number(response_band_hz) or float(response_band_hz) < 0.0:
+        raise ValueError(
+            f"response_band_hz must be a finite number >= 0, got {response_band_hz!r}."
+        )
+    excursion_hz = max(
+        0.0, float(over_freq_edge_hz) - float(nominal_hz) - float(deadband_hz)
+    )
+    delta_hz = min(excursion_hz, float(response_band_hz))
+    frac = (delta_hz / float(nominal_hz)) / float(droop)
     return max(0.0, min(1.0, frac))
 
 
@@ -260,15 +280,22 @@ def size_frequency_response_headroom(
             reserve fraction outside [0, 1] (CESSPIT — no silent clamp of bad inputs), or
             a continuous band that does not hold ``nominal_hz``.
     """
-    if rated_mw <= 0.0:
+    if not _is_number(rated_mw) or float(rated_mw) <= 0.0:
         raise ValueError(f"rated_mw must be > 0, got {rated_mw!r}.")
-    if not 0.0 <= capacity_factor <= 1.0:
+    if not _is_number(capacity_factor) or not 0.0 <= float(capacity_factor) <= 1.0:
         raise ValueError(f"capacity_factor must be in [0, 1], got {capacity_factor!r}.")
-    if not 0.0 <= mandated_reserve_fraction <= 1.0:
+    if (
+        not _is_number(mandated_reserve_fraction)
+        or not 0.0 <= float(mandated_reserve_fraction) <= 1.0
+    ):
         raise ValueError(
             "mandated_reserve_fraction must be in [0, 1], got "
             f"{mandated_reserve_fraction!r}."
         )
+    if not _is_number(hours_per_year) or float(hours_per_year) <= 0.0:
+        raise ValueError(f"hours_per_year must be > 0, got {hours_per_year!r}.")
+    if droop is not None and (not _is_number(droop) or float(droop) <= 0.0):
+        raise ValueError(f"droop must be > 0 (a fraction, e.g. 0.04), got {droop!r}.")
     r = DEFAULT_DROOP if droop is None else float(droop)
     under_hz, over_hz, source = freq_band_from_gridcode(gridcode)
     refuse_band_without_nominal(under_hz, over_hz, nominal_hz)

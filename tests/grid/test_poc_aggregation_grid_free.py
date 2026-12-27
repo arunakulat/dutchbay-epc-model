@@ -117,10 +117,14 @@ def test_solar_contribution_explicit_pf_capability_overrides() -> None:
     assert c.q_available_mvar == pytest.approx(50.0 * pf_to_qp_ratio(0.90))
 
 
-def test_solar_contribution_out_of_range_pf_capability_falls_back() -> None:
-    # An out-of-(0,1] pf_capability is ignored → falls back to the grid-code binding pf.
+def test_solar_contribution_out_of_range_pf_capability_raises() -> None:
+    # An explicit out-of-(0,1] pf_capability fails closed rather than silently falling back.
     res = {**_SOLAR_RES, "pf_capability": 1.5}
-    c = resource_contribution(res, p_fraction=1.0)
+    with pytest.raises(ValueError, match="pf_capability"):
+        resource_contribution(res, p_fraction=1.0)
+    # Omitted/None pf_capability falls back to the grid-code binding pf.
+    res_none = {**_SOLAR_RES, "pf_capability": None}
+    c = resource_contribution(res_none, p_fraction=1.0)
     assert c.q_available_mvar == pytest.approx(50.0 * _QP95)
 
 

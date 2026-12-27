@@ -141,7 +141,12 @@ def _results(config: Mapping[str, Any]) -> dict[str, float | None]:
     }
     for name in ("project_irr", "equity_irr", "project_npv", "min_dscr"):
         value = kpis[name] if name in kpis else None
-        if isinstance(value, (int, float)) and isfinite(value):
+        if (
+            isinstance(value, (int, float))
+            and not isinstance(value, bool)
+            and type(value).__name__ != "bool_"
+            and isfinite(float(value))
+        ):
             found[name] = float(value)
         else:
             found[name] = None

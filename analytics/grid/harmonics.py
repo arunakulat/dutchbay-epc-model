@@ -138,7 +138,21 @@ def _require_source_rx(grid: Mapping[str, Any]) -> float:
 
 
 def _is_number(value: Any) -> TypeGuard[int | float]:
-    return isinstance(value, (int, float)) and not isinstance(value, bool)
+    return (
+        isinstance(value, (int, float))
+        and not isinstance(value, bool)
+        and type(value).__name__ != "bool_"
+        and math.isfinite(float(value))
+    )
+
+
+def _is_strict_positive_int(value: Any) -> TypeGuard[int]:
+    return (
+        isinstance(value, int)
+        and not isinstance(value, bool)
+        and type(value).__name__ != "bool_"
+        and int(value) >= 1
+    )
 
 
 def ieee519_voltage_limits(poc_voltage_kv: float) -> tuple[float, float]:
@@ -148,7 +162,7 @@ def ieee519_voltage_limits(poc_voltage_kv: float) -> tuple[float, float]:
     (higher-kV transmission) connection gets a TIGHTER limit — the tables reflect that
     distortion is less tolerable up the voltage hierarchy.
     """
-    if poc_voltage_kv <= 0.0:
+    if not _is_number(poc_voltage_kv) or float(poc_voltage_kv) <= 0.0:
         raise ValueError(f"poc_voltage_kv must be > 0, got {poc_voltage_kv!r}.")
     for upper_kv, individual_pct, thd_pct in _IEEE519_VOLTAGE_LIMITS:
         if poc_voltage_kv <= upper_kv:
@@ -166,7 +180,7 @@ def ieee519_current_tdd_limit(isc_il_ratio: float) -> float:
     Lower Isc/IL (weaker grid) ⇒ a LOWER allowed current TDD. Raises on a non-positive
     ratio (CESSPIT — a zero/negative Isc/IL is a mis-specified screen, not a silent 20 %).
     """
-    if isc_il_ratio <= 0.0:
+    if not _is_number(isc_il_ratio) or float(isc_il_ratio) <= 0.0:
         raise ValueError(
             f"isc_il_ratio must be > 0 to index the IEEE 519 TDD table, got {isc_il_ratio!r}."
         )
@@ -184,12 +198,17 @@ def poc_ssc_mva(scr: float, plant_rating_mva: float) -> float:
     (weaker grid), both worsen. Raises on non-positive inputs (a zero Ssc would divide by
     zero downstream — surface it, don't silently pass).
     """
-    if scr <= 0.0 or plant_rating_mva <= 0.0:
+    if (
+        not _is_number(scr)
+        or not _is_number(plant_rating_mva)
+        or float(scr) <= 0.0
+        or float(plant_rating_mva) <= 0.0
+    ):
         raise ValueError(
             "poc_ssc_mva requires scr > 0 and plant_rating_mva > 0 "
             f"(got scr={scr!r}, plant_rating_mva={plant_rating_mva!r})."
         )
-    return scr * plant_rating_mva
+    return float(scr) * float(plant_rating_mva)
 
 
 def isc_il_ratio(scr: float) -> float:
@@ -200,9 +219,17 @@ def isc_il_ratio(scr: float) -> float:
     SCR``. This makes the coupling explicit: the current-distortion limit is indexed by the
     SCR. Raises on a non-positive SCR.
     """
-    if scr <= 0.0:
+    if not _is_number(scr) or float(scr) <= 0.0:
         raise ValueError(f"isc_il_ratio requires scr > 0, got {scr!r}.")
-    return scr
+    return float(scr)
+
+
+def _is_nonfinite_float(value: Any) -> bool:
+    return (
+        isinstance(value, float)
+        and not isinstance(value, bool)
+        and not math.isfinite(value)
+    )
 
 
 def _harmonic_spectrum(
@@ -222,13 +249,29 @@ def _harmonic_spectrum(
         gridcode = grid.get("gridcode")
         if isinstance(gridcode, Mapping):
             spectrum = gridcode.get("harmonic_spectrum")
+    if spectrum is None:
+        return []
 
     pairs: list[tuple[int, float]] = []
+    seen_orders: set[int] = set()
     if isinstance(spectrum, Mapping):
-        for order, pct in spectrum.items():
-            if _is_number(order) and _is_number(pct):
-                h = int(order)
+        for raw_order, pct in spectrum.items():
+            if _is_nonfinite_float(raw_order) or _is_nonfinite_float(pct):
+                raise ValueError(
+                    f"harmonic_spectrum contains non-finite entry ({raw_order!r}: {pct!r})."
+                )
+            if _is_number(raw_order) and _is_number(pct):
+                if float(pct) < 0.0:
+                    raise ValueError(
+                        f"harmonic_spectrum[{raw_order!r}] must be >= 0, got {pct!r}."
+                    )
+                h = int(raw_order)
                 if h >= 1:
+                    if h in seen_orders:
+                        raise ValueError(
+                            f"harmonic_spectrum contains duplicate harmonic order {h}."
+                        )
+                    seen_orders.add(h)
                     pairs.append((h, float(pct)))
     elif isinstance(spectrum, Sequence) and not isinstance(spectrum, (str, bytes)):
         for row in spectrum:
@@ -236,12 +279,24 @@ def _harmonic_spectrum(
                 isinstance(row, Sequence)
                 and not isinstance(row, (str, bytes))
                 and len(row) == 2
-                and _is_number(row[0])
-                and _is_number(row[1])
             ):
-                h = int(row[0])
-                if h >= 1:
-                    pairs.append((h, float(row[1])))
+                if _is_nonfinite_float(row[0]) or _is_nonfinite_float(row[1]):
+                    raise ValueError(
+                        f"harmonic_spectrum contains non-finite entry {row!r}."
+                    )
+                if _is_number(row[0]) and _is_number(row[1]):
+                    if float(row[1]) < 0.0:
+                        raise ValueError(
+                            f"harmonic_spectrum order {row[0]!r} pct must be >= 0, got {row[1]!r}."
+                        )
+                    h = int(row[0])
+                    if h >= 1:
+                        if h in seen_orders:
+                            raise ValueError(
+                                f"harmonic_spectrum contains duplicate harmonic order {h}."
+                            )
+                        seen_orders.add(h)
+                        pairs.append((h, float(row[1])))
     return sorted(pairs, key=lambda t: t[0])
 
 
@@ -255,7 +310,7 @@ def closed_form_zbus_shape(order: int) -> float:
     inductive value — the pandapower frequency scan captures that; this closed form is the
     conservative inductive estimate (it never sees the resonance peak).
     """
-    if order < 1:
+    if not _is_strict_positive_int(order):
         raise ValueError(f"harmonic order must be >= 1, got {order!r}.")
     return float(order)
 
@@ -290,25 +345,56 @@ def harmonic_voltages_pct(
     Returns:
         The per-order ``(order, V_h_pct)`` list for harmonic orders ``h ≥ 2`` only.
     """
-    if z1_pu_plant_base <= 0.0:
+    if not _is_number(z1_pu_plant_base) or float(z1_pu_plant_base) <= 0.0:
         raise ValueError(
             f"z1_pu_plant_base (=1/SCR) must be > 0, got {z1_pu_plant_base!r}."
         )
     out: list[tuple[int, float]] = []
+    seen_orders: set[int] = set()
     for order, i_pct in spectrum:
+        if not _is_strict_positive_int(order):
+            raise ValueError(f"harmonic order must be an integer >= 1, got {order!r}.")
+        if not _is_number(i_pct) or float(i_pct) < 0.0:
+            raise ValueError(
+                f"harmonic current percentage must be a finite number >= 0, got {i_pct!r}."
+            )
+        if order in seen_orders:
+            raise ValueError(
+                f"harmonic spectrum contains duplicate harmonic order {order}."
+            )
+        seen_orders.add(order)
         if order < 2:
             continue  # fundamental is not a distortion component
         shape = zbus_shape_by_order.get(order)
         if shape is None:
             continue
-        z_plant = z1_pu_plant_base * abs(shape)
-        out.append((order, z_plant * abs(i_pct)))
+        if not _is_number(shape) or float(shape) < 0.0:
+            raise ValueError(
+                f"zbus_shape_by_order[{order}] must be a finite number >= 0, got {shape!r}."
+            )
+        z_plant = float(z1_pu_plant_base) * abs(float(shape))
+        out.append((order, z_plant * abs(float(i_pct))))
     return out
 
 
 def total_harmonic_distortion_pct(per_order_pct: Sequence[tuple[int, float]]) -> float:
     """Total harmonic (voltage or current) distortion = RSS of the per-order magnitudes."""
-    return math.sqrt(sum(v * v for (_order, v) in per_order_pct))
+    seen: set[int] = set()
+    total_sq = 0.0
+    for order, v in per_order_pct:
+        if not _is_strict_positive_int(order):
+            raise ValueError(f"harmonic order must be an integer >= 1, got {order!r}.")
+        if not _is_number(v) or float(v) < 0.0:
+            raise ValueError(
+                f"harmonic distortion magnitude must be a finite number >= 0, got {v!r}."
+            )
+        if order in seen:
+            raise ValueError(
+                f"duplicate harmonic order {order} in distortion RSS calculation."
+            )
+        seen.add(order)
+        total_sq += float(v) * float(v)
+    return math.sqrt(total_sq)
 
 
 def flicker_pst(
@@ -323,38 +409,55 @@ def flicker_pst(
     is INVERSELY proportional to ``Ssc``: a weaker grid (lower ``Ssc``) ⇒ a higher flicker.
     Raises on a non-positive ``Ssc`` (division by zero would otherwise hide the coupling).
     """
-    if poc_ssc_mva_value <= 0.0:
+    if not _is_number(poc_ssc_mva_value) or float(poc_ssc_mva_value) <= 0.0:
         raise ValueError(
             f"flicker_pst requires poc_ssc_mva_value > 0, got {poc_ssc_mva_value!r}."
         )
-    if flicker_coefficient < 0.0 or plant_rating_mva < 0.0:
+    if (
+        not _is_number(flicker_coefficient)
+        or not _is_number(plant_rating_mva)
+        or float(flicker_coefficient) < 0.0
+        or float(plant_rating_mva) < 0.0
+    ):
         raise ValueError(
             "flicker_pst requires non-negative flicker_coefficient and plant_rating_mva "
             f"(got c={flicker_coefficient!r}, S={plant_rating_mva!r})."
         )
-    return flicker_coefficient * plant_rating_mva / poc_ssc_mva_value
+    return (
+        float(flicker_coefficient) * float(plant_rating_mva) / float(poc_ssc_mva_value)
+    )
 
 
 def _flicker_coefficient(grid: Mapping[str, Any]) -> float | None:
     """Resolve the IEC 61400-21 flicker coefficient c(ψk, va) from config, else default.
 
-    Reads ``grid.flicker_coefficient`` or ``gridcode.flicker_coefficient``. Returns the
-    :data:`DEFAULT_FLICKER_COEFFICIENT` when neither is present (a conservative screening
-    coefficient — flicker is always at least screened, never silently skipped for a
-    converter plant). Returns ``None`` only when a coefficient is explicitly declared as a
-    non-positive/invalid value that disables the flicker screen (an explicit opt-out).
+    Reads ``grid.flicker_enabled`` / ``gridcode.flicker_enabled`` (literal ``False``
+    explicitly opts out and returns ``None``) and ``grid.flicker_coefficient`` /
+    ``gridcode.flicker_coefficient``. Raises on malformed or negative coefficients so
+    bad inputs fail closed instead of silently skipping flicker screening.
     """
-    for container_key in ("flicker_coefficient",):
-        val = grid.get(container_key)
-        if val is None:
-            gridcode = grid.get("gridcode")
-            if isinstance(gridcode, Mapping):
-                val = gridcode.get(container_key)
-        if val is not None:
-            if _is_number(val) and float(val) >= 0.0:
-                return float(val)
-            # An explicitly invalid (negative / non-numeric) coefficient disables flicker.
+    enabled = grid.get("flicker_enabled")
+    if enabled is None:
+        enabled = _gridcode_get(grid, "flicker_enabled")
+    if enabled is not None:
+        if not isinstance(enabled, bool):
+            raise ValueError(
+                f"flicker_enabled must be a boolean when provided, got {enabled!r}."
+            )
+        if enabled is False:
             return None
+
+    val = grid.get("flicker_coefficient")
+    if val is None:
+        val = _gridcode_get(grid, "flicker_coefficient")
+    if val is not None:
+        if not _is_number(val) or float(val) < 0.0:
+            raise ValueError(
+                "flicker_coefficient must be a finite number >= 0 "
+                "(set flicker_enabled: false to disable flicker screening), "
+                f"got {val!r}."
+            )
+        return float(val)
     return DEFAULT_FLICKER_COEFFICIENT
 
 
@@ -370,32 +473,29 @@ def _pandapower_zbus_pu_by_order(  # pragma: no cover - requires [grid] extra
     collector_c_nf: float,
     nominal_hz: float,
 ) -> dict[int, float]:
-    """Per-order ``|Zbus(h)|`` (pu on the Ssc base) from a pandapower frequency scan.
+    """Per-order ``|Zbus(h)|`` shape (normalised to h=1) from pandapower's complex Ybus(h).
 
-    Builds a minimal ``source → connection → POC`` network — the upstream Thevenin (sized
-    from ``Ssc``), the connection line/transformer R+X, and the collector-cable shunt
-    capacitance (``collector_c_nf``) that can RESONATE with the line reactance at a
-    harmonic order — then, for each harmonic order ``h``, injects a 1 A current at the POC
-    at ``h`` times the system frequency ``nominal_hz`` and reads the driving-point impedance ``|V/I|`` at the POC.
-    Frequencies are represented by scaling the reactance / susceptance by ``h`` (an
-    inductor's X and a capacitor's B both scale linearly with frequency), so the standard
-    fundamental ``runpp`` sees the h-th-harmonic network. The result is normalised to the
-    fundamental driving-point impedance so it is returned in per-unit on the ``Ssc`` base.
+    Builds the ``source → connection → POC`` harmonic π-network — the upstream Thevenin
+    (sized from ``Ssc``), the connection R+X, and the collector-cable shunt capacitance
+    (``collector_c_nf``) — runs a no-load AC solve at each harmonic order ``h`` (verifying
+    ``net["converged"]``), and evaluates the exact complex driving-point impedance magnitude
+    ``|Z_bus,POC(h)| = |1 / Y_bus,POC(h)|`` from pandapower's assembled nodal admittance
+    matrix ``Ybus``. Reading complex ``Ybus`` directly captures parallel RLC resonance peaks
+    where ``Z_bus(h)`` becomes large and resistive (which a scalar reactive-voltage-drop
+    probe ``|1 - Vm|`` misses by an order of magnitude).
     """
-    # Fundamental Thevenin ohms referred to the POC voltage from Ssc.
     z1_ohm = (poc_voltage_kv**2) / poc_ssc_mva_value
     x1_src = z1_ohm / math.sqrt(1.0 + source_rx**2)
     r1_src = x1_src * source_rx
 
     z_by_order: dict[int, float] = {}
-    base_dp = None
+    base_dp: float | None = None
     for h in [1] + [o for o in sorted(set(orders)) if o != 1]:
         net = pp.create_empty_network(
             f_hz=nominal_hz, sn_mva=max(poc_ssc_mva_value, 1.0)
         )
         b_src = pp.create_bus(net, vn_kv=poc_voltage_kv, name="SRC")
         b_poc = pp.create_bus(net, vn_kv=poc_voltage_kv, name="POC")
-        # Source Thevenin at harmonic h: R constant, X scales with h.
         pp.create_ext_grid(net, b_src, vm_pu=1.0)
         pp.create_line_from_parameters(
             net,
@@ -404,20 +504,22 @@ def _pandapower_zbus_pu_by_order(  # pragma: no cover - requires [grid] extra
             length_km=1.0,
             r_ohm_per_km=r1_src + connection_r_ohm,
             x_ohm_per_km=h * (x1_src + connection_x_ohm),
-            # Shunt capacitance scales its susceptance with h — the resonance term.
             c_nf_per_km=collector_c_nf * h,
             max_i_ka=10.0,
         )
-        # 1 MW-equivalent probe injection at the POC as a load; the driving-point
-        # impedance is read as the POC voltage deviation per unit injected current.
-        pp.create_load(net, b_poc, p_mw=0.0, q_mvar=1.0, name="probe")
-        # The isolated worker adapts the unconditional auxiliary dispatchers too;
-        # retain numba=False for the remaining power-flow acceleration switches.
         pp.runpp(net, calculate_voltage_angles=True, init="flat", numba=False)
-        v_poc = float(net.res_bus.at[b_poc, "vm_pu"])
-        # Driving-point proxy: the pu voltage change under the fixed probe is proportional
-        # to |Zbus(h)|. Normalise to the fundamental to get a per-unit-on-Ssc impedance.
-        dp = abs(1.0 - v_poc)
+        if not bool(net["converged"]):
+            raise RuntimeError(
+                f"pandapower harmonic Zbus solve did not converge at order h={h}."
+            )
+        ybus = net["_ppc"]["internal"]["Ybus"]
+        poc_idx = int(net["_pd2ppc_lookups"]["bus"][b_poc])
+        y_poc = complex(ybus[poc_idx, poc_idx])
+        if abs(y_poc) <= 0.0 or not math.isfinite(abs(y_poc)):
+            raise RuntimeError(
+                f"pandapower harmonic Ybus diagonal is singular at order h={h}: {y_poc!r}."
+            )
+        dp = abs(1.0 / y_poc)
         if h == 1:
             base_dp = dp if dp > 0.0 else 1.0
             z_by_order[1] = 1.0
@@ -461,8 +563,14 @@ def screen_harmonics(
         are ``None`` (NOT-RUN) when the relevant input (spectrum / flicker coefficient) is
         absent — never a spurious pass.
     """
-    if scr <= 0.0:
+    if not _is_number(scr) or float(scr) <= 0.0:
         raise ValueError(f"screen_harmonics requires scr > 0 (the SCR), got {scr!r}.")
+    if not _is_number(capacity_factor) or not (0.0 <= float(capacity_factor) <= 1.0):
+        raise ValueError(
+            f"screen_harmonics requires capacity_factor in [0, 1], got {capacity_factor!r}."
+        )
+    scr = float(scr)
+    cf = float(capacity_factor)
 
     poc = grid.get("poc")
     kv = poc_voltage_kv
@@ -526,11 +634,30 @@ def screen_harmonics(
                     ),
                 )
             collector = grid.get("collector_equivalent")
-            collector_c_nf = (
-                float(collector.get("c_nf", 0.0))
-                if isinstance(collector, Mapping) and _is_number(collector.get("c_nf"))
-                else 0.0
+            raw_c_nf = (
+                collector.get("c_nf", 0.0) if isinstance(collector, Mapping) else 0.0
             )
+            if raw_c_nf is None:
+                raw_c_nf = 0.0
+            if not _is_number(raw_c_nf) or float(raw_c_nf) < 0.0:
+                raise ValueError(
+                    f"grid.collector_equivalent.c_nf must be a finite number >= 0, got {raw_c_nf!r}."
+                )
+            collector_c_nf = float(raw_c_nf)
+            raw_conn_r = grid.get("connection_r_ohm", 0.0)
+            if raw_conn_r is None:
+                raw_conn_r = 0.0
+            if not _is_number(raw_conn_r) or float(raw_conn_r) < 0.0:
+                raise ValueError(
+                    f"grid.connection_r_ohm must be a finite number >= 0, got {raw_conn_r!r}."
+                )
+            raw_conn_x = grid.get("connection_x_ohm", 0.0)
+            if raw_conn_x is None:
+                raw_conn_x = 0.0
+            if not _is_number(raw_conn_x) or float(raw_conn_x) < 0.0:
+                raise ValueError(
+                    f"grid.connection_x_ohm must be a finite number >= 0, got {raw_conn_x!r}."
+                )
             zbus_shape_by_order = _pandapower_zbus_pu_by_order(
                 pp,
                 orders,
@@ -538,8 +665,8 @@ def screen_harmonics(
                 poc_ssc_mva_value=ssc,
                 # Declared value only (GWTF ARCH-01): no 0.1 R/X fill.
                 source_rx=_require_source_rx(grid),
-                connection_r_ohm=float(grid.get("connection_r_ohm", 0.0) or 0.0),
-                connection_x_ohm=float(grid.get("connection_x_ohm", 0.0) or 0.0),
+                connection_r_ohm=float(raw_conn_r),
+                connection_x_ohm=float(raw_conn_x),
                 collector_c_nf=collector_c_nf,
                 nominal_hz=nominal_frequency_hz(grid),
             )
@@ -578,11 +705,13 @@ def screen_harmonics(
             poc_ssc_mva_value=ssc,
         )
     flicker_limit = grid.get("flicker_pst_limit")
-    own_flicker_limit = (
-        float(flicker_limit)
-        if _is_number(flicker_limit) and float(flicker_limit) > 0.0
-        else None
-    )
+    if flicker_limit is not None and (
+        not _is_number(flicker_limit) or float(flicker_limit) <= 0.0
+    ):
+        raise ValueError(
+            f"grid.flicker_pst_limit must be a finite number > 0, got {flicker_limit!r}."
+        )
+    own_flicker_limit = float(flicker_limit) if flicker_limit is not None else None
     flicker_limit_val = (
         DEFAULT_FLICKER_PST_LIMIT if own_flicker_limit is None else own_flicker_limit
     )
@@ -596,7 +725,7 @@ def screen_harmonics(
         gridcode=(
             grid.get("gridcode") if isinstance(grid.get("gridcode"), Mapping) else None
         ),
-        capacity_factor=max(0.0, min(1.0, float(capacity_factor))),
+        capacity_factor=cf,
         droop=droop,
         mandated_reserve_fraction=_config_mandated_reserve(grid),
         deadband_hz=DEFAULT_DEADBAND_HZ if deadband_hz is None else deadband_hz,
@@ -616,7 +745,8 @@ def screen_harmonics(
                 ("flicker_pst_limit", own_flicker_limit is None),
                 (
                     "flicker_coefficient",
-                    grid.get("flicker_coefficient") is None
+                    coeff is not None
+                    and grid.get("flicker_coefficient") is None
                     and _gridcode_get(grid, "flicker_coefficient") is None,
                 ),
             )
@@ -655,7 +785,11 @@ def screen_harmonics(
 def _config_droop(grid: Mapping[str, Any]) -> float | None:
     """Resolve a governor droop fraction from ``grid`` / ``gridcode``, else None (default)."""
     for val in (grid.get("droop"), _gridcode_get(grid, "droop")):
-        if _is_number(val) and float(val) > 0.0:
+        if val is not None:
+            if not _is_number(val) or float(val) <= 0.0:
+                raise ValueError(
+                    f"governor droop must be a finite number > 0, got {val!r}."
+                )
             return float(val)
     return None
 
@@ -666,7 +800,11 @@ def _config_mandated_reserve(grid: Mapping[str, Any]) -> float:
         grid.get("mandated_reserve_fraction"),
         _gridcode_get(grid, "mandated_reserve_fraction"),
     ):
-        if _is_number(val) and 0.0 <= float(val) <= 1.0:
+        if val is not None:
+            if not _is_number(val) or not (0.0 <= float(val) <= 1.0):
+                raise ValueError(
+                    f"mandated_reserve_fraction must be a finite number in [0, 1], got {val!r}."
+                )
             return float(val)
     return 0.0
 
