@@ -259,3 +259,234 @@ def test_a_published_parameter_needs_an_instrument_date(tmp_path: Path) -> None:
     assert load_pack_file(_write(tmp_path, data)).parameters[0].status is (
         ParameterStatus.PUBLISHED
     )
+
+
+def test_lk_packs_hold_zero_single_scenario_ties_and_preserve_all_parameter_values() -> (
+    None
+):
+    """Independent oracle (#2698): both LK packs hold zero single-scenario citations
+    and preserve 100% of parameter values, dates, statuses, and multi-scenario tax resolution.
+    """
+    from finance.cashflow_v14_tax import resolve_direct_tax_from_pack
+    from tests.lint.test_no_site_literals_in_model_code import find_ties
+
+    for pack_path in sorted((PACKS_ROOT / "lk").glob("*.yaml")):
+        rel = pack_path.relative_to(REPO).as_posix()
+        text = pack_path.read_text(encoding="utf-8")
+        assert find_ties(rel, text) == [], f"unexpected site tie in {rel}"
+
+    # Negative control: re-introducing a single-scenario citation in a pack is caught.
+    planted = LK_PACK.read_text(encoding="utf-8") + (
+        "\n# non-comment check\n" "  # comment ignored\n"
+    )
+    assert find_ties("conf/jurisdiction_packs/lk/1.0.0.yaml", planted) == []
+    planted_tie = LK_PACK.read_text(encoding="utf-8").replace(
+        "finance/cashflow_v14_tax.py module docstring",
+        "scenarios/dutchbay_lendercase_2025Q4.yaml",
+        1,
+    )
+    assert (
+        "conf/jurisdiction_packs/lk/1.0.0.yaml",
+        "site-path",
+        "scenarios/dutchbay_lendercase_2025Q4.yaml",
+    ) in [
+        tie[:3]
+        for tie in find_ties("conf/jurisdiction_packs/lk/1.0.0.yaml", planted_tie)
+    ]
+
+    pack_100 = load_registered_pack("LK", "1.0.0")
+    pack_110 = load_registered_pack("LK", "1.1.0")
+    expected_values: dict[str, tuple[str, Any, str]] = {
+        "lk.cit.standard_rate": ("tax.corporate_tax_rate", 0.30, "fraction"),
+        "lk.tax_loss.carryforward_years": ("tax.loss_carryforward_years", 6, "years"),
+        "lk.depreciation.plant_machinery_years": (
+            "tax.plant_depreciation_years",
+            5,
+            "years",
+        ),
+        "lk.depreciation.buildings_civils_years": (
+            "tax.civil_depreciation_years",
+            20,
+            "years",
+        ),
+        "lk.wht.interest_nonresident_rate": (
+            "tax.wht_on_interest_to_nonresidents",
+            0.10,
+            "fraction",
+        ),
+        "lk.wht.dividend_rate": ("tax.wht_on_dividends", 0.15, "fraction"),
+        "lk.customs.cid_wind_genset_rate": ("taxes_indirect.cid_pct", 0.0, "fraction"),
+        "lk.pal.rate": ("taxes_indirect.pal_pct", 0.05, "fraction"),
+        "lk.sscl.import_rate": ("taxes_indirect.sscl_import_pct", 0.025, "fraction"),
+        "lk.vat.standard_rate_capex": (
+            "taxes_indirect.vat_capex_pct",
+            0.18,
+            "fraction",
+        ),
+        "lk.vat.standard_rate_opex": ("taxes_indirect.vat_opex_pct", 0.18, "fraction"),
+        "lk.vat.import_base_includes_duties": (
+            "taxes_indirect.vat_on_duties",
+            True,
+            "flag",
+        ),
+        "lk.sscl.revenue_rate_ipp_supply_to_ceb": (
+            "statutory.social_services_levy_pct",
+            0.0,
+            "fraction",
+        ),
+    }
+    for pack in (pack_100, pack_110):
+        actual = {
+            p.parameter_id: (p.scenario_key, p.value, p.unit.value)
+            for p in pack.parameters
+        }
+        assert actual == expected_values
+
+    for scenario_name in (
+        "dutchbay_lendercase_2025Q4.yaml",
+        "mullikulam_2x50mw_mannar.yaml",
+    ):
+        cfg = yaml.safe_load((SCENARIOS / scenario_name).read_text(encoding="utf-8"))
+        resolved = resolve_direct_tax_from_pack(cfg)
+        assert resolved.corporate_tax_rate == pytest.approx(0.30)
+        assert resolved.loss_carryforward_years == 6
+        assert resolved.plant_depreciation_years == 5
+        assert resolved.civil_depreciation_years == 20
+        assert resolved.wht_on_interest_to_nonresidents == pytest.approx(0.10)
+        assert resolved.wht_on_dividends == pytest.approx(0.15)
+
+
+def test_mc_lender_pack_example_resolves_covenants_per_scenario() -> None:
+    """Verify `examples/monte_carlo_lender_pack_example.py` aligns with `analytics.mc.covenant`
+    and fails closed on invalid CLI or scenario inputs (#2698).
+    """
+    import importlib.util
+
+    from analytics.mc.covenant import (
+        MIN_DSCR_COVENANT_PATHS,
+        stated_min_dscr_covenant,
+    )
+    from tests.lint.test_no_site_literals_in_model_code import find_ties
+
+    example_path = REPO / "examples" / "monte_carlo_lender_pack_example.py"
+    assert (
+        find_ties(
+            "examples/monte_carlo_lender_pack_example.py",
+            example_path.read_text(encoding="utf-8"),
+        )
+        == []
+    )
+    spec = importlib.util.spec_from_file_location(
+        "mc_lender_pack_example", example_path
+    )
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    example_a = module.load_config(SCENARIOS / "example_a.yaml")
+    lender_case = module.load_config(LENDER_CASE)
+    mullikulam = module.load_config(SCENARIOS / "mullikulam_2x50mw_mannar.yaml")
+
+    # Canonical precedence parity: constraints.min_dscr_covenant (1.30) outranks
+    # monte_carlo.min_dscr_covenant (1.20) on dutchbay_lendercase_2025Q4.yaml.
+    assert module.resolve_dscr_floor(example_a) == pytest.approx(1.25)
+    assert module.resolve_dscr_floor(lender_case) == pytest.approx(1.30)
+    assert module.resolve_dscr_floor(mullikulam) == pytest.approx(1.30)
+    for cfg in (example_a, lender_case, mullikulam):
+        canonical = stated_min_dscr_covenant(cfg)
+        assert canonical is not None
+        assert module.resolve_dscr_floor(cfg) == pytest.approx(canonical)
+
+    # Exercise every canonical precedence tier in MIN_DSCR_COVENANT_PATHS.
+    assert MIN_DSCR_COVENANT_PATHS == (
+        "constraints.min_dscr_covenant",
+        "Financing_Terms.target_dscr",
+        "Financing_Terms.min_dscr",
+        "monte_carlo.min_dscr_covenant",
+    )
+    tiered = {
+        "constraints": {"min_dscr_covenant": 1.35},
+        "Financing_Terms": {"target_dscr": 1.30, "min_dscr": 1.25},
+        "monte_carlo": {"min_dscr_covenant": 1.20},
+    }
+    assert (
+        module.resolve_dscr_floor(tiered)
+        == pytest.approx(stated_min_dscr_covenant(tiered))
+        == pytest.approx(1.35)
+    )
+    tiered["constraints"] = {}
+    assert (
+        module.resolve_dscr_floor(tiered)
+        == pytest.approx(stated_min_dscr_covenant(tiered))
+        == pytest.approx(1.30)
+    )
+    del tiered["Financing_Terms"]["target_dscr"]
+    assert (
+        module.resolve_dscr_floor(tiered)
+        == pytest.approx(stated_min_dscr_covenant(tiered))
+        == pytest.approx(1.25)
+    )
+    tiered["Financing_Terms"] = {}
+    assert (
+        module.resolve_dscr_floor(tiered)
+        == pytest.approx(stated_min_dscr_covenant(tiered))
+        == pytest.approx(1.20)
+    )
+
+    assert module.resolve_dscr_floor(example_a, 1.40) == pytest.approx(1.40)
+    with pytest.raises(ValueError, match="No DSCR covenant floor declared"):
+        module.resolve_dscr_floor({})
+
+    # Fail-closed negative controls on cli_floor and YAML covenant candidates.
+    for bad_floor in (
+        float("nan"),
+        float("inf"),
+        float("-inf"),
+        0.0,
+        -1.0,
+        True,
+        False,
+        "1.30",
+    ):
+        with pytest.raises(ValueError, match="finite positive number"):
+            module.resolve_dscr_floor(example_a, bad_floor)
+        for path in MIN_DSCR_COVENANT_PATHS:
+            sec, key = path.split(".", 1)
+            with pytest.raises(ValueError, match="finite positive number"):
+                module.resolve_dscr_floor({sec: {key: bad_floor}})
+        # Even a shadowed lower-precedence malformed key must fail closed, never hide.
+        with pytest.raises(ValueError, match="finite positive number"):
+            module.resolve_dscr_floor(
+                {
+                    "constraints": {"min_dscr_covenant": 1.30},
+                    "monte_carlo": {"min_dscr_covenant": bad_floor},
+                }
+            )
+
+    # Valid & fail-closed negative controls on resolve_n_trials and resolve_seed.
+    assert module.resolve_n_trials({}, None) == 1000
+    assert module.resolve_n_trials({"monte_carlo": {"n_scenarios": 250}}, None) == 250
+    assert module.resolve_n_trials({"monte_carlo": {"n_trials": 500}}, None) == 500
+    assert module.resolve_n_trials({"monte_carlo": {"n_scenarios": 250}}, 50) == 50
+    for bad_trials in (True, False, 0, -5, 1.5, "100"):
+        with pytest.raises(ValueError):
+            module.resolve_n_trials({}, bad_trials)
+        with pytest.raises(ValueError):
+            module.resolve_n_trials({"monte_carlo": {"n_scenarios": bad_trials}})
+        with pytest.raises(ValueError):
+            module.resolve_n_trials({"monte_carlo": {"n_trials": bad_trials}})
+
+    assert module.resolve_seed({}, None) == 123
+    assert module.resolve_seed({"monte_carlo": {"seed": 0}}, None) == 0
+    assert module.resolve_seed(lender_case, None) == lender_case["monte_carlo"]["seed"]
+    assert module.resolve_seed(lender_case, 42) == 42
+    for bad_seed in (True, False, -1, 1.5, "42"):
+        with pytest.raises(ValueError):
+            module.resolve_seed({}, bad_seed)
+        with pytest.raises(ValueError):
+            module.resolve_seed({"monte_carlo": {"seed": bad_seed}})
+
+    parsed = module.build_parser().parse_args(
+        ["--scenario", "scenarios/example_a.yaml"]
+    )
+    assert parsed.config == Path("scenarios/example_a.yaml")
