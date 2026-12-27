@@ -14,6 +14,8 @@ default the issue specifies.
 from __future__ import annotations
 
 import json
+import math
+import numbers
 from pathlib import Path
 from typing import Any, Dict, Mapping, Tuple
 
@@ -23,6 +25,50 @@ import numpy as np
 DEFAULT_CRS = "EPSG:4326"
 
 BBox = Tuple[float, float, float, float]  # (west, south, east, north)
+
+
+def _is_bool_scalar(value: Any) -> bool:
+    return isinstance(value, bool) or (
+        type(value).__name__ in ("bool", "bool_")
+        and type(value).__module__.startswith("numpy")
+    )
+
+
+def _validate_bbox(raw_bbox: Any, *, field: str = "bbox") -> BBox:
+    """Validate ``(west, south, east, north)`` as 4 finite real non-boolean numbers."""
+    if not isinstance(raw_bbox, (tuple, list)) or len(raw_bbox) != 4:
+        raise ValueError(
+            f"{field} must be a 4-element (west, south, east, north) sequence; "
+            f"got {raw_bbox!r}"
+        )
+    coords: list[float] = []
+    for idx, item in enumerate(raw_bbox):
+        if _is_bool_scalar(item) or not isinstance(item, numbers.Real):
+            raise ValueError(
+                f"{field}[{idx}] must be a finite real number (not bool); got {item!r}"
+            )
+        val = float(item)
+        if not math.isfinite(val):
+            raise ValueError(f"{field}[{idx}] must be finite; got {item!r}")
+        coords.append(val)
+    west, south, east, north = coords[0], coords[1], coords[2], coords[3]
+    if west >= east or south >= north:
+        raise ValueError(
+            f"{field} must be (west, south, east, north) with west<east and south<north, "
+            f"got {raw_bbox!r}"
+        )
+    return (west, south, east, north)
+
+
+def _is_geographic_crs(crs: str) -> bool:
+    """Return True when ``crs`` is geographic (degrees) rather than projected (metres)."""
+    try:
+        import rasterio.crs
+
+        return bool(rasterio.crs.CRS.from_string(str(crs)).is_geographic)
+    except Exception:
+        upper = str(crs).strip().upper()
+        return upper in {"EPSG:4326", "EPSG:4269", "CRS84", "OGC:CRS84", "WGS84"}
 
 
 def _require_rasterio() -> Any:
@@ -66,7 +112,9 @@ def write_geotiff(
     if arr.ndim != 2:
         raise ValueError(f"expected a 2-D array, got shape {arr.shape}")
     nrows, ncols = arr.shape
-    west, south, east, north = bbox
+    if nrows <= 0 or ncols <= 0:
+        raise ValueError(f"expected a non-empty 2-D array, got shape {arr.shape}")
+    west, south, east, north = _validate_bbox(bbox)
     transform = from_bounds(west, south, east, north, ncols, nrows)
 
     out = Path(path)
@@ -133,14 +181,30 @@ def build_manifest_entry(
             byte-identical to the pre-#660 manifest. It is a diagnostic disclosure only and
             never alters any exported raster or KPI.
     """
-    west, south, east, north = bbox
+    west, south, east, north = _validate_bbox(bbox)
+    if (
+        _is_bool_scalar(resolution_deg)
+        or not isinstance(resolution_deg, numbers.Real)
+        or not math.isfinite(float(resolution_deg))
+        or float(resolution_deg) <= 0.0
+    ):
+        raise ValueError(
+            f"resolution must be a positive finite number, got {resolution_deg!r}"
+        )
+    res_val = float(resolution_deg)
+    gis_block: Dict[str, Any] = {
+        "extent": {"west": west, "south": south, "east": east, "north": north},
+        "crs": crs,
+    }
+    if _is_geographic_crs(crs):
+        gis_block["resolution_deg"] = res_val
+        gis_block["resolution_units"] = "deg"
+    else:
+        gis_block["resolution_m"] = res_val
+        gis_block["resolution_units"] = "m"
     entry: Dict[str, Any] = {
         "name": name,
-        "gis": {
-            "extent": {"west": west, "south": south, "east": east, "north": north},
-            "resolution_deg": resolution_deg,
-            "crs": crs,
-        },
+        "gis": gis_block,
         "variables": list(variables),
         "files": {v: paths[v] for v in variables if v in paths},
         "provenance": dict(provenance or {}),

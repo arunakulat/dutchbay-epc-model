@@ -890,12 +890,28 @@ def _require_safe_relative_path(value: Any, field: str) -> str:
     return path.as_posix()
 
 
+def _is_allowed_host_mount_symlink(ancestor: Path) -> bool:
+    """Allow macOS /private firmlinks and direct /Users/<user>/<mount> -> /Volumes/... symlinks."""
+    try:
+        resolved = ancestor.resolve()
+    except (OSError, RuntimeError):
+        return False
+    if ancestor.parent == Path("/") and resolved == Path("/private") / ancestor.name:
+        return True
+    return (
+        ancestor.parent.parent == Path("/Users")
+        and ancestor.is_dir()
+        and resolved.parts[:2] == ("/", "Volumes")
+        and resolved != Path("/Volumes")
+    )
+
+
 def _reject_symlink_ancestors(path: Path, field: str) -> None:
     """Reject provenance paths that traverse an existing symlinked directory."""
 
     absolute = Path(os.path.abspath(os.fspath(path)))
     for ancestor in absolute.parents:
-        if ancestor.is_symlink():
+        if ancestor.is_symlink() and not _is_allowed_host_mount_symlink(ancestor):
             raise ValueError(
                 f"{field} must not traverse a symlinked ancestor: {ancestor}."
             )

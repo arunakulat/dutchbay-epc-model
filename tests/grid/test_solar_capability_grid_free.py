@@ -211,12 +211,15 @@ def test_screen_pf_capability_override_used_when_valid() -> None:
     assert reactive.mvar_available == pytest.approx(ac * math.tan(math.acos(0.99)))
 
 
-def test_screen_pf_capability_ignored_when_out_of_range() -> None:
-    """A junk/out-of-range ``pf_capability`` falls back to the grid-code pf (not a crash)."""
-    for junk in (0.0, 1.5, -2.0, "x", None, True):
+def test_screen_pf_capability_raises_when_invalid_and_falls_back_when_none() -> None:
+    """Explicit invalid ``pf_capability`` fails closed; ``None`` falls back to grid-code pf."""
+    block_none = dict(_SOLAR_BLOCK, pf_capability=None)
+    reactive, _ = screen_solar_capability(block_none)
+    assert reactive.pf_at_poc == 0.95
+    for junk in (0.0, 1.5, -2.0, "x", True, float("nan"), float("inf")):
         block = dict(_SOLAR_BLOCK, pf_capability=junk)
-        reactive, _ = screen_solar_capability(block)
-        assert reactive.pf_at_poc == 0.95  # fell back to the required pf
+        with pytest.raises(ValueError, match="pf_capability"):
+            screen_solar_capability(block)
 
 
 def test_screen_missing_dc_raises() -> None:
