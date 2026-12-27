@@ -33,6 +33,7 @@
 #   wind_resource.loss_taxonomy   -> analytics.wind.losses_model
 #   wind_resource.uncertainty_sigma_pct, solar_resource.uncertainty_sigma_pct
 #                                 -> analytics.core.exceedance.shared_sigma_defaults
+#   grid_screening                -> analytics.grid.{reactive_screen,capabilities.wind}
 
 defaults:
   # ═══════════════════════════════════════════════════════════════════
@@ -409,6 +410,17 @@ defaults:
       min_sun_elevation_deg: 1.0
       setbacks_m: [0, 50, 100, 150, 200]
       distance_bands_m: [0, 50, 100, 150, 200, 300, 500, 700]
+
+  # ═══════════════════════════════════════════════════════════════════
+  # GRID SCREENING DEFAULTS (#2697, ARCH-01)
+  # ═══════════════════════════════════════════════════════════════════
+  # Shared design-stage grid-screening defaults when a scenario omits them.
+  # Scenarios override via grid.reactive_screen.{p_steps, dfig_qmin_fraction_at_zero_p}
+  # (or explicit kwargs). Consumed by analytics.grid.reactive_screen and
+  # analytics.grid.capabilities.wind.
+  grid_screening:
+    p_steps: 5
+    dfig_qmin_fraction_at_zero_p: 0.10
 
 # ═══════════════════════════════════════════════════════════════════
 # VERSION CONTROL

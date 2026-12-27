@@ -51,8 +51,8 @@ DEFAULT_GRID_VOLTAGE_WINDOW_PU: tuple[float, float] = (
     SCREENING_DEFAULTS["grid_voltage_high_pu"],
 )
 
-#: Number of active-power steps in the P sweep (0 → rated, inclusive of both ends).
-_DEFAULT_P_STEPS = 5
+#: Canonical shared defaults path for grid-screening parameters (ARCH-01, #2697).
+_DEFAULTS_PATH = Path(__file__).resolve().parents[2] / "config" / "defaults.yaml"
 
 
 #: GWTF ARCH-01: the impedances assumed for a scenario that declares none.
@@ -114,6 +114,131 @@ def _is_finite_number(value: Any) -> TypeGuard[int | float]:
         and not isinstance(value, bool)
         and type(value).__name__ != "bool_"
         and math.isfinite(float(value))
+    )
+
+
+def _validate_p_steps(value: Any, *, source: str = "p_steps") -> int:
+    """Validate a positive integer active-power sweep step count (excluding bools)."""
+    if (
+        isinstance(value, bool)
+        or type(value).__name__ == "bool_"
+        or not isinstance(value, int)
+        or value < 1
+    ):
+        raise ValueError(f"{source} must be a positive integer, got {value!r}.")
+    return int(value)
+
+
+def _validate_dfig_qmin_fraction(
+    value: Any, *, source: str = "dfig_qmin_fraction_at_zero_p"
+) -> float:
+    """Validate a Type-3 DFIG zero-P reactive reserve fraction in [0, 1]."""
+    if not _is_finite_number(value) or not (0.0 <= float(value) <= 1.0):
+        raise ValueError(f"{source} must be a finite number in [0, 1], got {value!r}.")
+    return float(value)
+
+
+def load_grid_screening_defaults(
+    path: Path | None = None,
+) -> dict[str, Any]:
+    """Load shared grid-screening defaults from ``config/defaults.yaml``, fail-closed."""
+    resolved_path = _DEFAULTS_PATH if path is None else path
+    raw = yaml.safe_load(resolved_path.read_text(encoding="utf-8"))
+    defaults = raw.get("defaults") if isinstance(raw, Mapping) else None
+    block = defaults.get("grid_screening") if isinstance(defaults, Mapping) else None
+    if not isinstance(block, Mapping):
+        raise ValueError(f"{resolved_path}: missing defaults.grid_screening block")
+    if "p_steps" not in block:
+        raise ValueError(f"{resolved_path}: missing defaults.grid_screening.p_steps")
+    if "dfig_qmin_fraction_at_zero_p" not in block:
+        raise ValueError(
+            f"{resolved_path}: missing defaults.grid_screening.dfig_qmin_fraction_at_zero_p"
+        )
+    return {
+        "p_steps": _validate_p_steps(
+            block["p_steps"], source=f"{resolved_path}: defaults.grid_screening.p_steps"
+        ),
+        "dfig_qmin_fraction_at_zero_p": _validate_dfig_qmin_fraction(
+            block["dfig_qmin_fraction_at_zero_p"],
+            source=f"{resolved_path}: defaults.grid_screening.dfig_qmin_fraction_at_zero_p",
+        ),
+    }
+
+
+def resolve_p_steps(
+    grid: Mapping[str, Any] | None = None,
+    p_steps: int | None = None,
+    *,
+    defaults_path: Path | None = None,
+) -> int:
+    """Resolve active-power sweep steps from kwarg, scenario override, or config/defaults.yaml."""
+    if p_steps is not None:
+        return _validate_p_steps(p_steps, source="p_steps")
+    if isinstance(grid, Mapping):
+        rs_block = grid.get("reactive_screen")
+        if rs_block is not None and not isinstance(rs_block, Mapping):
+            raise ValueError(
+                f"grid.reactive_screen must be a mapping, got {type(rs_block).__name__}."
+            )
+        if isinstance(rs_block, Mapping) and rs_block.get("p_steps") is not None:
+            return _validate_p_steps(
+                rs_block["p_steps"], source="grid.reactive_screen.p_steps"
+            )
+        if grid.get("p_steps") is not None:
+            return _validate_p_steps(grid["p_steps"], source="grid.p_steps")
+    return int(load_grid_screening_defaults(defaults_path)["p_steps"])
+
+
+def resolve_dfig_qmin_fraction_at_zero_p(
+    grid: Mapping[str, Any] | None = None,
+    dfig_qmin_fraction_at_zero_p: float | None = None,
+    *,
+    defaults_path: Path | None = None,
+) -> float:
+    """Resolve Type-3 DFIG zero-P reactive reserve fraction from kwarg, scenario, or defaults."""
+    if dfig_qmin_fraction_at_zero_p is not None:
+        return _validate_dfig_qmin_fraction(
+            dfig_qmin_fraction_at_zero_p, source="dfig_qmin_fraction_at_zero_p"
+        )
+    if isinstance(grid, Mapping):
+        rs_block = grid.get("reactive_screen")
+        if rs_block is not None and not isinstance(rs_block, Mapping):
+            raise ValueError(
+                f"grid.reactive_screen must be a mapping, got {type(rs_block).__name__}."
+            )
+        if (
+            isinstance(rs_block, Mapping)
+            and rs_block.get("dfig_qmin_fraction_at_zero_p") is not None
+        ):
+            return _validate_dfig_qmin_fraction(
+                rs_block["dfig_qmin_fraction_at_zero_p"],
+                source="grid.reactive_screen.dfig_qmin_fraction_at_zero_p",
+            )
+        turbine = grid.get("turbine")
+        if (
+            isinstance(turbine, Mapping)
+            and turbine.get("dfig_qmin_fraction_at_zero_p") is not None
+        ):
+            return _validate_dfig_qmin_fraction(
+                turbine["dfig_qmin_fraction_at_zero_p"],
+                source="grid.turbine.dfig_qmin_fraction_at_zero_p",
+            )
+        cap = grid.get("reactive_capability")
+        if (
+            isinstance(cap, Mapping)
+            and cap.get("dfig_qmin_fraction_at_zero_p") is not None
+        ):
+            return _validate_dfig_qmin_fraction(
+                cap["dfig_qmin_fraction_at_zero_p"],
+                source="grid.reactive_capability.dfig_qmin_fraction_at_zero_p",
+            )
+        if grid.get("dfig_qmin_fraction_at_zero_p") is not None:
+            return _validate_dfig_qmin_fraction(
+                grid["dfig_qmin_fraction_at_zero_p"],
+                source="grid.dfig_qmin_fraction_at_zero_p",
+            )
+    return float(
+        load_grid_screening_defaults(defaults_path)["dfig_qmin_fraction_at_zero_p"]
     )
 
 
@@ -479,7 +604,7 @@ def _poc_pf_and_voltage(  # pragma: no cover - requires [grid] extra
 def screen_reactive_capability(
     grid: Mapping[str, Any],
     *,
-    p_steps: int = _DEFAULT_P_STEPS,
+    p_steps: int | None = None,
     use_pandapower: bool = True,
     provenance: str = _REACTIVE_SCREEN_PROVENANCE,
 ) -> tuple[ReactiveCapabilityResult, PowerFlowResult | None]:
@@ -489,8 +614,10 @@ def screen_reactive_capability(
         grid: the top-level ``grid`` config block (D2 structured schema). Reads
             ``poc`` (nominal_kv, plant_rated_mva), ``gridcode.pf_range`` (required),
             ``gridcode.voltage_window_pu`` (optional, default ±10 %), and the optional
-            ``poc_transformer`` / ``collector_equivalent`` / ``resources`` descriptors.
-        p_steps: number of active-power steps in the 0 → rated sweep.
+            ``poc_transformer`` / ``collector_equivalent`` / ``resources`` /
+            ``reactive_screen`` descriptors.
+        p_steps: number of active-power steps in the 0 → rated sweep (falls back to
+            ``grid.reactive_screen.p_steps`` then ``config/defaults.yaml``).
         use_pandapower: when True (default) run the pandapower AC load-flow; when False
             (or pandapower absent) fall back to a closed-form reactive-headroom screen.
 
@@ -515,13 +642,7 @@ def screen_reactive_capability(
         raise ValueError(
             "reactive screen requires grid.poc.plant_rated_mva (MVA; > 0)."
         )
-    if (
-        isinstance(p_steps, bool)
-        or type(p_steps).__name__ == "bool_"
-        or not isinstance(p_steps, int)
-        or p_steps < 1
-    ):
-        raise ValueError(f"p_steps must be a positive integer, got {p_steps!r}.")
+    resolved_p_steps = resolve_p_steps(grid, p_steps)
     poc_kv = float(poc_kv)
     plant_mva = float(plant_mva)
     f_hz = _resolve_grid_frequency_hz(grid)
@@ -551,8 +672,8 @@ def screen_reactive_capability(
     # The binding symmetric available headroom is the smaller of the two directions.
     mvar_available = min(mvar_available_lead, mvar_available_lag)
 
-    p_steps = max(2, int(p_steps))
-    p_points = [plant_mva * i / (p_steps - 1) for i in range(p_steps)]
+    steps = max(2, resolved_p_steps)
+    p_points = [plant_mva * i / (steps - 1) for i in range(steps)]
     v_points = [v_lo, 1.0, v_hi]
 
     pp = None
@@ -567,7 +688,7 @@ def screen_reactive_capability(
             tuple[ReactiveCapabilityResult, PowerFlowResult | None],
             run_screening(
                 "reactive",
-                {"grid": grid, "p_steps": p_steps, "provenance": provenance},
+                {"grid": grid, "p_steps": steps, "provenance": provenance},
             ),
         )
 
@@ -732,6 +853,9 @@ def screen_reactive_capability(
 
 __all__ = [
     "assumed_inputs_note",
+    "load_grid_screening_defaults",
+    "resolve_dfig_qmin_fraction_at_zero_p",
+    "resolve_p_steps",
     "screen_reactive_capability",
     "pf_to_qp_ratio",
     "DEFAULT_GRID_VOLTAGE_WINDOW_PU",

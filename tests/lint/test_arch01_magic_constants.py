@@ -373,3 +373,59 @@ def test_ci_compares_every_pull_request_with_its_base() -> None:
     assert steps[0]["if"] == "github.event_name == 'pull_request'"
     assert '--base "$GITHUB_SHA^1"' in steps[0]["run"]
     assert "lint" in jobs["summary"]["needs"]
+
+
+def test_scanner_ignores_gitignored_and_local_excluded_files_but_catches_tracked_and_new(
+    tmp_path: Path,
+) -> None:
+    """#2697: gitignored / .git/info/exclude files (e.g. camp_mqm.py) are skipped."""
+
+    def git(*args: str, cwd: Path = tmp_path) -> None:
+        subprocess.run(
+            ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", *args],
+            cwd=cwd,
+            check=True,
+            capture_output=True,
+        )
+
+    repo = tmp_path / "repo"
+    (repo / "analytics").mkdir(parents=True)
+    tracked = repo / "analytics" / "tracked.py"
+    tracked.write_text("TRACKED_RATE = 0.12\n", encoding="utf-8")
+    (repo / ".gitignore").write_text(
+        "ignored_local.py\nanalytics/scratch/\n", encoding="utf-8"
+    )
+
+    git("init", "-q", cwd=repo)
+    git("add", "analytics/tracked.py", ".gitignore", cwd=repo)
+    git("commit", "-q", "-m", "init", cwd=repo)
+
+    # Local untracked gitignored and .git/info/exclude files carrying magic constants.
+    (repo / "ignored_local.py").write_text("LOCAL_MAGIC = 0.77\n", encoding="utf-8")
+    (repo / "analytics" / "scratch").mkdir()
+    (repo / "analytics" / "scratch" / "helper.py").write_text(
+        "SCRATCH_RATE = 0.88\n", encoding="utf-8"
+    )
+    info_exclude = repo / ".git" / "info" / "exclude"
+    info_exclude.parent.mkdir(parents=True, exist_ok=True)
+    info_exclude.write_text("camp_mqm.py\n", encoding="utf-8")
+    (repo / "camp_mqm.py").write_text("UNTRACKED_MQM_CONST = 0.42\n", encoding="utf-8")
+
+    # Untracked non-ignored production file should still be scanned.
+    untracked_prod = repo / "analytics" / "new_prod.py"
+    untracked_prod.write_text("NEW_PROD_RATE = 0.33\n", encoding="utf-8")
+
+    hits = arch01.scan(repo)
+    hit_paths = {h.path for h in hits}
+    assert hit_paths == {"analytics/tracked.py", "analytics/new_prod.py"}
+    assert "ignored_local.py" not in hit_paths
+    assert "analytics/scratch/helper.py" not in hit_paths
+    assert "camp_mqm.py" not in hit_paths
+
+    # Linked worktree (.git is a file, not a directory) behaves identically.
+    wt = tmp_path / "wt"
+    git("worktree", "add", "-q", "-b", "wt-branch", str(wt), "HEAD", cwd=repo)
+    (wt / "ignored_local.py").write_text("LOCAL_MAGIC = 0.77\n", encoding="utf-8")
+    (wt / "camp_mqm.py").write_text("UNTRACKED_MQM_CONST = 0.42\n", encoding="utf-8")
+    wt_hits = arch01.scan(wt)
+    assert {h.path for h in wt_hits} == {"analytics/tracked.py"}

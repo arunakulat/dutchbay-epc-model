@@ -50,7 +50,11 @@ from pathlib import Path
 from typing import Any, Mapping, Sequence, TypeGuard
 
 from analytics.contracts_v14 import ReactiveCapabilityResult, RideThroughResult
-from analytics.grid.reactive_screen import pf_to_qp_ratio
+from analytics.grid.reactive_screen import (
+    pf_to_qp_ratio,
+    resolve_dfig_qmin_fraction_at_zero_p,
+    resolve_p_steps,
+)
 from analytics.grid.ride_through import (
     RideThroughEnvelope,
     envelope_from_fixture,
@@ -69,14 +73,27 @@ _WIND_CAPABILITY_PROVENANCE = (
     "confidential grid base case."
 )
 
-#: Number of active-power steps (0 -> rated, inclusive) in the PQ-envelope sweep.
-_DEFAULT_P_STEPS = 5
 
-#: The minimum fraction of the converter's reactive rating a Type-3 DFIG retains at ZERO
-#: active power. A pure slip-power model would give 0 Mvar at P=0; real DFIGs keep a small
-#: magnetising/converter reserve, so the narrowing floors at this fraction rather than
-#: collapsing to zero. Type-4 turbines ignore this (their box does not narrow).
-_DFIG_QMIN_FRACTION_AT_ZERO_P = 0.10
+def _scenario_dfig_qmin_fraction(grid: Mapping[str, Any]) -> float | None:
+    """Return an explicit scenario override for ``dfig_qmin_fraction_at_zero_p`` if present."""
+    rs_block = grid.get("reactive_screen")
+    if rs_block is not None and not isinstance(rs_block, Mapping):
+        raise ValueError(
+            f"grid.reactive_screen must be a mapping, got {type(rs_block).__name__}."
+        )
+    has_override = any(
+        isinstance(block, Mapping)
+        and block.get("dfig_qmin_fraction_at_zero_p") is not None
+        for block in (
+            rs_block,
+            grid.get("turbine"),
+            grid.get("reactive_capability"),
+            grid,
+        )
+    )
+    if not has_override:
+        return None
+    return resolve_dfig_qmin_fraction_at_zero_p(grid)
 
 
 @dataclass(frozen=True)
@@ -98,6 +115,7 @@ class WindConverterSpec:
     is_full_converter: bool
     rated_mva: float
     q_max_mvar: float
+    dfig_qmin_fraction_at_zero_p: float | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.is_full_converter, bool):
@@ -111,6 +129,14 @@ class WindConverterSpec:
         if not _is_finite_number(self.q_max_mvar) or float(self.q_max_mvar) < 0.0:
             raise ValueError(
                 f"WindConverterSpec.q_max_mvar must be a finite number >= 0, got {self.q_max_mvar!r}."
+            )
+        if self.dfig_qmin_fraction_at_zero_p is not None:
+            object.__setattr__(
+                self,
+                "dfig_qmin_fraction_at_zero_p",
+                resolve_dfig_qmin_fraction_at_zero_p(
+                    None, self.dfig_qmin_fraction_at_zero_p
+                ),
             )
 
 
@@ -156,11 +182,13 @@ def resolve_wind_converter_spec(grid: Mapping[str, Any]) -> WindConverterSpec:
     rated_mva = float(rated)
 
     q_max = _resolve_q_max_mvar(grid, turbine_map, rated_mva)
+    qmin_frac = _scenario_dfig_qmin_fraction(grid)
     return WindConverterSpec(
         converter_type=canonical,
         is_full_converter=full,
         rated_mva=rated_mva,
         q_max_mvar=q_max,
+        dfig_qmin_fraction_at_zero_p=qmin_frac,
     )
 
 
@@ -206,7 +234,12 @@ def _resolve_q_max_mvar(
     )
 
 
-def q_capability_mvar_at_p(spec: WindConverterSpec, p_mw: float) -> float:
+def q_capability_mvar_at_p(
+    spec: WindConverterSpec,
+    p_mw: float,
+    *,
+    dfig_qmin_fraction_at_zero_p: float | None = None,
+) -> float:
     """Reactive (±Q, Mvar) capability of the wind plant at active power ``p_mw`` (PURE).
 
     The envelope SHAPE is the crux of D4b — it is turbine-topology dependent:
@@ -216,26 +249,36 @@ def q_capability_mvar_at_p(spec: WindConverterSpec, p_mw: float) -> float:
         (the full converter is not throughput-limited by active power for a screen).
       * **Type-3 DFIG** — the reactive headroom NARROWS at partial load: the ±Q limit
         scales roughly LINEARLY with the active-power fraction (the converter processes
-        only slip power, so its Mvar capacity falls with P), flooring at
-        :data:`_DFIG_QMIN_FRACTION_AT_ZERO_P` of the rated Q at zero active power (a small
+        only slip power, so its Mvar capacity falls with P), flooring at the configured
+        ``dfig_qmin_fraction_at_zero_p`` (from kwarg, scenario override, or
+        ``config/defaults.yaml``) of the rated Q at zero active power (a small
         magnetising/converter reserve rather than a hard zero).
 
     Args:
         spec: the resolved wind converter descriptor.
         p_mw: the active-power operating point (MW; clamped to [0, rated]).
+        dfig_qmin_fraction_at_zero_p: optional override for the zero-P reactive floor
+            fraction in ``[0, 1]`` (Type-3 DFIG only).
 
     Returns:
         The ±Q magnitude (Mvar) available at that operating point (>= 0).
     """
     if not _is_finite_number(p_mw):
         raise ValueError(f"p_mw must be a finite real number, got {p_mw!r}.")
+    if dfig_qmin_fraction_at_zero_p is not None:
+        resolve_dfig_qmin_fraction_at_zero_p(None, dfig_qmin_fraction_at_zero_p)
     rated = spec.rated_mva
     frac = 0.0 if rated <= 0.0 else max(0.0, min(1.0, abs(float(p_mw)) / rated))
     if spec.is_full_converter:
         # Rectangular box: full ±Q at every active-power point.
         return spec.q_max_mvar
     # DFIG: linear narrowing from the zero-P floor up to the full rated Q at rated P.
-    floor = _DFIG_QMIN_FRACTION_AT_ZERO_P
+    floor_override = (
+        dfig_qmin_fraction_at_zero_p
+        if dfig_qmin_fraction_at_zero_p is not None
+        else spec.dfig_qmin_fraction_at_zero_p
+    )
+    floor = resolve_dfig_qmin_fraction_at_zero_p(None, floor_override)
     scale = floor + (1.0 - floor) * frac
     return spec.q_max_mvar * scale
 
@@ -262,7 +305,8 @@ def build_wind_pq_envelope(
     spec: WindConverterSpec,
     pf_required: float,
     *,
-    p_steps: int = _DEFAULT_P_STEPS,
+    p_steps: int | None = None,
+    dfig_qmin_fraction_at_zero_p: float | None = None,
 ) -> list[WindPQEnvelopePoint]:
     """Sweep P (0 -> rated) and build the wind PQ envelope points (PURE, grid-free).
 
@@ -274,7 +318,10 @@ def build_wind_pq_envelope(
     Args:
         spec: the resolved wind converter descriptor.
         pf_required: the binding grid-code power-factor magnitude (in (0, 1]).
-        p_steps: number of active-power steps (>= 2; clamped).
+        p_steps: number of active-power steps (>= 2; clamped; falls back to
+            ``config/defaults.yaml``).
+        dfig_qmin_fraction_at_zero_p: optional override for the DFIG zero-P reactive
+            reserve fraction in ``[0, 1]``.
 
     Raises:
         ValueError: if ``pf_required`` is not a power-factor magnitude in (0, 1].
@@ -283,19 +330,25 @@ def build_wind_pq_envelope(
         raise ValueError(
             f"pf_required must be a power-factor magnitude in (0, 1], got {pf_required!r}."
         )
-    if (
-        isinstance(p_steps, bool)
-        or type(p_steps).__name__ == "bool_"
-        or not isinstance(p_steps, int)
-        or p_steps < 1
-    ):
-        raise ValueError(f"p_steps must be a positive integer, got {p_steps!r}.")
+    resolved_p_steps = resolve_p_steps(None, p_steps)
+    floor_override = (
+        dfig_qmin_fraction_at_zero_p
+        if dfig_qmin_fraction_at_zero_p is not None
+        else spec.dfig_qmin_fraction_at_zero_p
+    )
+    resolved_floor = (
+        resolve_dfig_qmin_fraction_at_zero_p(None, floor_override)
+        if (not spec.is_full_converter or floor_override is not None)
+        else None
+    )
     qp_ratio = pf_to_qp_ratio(float(pf_required))
-    steps = max(2, int(p_steps))
+    steps = max(2, resolved_p_steps)
     points: list[WindPQEnvelopePoint] = []
     for i in range(steps):
         p_mw = spec.rated_mva * i / (steps - 1)
-        q_avail = q_capability_mvar_at_p(spec, p_mw)
+        q_avail = q_capability_mvar_at_p(
+            spec, p_mw, dfig_qmin_fraction_at_zero_p=resolved_floor
+        )
         q_req = abs(p_mw) * qp_ratio
         points.append(
             WindPQEnvelopePoint(
@@ -354,7 +407,8 @@ def assemble_reactive_result(
     spec: WindConverterSpec,
     grid: Mapping[str, Any],
     *,
-    p_steps: int = _DEFAULT_P_STEPS,
+    p_steps: int | None = None,
+    dfig_qmin_fraction_at_zero_p: float | None = None,
 ) -> ReactiveCapabilityResult:
     """Build the advisory :class:`ReactiveCapabilityResult` for the wind PQ envelope (PURE).
 
@@ -364,7 +418,28 @@ def assemble_reactive_result(
     ``mvar_required`` is the grid-code demand there. Advisory (``bankable=False``).
     """
     pf_required, pf_min, pf_max = _binding_pf_magnitude(grid)
-    points = build_wind_pq_envelope(spec, pf_required, p_steps=p_steps)
+    resolved_p_steps = resolve_p_steps(grid, p_steps)
+    scenario_qmin = _scenario_dfig_qmin_fraction(grid)
+    floor_override = (
+        dfig_qmin_fraction_at_zero_p
+        if dfig_qmin_fraction_at_zero_p is not None
+        else (
+            scenario_qmin
+            if scenario_qmin is not None
+            else spec.dfig_qmin_fraction_at_zero_p
+        )
+    )
+    resolved_floor = (
+        resolve_dfig_qmin_fraction_at_zero_p(grid, floor_override)
+        if (not spec.is_full_converter or floor_override is not None)
+        else None
+    )
+    points = build_wind_pq_envelope(
+        spec,
+        pf_required,
+        p_steps=resolved_p_steps,
+        dfig_qmin_fraction_at_zero_p=resolved_floor,
+    )
     gov = _governing_point(points)
     # The achievable pf at the governing point uses the Q actually deliverable there
     # (capped at what the code demands — you don't over-supply reactive).
@@ -419,7 +494,8 @@ class WindCapabilityResult:
 def screen_wind_capability(
     grid: Mapping[str, Any],
     *,
-    p_steps: int = _DEFAULT_P_STEPS,
+    p_steps: int | None = None,
+    dfig_qmin_fraction_at_zero_p: float | None = None,
     run_dynamics: bool = False,
     fixture_path: Path | str | None = None,
     ride_through_envelope: RideThroughEnvelope | None = None,
@@ -436,7 +512,10 @@ def screen_wind_capability(
             ``turbine.converter_type``, ``rated_mva``, the reactive rating
             (``reactive_capability.max_q_mvar`` or ``turbine.pf_range``), and
             ``gridcode.pf_range`` (required).
-        p_steps: number of active-power steps in the 0->rated PQ sweep.
+        p_steps: number of active-power steps in the 0->rated PQ sweep (falls back to
+            ``grid.reactive_screen.p_steps`` then ``config/defaults.yaml``).
+        dfig_qmin_fraction_at_zero_p: optional override for the DFIG zero-P reactive
+            reserve fraction in ``[0, 1]`` (falls back to scenario then ``config/defaults.yaml``).
         run_dynamics: the D4a dynamic-study gate. False (default) -> LVRT NOT-RUN, no ANDES.
         fixture_path: read the LVRT envelope from this file, not from the scenario's grid block.
         ride_through_envelope: pre-parsed LVRT envelope (skips the fixture read when given).
@@ -444,10 +523,29 @@ def screen_wind_capability(
     Returns:
         :class:`WindCapabilityResult` — advisory (every sub-result ``bankable=False``).
     """
+    resolved_p_steps = resolve_p_steps(grid, p_steps)
     spec = resolve_wind_converter_spec(grid)
-    reactive = assemble_reactive_result(spec, grid, p_steps=p_steps)
+    floor_override = (
+        dfig_qmin_fraction_at_zero_p
+        if dfig_qmin_fraction_at_zero_p is not None
+        else spec.dfig_qmin_fraction_at_zero_p
+    )
+    resolved_floor = (
+        resolve_dfig_qmin_fraction_at_zero_p(grid, floor_override)
+        if (not spec.is_full_converter or floor_override is not None)
+        else None
+    )
+    reactive = assemble_reactive_result(
+        spec,
+        grid,
+        p_steps=resolved_p_steps,
+        dfig_qmin_fraction_at_zero_p=resolved_floor,
+    )
     points = build_wind_pq_envelope(
-        spec, _binding_pf_magnitude(grid)[0], p_steps=p_steps
+        spec,
+        _binding_pf_magnitude(grid)[0],
+        p_steps=resolved_p_steps,
+        dfig_qmin_fraction_at_zero_p=resolved_floor,
     )
 
     env = (
