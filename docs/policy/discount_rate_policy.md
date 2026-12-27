@@ -1,9 +1,13 @@
 # Discount Rate Policy & Governance
 
-**Version**: 1.0  
-**Status**: Active  
-**Owner**: Finance & Analytics Team  
-**Last Updated**: 2025-12-23  
+> **SUPERSEDED / ARCHIVED (2026-12-27, #2966):** This Sprint-18 draft policy is **historical and non-authoritative** and must not be used for scenario configuration or WACC/NPV review. It conflicts with `docs/policies/DISCOUNT_RATE_POLICY.md` and the live v14 engine (contains the banned `>1.0` percent-vs-decimal heuristic violating `ARCH-01`/`FIN-02`, misstates cashflows as LKR-only, omits 30% Sri Lanka CIT, and cites deleted paths such as `../CONFIG_SCHEMA.md` and `tests/policy/test_discount_rate_policy.py`).
+>
+> **Canonical authorities:** [`finance/wacc_v14.py`](../../finance/wacc_v14.py), [`finance/irr.py`](../../finance/irr.py), [`docs/CURRENCY_NUMERAIRE_DECISION.md`](../CURRENCY_NUMERAIRE_DECISION.md), 30% Sri Lanka CIT (`finance/cashflow_v14_tax.py`), and explicit `*_pct` units (`FIN-02` in `go_with_the_flow_rules_v3_0_clean.csv`).
+
+**Version**: 1.0
+**Status**: Superseded / Archived (legacy Sprint-18 draft; see banner above)
+**Owner**: Finance & Analytics Team
+**Last Updated**: 2025-12-23
 **Sprint**: 18 (P1 - Issue #7)
 
 ---
@@ -76,7 +80,7 @@ discount_rate = 12.0  # This is 1200%, not 12%
 def _pct_to_decimal(raw: Optional[float]) -> Optional[float]:
     """
     Interpret numeric as percent if > 1.0, else decimal.
-    
+
     Examples:
         24.0   → 0.24  (24%)
         0.24   → 0.24  (24%)
@@ -193,12 +197,12 @@ def get_project_discount_rate(config: Dict) -> float:
     explicit_rate = config.get("financial", {}).get("project_discount_rate")
     if explicit_rate is not None:
         return _pct_to_decimal(explicit_rate)
-    
+
     # 2. Try WACC calculation
     wacc_components = compute_wacc_from_config(config)
     if wacc_components:
         return wacc_components["wacc_nominal"]
-    
+
     # 3. FAIL - no fallback allowed
     raise ValueError(
         "No discount rate specified. "
@@ -263,13 +267,13 @@ def npv(rate: Optional[float] = None, ...):
 def calculate_project_returns(cfads: List[float], config: ReturnsConfig) -> ProjectReturns:
     """Project returns - rate from config."""
     discount_rate = config.project_discount_rate  # Already normalized to decimal
-    
+
     npv = calculate_npv(
         cashflows=cfads,
         discount_rate=discount_rate,  # Explicit pass-through
         start_period=config.operation_start_year
     )
-    
+
     logger.info(f"NPV calculated with discount_rate={discount_rate:.4f}")
     return ProjectReturns(...)
 ```
@@ -284,17 +288,17 @@ def calculate_project_returns(cfads: List[float], config: ReturnsConfig) -> Proj
 class ReturnsConfig(BaseModel):
     project_discount_rate: float = Field(ge=0.0, le=1.0, description="Decimal 0-1")
     equity_discount_rate: float = Field(ge=0.0, le=1.0, description="Decimal 0-1")
-    
+
     @classmethod
     def from_yaml(cls, config: Dict[str, Any]) -> "ReturnsConfig":
         """Parse and normalize rates from YAML."""
         project_dr_raw = config["returns"]["project_discount_rate"]
         equity_dr_raw = config["returns"]["equity_discount_rate"]
-        
+
         # Normalize at boundary
         project_dr = _pct_to_decimal(project_dr_raw)
         equity_dr = _pct_to_decimal(equity_dr_raw)
-        
+
         return cls(
             project_discount_rate=project_dr,
             equity_discount_rate=equity_dr,
@@ -455,7 +459,7 @@ def test_wacc_override_precedence():
             # ... full WACC config
         }
     }
-    
+
     rate = get_project_discount_rate(config)
     assert rate == 0.10  # Uses override, not WACC
 ```

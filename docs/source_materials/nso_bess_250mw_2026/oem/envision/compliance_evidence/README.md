@@ -42,7 +42,7 @@ checksum is added to the package manifest.
 
 ## Outstanding OEM evidence
 
-Restated 21 August 2026 after the the bidder dossier. "Partially closed" means an artifact arrived but
+Restated 21 August 2026 after the bidder dossier. "Partially closed" means an artifact arrived but
 does not discharge the requirement.
 
 | Requirement | Status | Evidence still needed |

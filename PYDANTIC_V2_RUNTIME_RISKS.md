@@ -1,7 +1,9 @@
 # Pydantic V2 Runtime Risk Analysis
 
-**Date:** 2025-12-23  
-**Branch:** feature/add-finance-contracts-pydantic-v2-20251219  
+> **HISTORICAL / ARCHIVED SNAPSHOT (2026-12-27, #2966):** This point-in-time December 2025 note was compiled against the **retired** Sprint-16 branch `feature/add-finance-contracts-pydantic-v2-20251219` (never restore; see `R25` in `go_with_the_flow_rules_v3_0_clean.csv`). In the live codebase, canonical result contracts in [`analytics/contracts_v14.py`](analytics/contracts_v14.py) are frozen dataclasses with a Pydantic-compatible `model_dump()` facade (`docs/ARCHITECTURE.md`), while strict Pydantic v2 models are used in `app/models/`, `app/reports/`, `hydro_resource/contracts.py`, and `analytics/dfi_workbook/`.
+
+**Date:** 2025-12-23
+**Branch:** feature/add-finance-contracts-pydantic-v2-20251219
 **Analysis Scope:** Complete codebase ingestion and retrospection
 
 ---
@@ -165,7 +167,7 @@ No polymorphic subclass usage detected.
 class ShockSpec(BaseModel):
     parameter: str
     shocks: List[float]
-    
+
     @computed_field  # type: ignore[misc]
     @property
     def variable_name(self) -> str:
@@ -212,7 +214,7 @@ def parameter_to_engine_spec(param: ParameterRangeConfig) -> Dict[str, Any]:
     base = float(param.base_value)
     low_mult = 1.0 + (float(param.low_pct) / 100.0)
     high_mult = 1.0 + (float(param.high_pct) / 100.0)
-    
+
     return {  # New dict, not mutation
         "name": param.label or param.variable_name,
         "override_key": param.variable_name,
@@ -281,30 +283,30 @@ def test_frozen_model_immutability():
         low_pct=-10.0,
         high_pct=10.0,
     )
-    
+
     with pytest.raises(ValidationError) as exc_info:
         param.base_value = 1100.0
-    
+
     assert exc_info.value.errors()[0]['type'] == 'frozen_instance'
 
 def test_adapter_creates_new_instances():
     """Ensure adapters don't mutate original models."""
     from analytics.sensitivity.adapters import parameter_to_engine_spec
-    
+
     param = ParameterRangeConfig(
         variable_name="capex",
         base_value=1000.0,
         low_pct=-10.0,
         high_pct=10.0,
     )
-    
+
     original_id = id(param)
     spec = parameter_to_engine_spec(param)
-    
+
     # Ensure original unchanged
     assert param.base_value == 1000.0
     assert id(param) == original_id
-    
+
     # Ensure spec is independent
     assert spec['base'] == 1000.0
     assert spec['low'] == 900.0
@@ -341,11 +343,11 @@ def test_adapter_creates_new_instances():
 
 The codebase demonstrates **excellent Pydantic v2 hygiene**:
 
-✅ No frozen model mutations  
-✅ No deprecated `.dict()` usage  
-✅ Clean adapter pattern for contract isolation  
-✅ Defensive type coercion throughout  
-✅ Proper use of `@computed_field` for backward compatibility  
+✅ No frozen model mutations
+✅ No deprecated `.dict()` usage
+✅ Clean adapter pattern for contract isolation
+✅ Defensive type coercion throughout
+✅ Proper use of `@computed_field` for backward compatibility
 
 **No immediate action required.** The code is production-ready for Pydantic v2.
 

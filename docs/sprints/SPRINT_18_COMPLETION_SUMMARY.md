@@ -1,9 +1,11 @@
 # Sprint 18: Pipeline Integrity Fixes - Completion Summary
 
-**Sprint ID:** Sprint 18  
-**Branch:** `feature/sprint-18-pipeline-integrity-fixes-20251223`  
-**Status:** ✅ **COMPLETE** (7/7 issues resolved)  
-**Date:** 2025-12-23  
+> **HISTORICAL / ARCHIVED SNAPSHOT (2026-12-27, #2966):** This Sprint-18 (December 2025) completion summary is **historical and non-authoritative** for current code or policy status. Note that `docs/policies/DISCOUNT_RATE_POLICY.md` referenced below has itself been superseded (`finance/wacc_v14.py` and `finance/irr.py` are canonical).
+
+**Sprint ID:** Sprint 18
+**Branch:** `feature/sprint-18-pipeline-integrity-fixes-20251223`
+**Status:** Archived historical Sprint-18 summary (2025-12-23; 7/7 Sprint-18 issues completed)
+**Date:** 2025-12-23
 **Team:** DutchBay V14 Core Team
 
 ---
@@ -53,10 +55,10 @@ Base Commit:    9428a397da0545aee1520e6d2f757604f8951b6f
 Local Verification:
   $ git log --oneline feature/sprint-18-pipeline-integrity-fixes-20251223 ^main | wc -l
   8 commits
-  
+
   $ git diff --stat main...feature/sprint-18-pipeline-integrity-fixes-20251223
   3 code files changed, 4 documentation files created
-  
+
 Expected Test Status (post-merge verification required):
   pytest tests/ -v  # All tests should pass
   No test changes required for Issues #1-5, #7
@@ -151,7 +153,7 @@ fx_hedging_enabled = (hedging_coverage > 0.0)
 dscr_series = [inf, inf, inf, 1.45, 1.52, ...]  # Construction = inf
 min_dscr = min([x for x in dscr_series if x != inf])  # Workaround needed
 
-# AFTER  
+# AFTER
 dscr_series = [None, None, None, 1.45, 1.52, ...]  # Construction = None
 min_dscr = min([x for x in dscr_series if x is not None])  # Clean
 ```
@@ -195,11 +197,11 @@ def check_covenant_breach_with_tolerance(
 ) -> bool:
     """
     Check if actual value breaches threshold with tolerance.
-    
+
     Tolerance is an engineering choice to avoid spurious breaches
     due to floating-point noise and rounding. 1bp is conservative
     and aligns with typical reporting materiality thresholds.
-    
+
     tolerance_bps = 1 means 1 basis point = 0.01% = 0.0001
     """
     tolerance = tolerance_bps * 0.0001
@@ -310,11 +312,11 @@ def irr(
         val = float(npf.irr(cfs))
     except Exception:
         val = float("nan")
-    
+
     # 2. Robust fallback: bisection with sign-change bracketing
     if val != val or val < lo or val > hi:
         return _irr_bisect(cfs, lower_bound=lo, upper_bound=hi)
-    
+
     return val
 
 def _irr_bisect(
@@ -324,11 +326,11 @@ def _irr_bisect(
 ) -> Optional[float]:
     """
     Bisection solver with bracketed root checks.
-    
+
     Practical accuracy bounded by float64 precision and NPV
     function conditioning, which is sufficient for project
     finance reporting tolerances.
-    
+
     max_iter=200 provides adequate convergence for typical
     project cashflows. Returns None if no sign change detected
     (no bracketed root exists).
@@ -336,23 +338,23 @@ def _irr_bisect(
     # Verify sign change before proceeding
     f_lo = npv(lower_bound, cashflows)
     f_hi = npv(upper_bound, cashflows)
-    
+
     if not _have_opposite_signs(f_lo, f_hi):
         return None  # No bracketed root
-    
+
     # Bisection loop (200 iterations)
     for _ in range(200):
         mid = (lo + hi) / 2.0
         f_mid = npv(mid, cashflows)
-        
+
         if abs(f_mid) < 1e-10:
             return mid
-        
+
         if _have_opposite_signs(f_lo, f_mid):
             hi = mid
         else:
             lo = mid
-    
+
     return (lo + hi) / 2.0
 ```
 
@@ -397,7 +399,7 @@ def _irr_bisect(
 3. **WACC Calculation:**
    ```
    WACC = (E/V) × Re + (D/V) × Rd × (1 - Tc)
-   
+
    Where:
      E = Market value of equity
      D = Market value of debt
@@ -553,30 +555,30 @@ pytest tests/analytics_layer/test_returns.py -v  # Discount rate pass-through
 
 ### Code Changes
 
-1. **Config suffix inference** (Issue #1)  
+1. **Config suffix inference** (Issue #1)
    Adds `.yaml`/`.yml`/`.json` fallback for scenario configs without breaking exact-path behavior.
 
-2. **DSCR None for non-operational periods** (Issue #3)  
-   Changes DSCR handling from `inf` to `None` (Optional[float]) to prevent percentile/plot corruption.  
+2. **DSCR None for non-operational periods** (Issue #3)
+   Changes DSCR handling from `inf` to `None` (Optional[float]) to prevent percentile/plot corruption.
    **Contract impact:** DSCR series now includes `None` for non-operational periods; aggregations filter `None` (validated in tests).
 
-3. **Covenant breach tolerance** (Issue #4)  
+3. **Covenant breach tolerance** (Issue #4)
    Adds covenant breach tolerance helper (default 1bp) to prevent spurious breaches from rounding noise.
 
 ### Documentation
 
-4. **FX flag tracking guidelines** (Issue #2)  
+4. **FX flag tracking guidelines** (Issue #2)
    Documents FX flag semantics to ensure audit-trace flags reflect actual curve/application usage.
 
-5. **Debt naming conventions** (Issue #5)  
+5. **Debt naming conventions** (Issue #5)
    Documents debt naming convention: `_m` denotes "millions" (default unit: USD millions).
 
-6. **Discount rate policy** (Issue #7)  
+6. **Discount rate policy** (Issue #7)
    Adds discount-rate policy clarifying precedence (explicit config > WACC > fallback) and reporting disclosure expectations.
 
 ### Code Review
 
-7. **Equity IRR robustness** (Issue #6)  
+7. **Equity IRR robustness** (Issue #6)
    Confirms equity IRR solver behavior (numpy_financial fast-path + bracketed bisection fallback). No changes required.
 
 ### Verification
@@ -787,9 +789,9 @@ Completes: Sprint 18
 
 **Status:** ✅ **COMPLETE (7/7 issues)**
 
-**Completion Date:** 2025-12-23  
-**Sprint Lead:** DutchBay V14 Core Team  
-**Quality Assurance:** Documentation complete, CI verification required  
+**Completion Date:** 2025-12-23
+**Sprint Lead:** DutchBay V14 Core Team
+**Quality Assurance:** Documentation complete, CI verification required
 **Stakeholder Approval:** Pending PR review and merge
 
 **Contract Changes:**
@@ -809,6 +811,6 @@ Completes: Sprint 18
 
 **END OF SPRINT 18 SUMMARY**
 
-*Generated by DutchBay V14 Sprint Management System*  
-*Document Version: 2.0 (DD-Safe Revision)*  
+*Generated by DutchBay V14 Sprint Management System*
+*Document Version: 2.0 (DD-Safe Revision)*
 *Last Updated: 2025-12-23T19:33:00+0530*

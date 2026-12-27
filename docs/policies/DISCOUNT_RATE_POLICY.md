@@ -1,9 +1,13 @@
 # Discount Rate Policy - DutchBay V14 Financial Modeling
 
+> **SUPERSEDED / ARCHIVED (2026-12-27, #2966):** This Sprint-18 draft policy is **historical and non-authoritative** and must not be used for scenario configuration or WACC/NPV review. It conflicts with `docs/policy/discount_rate_policy.md` and the live v14 engine (`DEFAULT_DISCOUNT_RATE` fallback was removed, Sri Lanka corporate income tax is 30% under the Inland Revenue Act rather than 24%, `returns.*` keys and referenced paths are obsolete).
+>
+> **Canonical authorities:** [`finance/wacc_v14.py`](../../finance/wacc_v14.py), [`finance/irr.py`](../../finance/irr.py), [`docs/CURRENCY_NUMERAIRE_DECISION.md`](../CURRENCY_NUMERAIRE_DECISION.md), 30% Sri Lanka CIT (`finance/cashflow_v14_tax.py`), and explicit `*_pct` units (`FIN-02` in `go_with_the_flow_rules_v3_0_clean.csv`).
+
 **Version:** 1.0
 **Date:** 2025-12-23
 **Author:** DutchBay Analytics Team
-**Status:** Approved
+**Status:** Superseded / Archived (legacy Sprint-18 draft; see banner above)
 **Compliance:** CASPER, CESSPIT, GWTF
 
 ---

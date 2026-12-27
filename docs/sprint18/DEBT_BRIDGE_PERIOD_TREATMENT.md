@@ -1,5 +1,7 @@
 # Sprint 18B Debt Bridge / Ramp Period Treatment
 
+> **SUPERSEDED / HISTORICAL (2026-12-27, #2966):** This Sprint-18B note documenting PR `#107` is **historical and superseded** on bridge-period covenant DSCR semantics. Under `#1728` and Owner decision `#1845` (2026-11-22; `Financing_Terms.sizing_dscr_basis: annual_covenant`), the bridge/ramp period is **folded into Year 1** of the annual covenant `dscr_by_year` series (with `dscr_periods` carrying explicit period labels), rather than isolated solely outside Year 1 `dscr_by_year`. See [`finance/debt_v14.py`](../../finance/debt_v14.py), [`docs/STANDARDS_WATCH.md`](../STANDARDS_WATCH.md) (`G3`), and [`docs/finance/F5_EXIT_EVIDENCE_PACK_1893.md`](../finance/F5_EXIT_EVIDENCE_PACK_1893.md).
+
 ## Purpose
 
 This note documents the lender-presentation treatment introduced in PR #107 for the debt CFADS bridge/ramp period in `finance/debt_v14.py`.

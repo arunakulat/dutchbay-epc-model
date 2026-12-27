@@ -50,11 +50,13 @@ Envision's BESS business to a group battery affiliate.
   analysis cannot be revised without trace. Neither issue automatically supersedes the other. The
   changed terms are itemised in that manifest's re-supply block.
 - The NSO 250 MW checklist dossier received on 21 August 2026 is **not** covered by that
-  authorization, and parts of it are **not Envision's to authorise** — it contains a the independent test house
+  authorization, and parts of it are **not Envision's to authorise** — it contains the independent test house
   report classified at the battery affiliate's discretion, third-party operator letterheads, certification-body
   copyright, compiled model binaries and a test record bearing named individuals' signatures.
-  Its binaries are therefore **held outside this repository**, recorded by manifest only. See
-  `source_packages/README.md`.
+  Its binaries were initially **held outside this repository**, recorded by manifest only; on
+  27 August 2026 the project owner reversed that restriction for the **14 certificate PDFs and
+  11 compiled model binaries** (`source_packages/NSO250MW_oem_supply_2026-08-27.MANIFEST.sha256`),
+  while the remaining checklist binaries stay outside the repository. See `source_packages/README.md`.
 
 ## Package documents and roles
 
@@ -119,11 +121,20 @@ The repository already contains a redacted, non-executable grid-code parameter f
 `tests/fixtures/grid/envision_enpcs01_gridcode.yaml`; that fixture identifies the referenced PCS
 as grid-following and explicitly says the proprietary model binaries are not committed.
 
-No certificates, type-test reports, certified grid-forming models, PSCAD/EMTDC model, executable
-PSS(R)E model, model guides, single-line diagram, fire-safety package, capacity-maintenance plan
-or the test report mentioned in the checklist were supplied. The evidence register in
-`oem/envision/compliance_evidence/README.md` tracks declarations separately from underlying
-artifacts and does not represent an unsupported checkbox as received evidence.
+Initially (21 July / 6 August 2026), no certificates, type-test reports, certified
+grid-forming models, PSCAD/EMTDC model, executable PSS(R)E model, model guides, single-line
+diagram, fire-safety package, capacity-maintenance plan or test report were supplied; the
+21 August 2026 checklist dossier was also initially held manifest-only outside the repository
+(`source_packages/NSO250MW_checklist_2026-08-21.MANIFEST.sha256`). On **27 August 2026**, on
+the project owner's explicit written authority reversing the earlier manifest-only / publish-never
+position (`source_packages/README.md` and `source_packages/NSO250MW_oem_supply_2026-08-27.MANIFEST.sha256`),
+the **14 certification-body certificate PDFs/reports** (`oem/envision/compliance_evidence/certificates/`)
+and **11 compiled PSS(R)E and PSCAD/EMTDC model deliverables** (`oem/envision/dynamic_models/`)
+were committed in full. The evidence register in `oem/envision/compliance_evidence/README.md`
+tracks declarations separately from underlying artifacts, distinguishes committed vs external
+vs still-missing items (such as site-specific GFM EMT validation, SLD/BoP metering, unit/large-scale
+fire test, and uncertified standards), and does not represent an unsupported checkbox as received
+evidence.
 
 ## Derived registers
 

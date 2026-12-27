@@ -24,6 +24,7 @@ from analytics.reproducible_workbook import (
     freeze_workbook_reproducible,
     save_openpyxl_workbook_regular,
 )
+from analytics.run_identity import F5_NON_RELIANCE_NOTICE
 from app.reports.module_ledger import (
     _REASON_REQUIRED_STATUSES,
     ModuleExecutionLedger,
@@ -38,16 +39,10 @@ CONTROL_SHEET_NAME = "Control_Provenance"
 INPUTS_SHEET_NAME = "Inputs"
 LEDGER_SHEET_NAME = "Module_Ledger"
 
-# Pure-string F-5 non-reliance notice (identical wording to
-# analytics.executive_workbook.EXECUTIVE_WORKBOOK_F5_CAVEAT, defined locally so
-# analytics.dfi_workbook stays free of pandas/numpy at import time).
-DFI_WORKBOOK_F5_CAVEAT: str = (
-    "HOLD (#1110, v15.6.1): Non-reliance notice (F-5 lifted by Owner directive "
-    "2026-12-21, #2541#issuecomment-7913946984). These are model outputs for internal "
-    "engineering and screening review only; #1110 and v15.6.1 remain in force with "
-    "no lender reliance and no covenant, IC, or Board release authority, and no "
-    "quarterly CFADS or intra-year DSCR figure may be used for covenant purposes."
-)
+# Derived directly from analytics.run_identity.F5_NON_RELIANCE_NOTICE
+# (analytics.run_identity is stdlib-only, keeping analytics.dfi_workbook free
+# of pandas/numpy at import time without duplicating the notice string).
+DFI_WORKBOOK_F5_CAVEAT: str = F5_NON_RELIANCE_NOTICE
 
 # Canonical status vocabulary derived directly from #1813's contract
 # (app.reports.module_ledger.ModuleExecutionStatus); no second list here (#1827).

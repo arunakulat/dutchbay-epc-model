@@ -69,7 +69,7 @@ STATUS_RUN = "run"
 STATUS_NOT_APPLICABLE = "not_applicable"
 
 #: The label every financing-screening block must carry: its results are screening
-#: figures under the F-5 HOLD, never lender terms.
+#: figures under the active HOLD_UNION (#1110, v15.6.1; F-5 lifted 2026-12-21), never lender terms.
 SCREENING_LABEL = "screening"
 
 #: Delivery routes a cost-buildup package may belong to.

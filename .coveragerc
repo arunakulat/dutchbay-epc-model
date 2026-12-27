@@ -13,10 +13,15 @@ omit =
     */.venv*/*
     */venv/*
     */setup.py
-    # Untestable infra excluded from the coverage denominator (2026-06-22): these
-    # are not unit-testable, so a coverage % over them is meaningless. Hydra/
-    # argparse CLI entrypoints, the exploratory PySAM sandbox, and the Streamlit/
-    # matplotlib dashboards & plotting. Test the engine logic; exclude the shells.
+    # Untestable infra excluded from the coverage denominator (2026-06-22, clarified
+    # 2026-12-27): Hydra/argparse CLI entrypoints, the exploratory PySAM sandbox, and
+    # legacy matplotlib/demo plotting shells (`viz.py`, `dashboard_demo.py`). Note:
+    # `analytics/dashboard/streamlit_app.py` IS unit-tested and remains in the coverage
+    # denominator; `analysis_tools/` and root entrypoints (`run_*.py`,
+    # `dutchbay_bootstrap*.py`, `constants.py`) are type-checked and bandit-scanned in
+    # `Makefile` `SURFACE`/`ENTRYPOINTS` while remaining outside the 7-package `--cov`
+    # floor (adding `analysis_tools/` at ~81% coverage would depress the 95% gate).
+    # `core = sysmon` trades branch coverage for ~6x faster MC suites (see lines 2-5).
     # (The legacy wind-only analytics/pipeline_v14.py was retired in #456 — folded
     # onto the canonical analytics/pipeline_v14_enhanced.py and deleted.)
     */analytics/cli/*
