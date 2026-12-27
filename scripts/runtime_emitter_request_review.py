@@ -103,7 +103,10 @@ def review_emitter_requests(
     _require(observed_plan == replay, "counterfactual planner mismatch")
     review_rows = _json(review)
     _require(
-        isinstance(review_rows, list) and 0 < len(review_rows) <= 50000,
+        isinstance(review_rows, list)
+        and 0
+        < len(review_rows)
+        <= 50000,  # arch01: operational review census row count safety cap
         "invalid review census",
     )
     assert isinstance(review_rows, list)

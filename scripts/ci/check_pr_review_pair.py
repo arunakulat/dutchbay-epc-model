@@ -82,12 +82,12 @@ TRAIN_BRANCH_PREFIX = "train/"
 ROLES = ("domain", "assurance")
 ACCEPTING = frozenset({"ACCEPT", "APPROVE", "PASS"})
 TRUSTED_ASSOCIATIONS = frozenset({"OWNER", "MEMBER", "COLLABORATOR"})
-_PAGE_SIZE = 100
+_PAGE_SIZE = 100  # arch01: GitHub REST API maximum items per page
 #: The register of admitted audit evidence, relative to the repository root (#2688).
 EVIDENCE_REGISTER = "config/qualification/audit_evidence_admissions.yaml"
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 #: GitHub lists at most this many files of one pull request.
-_MAX_LISTED_FILES = 3000
+_MAX_LISTED_FILES = 3000  # arch01: GitHub REST API pull-request file listing limit
 
 _RISK_LINE = re.compile(
     r"^[ \t]*(?:[-*+][ \t]+)?(?:\*\*|__)?Risk class:(?:\*\*|__)?([^\r\n]*)$",

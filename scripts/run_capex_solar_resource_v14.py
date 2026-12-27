@@ -70,7 +70,9 @@ BOP_SUFFIX = "-BOP"
 PRODUCER_PARITY = 1e-9
 
 #: Days per year for converting NASA POWER's kWh/m2/day.
-DAYS_PER_YEAR = 365.0
+DAYS_PER_YEAR = (
+    365.0  # arch01: calendar days per standard year for kWh/m2/day unit conversion
+)
 
 
 def _repo_path(rel: str) -> Path:

@@ -2,7 +2,7 @@
  "schema": "dutchbay.arch01.baseline.v1",
  "rule": "ARCH-01",
  "note": "Hardcoded numeric literals in production code that predate the ARCH-01 guard (17 Dec 2026) or its wider scan (24 Dec 2026, #2697). Each must move to YAML config or be marked '# arch01: <reason>' as a technical constant. Counts may only fall.",
- "total": 707,
+ "total": 512,
  "entries": {
   "analytics/aep_reconciliation.py": {
    "constant:_GWH_PER_MW_AT_CF1=8.76": 1
@@ -14,13 +14,6 @@
    "argument:bins=20": 2,
    "argument:confidence=0.95": 1,
    "constant:_MIN_TRIALS=20": 1
-  },
-  "analytics/capital_structure_optimizer_v14.py": {
-   "argument:contingency_bounds=(0.0, 0.2)": 1,
-   "argument:dfi_bounds=(0.0, 1.0)": 1,
-   "argument:lkr_bounds=(0.0, 1.0)": 1,
-   "argument:n_steps=11": 1,
-   "argument:n_steps=6": 1
   },
   "analytics/casper/casper_v14.py": {
    "argument:confidence=0.9": 1
@@ -200,19 +193,6 @@
   "analytics/fx/fx_integration.py": {
    "rate:0.05": 1
   },
-  "analytics/fx_sensitivity_real.py": {
-   "argument:fx_steps=5": 1,
-   "argument:fx_variation_pct=10.0": 1,
-   "argument:spread_steps=5": 1,
-   "argument:spread_variation_bps=100.0": 1,
-   "field:confidence_level=0.95": 1,
-   "rate:-0.05": 1,
-   "rate:-0.1": 1,
-   "rate:0.05": 1,
-   "rate:0.1": 1,
-   "rate:0.25": 1,
-   "rate:0.75": 1
-  },
   "analytics/gis/dem_ingest.py": {
    "amount:110540.0": 1,
    "amount:111320.0": 1,
@@ -235,11 +215,6 @@
    "rate:0.6": 1,
    "rate:0.8": 1
   },
-  "analytics/gis/mcdm_suitability.py": {
-   "rate:0.1": 1,
-   "rate:0.58": 1,
-   "rate:0.9": 1
-  },
   "analytics/gis/pv_array_layout.py": {
    "constant:_STC_CELL_TEMP_C=25.0": 1,
    "rate:0.01": 1
@@ -260,10 +235,6 @@
    "amount:3600000000": 1,
    "amount:86400000000": 1
   },
-  "analytics/grid/capabilities/wind.py": {
-   "constant:_DEFAULT_P_STEPS=5": 1,
-   "rate:0.1": 1
-  },
   "analytics/grid/curtailment_finance_case.py": {
    "constant:_PCT=100.0": 1
   },
@@ -282,9 +253,6 @@
   },
   "analytics/grid/qsts_evidence.py": {
    "constant:_MAX_PAYLOAD_COUNT=512": 1
-  },
-  "analytics/grid/reactive_screen.py": {
-   "constant:_DEFAULT_P_STEPS=5": 1
   },
   "analytics/grid/ride_through.py": {
    "argument:fault_bus=4": 2,
@@ -533,15 +501,6 @@
   "app/reports/capital_risk_emit.py": {
    "constant:DEFAULT_CAPITAL_RISK_N_TRIALS=2000": 1
   },
-  "app/reports/capital_structure_section.py": {
-   "field:contingency_bounds=(0.0, 0.2)": 1,
-   "field:contingency_steps=11": 1,
-   "field:dfi_bounds=(0.0, 0.4)": 1,
-   "field:gearing_bounds=(0.3, 0.8)": 1,
-   "field:gearing_steps=11": 1,
-   "field:lkr_bounds=(0.0, 0.6)": 1,
-   "field:mix_steps=6": 1
-  },
   "app/reports/dbpl_evidence_readiness.py": {
    "field:register_total=15": 1,
    "field:section_total=20": 1
@@ -549,37 +508,12 @@
   "app/reports/grid_screening_emit.py": {
    "argument:digits=2": 1
   },
-  "app/reports/lender_sensitivity_section.py": {
-   "field:fx_steps=5": 1,
-   "field:fx_variation_pct=10.0": 1,
-   "field:hedge_ratio_steps=(0.0, 0.25, 0.5, 0.75, 1.0)": 1,
-   "field:ke_values=(0.1, 0.12, 0.14, 0.16, 0.18, 0.2)": 1,
-   "field:sobol_n=64": 1,
-   "field:spread_steps=5": 1,
-   "field:spread_variation_bps=100.0": 1,
-   "rate:-0.1": 1,
-   "rate:0.1": 1
-  },
   "app/reports/report_model.py": {
    "constant:_TECH_COMPARISON_BALLOON_TOL_USD=1.0": 1,
    "rate:0.005": 1
   },
   "app/reports/site_analysis_sections.py": {
    "argument:digits=2": 3
-  },
-  "app/reports/solar_assessment.py": {
-   "argument:dp=1": 1,
-   "argument:dp=2": 1,
-   "constant:MAP_HALF_WIDTH_DEG=1.5": 1,
-   "constant:MAP_STEP_DEG=0.5": 1,
-   "rate:0.0001": 1,
-   "rate:0.018": 1,
-   "rate:0.04": 1,
-   "rate:0.3": 2,
-   "rate:0.6": 1,
-   "rate:0.75": 2,
-   "rate:0.8": 1,
-   "rate:0.875": 1
   },
   "app/reports/synthetic_qsts_finance_report.py": {
    "constant:_EXPECTED_PAGE_COUNT=4": 1
@@ -709,7 +643,6 @@
    "constant:QUARTERS_PER_YEAR=4": 1
   },
   "finance/project_accounting_bridge.py": {
-   "ratio:3/10": 2,
    "year:2023": 3
   },
   "finance/project_accounting_schedules.py": {
@@ -744,13 +677,7 @@
    "rate:0.3": 2
   },
   "scripts/analysis/extract_oem_dynamic_models.py": {
-   "argument:limit=4000": 1,
-   "argument:minimum=6": 1,
-   "argument:window=12000": 1,
    "rate:0.1": 1
-  },
-  "scripts/ann_b_consumer_parity.py": {
-   "constant:_MAX_COLS=256": 1
   },
   "scripts/ann_b_finance_parity.py": {
    "rate:0.01": 1,
@@ -761,9 +688,6 @@
   "scripts/ann_b_joint_cash_parity.py": {
    "year:2023": 1
   },
-  "scripts/ann_b_report_disclosure_parity.py": {
-   "constant:_MAX_PERIODS=9999": 1
-  },
   "scripts/ann_c_lifecycle_consumer.py": {
    "year:2030": 1,
    "year:2052": 1
@@ -772,231 +696,42 @@
    "ratio:0.9": 1,
    "ratio:1.1": 1
   },
-  "scripts/build/make_essential_zip.py": {
-   "amount:500000": 1
-  },
   "scripts/camp_action_queue.py": {
-   "amount:-121665": 1,
-   "amount:121666": 1,
-   "amount:160489": 1,
-   "amount:27742317777372353535851937790883648493": 1,
-   "argument:length=64": 1,
-   "rate:0.25": 1
-  },
-  "scripts/camp_git_lineage.py": {
-   "amount:20000": 1,
-   "constant:MAX_COMMITS=4096": 1
+   "amount:160489": 1
   },
   "scripts/camp_ops_gateway.py": {
    "amount:160489": 1,
-   "amount:16777216": 2,
-   "argument:timeout=180": 1,
-   "argument:timeout=600": 1,
-   "rate:0.25": 2
+   "rate:0.25": 1
   },
   "scripts/camp_ops_observability.py": {
    "argument:logical_target=500": 1,
-   "constant:MAX_POLL_SECONDS=300": 1,
    "constant:MAX_TARGET=100": 1,
-   "constant:MIN_POLL_SECONDS=30": 1,
    "constant:MIN_TARGET=10": 1,
    "constant:TARGET_STEP=10": 1,
    "rate:0.15": 1,
-   "rate:0.2": 1,
-   "rate:0.95": 1
+   "rate:0.2": 1
   },
   "scripts/camp_ops_supervisor.py": {
-   "amount:16777216": 1,
    "argument:target=40": 1,
    "constant:BATCH100=100": 1,
    "constant:LEGACY_BATCH=10": 1,
    "constant:LOGICAL_TARGET=500": 1,
-   "rate:0.25": 2
-  },
-  "scripts/camp_provenance/__init__.py": {
-   "amount:20000": 1
-  },
-  "scripts/ci/check_audit_canary.py": {
-   "constant:FOUND_EXIT=1": 1
-  },
-  "scripts/ci/check_magic_constants.py": {
-   "rate:0.0001": 1,
-   "year:2020": 1,
-   "year:2070": 1
-  },
-  "scripts/ci/check_pr_intake.py": {
-   "constant:_PAGE_SIZE=100": 1
-  },
-  "scripts/ci/check_pr_review_pair.py": {
-   "constant:_MAX_LISTED_FILES=3000": 1,
-   "constant:_PAGE_SIZE=100": 1
+   "rate:0.25": 1
   },
   "scripts/ci/hosted_test_timing.py": {
    "rate:0.05": 2
-  },
-  "scripts/ci/quick_test_set.py": {
-   "constant:SLOW_SECONDS=10.0": 1
-  },
-  "scripts/ci/whale_cohort.py": {
-   "argument:count=8": 1,
-   "argument:length=64": 1
-  },
-  "scripts/dfi_workbook_consumer.py": {
-   "argument:start=1": 1
-  },
-  "scripts/github/gh_tools.py": {
-   "default:or=1": 1
-  },
-  "scripts/gwtf_checkpoint_readiness.py": {
-   "constant:MAX_JSON_DEPTH=64": 1
-  },
-  "scripts/gwtf_checkpoint_receipt.py": {
-   "constant:BOUND_SCHEMA=3": 1,
-   "constant:SCHEMA=2": 1
-  },
-  "scripts/list_session_handover_records.py": {
-   "constant:DISPLAY_LIMIT=5": 1
-  },
-  "scripts/make_clean_zip.py": {
-   "amount:2000000": 1
-  },
-  "scripts/pr_delivery_baseline.py": {
-   "rate:0.9": 1
-  },
-  "scripts/provision_web_secrets.py": {
-   "constant:_EXIT_MISSING_PASSWORD=2": 1,
-   "constant:_JWT_SECRET_BYTES=48": 1
   },
   "scripts/qualification_replay.py": {
    "constant:MANIFEST_VERSION=1": 1
   },
   "scripts/report_writer_bound_dbpl.py": {
-   "amount:40000000": 1,
-   "constant:_EDGE_TOL_PT=0.5": 1,
    "default:n_frames=1": 1
-  },
-  "scripts/run_capex_solar_resource_v14.py": {
-   "constant:DAYS_PER_YEAR=365.0": 1
-  },
-  "scripts/run_fx_calibration.py": {
-   "rate:0.01": 1,
-   "rate:0.05": 1,
-   "rate:0.1": 1,
-   "rate:0.25": 1,
-   "rate:0.75": 1,
-   "rate:0.9": 1,
-   "rate:0.95": 1,
-   "rate:0.99": 1
   },
   "scripts/run_pysam_energy_crosscheck.py": {
    "constant:SAM_GRID_TOP_MS=40.0": 1,
    "rate:0.1": 1,
    "rate:0.25": 1,
    "rate:0.45": 1
-  },
-  "scripts/runtime_config_lineage.py": {
-   "amount:50000": 1,
-   "amount:65536": 1,
-   "constant:_MAX_DEPTH=64": 1
-  },
-  "scripts/runtime_emitter_request_review.py": {
-   "amount:50000": 1
-  },
-  "scripts/runtime_field_review_parity.py": {
-   "amount:50000": 1
-  },
-  "scripts/runtime_field_source_binding.py": {
-   "amount:50000": 2
-  },
-  "scripts/spectrum_context_receipt.py": {
-   "amount:1048576": 1,
-   "constant:MAX_IDENTIFIER_CHARS=256": 1,
-   "constant:MAX_NESTING_DEPTH=16": 1,
-   "constant:MAX_TEXT_CHARS=4096": 1
-  },
-  "scripts/steward_delivery.py": {
-   "argument:length=40": 1
-  },
-  "scripts/steward_dispatch.py": {
-   "amount:16384": 1,
-   "constant:BATCH_SIZE=100": 1,
-   "constant:COOLDOWN_SECONDS=300": 1,
-   "constant:MAX_PER_HOUR=6": 1,
-   "constant:STALE_SECONDS=90": 1,
-   "constant:WAKE_TIMEOUT=20": 1,
-   "rate:0.01": 1,
-   "year:2048": 1
-  },
-  "scripts/steward_dispatch_role_c.py": {
-   "amount:2000000": 1,
-   "constant:BUSY=75": 1,
-   "constant:PROTOCOL_VERSION=1": 1
-  },
-  "scripts/steward_dispositions.py": {
-   "constant:BATCH=100": 1,
-   "constant:LOCK_WAIT=20.0": 1
-  },
-  "scripts/steward_ops_connect.py": {
-   "amount:50000": 1,
-   "argument:length=40": 1,
-   "argument:limit=100": 1,
-   "constant:REFRESH_SECONDS=60": 1,
-   "rate:0.02": 1
-  },
-  "scripts/steward_persist.py": {
-   "constant:AUDIT_SECONDS=900": 1,
-   "constant:MAX_PAGES=100": 1,
-   "constant:QUERY_TIMEOUT=20.0": 1,
-   "constant:SCAN_TIMEOUT=120.0": 1,
-   "constant:STALE_SECONDS=90": 1
-  },
-  "scripts/steward_recovery/backup.py": {
-   "constant:KEEP_DAILY=7": 1,
-   "constant:KEEP_RECENT=24": 1,
-   "rate:0.05": 1
-  },
-  "scripts/steward_recovery/watchdog.py": {
-   "amount:262144": 1,
-   "constant:ACK_ESCALATE=600": 1,
-   "constant:ACK_WARN=180": 1,
-   "constant:COOLDOWN=1800": 1,
-   "constant:DIALOG_EXPIRY=60": 1,
-   "constant:DIALOG_TIMEOUT=70": 1,
-   "constant:STALE=90": 1
-  },
-  "scripts/steward_registry.py": {
-   "argument:limit=10": 1
-  },
-  "scripts/steward_tracker_watch.py": {
-   "constant:INTERVAL_SECONDS=30.0": 1,
-   "constant:MAX_CYCLES=120": 1,
-   "constant:QUERY_TIMEOUT_SECONDS=20.0": 1
-  },
-  "scripts/steward_volume.py": {
-   "constant:_BITMAP_COUNT=5": 1
-  },
-  "scripts/transcript_extract.py": {
-   "constant:MAX_CANDIDATES_PER_MESSAGE=200": 1,
-   "constant:MAX_QUOTE=2000": 1
-  },
-  "scripts/transcript_ingest.py": {
-   "constant:MAX_CONVERSATIONS=2000": 1,
-   "constant:MAX_DEPTH=64": 1
-  },
-  "scripts/transcript_snapshot.py": {
-   "amount:200000": 1
-  },
-  "scripts/transcript_store.py": {
-   "argument:chunk_size=50": 1,
-   "argument:limit=20": 1,
-   "argument:max_chars=1024": 1,
-   "constant:LEDGER_USER_VERSION=2": 1
-  },
-  "scripts/verify_deployment.py": {
-   "constant:DEFAULT_TIMEOUT=30.0": 1
-  },
-  "scripts/verify_shared_venv_worktrees.py": {
-   "argument:timeout_seconds=180": 1
   },
   "solar_resource/cashflow_adapter.py": {
    "constant:DEFAULT_TOLERANCE_PCT=0.5": 1
@@ -1009,19 +744,12 @@
   "solar_resource/pv_array_turbine_shading.py": {
    "constant:_SHADING_CACHE_SIZE=16": 1
   },
-  "solar_resource/pv_bess_dispatch.py": {
-   "argument:pv_factor=1.0": 1,
-   "argument:step_h=1.0": 1,
-   "argument:year=1": 1
-  },
   "solar_resource/pv_bess_sizing.py": {
-   "argument:n_workers=1": 3,
    "rate:0.005": 1,
    "rate:0.01": 1
   },
   "solar_resource/pv_producer.py": {
-   "argument:tolerance_pct=10.0": 1,
-   "year:2021": 1
+   "argument:tolerance_pct=10.0": 1
   },
   "solar_resource/source_quality.py": {
    "argument:years_of_record=1.0": 1,
@@ -1038,29 +766,18 @@
    "rate:0.85": 2,
    "rate:0.9": 2
   },
-  "wind_resource/aep_integral.py": {
-   "rate:0.0001": 1,
-   "rate:0.05": 1
-  },
   "wind_resource/arco_assessment.py": {
-   "constant:_DEFAULT_DRIFT_TOLERANCE_PCT=5.0": 1,
-   "constant:_ERA5_REF_HEIGHT_HIGH_M=100.0": 1,
-   "constant:_ERA5_REF_HEIGHT_LOW_M=10.0": 1
+   "constant:_DEFAULT_DRIFT_TOLERANCE_PCT=5.0": 1
   },
   "wind_resource/bankable_aep.py": {
    "argument:ti_grid=(0.06, 0.08, 0.1, 0.12, 0.14)": 1,
    "argument:tolerance_pct=1.5": 1,
-   "constant:IEC_REFERENCE_AIR_DENSITY_KGM3=1.225": 1,
-   "constant:RECOMMENDED_P50_HAIRCUT_PCT=5.0": 1,
-   "rate:0.004": 1,
-   "rate:0.01": 2,
-   "rate:0.38": 1
+   "constant:RECOMMENDED_P50_HAIRCUT_PCT=5.0": 1
   },
   "wind_resource/cashflow_adapter.py": {
    "constant:DEFAULT_TOLERANCE_PCT=0.5": 1
   },
   "wind_resource/crossval.py": {
-   "argument:timeout_s=60.0": 1,
    "constant:_DEFAULT_DRIFT_TOLERANCE_PCT=5.0": 1
   },
   "wind_resource/energy_calculator.py": {
@@ -1069,24 +786,17 @@
   "wind_resource/era5_grid.py": {
    "argument:deviation_tol_pct=8.0": 1,
    "argument:spread_tol_pct=15.0": 1,
-   "field:cell_deg=0.25": 1,
    "field:n=3": 1
   },
   "wind_resource/era5_retrieval.py": {
-   "field:reference_height_high_m=100.0": 1,
-   "field:reference_height_low_m=10.0": 1,
    "field:wind_rose_sectors=12": 1
   },
   "wind_resource/layout_optimizer.py": {
-   "amount:20000": 1,
-   "amount:40000": 1,
    "argument:default_sectors=12": 1,
    "argument:max_iterations=200": 1,
    "argument:points_per_axis=20": 1,
    "constant:_DEFAULT_CONSTRAINT_TOLERANCE_M=1.0": 1,
-   "default:or=1": 2,
-   "rate:0.02": 1,
-   "rate:0.1": 1
+   "default:or=1": 2
   },
   "wind_resource/long_term_trend.py": {
    "constant:MIN_TREND_YEARS=10": 1,
@@ -1099,7 +809,6 @@
    "rate:0.01": 1
   },
   "wind_resource/power_curve_sourcing.py": {
-   "argument:air_density_kgm3=1.225": 1,
    "argument:rated_tol_pct=5.0": 1,
    "rate:0.99": 1
   },

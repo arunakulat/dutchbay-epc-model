@@ -25,9 +25,9 @@ else:  # mypy names scripts/ modules by basename (no __init__.py)
 REPO = "arunakulat/dutchbay-epc-model"
 #: Every tracker in config/trackers.json, predecessors included (#2541 roll-over).
 TRACKERS = _lineage.load_registry().all_trackers()
-INTERVAL_SECONDS = 30.0
-QUERY_TIMEOUT_SECONDS = 20.0
-MAX_CYCLES = 120
+INTERVAL_SECONDS = 30.0  # arch01: operational tracker poll interval (seconds)
+QUERY_TIMEOUT_SECONDS = 20.0  # arch01: operational GitHub API query timeout (seconds)
+MAX_CYCLES = 120  # arch01: operational tracker watch max poll cycles
 
 Snapshot = dict[int, str]
 

@@ -16,11 +16,11 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_vali
 
 # A compact receipt is not a source archive. These limits bound candidate input,
 # not the authoritative evidence or independently supplied expectations.
-MAX_RECEIPT_BYTES = 1_048_576
-MAX_TEXT_CHARS = 4_096
-MAX_IDENTIFIER_CHARS = 256
+MAX_RECEIPT_BYTES = 1_048_576  # arch01: operational 1 MiB receipt size cap
+MAX_TEXT_CHARS = 4_096  # arch01: operational receipt text field length cap
+MAX_IDENTIFIER_CHARS = 256  # arch01: operational receipt identifier length cap
 MAX_RECORDS = 1_000  # per knowledge, obligations or holds list
-MAX_NESTING_DEPTH = 16  # JSON arrays/objects, including the root
+MAX_NESTING_DEPTH = 16  # arch01: operational JSON array/object nesting depth cap
 
 Ref = Annotated[
     str, StringConstraints(min_length=1, max_length=MAX_TEXT_CHARS, pattern=r"\S")

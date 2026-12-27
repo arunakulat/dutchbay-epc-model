@@ -28,7 +28,7 @@ ItemKind = reconcile_mod.ItemKind
 ItemState = reconcile_mod.ItemState
 
 MAX_BYTES = 32 * 1024 * 1024
-MAX_ENTRIES = 200_000
+MAX_ENTRIES = 200_000  # arch01: operational transcript snapshot entry cap
 _REPO = re.compile(r"[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}")
 _SHA = re.compile(r"[0-9a-f]{40}")
 

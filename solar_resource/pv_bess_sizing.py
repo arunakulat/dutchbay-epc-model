@@ -1665,7 +1665,7 @@ def _evaluate_points_batch(
     has_base: bool,
     curtailment_fraction: float = 0.0,
     evaluator: Callable[..., Mapping[str, Any]] = evaluate_with_overrides,
-    n_workers: int = 1,
+    n_workers: int = 1,  # arch01: default serial worker process count
 ) -> List[PointResult]:
     """Evaluate independent grid points serially or across CPU worker processes."""
     workers = _validate_n_workers(n_workers)
@@ -1697,7 +1697,7 @@ def run_sizing(
     scenario: Mapping[str, Any],
     site: Mapping[str, Any],
     evaluator: Callable[..., Mapping[str, Any]] = evaluate_with_overrides,
-    n_workers: int = 1,
+    n_workers: int = 1,  # arch01: default serial worker process count
 ) -> SizingRun:
     """Run the seeded Monte Carlo over the decision grid.
 
@@ -2636,7 +2636,7 @@ def run_project_sizing(
     scenario: Mapping[str, Any],
     site: Mapping[str, Any],
     evaluator: Callable[..., Mapping[str, Any]] = evaluate_with_overrides,
-    n_workers: int = 1,
+    n_workers: int = 1,  # arch01: default serial worker process count
 ) -> SizingRun:
     """Size the separate solar + BESS project under each reading of the capacity limit.
 

@@ -611,7 +611,7 @@ def fetch_turbine_models_curve(
 def from_wasp_wtg(
     path: Any,
     *,
-    air_density_kgm3: float = 1.225,
+    air_density_kgm3: float = 1.225,  # arch01: ISO 2533 / IEC 61400-12-1 standard sea-level air density (kg/m3)
     manufacturer: str = "",
     key: Optional[str] = None,
 ) -> PowerCurve:

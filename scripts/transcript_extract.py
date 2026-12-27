@@ -26,8 +26,8 @@ ImportReceipt = ingest.ImportReceipt
 VisibleMessage = ingest.VisibleMessage
 
 SUPPORTED_SCHEMA = "transcript.graph-candidate.v1"
-MAX_QUOTE = 2000
-MAX_CANDIDATES_PER_MESSAGE = 200
+MAX_QUOTE = 2000  # arch01: operational transcript excerpt char cap
+MAX_CANDIDATES_PER_MESSAGE = 200  # arch01: operational candidate cap per message
 MAX_CANDIDATES = 100_000
 
 Kind = Literal[

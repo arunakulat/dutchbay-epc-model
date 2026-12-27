@@ -85,8 +85,12 @@ _MAX_READ_BYTES = 128 * 1024 * 1024
 MIN_TARGET = 10
 MAX_TARGET = 100
 TARGET_STEP = 10
-MIN_POLL_SECONDS = 30
-MAX_POLL_SECONDS = 300
+MIN_POLL_SECONDS = (
+    30  # arch01: operational supervisor poll interval lower bound (seconds)
+)
+MAX_POLL_SECONDS = (
+    300  # arch01: operational supervisor poll interval upper bound (seconds)
+)
 
 
 def _check_cycle(cycle: str) -> None:
@@ -777,7 +781,9 @@ def compute_phase_metrics(
             "interrupted": interrupted,
             "failed": failed,
             "p50_seconds": round(_percentile(durations, 0.50), 4),
-            "p95_seconds": round(_percentile(durations, 0.95), 4),
+            "p95_seconds": round(
+                _percentile(durations, 0.95), 4  # arch01: 95th percentile quantile
+            ),
             "max_seconds": round(max(durations), 4),
         }
 

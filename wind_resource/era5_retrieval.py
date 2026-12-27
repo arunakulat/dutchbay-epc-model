@@ -435,8 +435,12 @@ class ERA5RequestConfig:
     losses: Optional[Mapping[str, Any]] = None
     # Universal ERA5-product / analysis constants (the dataset ships 10 m & 100 m
     # winds; shear-clip bounds are physical) — genuine defaults, project-independent.
-    reference_height_low_m: float = 10.0
-    reference_height_high_m: float = 100.0
+    reference_height_low_m: float = (
+        10.0  # arch01: fixed ECMWF ERA5 10 m wind product output height (m)
+    )
+    reference_height_high_m: float = (
+        100.0  # arch01: fixed ECMWF ERA5 100 m wind product output height (m)
+    )
     alpha_min: float = SHEAR_DEFAULTS["alpha_min"]
     alpha_max: float = SHEAR_DEFAULTS["alpha_max"]
     # Fallback shear exponent when alpha cannot be computed (NaN ws ratio). 0.143 is the

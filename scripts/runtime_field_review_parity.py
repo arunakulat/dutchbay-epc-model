@@ -45,7 +45,11 @@ def _object(v: Any) -> dict[str, Any]:
 
 
 def _rows(v: Any) -> list[Any]:
-    _require(isinstance(v, list) and 0 < len(v) <= 50000, "invalid population")
+    _require(
+        isinstance(v, list)
+        and 0 < len(v) <= 50000,  # arch01: operational review population row cap
+        "invalid population",
+    )
     return list(v)
 
 

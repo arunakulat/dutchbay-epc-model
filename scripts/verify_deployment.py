@@ -51,7 +51,7 @@ from typing import Any, Optional
 OK, FAILED, UNREACHABLE = 0, 1, 2
 
 #: Seconds to wait per request. A deep probe imports real packages, so it needs headroom.
-DEFAULT_TIMEOUT = 30.0
+DEFAULT_TIMEOUT = 30.0  # arch01: HTTP deployment health-check request timeout (seconds)
 
 _TICK, _CROSS, _WARN = "PASS", "FAIL", "WARN"
 

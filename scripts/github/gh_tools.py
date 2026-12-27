@@ -62,7 +62,7 @@ def get_repo_root() -> Path:
     proc = run(["git", "rev-parse", "--show-toplevel"], capture=True)
     if proc.returncode != 0 or not proc.stdout:
         print("ERROR: Could not determine git repo root.", file=sys.stderr)
-        sys.exit(proc.returncode or 1)
+        sys.exit(proc.returncode or 1)  # arch01: fallback non-zero CLI exit status
     root = Path(proc.stdout.strip())
     print(f"Repo root: {root}")
     return root

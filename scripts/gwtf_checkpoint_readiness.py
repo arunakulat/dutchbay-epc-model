@@ -53,7 +53,7 @@ def require(ok: bool, message: str) -> None:
 
 
 MAX_JSON_BYTES = 16 * 1024 * 1024
-MAX_JSON_DEPTH = 64
+MAX_JSON_DEPTH = 64  # arch01: operational JSON recursion depth cap
 
 
 def strict_json(raw: str | bytes) -> Any:

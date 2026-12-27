@@ -60,7 +60,7 @@ SCHEMA: Literal["dutchbay.ann-b.consumer-parity.v1"] = (
 _FILES = ("summary.json", "kpis.json", "annual_rows.csv", "executive_workbook.xlsx")
 _LIMIT = 64 * 1024 * 1024
 _MAX_ROWS = 10000
-_MAX_COLS = 256
+_MAX_COLS = 256  # arch01: operational worksheet column scan cap for parity guard
 
 
 @dataclass(frozen=True)

@@ -77,7 +77,7 @@ def _default_private_root() -> Path:
 DEFAULT_PRIVATE_ROOT = _default_private_root()
 STORAGE_SCHEMA = "transcript.private-store.v1"
 CHUNK_SCHEMA = "transcript.rag-chunk.v1"
-LEDGER_USER_VERSION = 2  # refuse pre-fix ledgers; never reuse their derived rows
+LEDGER_USER_VERSION = 2  # arch01: SQLite PRAGMA user_version schema tag
 
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 _GIT_SHA_RE = re.compile(r"^[0-9a-f]{40}$")
@@ -927,7 +927,10 @@ def reconcile_receipt_from_dict(data: object) -> ReconcileReceipt:
 
 
 def build_rag_chunks(
-    receipt: ImportReceipt, *, max_chars: int = 1024, redact: bool = True
+    receipt: ImportReceipt,
+    *,
+    max_chars: int = 1024,  # arch01: operational RAG chunk character limit
+    redact: bool = True,
 ) -> tuple[dict[str, Any], ...]:
     """Build deterministic ``DutchBay_RAG``-compatible chunk records."""
     if not isinstance(receipt, ImportReceipt):
@@ -1308,7 +1311,7 @@ def run_pipeline(
     snapshot: RepoSnapshot | None = None,
     batch_id: str | None = None,
     resume: bool = False,
-    chunk_size: int = 50,
+    chunk_size: int = 50,  # arch01: operational batch chunk size for ingest loop
     stage_handover: bool = False,
     rag_sink: RagSink | None = None,
     on_batch_commit: Callable[[int, str], None] | None = None,
@@ -1760,7 +1763,7 @@ def search_store(
     query: str,
     *,
     table: Literal["messages", "candidates"] = "messages",
-    limit: int = 20,
+    limit: int = 20,  # arch01: default FTS5 search result limit
 ) -> list[dict[str, Any]]:
     """Read-only FTS5 search over redacted private messages or candidates."""
     q = _require_str(query, "query")

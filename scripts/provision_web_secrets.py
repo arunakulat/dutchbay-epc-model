@@ -49,9 +49,11 @@ _DEFAULT_USER = "admin"
 #: Byte length passed to :func:`secrets.token_urlsafe` for the JWT secret. 48 bytes
 #: yields a ~64-character URL-safe string, comfortably above the 32-character
 #: production floor enforced by :func:`app.api.auth._jwt_secret`.
-_JWT_SECRET_BYTES = 48
+_JWT_SECRET_BYTES = (
+    48  # arch01: cryptographic random entropy byte length for JWT secret
+)
 #: Exit code returned when the required password input is missing/empty.
-_EXIT_MISSING_PASSWORD = 2
+_EXIT_MISSING_PASSWORD = 2  # arch01: CLI exit code for missing password input
 
 
 def _read_env(name: str, default: str = "") -> str:

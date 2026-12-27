@@ -39,12 +39,12 @@ KINDS = frozenset(
         "RECOVERED",
     )
 )
-STALE_SECONDS = 90
-BATCH_SIZE = 100
-COOLDOWN_SECONDS = 300
-MAX_PER_HOUR = 6
-WAKE_TIMEOUT = 20
-MAX_RECEIPT = 16384
+STALE_SECONDS = 90  # arch01: operational dispatch lease stale timeout (seconds)
+BATCH_SIZE = 100  # arch01: operational dispatch poll batch size
+COOLDOWN_SECONDS = 300  # arch01: operational dispatch retry cooldown (seconds)
+MAX_PER_HOUR = 6  # arch01: operational dispatch hourly wake rate limit
+WAKE_TIMEOUT = 20  # arch01: operational wake command timeout (seconds)
+MAX_RECEIPT = 16384  # arch01: operational 16 KiB wake receipt byte cap
 LABEL = "org.dutchbay.steward-dispatch"
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS routes(
@@ -110,7 +110,11 @@ class Endpoint:
             raise ValueError("trusted non-writable executable required")
         if hashlib.sha256(p.read_bytes()).hexdigest() != self.sha256:
             raise ValueError("endpoint digest mismatch")
-        if len(self.args) > 20 or any(len(a) > 2048 or "\x00" in a for a in self.args):
+        if len(self.args) > 20 or any(
+            len(a) > 2048  # arch01: operational CLI arg length cap (bytes)
+            or "\x00" in a
+            for a in self.args
+        ):
             raise ValueError("invalid endpoint arguments")
 
 
@@ -314,7 +318,15 @@ def wake(endpoint: Endpoint, payload: dict[str, Any]) -> dict[str, Any]:
                             output.extend(chunk)
                             if len(output) > MAX_RECEIPT:
                                 raise ValueError("wake receipt exceeds bound")
-        if proc.wait(timeout=max(0.01, deadline - time.monotonic())) != 0:
+        if (
+            proc.wait(
+                timeout=max(
+                    0.01,  # arch01: minimum subprocess wait slice (seconds)
+                    deadline - time.monotonic(),
+                )
+            )
+            != 0
+        ):
             raise ValueError("wake failed; outcome unknown")
         result = strict_json(output)
         if not isinstance(result, dict):

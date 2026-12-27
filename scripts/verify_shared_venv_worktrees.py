@@ -86,7 +86,7 @@ def _run(
     *,
     cwd: Path,
     environ: Mapping[str, str] | None = None,
-    timeout_seconds: int = 180,
+    timeout_seconds: int = 180,  # arch01: subprocess verification command timeout (seconds)
 ) -> str:
     """Run one bounded proof command and return its captured standard output."""
 

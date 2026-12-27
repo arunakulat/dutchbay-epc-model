@@ -58,7 +58,9 @@ def encode(value: Any) -> bytes:
     ).encode()
 
 
-MAX_AGENT_EVIDENCE = 16_777_216
+MAX_AGENT_EVIDENCE = (
+    16_777_216  # arch01: operational 16 MiB byte limit on agent evidence payload
+)
 
 
 def bounded_agent_file(path: Path) -> bytes:
@@ -549,7 +551,10 @@ def verified_terminal(
         or terminal.get("events_sha256") != sha(events_raw)
     ):
         raise sup.Blocked("agent terminal or packet identity not established")
-    if len(events_raw) > 16_777_216:
+    if (
+        len(events_raw)
+        > 16_777_216  # arch01: operational 16 MiB byte limit on event stream
+    ):
         raise sup.Blocked("agent event stream exceeds evidence bound")
     events = [sup.checked_json(line) for line in events_raw.splitlines()]
     if (
@@ -612,7 +617,7 @@ def run_tool_free_agent(
     packet: Json,
     *,
     allow_new_qualification_session: bool = False,
-    timeout: int = 180,
+    timeout: int = 180,  # arch01: default subprocess transport timeout (seconds)
 ) -> tuple[Lane, bytes, bytes, bytes, bytes]:
     """Read-only inference transport; no tools, no credentials, no ledger writes.
 
@@ -747,7 +752,11 @@ def run_tool_free_agent(
                                 raise sup.Blocked("agent inference timeout")
                             try:
                                 process.communicate(
-                                    input=pending, timeout=min(0.25, remaining)
+                                    input=pending,
+                                    timeout=min(
+                                        0.25,
+                                        remaining,  # arch01: pipe poll interval (s)
+                                    ),
                                 )
                             except subprocess.TimeoutExpired:
                                 pending = None
@@ -1012,7 +1021,9 @@ def coordinator_decisions(
 
 
 def controller_process(
-    command: list[str], data: bytes, timeout: int = 600
+    command: list[str],
+    data: bytes,
+    timeout: int = 600,  # arch01: default controller process timeout (seconds)
 ) -> tuple[int, bytes]:
     if sup.STOP.is_set():
         raise sup.StopRequested("gateway stop requested")
@@ -1034,7 +1045,8 @@ def controller_process(
                     raise sup.Blocked("controller timeout; reconcile durable intent")
                 try:
                     output, _ = process.communicate(
-                        input=pending, timeout=min(0.25, remaining)
+                        input=pending,
+                        timeout=min(0.25, remaining),  # arch01: pipe poll interval (s)
                     )
                 except subprocess.TimeoutExpired:
                     pending = None

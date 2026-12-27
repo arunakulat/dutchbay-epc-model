@@ -27,8 +27,8 @@ else:
 P = pathlib.Path
 SCHEMA = "dutchbay.steward.backup.v1"
 NAME = re.compile(r"^snapshot-\d{8}T\d{6}Z-[0-9a-f]{8}$")
-KEEP_RECENT = 24
-KEEP_DAILY = 7
+KEEP_RECENT = 24  # arch01: operational backup retention count (recent snapshots)
+KEEP_DAILY = 7  # arch01: operational backup retention count (daily snapshots)
 
 
 def now() -> dt.datetime:
@@ -189,7 +189,12 @@ def snapshot(
             raise TimeoutError("online backup exceeded 60 seconds")
 
     try:
-        a.backup(b, pages=256, progress=progress, sleep=0.05)
+        a.backup(
+            b,
+            pages=256,
+            progress=progress,
+            sleep=0.05,  # arch01: SQLite online backup page sleep interval (seconds)
+        )
         b.commit()
         b.execute("pragma journal_mode=DELETE")
     finally:

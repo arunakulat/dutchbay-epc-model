@@ -503,7 +503,10 @@ class DispatchSeries:
 
 
 def window_index(
-    timestamps_utc: Any, windows: Sequence[Window], timezone: str, step_h: float = 1.0
+    timestamps_utc: Any,
+    windows: Sequence[Window],
+    timezone: str,
+    step_h: float = 1.0,  # arch01: standard 1-hour dispatch timestep (hours)
 ) -> npt.NDArray[np.int64]:
     """Window of each step (``-1`` outside every window).
 
@@ -674,8 +677,8 @@ def summarise(
     cfg: DispatchConfig,
     tariff: TariffConfig,
     *,
-    year: int = 1,
-    pv_factor: float = 1.0,
+    year: int = 1,  # arch01: 1-based operating year index
+    pv_factor: float = 1.0,  # arch01: unity PV scaling factor (no degradation applied)
 ) -> AnnualEnergy:
     """Annual totals, energy by rate and revenue for one dispatched year."""
     names = [w.name for w in cfg.windows]

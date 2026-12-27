@@ -50,9 +50,9 @@ MAX_SOURCE_BYTES = 8 << 20
 MAX_FILE_BYTES = 64 << 20
 MAX_DOCUMENT_BYTES = 2 << 20
 MAX_SQLITE_HEAP = 128 << 20
-MAX_INPUT_ROWS = 50_000
+MAX_INPUT_ROWS = 50_000  # arch01: operational input row count cap
 MIN_FREE_BYTES = 6 * MAX_FILE_BYTES
-REFRESH_SECONDS = 60
+REFRESH_SECONDS = 60  # arch01: operational UI/status refresh interval (seconds)
 HISTORY_COLUMNS = {
     "sources": "tracker id sha created updated body candidates flags origin current_version",
     "dispositions": "tracker id sha state scopes reason",
@@ -212,7 +212,12 @@ def snapshot(source: Path, target: Path) -> None:
         page_size = src.execute("PRAGMA page_size").fetchone()[0]
         pages = src.execute("PRAGMA page_count").fetchone()[0]
         progress(0, pages, pages)
-        src.backup(dst, pages=128, sleep=0.02, progress=progress)
+        src.backup(
+            dst,
+            pages=128,
+            sleep=0.02,  # arch01: SQLite online backup page sleep interval (seconds)
+            progress=progress,
+        )
         if detached_source(source) != before:
             raise ValueError("detached source changed during backup")
     target.chmod(0o600)
@@ -990,7 +995,10 @@ def run_worker(
         raise SystemExit(1) from None
 
 
-def token(value: Any, limit: int = 100) -> str:
+def token(
+    value: Any,
+    limit: int = 100,  # arch01: operational token string length cap
+) -> str:
     if (
         not isinstance(value, str)
         or not re.fullmatch(r"[A-Za-z0-9_.-]+", value)
@@ -1000,7 +1008,10 @@ def token(value: Any, limit: int = 100) -> str:
     return value
 
 
-def hexsha(value: Any, length: int = 40) -> str:
+def hexsha(
+    value: Any,
+    length: int = 40,  # arch01: Git SHA-1 hex digest character length
+) -> str:
     if not isinstance(value, str) or not re.fullmatch(
         "[0-9a-f]{" + str(length) + "}", value
     ):

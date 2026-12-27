@@ -53,7 +53,9 @@ from analytics.core.exceedance import EXCEEDANCE_Z, shared_sigma_defaults
 
 logger = logging.getLogger(__name__)
 
-IEC_REFERENCE_AIR_DENSITY_KGM3 = 1.225
+IEC_REFERENCE_AIR_DENSITY_KGM3 = (
+    1.225  # arch01: ISO 2533 / IEC 61400-12-1 standard sea-level air density (kg/m3)
+)
 # Standard 8760-h year — MUST match analytics.wind.losses_model.HOURS_PER_YEAR and
 # wind_resource.aep_integral.HOURS_PER_YEAR
 # so the bankable and analytic engines reconcile exactly (was 8766 mean-Julian, a ~0.07%
@@ -177,7 +179,11 @@ def gross_aep_weibull(
     )
 
     v_top = max(30.0, cut_out_f + 0.05)  # arch01: extend quadrature past cut-out
-    v = np.linspace(0.01, v_top, 3000)
+    v = np.linspace(
+        0.01,  # arch01: numerical Weibull quadrature lower bound avoiding 0^k singularity (m/s)
+        v_top,
+        3000,
+    )
     pdf = _weibull_pdf(v, a_f, k_f)
     trap = float(np.trapezoid(pdf, v))
     if not isfinite(trap) or trap <= 0.0:
@@ -229,8 +235,12 @@ def _require_pywake() -> Any:
 # k* = 0.3837*I + 0.003678 (0.065 < I < 0.15) using local streamwise TI; this module keeps the
 # rounded 0.38*TI + 0.004 ambient-TI convention. This is the ONLY place the closure is written;
 # both ``model_wake_loss`` and the coastal-TI sensitivity share it so they can never drift.
-_K_STAR_SLOPE = 0.38
-_K_STAR_INTERCEPT = 0.004
+_K_STAR_SLOPE = (
+    0.38  # arch01: Niayifar & Porte-Agel (2016) wake-expansion closure slope
+)
+_K_STAR_INTERCEPT = (
+    0.004  # arch01: Niayifar & Porte-Agel (2016) wake-expansion closure intercept
+)
 
 _DEFAULTS_PATH = Path(__file__).resolve().parents[1] / "config" / "defaults.yaml"
 
@@ -559,7 +569,11 @@ class WakeTISensitivity:
         d_ti = hi.turbulence_intensity - lo.turbulence_intensity
         if d_ti == 0.0:
             return None
-        return (hi.wake_loss_pct - lo.wake_loss_pct) / d_ti * 0.01
+        return (
+            (hi.wake_loss_pct - lo.wake_loss_pct)
+            / d_ti
+            * 0.01  # arch01: percentage-point to fractional TI unit conversion (1 pp = 0.01)
+        )
 
 
 def wake_loss_ti_sensitivity(

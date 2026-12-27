@@ -32,8 +32,8 @@ SCHEMA: Literal["dutchbay.runtime-config-lineage.v1"] = (
 _EXPECTATION = "dutchbay.runtime-config-lineage-expectation.v1"
 _YAML_LIMIT = 2 * 1024 * 1024
 _SUMMARY_LIMIT = 64 * 1024 * 1024
-_MAX_DEPTH = 64
-_MAX_NODES = 50_000
+_MAX_DEPTH = 64  # arch01: operational JSON traversal recursion depth cap
+_MAX_NODES = 50_000  # arch01: operational JSON traversal node count cap
 FieldPath = tuple[str | int, ...]
 LeafKind = Literal[
     "null", "boolean", "integer", "float", "string", "empty_mapping", "empty_sequence"
@@ -263,7 +263,11 @@ def main() -> None:
     parser.add_argument("--expectation", required=True, type=Path)
     args = parser.parse_args()
     expected = LineageExpectation.model_validate(
-        _json(_bounded_read(args.expectation, 65536))
+        _json(
+            _bounded_read(
+                args.expectation, 65536  # arch01: operational 64 KiB read cap
+            )
+        )
     )
     print(
         audit_runtime_config(

@@ -56,11 +56,11 @@ REPO = _supervised.REPO
 TRACKERS = _supervised.TRACKERS
 _validate_url = _supervised._validate_url
 
-AUDIT_SECONDS = 900
-STALE_SECONDS = 90
-MAX_PAGES = 100
-SCAN_TIMEOUT = 120.0
-QUERY_TIMEOUT = 20.0
+AUDIT_SECONDS = 900  # arch01: operational persist audit interval (seconds)
+STALE_SECONDS = 90  # arch01: operational persist lease stale timeout (seconds)
+MAX_PAGES = 100  # arch01: operational GitHub API pagination cap
+SCAN_TIMEOUT = 120.0  # arch01: operational persist scan timeout (seconds)
+QUERY_TIMEOUT = 20.0  # arch01: operational GitHub API query timeout (seconds)
 LABEL = "org.dutchbay.steward-persist"
 SEMANTIC_HEALTH = "semantic-projection.json"
 #: One aliased anchor per tracker in config/trackers.json (#2541 roll-over).
