@@ -1,1 +1,0 @@
-- Add default-off, fail-closed runtime P01 portable-manifest and evidence-integrity attestation guard (`app.ops.portable_manifest_attestation_guard`) emitting `IntendedDecision` owner questions and enforcing `bankable=False` + `HOLD_UNION` (#1159).

@@ -1,1 +1,0 @@
-- Execute landed shared BESS allocation and dated CAPEX escalation previews on one admitted synthetic A01 register, verify returned populations, native amounts and held exclusions, and retain separate cost and transformation views without double counting.

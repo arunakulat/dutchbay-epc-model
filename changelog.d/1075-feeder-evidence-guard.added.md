@@ -1,1 +1,0 @@
-- Add default-off, fail-closed runtime POC feeder & QSTS evidence-submission guard (`analytics.grid.feeder_evidence_guard`) emitting `IntendedDecision` owner questions and enforcing `bankable=False` + `HOLD_UNION` (#1075, #1076, #1078, #2346).

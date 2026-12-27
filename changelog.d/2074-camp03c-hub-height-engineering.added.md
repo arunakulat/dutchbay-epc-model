@@ -1,1 +1,0 @@
-Add canonical CAMP-03C hub-height engineering constraint screening, optimum-blocking feasibility gates, and native-currency CAPEX/annual-OPEX WBS reconciliation in `wind_resource/hub_height_engineering.py` with independent geometry and exact Decimal cost-conservation oracle tests (`#2074`).

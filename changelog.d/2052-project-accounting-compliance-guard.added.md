@@ -1,1 +1,0 @@
-- Add default-off, fail-closed runtime ``ACC-01``..``ACC-12`` Q&A and jurisdiction-bound accounting compliance guard (``finance/project_accounting_compliance_guard.py``) (#2052).

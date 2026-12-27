@@ -1,1 +1,0 @@
-- Derive synthetic tower steel quantities from a pinned section schedule, bind rates and exact A01 approval, invoke canonical native WBS preview and reconcile landed A06 coverage; default off and not finance eligible.

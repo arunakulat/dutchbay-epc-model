@@ -1,1 +1,0 @@
-- Support explicit UTC quarter-hour intervals in the existing standalone chronological battery ledger, preserving hourly receipts and default-off nonfinancial behavior.

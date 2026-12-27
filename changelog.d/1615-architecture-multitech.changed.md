@@ -1,1 +1,0 @@
-- `docs/ARCHITECTURE.md`: the "Orphaned multi-tech generation scaffold" section is replaced by "Multi-tech generation view (live since #1615)", describing the live producers, aggregator, per-technology detail and consumers (#1615).

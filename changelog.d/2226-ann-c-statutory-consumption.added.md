@@ -1,1 +1,0 @@
-Add default-off ANN-C statutory invoice execution receipts that reconcile canonical import cash, recoverable VAT and exact single-destination A06 coverage without admitting effective tax or finance inputs.

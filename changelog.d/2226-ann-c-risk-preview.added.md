@@ -1,1 +1,0 @@
-Add synthetic-only ANN-C price-basis and contingency preview, separating a fixed risk provision from canonical QRA and refusing mixed basis or implicit inputs. No project execution or effective cost admission.

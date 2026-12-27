@@ -1,1 +1,0 @@
-- Add Blue Whale equipment-cost parity benchmark, uncalibrated sensitivity calculator, and ``None``-safe road/marine cost-buildup guard from the owner's private review brief of 2026-11-14 without altering frozen scenario CAPEX (#1677).

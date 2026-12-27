@@ -5,6 +5,1195 @@ All notable changes to this project will be documented here.
 ## [Unreleased]
 
 ### Changed
+- A `utility_provided` grid fault level must now cite its source (#1075 slice 4, #2295): `grid.thevenin.evidence` needs `source_reference` (the utility document) and `source_sha256` (the lowercase SHA-256 of its bytes). Without it, or with an unknown key, a blank reference or a malformed digest, the schema guard refuses the block, so a typed value cannot pass as utility data. `screening_estimate` is unchanged. No committed scenario uses `utility_provided`, so no committed output moves.
+
+- **Gated canon-movers register reviewed (#1140).** The scheduled 2026-11-30 review of the
+  register in `docs/STANDARDS_WATCH.md` was done on 2026-11-21 against `main` `4cfed491`. G1, G2,
+  G4 and G5 keep their gates with no change. G6 keeps its gate, and its reviews #1158 to #1162 are
+  now due because the wave they waited on has landed. G3 (#962) records what has landed, including
+  the 5 US-cent variant's Monte Carlo (#1771), and the owner's 2026-11-21 decision to close #962
+  after a default-off slice; its `target_dscr` reconciliation moved to #1845. No item
+  leaves the register, a review log is added, and the next calendar review is 2027-02-28. No KPI
+  changes.
+
+Extracted pre-commit hook installation from `setup_venv.sh` into `scripts/install_precommit_hooks.sh` and updated `tests/lint/test_precommit_hook_installation.py` to execute the helper directly against a throwaway Git repository (`git init`) with a stubbed interpreter, proving positive hook installation and fail-closed error handling (`#1262`).
+
+- **Reconciled R10 mypy hook fence and pre-commit config (#1270).** Replaced the stale `Sprint Day N` comment on the disabled local `mypy` hook in `.pre-commit-config.yaml` with the `#1270` owner decision pointer and CI gate list, and strengthened `tests/lint/test_gwtf_legacy_reconciliation.py` to pin exact hook-set equality, `docs/DEVELOPMENT.md` parity, and hostile drift controls across R10, `.pre-commit-config.yaml`, `docs/DEVELOPMENT.md`, and CI type gates. No KPI changes.
+
+- Upgrade `soupsieve` (3.0.4 -> 4.1) to remediate `CVE-2026-126190` (`GHSA-mmhr-3c5m-f64f`), and fold in compatible dependency pin bumps `fonttools` (4.67.0 -> 4.68.0, #1598), `filelock` (4.2.1 -> 4.2.9, #1599), and `threadpoolctl` (3.6.0 -> 3.8.0, #1600) with synchronized shared environment resync (#1353).
+
+Revert unapproved merges of PRs #1610, #1611, #1612, and #1613 following user stand-down from merge queue directive (#1353).
+
+- Every generated report now states, in its "Model Limitations & Assumptions" block, that the
+  model has no separately modelled major-maintenance reserve (the debt service reserve is the
+  only reserve account) and that the distribution lock-up is a single test of each period's
+  DSCR against the scenario's lock-up covenant, with no forward-looking or multi-tier test
+  (#1400, P3-COV-08; owner ruling 2026-11-15). The module reference's limitations list says the
+  same. This is a disclosure only: no engine, scenario or KPI figure changes. The mechanisms
+  themselves stay blocked until authenticated term-sheet or maintenance-agreement terms exist,
+  and #1400 stays open for them. The F-5 hold applies.
+
+Dependabot now proposes `numba` and `llvmlite` together in one `numba-llvmlite` group, because a split bump cannot install (#1326). A new lint test, `tests/lint/test_dependabot_config.py`, loads `.github/dependabot.yml` and fails if that pairing, any expected group, or any expected `ignore` entry is dropped, narrowed or malformed. The test is shown failing on deliberately broken fixtures.
+
+- Retire the uncanonical `DSGCCCG` acronym from tracked code and test docstrings (`analytics/cli/cli_sensitivity.py`, `analytics/cli/cli_monte_carlo_hydra.py`, and `tests/lint/test_entrypoints_hydra_only.py`) and add a lint guard preventing reintroduction (#1407). Canonical framework acronyms remain `CASPER`, `CESSPIT`, and `CCCDIR` (`FRAMEWORK-01`–`03`); historical dated handover and roadmap documents are preserved untouched. Zero financial or KPI impact (`VERSION` remains `15.37.0`).
+
+- Documented `INTAKE-01` ownership, timing, and required `#1353` comment format for weekly Dependabot pull requests in `AGENTS.md`, `.agents/skills/steward/SKILL.md`, and `.claude/skills/steward/SKILL.md`, citing `#1969` as the worked example (#1408).
+
+Close the four guard-reach residuals tracked in #1411 in `tests/lint/test_security_gate_coverage.py`:
+- W-4: replace hard-coded token checks in `test_make_expansion_agrees_with_the_makefile_source` with `audit_make_expansion`, which reads the `Makefile` source (`_recipe` and `PIP_AUDIT_IGNORES :=`) and compares GNU Make's `-n` expansion for `security`, `audit`, `audit-declared`, and `audit-osv` against both the expanded source recipe and the canonical prefix plus declared allowlist tokens, with negative controls for duplicated targets, resolve-pass appends, and `+=` overrides.
+- R-1: verified already closed on `main` by #1512/#1729 (`_cancellation_violations` and its nine workflow/job `concurrency` negative controls remain green and unchanged).
+- R-2: reject `timeout-minutes` fail-closed on the gate job and gate step in `.github/workflows/security-audit.yml` via `audit_workflow`, with four literal and expression negative controls.
+- W-9: derive expected allowlist tokens from `PIP_AUDIT_IGNORES :=` in the `Makefile` under test rather than assuming an empty allowlist, verified with space- and equals-separated well-formed declared entries (`test_make_expansion_accepts_a_declared_allowlist_entry`) and negative controls.
+
+- **SECDEP-01 allowlist fence extended to `audit-declared` and populated-allowlist negative controls (#1412).** Added `audit-declared` with its exact recipe to `GOVERNED_SOURCE_RECIPES` and `GOVERNED_TARGETS` in `tests/lint/test_pip_audit_allowlist.py`, extending the `-` recipe-prefix, runtime-sentinel, and complete-sequence controls to it (W-5). Parametrized the sequence, sentinel-receipt, forced-fail, and hostile-control tests over both the committed `Makefile` and a synthetic copy carrying one well-formed declared suppression, so reverting any declared-set read to a literal `[]` turns the suite red (O-10). No KPI or financial-model changes.
+
+- **Pin security gate tooling, invocation surface, and ruleset dependency (#1413).** Verified
+  that `.github/workflows/security-audit.yml` and `.github/workflows/test-suite.yml` install
+  `bandit==1.9.4` and `pip-audit==2.10.1` via `.github/requirements-security-tooling.txt` with
+  `-c ../requirements.txt` and invoke exact `make security`. Added
+  `tests/lint/test_security_gate_tooling_1413.py` with positive and negative controls, and
+  recorded the external repository ruleset `17414541` (`integration_id: 15368`) dependency in
+  `docs/governance/security_gate_ruleset_dependency.md`.
+
+Tightened `RECRUIT-01` module 1 §3.1 and `tests/lint/test_review_first_policy.py` to close all four `#1390` fence residuals tracked in `#1416`: clarified §3.1 class 2 to "tightens an existing guard, or adds a negative control for one" and added a change to a fence or guard whose own evidence could be vacuous to the `R2_LOAD_BEARING` exclusion list (Domain F-1); pinned the `R2_LOAD_BEARING` row's review cell together with its class in `MODULE_1_REQUIRED_CONTROLS` (Domain W-1); pinned the steward skill's `REVIEW-01` boundary with "outside" and its `R1` half in `STEWARD_REQUIRED_CONTROLS` (Domain W-2); and added a §3.1 exact three-class count guard with negative controls for added or removed classes (Assurance W-2).
+
+- Add regression and negative-control tests in `tests/lint/test_dutchbay_environment_contract.py` pinning the portable in-checkout `.venv` `sys.prefix` exemption in `dutchbay_environment.py`'s editable-install probe filter, add lint and behavioral tests in `tests/lint/test_codex_local_environment.py` pinning `.claude/hooks/session-start.sh`'s `PYTHONPATH` export, `|no-project` stamp, extras expansion, legacy project uninstall, and `egg-info` removal, and add `dutchbay_environment.py` to the strict CI `mypy` invocation in `.github/workflows/test-suite.yml` (and its policy test in `tests/lint/test_gwtf_policy_surfaces.py`) (#1417).
+
+- Hardened `tests/lint/test_grid_ci_policy.py` (#1421) to kill the surviving workflow mutants deferred from #1324:
+  - Pinned the empty JUnit guard (`-s` vs `-e`, G-A2-04 / R4) and all five pre-existing evidence checks (no testcases, only skipped, exact candidate head, protected base commit, and all three clauses of the six-case check; G-A2-05).
+  - Rendered and executed the non-PR classify branch for `push`, `schedule`, and `workflow_dispatch`, asserting `code_changed=true` and `qsts_execution_changed=false` (G-D2-07).
+  - Pinned empty-base `undeterminable` merge-base recording, unrelated-history fail-closed handling, unwritable summary fail-closed handling, and direct JSON classification logging (G-D2-05).
+  - Isolated throwaway Git repositories and shell executions from host Git configuration and environment variables (`GIT_CONFIG_GLOBAL`, `GIT_CONFIG_NOSYSTEM`, `GIT_DIR`, `GIT_INDEX_FILE`, `GIT_WORK_TREE`, `BASH_ENV`; G-A2-06, G-D2-04).
+  - Tightened named-cause evidence assertions to exact diagnostic strings and covered directory, dangling-symlink, no-reason-skip, and JUnit `<error>` cases (G-D1-05, G-A1-08).
+
+- Add `docs/SESSION_HANDOVER_2026-11-26_VENV_RESYNC_AND_QUEUE.md`, the `PERSIST-01` successor to the 22 November handover record (#1422). Records the owner's persistent Python 3.12 runtime (`/Users/aruna/Downloads/Dutchbay_EPC_Model/.venv`) resynced to the current `requirements.txt` lock (`8c09abeb...`) with live `python -VV` and `./check_venv.sh` PASS receipts, carries forward the v15.6.1 startup record and surviving HOLDs (`#1110`, `F-5`, `v15.6.1`), and bridges the 15.34.0 to 15.37.0 version line. Docs only: no code, scenario, or KPI change.
+
+- **Refresh the Hydra maintenance ADR (`docs/HYDRA_MAINTENANCE_DECISION.md`) and `#1339`'s implementation record (`docs/ISSUE_1339_IMPLEMENTATION_RECORD.md`) (#1423).**
+  - Update the upstream repository reference from `facebookresearch/hydra` to `hydra-ecosystem/hydra` (repository id `191632914`, owner id `296379823`) and add a further publisher/Trusted Publishing change as a re-evaluation trigger (`D1341-A-04` / `D1340-A-03`).
+  - Refresh the `@hydra.main` inventory from 4 canonical entry points to all 30 non-test `@hydra.main` sites (2 root entrypoints, 3 packaged `analytics/cli/*_hydra.py` CLIs, and 25 `scripts/*.py` runners) and update the CVE/`pip-audit` section to reflect `CVE-2026-106439`/`-106441`/`-106442` (fixed in `1.3.7`), `GHSA-wf6j-7hvr-gr93` (fixed in `1.3.8`), and today's clean `pip-audit` on `hydra-core==1.3.8` (`D1340-D-05`).
+  - Apply `D1341-A-01` to `D1341-A-03` to `docs/ISSUE_1339_IMPLEMENTATION_RECORD.md`: record the full `L-1339-SEC-001` through `L-1339-SEC-003` lease chain (including the rejected `1.4.0.dev4-dev9` step), include the `constraints.txt` comment edit in the scope sentence, and replace `R2_DEPENDENCY_SECURITY` with canonical `R2_LOAD_BEARING`.
+  - Documentation only; no code, configuration, lock, or KPI changes.
+
+- The balloon limit and the DSRA target months have no code default (#1429, inventory
+  groups D09 and D08; owner decision 2026-11-14). The debt engine used to fill an absent
+  `constraints.max_balloon_pct` with 10% and absent DSRA months with 6, both Dutch Bay
+  figures. Strict pre-flight (`validate_config_for_v14` with the `debt` module) now refuses
+  a scenario that omits either, naming its YAML path, through
+  `finance.debt_v14.resolve_max_balloon_pct` and `resolve_dsra_target_months`, and
+  `plan_debt` refuses again where it reads them. A declared value that is null, a YAML
+  boolean or not a finite number is refused rather than replaced. Both are project terms,
+  not statutory values.
+- The DSRA months keep their precedence under `Financing_Terms` (`dsra.target_months`, then
+  `dsra_months`, then `reserves.dsra_months`), and are now read from the section the debt
+  layer reads its other terms from: a scenario on the simple `financing:` or `debt:` schema,
+  or with its terms at the top level, declares `dsra_months` there. Before, only
+  `Financing_Terms` was read, so such a scenario always got 6 months.
+- The owner's #920 ruling stands: 6 months stays a labelled assumption until a term sheet
+  sets it. The figure is now the scenario's, published with its YAML path in
+  `dsra_target_source` and labelled `assumption_no_term_sheet`; the funding months are no
+  longer labelled `code_default`. The equity waterfall's `min_reserve_months` keeps its own
+  fallback and label for now (inventory group E01).
+- The covenant snapshot prints the limit the engine published with a balloon breach,
+  instead of falling back to 10%.
+- No figure moves. The 28 committed engine scenarios that already declared both terms give
+  byte-identical KPIs, rows, debt and equity results. Five committed scenarios that leaned
+  on the fallbacks (`example_a`, `example_b`, `good_unit_test`, `test/base_scenario` and
+  `test_base_scenario`) now declare the values they were given, 10% and 6 months: their
+  KPIs, rows and equity are byte-identical, and the only change in their debt result is
+  `funding.dsra_target_source`, now the YAML path instead of `code_default`. Test fixtures that
+  leaned on them do the same, and the D3C success digest is re-pinned because its fixture
+  now declares both keys (main's engine gives the same digest with that fixture).
+
+- The debt engine's gearing, target DSCR and flat P99 downside factor have no code default
+  (#1429, owner decision 2026-11-14). The engine used to fill an absent `debt_ratio`,
+  `target_dscr` or `dscr_p99_downside_factor` with Dutch Bay figures (0.70, 1.30, 0.80).
+  Strict pre-flight (`validate_config_for_v14` with the `debt` module) now refuses a scenario
+  that omits one, naming its YAML path, through the new engine resolver
+  `finance.debt_v14.resolve_debt_sizing_terms`; the engine refuses again at each point of
+  use. The downside factor is required only where the DSCR autosolve reads it: always
+  without `bind_downside`, and with it only when neither `downside_cfads_factor` nor a
+  P50/P90 AEP pair resolves. A declared value that is not a finite number is refused rather
+  than replaced.
+- No figure moves. Every committed engine scenario already declares these terms: all 33
+  scenarios that run on `main` give byte-identical KPIs, debt and equity results. Test
+  fixtures that leaned on the fallbacks now declare the values they were given, the solar
+  assessment script declares the 0.80 factor when it switches the base case to DSCR sizing,
+  and the D3C success digest is re-pinned because its fixture now echoes `debt.debt_ratio`
+  (main's engine gives the same digest with that fixture).
+- The balloon bisection now takes its upper bound from the config's own gearing when the
+  config has no `Financing_Terms` section, instead of 0.70.
+- The standalone `size_debt_with_dual_dscr` API keeps its keyword defaults (inventory row
+  D12). The compact `debt:` schema passes an absent gearing or target through to the debt
+  layer, so callers that read only its rates (the FX hedge's CIP forwards) are unaffected.
+
+- The debt engine's tenor, construction-period count and dual-DSCR capacity discount rate
+  have no code default (#1429, second step; owner decision 2026-11-14). The engine used to
+  fill an absent tenor with 15 years, an absent build time with two construction periods
+  and an absent `Financing_Terms.interest_rate_nominal` with 8%, all Dutch Bay figures.
+  Strict pre-flight (`validate_config_for_v14` with the `debt` module) now refuses a
+  scenario that omits one, naming its YAML path, through
+  `finance.debt_v14.resolve_debt_sizing_terms`, and the engine refuses again at each point
+  of use. The capacity rate is required only under a DSCR sizing mode, where the autosolve
+  reads it. The construction-period count may still come from `timeline.construction_years`
+  alone; a scenario that declares it nowhere is refused.
+- A declared value that is not a finite number is refused rather than replaced, and a YAML
+  boolean is no longer read as a number (`true` used to become 1.0 for the gearing, the
+  target DSCR and the downside factor, and one year for the tenor).
+- `Financing_Terms.term_years`, which strict pre-flight already accepted as the tenor, is
+  now read by the engine as well, so the two can no longer differ. The amortised upfront
+  fee in the fee-inclusive cost of debt uses the same tenor, and refuses an absent or zero
+  one instead of using 15 years.
+- #1733 review lows: pre-flight scales a percentage gearing alias (`debt_pct`,
+  `leverage_pct`) to the fraction the engine uses, and the amortize bisection takes its
+  upper bound from the gearing the debt layer used, so a gearing declared only through an
+  alias is no longer refused there after pre-flight accepted it.
+- No figure moves. Every committed engine scenario already declares these terms: all
+  scenarios that run on `main` give byte-identical KPIs, debt and equity results. Six
+  committed files that declare no build time were already refused by strict pre-flight for
+  other reasons; no build time is written into them. Test fixtures that leaned on the
+  fallbacks now declare the values they were given, and the D3C success digest is re-pinned
+  because its fixture now declares `debt.construction_periods` (main's engine gives the same
+  digest with that fixture).
+- `.test_durations` is regenerated so the suite's shard balancing times the current tree
+  (#1514).
+
+The equity waterfall's distribution lock-up DSCR threshold (`equity_distribution.min_dscr_threshold` / `constraints.min_dscr_covenant`) now has no code default (`#1429`, inventory group `E01`). Strict pre-flight (`validate_config_for_v14` with `debt`) and `finance.equity_distribution_v14_hydra.resolve_equity_min_dscr_threshold` refuse scenarios that omit both keys or supply a null, boolean, non-finite, or out-of-range value, naming the YAML path. The five minimal test scenarios that leaned on the 1.25 fallback (`example_a`, `example_b`, `good_unit_test`, `test/base_scenario`, `test_base_scenario`) now declare `constraints.min_dscr_covenant: 1.25`; all committed scenarios produce byte-identical KPIs.
+
+Unify `wind_resource.layout_optimizer` on `gaussian_k_star`, clarify the Bastankhah vs TurbOPark docstring boundary, and add AST and WIND-4 (#484) non-double-count test controls (#1434 items 1 & 2).
+
+The capital-structure optimisers (`optimize_debt_mix`, `optimize_capex_contingency`, the Hydra CLI and its YAML) now default to `objective_key="equity_npv"` (maximised) instead of `equity_irr`. Under the refinance canon the equity IRR ranked debt mixes and contingency backwards, so a default run picked the dearest debt (#1456). An explicit `equity_irr` objective is still honoured, with a logged warning. The equity summary now carries `equity_cashflow_sign_changes` and `equity_irr_ranks_reliably`, and the waterfall logs a warning when equity cashflows change sign more than once; equity IRR itself is still reported. No pipeline KPI changes.
+
+- Consolidate platform-plan handling, fidelity, and publication-authority statements onto `PLATFORM-PLAN-HANDLING-2026-09-26` in `docs/source_materials/platform_strategy_2026/MANIFEST.sha256` and replace restatements in the area README, Sprint 21 bootstrap docs, and 26 September handover with citations to that identifier (#1485).
+
+- Document and pin the `#1487` domain-lane Finding 2 mechanism in `analytics/core/sensitivity_runner.py` and `tests/analytics/test_sensitivity_runner.py`: on the committed DutchBay lender case, `Financing_Terms.tenor_years` moves `project_irr` (with or without corporate tax) because ongoing senior debt fees (`senior_fee_lkr`) are deducted inside `ebitda_lkr` → `pretax_cfads_lkr` → `cfads_usd`, which is the cashflow stream behind `project_irr`. KPI-neutral disclosure under owner Path A ruling (2026-11-30); `VERSION` remains `15.37.0`.
+
+- The cross-technology comparison section of the lender report states, for each compared
+  case, the balloon its run left at scheduled maturity and how that run resolves it
+  (`refinance`, `cash_sweep` and so on, or "no balloon arises"). It also carries a caveat when
+  the treatments that act on the compared cases differ, because their figures then include the
+  treatment difference, not only the technology or capex difference: equity figures most of
+  all, and in some cases project IRR, project NPV and CFADS too. A treatment counts where it
+  can act: on a case that carries a balloon, and always for `amortize`, which resizes the debt
+  to leave none. A case left with no balloon under a treatment that acts only on a balloon is
+  like for like and raises no caveat (#1493, third clause; the first two landed with #1735). Both values are read from each run's
+  published `debt_result` (`balloon_treatment`, `balloon_remaining`); nothing is recomputed.
+  No KPI and no committed scenario output changes; the section is still emitted only when a
+  run opts in with `tech_comparison.scenarios`.
+
+- The four scenarios that describe themselves as sharing the lender case's debt stack now
+  resolve the scheduled-maturity balloon the same way the lender case does (#1493, after
+  #1396 / #1492). `dutchbay_capex_eia_prudent_2025Q4`, `dutchbay_capex_sinohydro_lean_2025Q4`,
+  `dutchbay_hybrid_bess_2025Q4` and `dutchbay_hybrid_windsolar_2025Q4` move from
+  `balloon_treatment: cash_sweep` to `refinance`, on the lender case's assumed
+  `constraints.refinancing` terms (3 years, +2% over the average debt rate, and
+  `max_refinance_pct` 0.50, which no engine code reads yet). The terms are ASSUMPTIONS with
+  no term-sheet basis. A capex or technology comparison against the canon no longer mixes in
+  a balloon-treatment difference. It still mixes in a fee difference: the lender case carries
+  1.75% a year of senior credit-support fees (guarantee and political-risk insurance), and
+  these four carry none.
+- The two capex variants carry a balloon (12.6% and 16.4% of debt), so their equity figures
+  move. Equity IRR: EIA prudent -9.09% -> -9.25%, Sinohydro lean -6.26% -> -6.36%. Equity NPV
+  falls by about USD 0.01m and USD 0.06m. MOIC moves 0.265 -> 0.262 and 0.436 -> 0.431, and
+  cash-on-cash 1.32% -> 1.31% and 2.18% -> 2.16%. Total equity distributed falls by about
+  USD 0.44m in each.
+- Sinohydro lean now needs sponsor cash in two years. Its refinanced tranche's coverage is
+  1.02x, 0.92x and 0.82x, so in years 16 and 17 project cash does not cover the annuity, and
+  equity pays in USD 0.36m and USD 0.84m (USD 1.20m). The engine books these calls as negative
+  distributions, so `equity_sponsor_cure_usd` and `equity_debt_service_shortfall_years` stay 0
+  and do not show them. Total equity distributed (USD 38.43m) is net of the calls; gross
+  distributions are USD 39.63m. The equity cash flows now change sign three times, so the
+  engine marks the -6.36% equity IRR as unreliable for ranking (`equity_irr_ranks_reliably`
+  false, #1456): rank on equity NPV. EIA prudent has no call (coverage 1.33x, 1.20x, 1.08x).
+- LLCR and PLCR rise by less than 0.001 because levered CFADS rises. The levered tax pass
+  deducts balloon interest when it is paid (#1505), and the refinance pays more interest than
+  the sweep did (the premium of 2%), so post-tax CFADS in the refinance years rises by about
+  27% of the extra interest. The ratios divide by a fixed opening principal, so only the
+  numerator moves. The same CFADS feeds the dual-DSCR capacity detail
+  (`dual_dscr.debt_sized` rises by about USD 11k and USD 15k); the facility, the solved
+  gearing and the balloon do not move.
+- Project IRR and project NPV are unlevered, so they do not move. `min_dscr` does not move,
+  because no in-tenor period changes, and `balloon_pct` is fixed by the sculpt before the
+  treatment applies. The refinanced tranche breaches the scenario's 1.30 covenant in both
+  capex variants (minimum coverage 1.08x and 0.82x). Under F-5 that block supports no
+  covenant, lender or IC representation.
+- The two hybrids fully amortise under P90-bound sizing (balloon 0%), so the change moves
+  none of their figures.
+- The capex variants' balloon comments said "~55%" and "~58%"; they now give the current
+  12.6% and 16.4%.
+
+Three guard gaps found reviewing the audit-canary hardening are closed with tests only. The SECDEP-01 required control now names the full phrase "passes the allowlist to three audit passes", so changing that sentence to "two audit passes" is caught. A new test derives the vulnerability services from `make -n security` and requires the audit canary to cover exactly that set. The canary verdict function now has an isolated control that a full, correct report with exit status 0 still fails.
+
+The solar assessment report's gearing and DSCR-target optimisations now rank on equity NPV, not equity IRR (#1456, #1522 assurance A-3). On the report's competitive case, the DSCR-target optimum moves from 1.60x (equity IRR) to 1.05x (equity NPV). The 1.05x optimum is worth only about USD 0.08M over 1.30x, and the gearing sweep has no feasible point under either measure. The gearing chart plots equity NPV, and its caption is stated from the run. `optimize_parameter` now logs the #1456 IRR-ranking warning when a caller ranks on `equity_irr`, as the capital-structure optimisers already do.
+
+The report's narrative is refreshed against the current engine. Every figure in the financial, risk, DSCR, discussion and conclusions sections is now a placeholder filled from the run, so the prose cannot drift from the model again. The old prose quoted a superseded baseline: a +1.1% competitive project IRR (now -2.6%), breakevens of LKR 50-60/kWh (now about LKR 73 for the 1.30x covenant and LKR 86 for a 10% project IRR, both solved by the report), 35% gearing and 3% FX drift (the scenario declares 70% and 5.89%).
+
+The narrative now explains what the equity measures show:
+- Equity NPV rises with gearing only because the debt costs less than the flat 10% equity discount rate, and the sponsor funds up to USD 8.06M of debt service the asset cannot cover.
+- Below the 1.30x lock-up threshold, every distribution is trapped until the debt is repaid, so neither equity measure moves monotonically with the DSCR target.
+- The project NPV is discounted at the declared 10% rate and the equity NPV at the waterfall's own 10% rate. The CAPM block's 11.6% WACC is informational and does not use the tranche terms.
+
+The verdict, do not proceed, is unchanged.
+
+- On a capitalising cash sweep, a senior credit-support fee that the period's cash cannot pay
+  is now deferred and carried forward (#1539, owner ruling 2026-11-15). Before this the full
+  fee was charged even when it exceeded the period's available cash, so equity could be asked
+  for more than the period generated. In the debt engine the fee due (this period's fee plus
+  any deferred) is paid first, up to the period's cash, and the rest carries forward as the
+  first claim on later cash. ASSUMPTION: the deferred fee bears no interest. The ruling does
+  not say, and the owner may change it. `bullet` and `refinance` defer nothing.
+- The equity waterfall settles the deferred fee ahead of equity. The engine measures the
+  period's cash on the sizing basis, which can be lower than the cash the equity waterfall
+  holds. So each year the waterfall pays the deferred balance from cash left for equity, then
+  from cash the SPV holds for the sponsor (lockup-trapped, then retained), before any
+  distribution, trap or retention. At the horizon it pays from the terminal release before
+  any of it reaches the sponsor. It never makes a cash call for the fee. If the engine's own
+  later cash pays arrears the waterfall already settled, the difference goes back to equity
+  cash, so no fee is paid twice. The arrears rank behind scheduled service, the reserve
+  top-up and the engine's balloon sweep.
+- New outputs:
+  - `debt_result`: `senior_fee_deferred_usd`, the balance carried at the end of each
+    balloon period, and `senior_fee_deferred_residual`. `senior_fee_usd` is the fee paid.
+  - Annual rows: `senior_fee_deferred_usd`.
+  - Equity rows: `senior_fee_arrears_settled_usd` and `senior_fee_arrears_usd`.
+  - Equity summary: `total_senior_fee_arrears_settled_usd` and
+    `senior_fee_unpaid_at_horizon_usd`.
+  - KPI: `senior_fee_deferred_residual`, beside `balloon_residual`. It is the fee still unpaid
+    after the waterfall, or the engine's figure when no waterfall runs.
+
+  A warning is logged when any fee is unpaid at the horizon. The new KPI takes the lender
+  vector from 42 to 43 keys, so the TRAIN-01 KPI schema in the steward skill and its policy
+  test move with it.
+- An unpaid fee at the horizon is charged to no one. Against paying it, it raises project NPV,
+  equity NPV and PLCR.
+- Limits (follow-up #1736):
+  - Fee the waterfall settles reaches neither the tax deduction, project NPV, LLCR and PLCR,
+    nor the three statements. They all read the engine's paid series.
+  - The balloon sweep itself still measures cash on the sizing basis.
+  - The engine does not know which arrears the waterfall has settled. When its own later cash
+    pays them again, it takes that cash out of its balloon sweep, and the waterfall hands the
+    same amount back to equity. The fee is still paid once, but in that period cash reaches
+    equity while the balloon, a senior claim, is left unswept. No committed scenario or stress
+    reaches this, because there the sizing-basis cash only declines.
+  - `senior_fee_deferred_residual` names two figures: in `debt_result` the engine's arrears
+    before the waterfall, and on the KPI surface the fee still unpaid after it.
+  - The unpaid-fee warning is logged only when the equity waterfall runs.
+- No figure moves on any committed scenario. Every cash-sweep scenario has a senior fee rate of
+  0, and the only fee-bearing scenario, the lender case, refinances. So no committed scenario
+  reaches a deferral, and this branch is exercised only by tests, including an end-to-end
+  stress on a temporary config. The census covers the 48 YAML files tracked under
+  `scenarios/**`, with 0 differences in KPIs, debt result and equity distribution beyond the
+  new keys, which are all zero.
+
+- Reconcile `DOC-02` governance rule with the repository's fragment-based Towncrier architecture (Issue #1565): resolves the audit finding from #1452 by correcting the `DOC-02` enforcement text in `go_with_the_flow_rules_v3_0_clean.csv` to require changelog fragments under `changelog.d/` recording as-merged figures and release-time compilation into `CHANGELOG.md` / `VERSION`, removing the historical false claim of a direct `VERSION`/`CHANGELOG.md` CI check. Pinned with `tests/lint/test_doc02_reconciliation.py` and documented in ADR `docs/governance/DOC02_VERSION_CHANGELOG_RECONCILIATION_1565.md`.
+
+Apply CLEANUP-01 carried residuals from #1563 (#1573): pin the head repository via `.head.repo.full_name` equality (N-4), align the TRAIN-01 train-car exception across all restating surfaces (N-3), and add test harness coverage for failing `git ls-remote` (R-1) and fork repo mismatch in `tests/lint/test_gwtf_canonical_source.py`. Residuals N-1 (leased local delete) and R-2 (car landing tree diff) are documented as accepted residuals with existing protections.
+
+- **Blue Whale B19 names no battery supplier** — the inputs register's BESS capex row now
+  calls the supplier whose offers feed the blended BESS price "a generic battery supplier",
+  as the wind + BESS options do. Wording only: no figure, price, scenario or KPI changes
+  (owner, 2026-11-15).
+
+- **Two more current docs name no battery supplier** — the renewable-energy corpus index (the
+  BESS-proposal rows, the BESS section heading, two NSO BESS sentences, and the supplier's
+  corporate-brochure paragraph and its heading, now written without repository paths) and the
+  issue #923 QSTS workflow design (one line) now say "a generic battery supplier". Wording only:
+  no figure, config, scenario or code changes (owner, 2026-11-15 and 2026-11-16). Wind-turbine,
+  corporate and correspondence mentions, the NSO 250 source records and the changelog keep their
+  history.
+
+- **Blue Whale docs name no battery supplier** — the capex methods note (two source-table rows
+  and one comparison sentence) and STATUS (one sentence) now say "a generic battery supplier"
+  for the supplier whose offers feed the blended BESS price. Wording only: no figure, price,
+  config, scenario or KPI changes (owner, 2026-11-15). The older NSO 250 records and the
+  changelog keep their history.
+
+The capex price-date disclosure reaches the API and the lender report (#1578 next-20 item 5). When a declared `capex.price_basis` escalates a capex amount stated beside or instead of `capex.usd_total` automatically, the pipeline result's `capex_price_basis` block is now returned by `POST /run-pipeline` as `capex_price_basis` (null otherwise), and the rendered report shows it as a "Capex price-date notice" in the Important Notice section (omitted otherwise, so other reports are unchanged). The route's `cost` block now reads the configuration the engine financed, as the report's already does, so a dated scenario's `cost.capex_total_usd` is the escalated total the KPIs rest on rather than the price-year figure: Blue Whale wind USD 10,899,980 to 11,444,979, and solar + BESS USD 4,501,220 to 4,962,595.05, with the per-kW figure and the IRENA ratio following. `API_CONTRACT_VERSION` goes to 2.5 (MINOR, additive; numbered after 2.3 and 2.4, which #1794 and #1795 take). No KPI moves, and no other committed scenario's cost block changes.
+
+Capex price dates reach the per-technology capex (15.28.0). When a scenario declares `capex.price_basis`, each `generation.technologies.<name>.capex_usd` now takes the same price-year factor as `capex.usd_total`, as ruled on 2026-11-15. It is a component of the financed total, priced at the same price year, and its stated amounts are recorded under `capex.price_basis_applied.technology_capex_at_price_year`. Before, it stayed at the price year while the total was escalated. One committed figure moves: the batch LCOS view of Blue Whale solar + BESS prices its battery at the construction draws, so its LCOS goes from USD 45.03 to 49.46 per MWh (battery capex USD 52,740 to 58,145.85, factor 1.1025). The per-technology work-breakdown of both dated Blue Whale scenarios now allocates escalated amounts, so its unallocated residual is the escalated USD 2.0M grid and development line (USD 2,205,000 for solar + BESS, 2,100,000 for wind). The CASPER gateway's work-breakdown now reads the configuration the engine financed, so its financed capex for those two scenarios is the dated total (USD 4,962,595.05 and 11,444,979) instead of the price-year one. No project or equity KPI, annual row or debt figure moves. Two #1704 review edges are closed: the `project` section's capex totals, which the equity distribution reads, are escalated and disclosed like the other aliases, and the warning now says the amounts were stated beside or instead of `capex.usd_total` and that LKR amounts keep the FX they were stated at. The batch `ScenarioAnalytics` result also carries the `capex_price_basis` disclosure, per scenario and in the batch summary, when another capex key was escalated automatically (#1578 next-20 item 5; the API and the rendered report follow separately). HOLDs that survive: #1110's Board and lender circulation hold; the F-5 covenant bar (no quarterly CFADS or intra-year DSCR figure supports a lender representation); and the `v15.6.1` release hold.
+
+- **Blue Whale dispatch: the bool refusal in `_number` has a negative control** (#1578,
+  #1590 assurance A-1). A test sets each `_number`-guarded key of the battery, dispatch and
+  tariff blocks to `True` and expects the bool message, and shows the same key at `1.0` is
+  not refused with it. Test only; no output or KPI moves.
+
+- **A late FX drift replaces the USD opex path from its first drifted year, carrying on from the path's own level (#1578 L-12, owner rulings 2026-11-16).** When an FX drift stress departs from the authored curve only in a later year (an explicit `fx.curve` override that holds the authored rates for some years, or a per-year drift passed to the engine), the USD opex share keeps its own FX path until that first drifted year. From then on it follows the stressed curve's year-on-year moves from the level its own path had reached, so the path does not step onto the model curve. Before, the whole path was replaced, so the earlier years moved onto the model curve too. The year is read on each curve relative to its own spot, so a spot move alone is no drift. A drift from year 1 (any scalar drift override) and an override that names a drift key but leaves the curve where it was authored still run the USD share on the model curve itself, as ruled on 15 and 16 Nov. No committed scenario changes.
+
+Update `finance/irr.py` multi-root commentary for real multi-sign-change profiles and pin `equity_irr_ranks_reliably is False` on the Blue Whale solar + BESS scenario (#1578 L-13).
+
+- Blue Whale met-mast transfer (#1578 L-4 tail): `mast.speed_avg` must name distinct, finite, positive heights. A height spelled twice ("110" and "110.0"), or a zero, negative, non-finite or non-numeric height, is now refused by name before any shear fit, instead of entering the fits twice or failing inside numpy. The turbine reference-point check reads `analytics.gis.shadow_flicker.placed_turbine_lat_lon`, the one shared reading of the turbine point. No committed summary or KPI changes.
+- Tests: the private re-run comparison must find `model_version` in the re-run, and its 1e-9 tolerance and its NaN and infinity handling are pinned; the 40 m S2 lag is read on the 12-hour circle; `run_solar` is shown to follow the siting rule end to end, and the setback point is pinned to 1e-6 deg; every `_number`-guarded dispatch key has a bool control. The solar methods note says which geometry the 0.002% POA difference compares.
+
+Blue Whale met-mast transfer: the upper log-law fit now refuses a `shear.log_fit_upper_from_height_m` that leaves fewer than two distinct finite positive speed heights at or above it, counting heights rather than map keys ("110" and "110.0" are one height). Tests now plant a profile whose day and night shear differ and pin both fits, check the month-by-month S2 phase at a second, phase-shifted pressure height, and confirm that an unordered `speed_avg` map gives identical labels and values.
+
+Blue Whale met-mast transfer: the private re-run test now compares the regenerated summary with the committed one without `model_version`, which the committed summary keeps at the version it was pinned at, and compares floats at a relative tolerance of 1e-9. Every key, string, integer, boolean and list length must still match exactly. This lets the re-run pass on the owner's machine, where receptor-to-tower distances differ from the Linux build by about 5e-13 relative. A new public test pins what the comparison accepts and refuses.
+
+The solar + BESS sizing code is site-neutral (#1578 L-5). A config's `schema_version`
+is accepted as its schema family or as the family after a site prefix
+(`<site>_pv_bess_pricing_v1`, for example), so the module no longer names the site.
+The 10 MW limit's readings are the ones the regulatory config names, and the project
+sizing config must give limits for exactly those readings; they were fixed at A and B.
+The sizing module, the dispatcher and the PV layout library carry no site or PR-number
+wording in their strings or docstrings, and a test checks all three (#1590 A-4).
+
+The project-IRR sentinel reads the engine's #1494 status (#1578 L-8). An absent or
+undefined IRR, or a status other than `computed`, drops out of the statistics; an exact
+0.0 no longer does. `annual_energy()` books energy through the dispatcher's
+`TariffConfig.rate_name()` rather than a third copy of the priority-term rule (#1590 D-1).
+
+No config, scenario, KPI or committed sizing summary changes. Reduced sizing runs are
+byte-identical before and after.
+
+- FX stress and Monte Carlo draws now reach a USD opex share that has its own FX path
+  (`opex.currency_split.usd_lkr_depreciation_pct`). Work item #1578 line L-12 (domain D-2; the
+  #1557 review's DOM-4). Before, an override of `fx` moved the model FX curve but not that path,
+  so an FX drift stress left the USD opex unchanged.
+  - `finance/cashflow_v14_params.py`: `with_usd_opex_fx_reference` records the base `fx` block
+    as `opex.currency_split.usd_fx_reference` when an override changed `fx` or named a drift
+    key (`FX_DRIFT_KEYS`: `annual_depr`, `annual_depr_pct`, `depr_pct`, `curve`,
+    `curve_lkr_per_usd`). A drift key also sets `opex.currency_split.usd_fx_drift_override`.
+    The resolver validates both keys: the reference is a mapping with a financial-close spot,
+    only beside an own USD path, and the flag is a bool, only beside a reference.
+  - `finance/cashflow_v14.py`: with a reference, the engine compares the model curve with it,
+    each relative to its own spot. When the shape changed (a drift stress or draw), the stressed
+    model curve replaces the USD share's own path, so a drift of x runs the share at x, not at x
+    on top of the authored rate (owner ruling, 2026-11-15). With the drift-override flag the
+    model curve replaces the own path whatever its shape: any drift override is a stress, even
+    one equal to the authored drift, so a 0%/yr override on the flat-curve wind project gives the
+    same result as 1e-9/yr (project IRR 12.76%) with no jump back to the base case (owner ruling,
+    2026-11-16). A spot-only or curve-neutral change keeps the own path, which already anchors on
+    the merged spot. An override of a drift key that the merged `fx` block shadows (a percent
+    form beside `annual_depr`, or a parametric key beside an explicit curve) is refused with a
+    `ValueError` naming the key the curve reads; before, it would have put the USD share on an
+    unmoved curve. A percent-of-base tornado on the wind project's zero drift is a pair of 0%/yr
+    stresses, about 35 bp above the base case, reported as a flat bar.
+  - `analytics/evaluation_v14.py` (`evaluate_with_overrides`, `evaluate_scenario_from_dict`) and
+    `analytics/evaluate_scenario.py`: these Python override gateways, which the Monte Carlo and
+    sensitivity tools use, call it after merging. The web API's `/run-pipeline` overrides
+    (`api/pipeline_api.py`) do not yet, so an FX drift sent there still leaves the USD share on
+    its own path; that is a follow-up on #1578.
+  - No committed KPI moves: every scenario's base case is byte-identical, and an `fx` change that
+    leaves the curve alone is too. Stress and Monte Carlo outputs on the Blue Whale wind project
+    move: a 3%/yr drift stress now gives project IRR 9.50% (was 9.60%), and 5.89%/yr gives 6.35%
+    (was 7.04%). A market-calibrated Monte Carlo drift, a nominal rate, replaces the path too,
+    so it does not double count inflation. No VERSION bump (#1625).
+  - These are cost-side stresses: the tariff's escalable O&M index (`tariff.om_indexation`, 70%
+    weighted to LKR/USD depreciation at the same 2.44%/yr) is not moved by an `fx` override, so
+    above 2.44%/yr the stressed IRRs are lower, and below it higher, than a stress that also
+    moved the index would give. The neutral drift for the USD share is 2.44%/yr, not zero, so a
+    drift override of 0% or near it gives an IRR above the base case. Moving the index too is a separate owner
+    decision.
+  - The FX and tenor screening's engine-path status and notes now say the engine path exists,
+    and the dated review document gains an addendum saying so; the screening still does not
+    call the engine.
+
+Blue Whale wind + BESS options (#1578, follow-up to #1709): the summary now also prices every option bottom-up from the generic battery supplier's lines (`bottom_up_price`). The held 0.5 MW / 0.5 MWh black-start battery then costs about USD 147k of project NPV instead of 79k. At that price held 1 MW / 1 MWh and cycled 1 MW / 4 MWh swap places, though the swap depends on where the all-in factor is calibrated; the cheapest option (held 0.5 / 0.5), the recommendation and the finding that no option beats wind-only are unchanged. The CLI refuses to write a summary from a config overridden outside `output.*`, since the summary pins the config file's digest. The doc adds the islanding question, the tariff-duration reading, the RTE-grid steps, the firming unit's service assumption and the worst-case lull. Screening only; no committed scenario, engine path or KPI changes.
+
+Track local Codex steward skill (`.agents/skills/steward/SKILL.md`), hooks configuration (`.codex/hooks.json`), and session bootstrap script (`.codex/hooks/session-start.sh`), declare the `DUTCHBAY_EXTRAS` shell environment policy in `.codex/config.toml`, and apply accepted steward skill residuals from issue #1420 across both `.claude/skills/steward/SKILL.md` and `.agents/skills/steward/SKILL.md` (#1595).
+Stewards require issue comments for review dispositions because REST pull-request reviews lack an edit timestamp. They verify each unedited comment against its named durable file and require a replacement for an invalid record. An independent reviewer may document fulfillment of an unattributed condition. Dependency reviews start with a same-package search of open issues, pull requests and active leases, and each dependency merge requires a fresh audit of its exact head.
+
+Upgrade `pymupdf`, `pymupdf4llm`, and `pymupdf_layout` to 2.1 in lockstep.
+
+Bump `filelock` from 4.2.9 to 4.2.10 in locked dependencies.
+
+- `docs/ARCHITECTURE.md`, `docs/AEP_ANALYTICS_CLUSTER_DEPRECATION_DECISION.md` and `docs/MODULE_REFERENCE.md` now record the AEP analytics cluster as it stands after #1615. `pipeline_aep_v14.py` is retired, the wind/ERA5 interface schemas run on every live scenario through `schema_guard`, and `capital_risk_layer_v14.py` is a live report module. They previously listed these as orphaned or off-path (#1615).
+
+- `docs/ARCHITECTURE.md`: the "Orphaned multi-tech generation scaffold" section is replaced by "Multi-tech generation view (live since #1615)", describing the live producers, aggregator, per-technology detail and consumers (#1615).
+
+- The multi-technology generation view now finds a technology's availability inside its own loss block (`generation.technologies.<tech>.losses` or `resource.<tech>.losses`) when it is not declared directly, and ignores non-finite or non-numeric availability values instead of passing them through. The aggregator's docstring now states that the operating-margin CFADS split uses the single project tariff. Reporting only: every committed scenario's generation view is unchanged (#1615).
+
+Per-technology generation profiles now carry each technology's declared loss breakdown (wind: `resource.losses` or the bankable `aep_summary.losses`; solar: `resource.solar.system_loss_pct`; or a tech's own `losses` block) and the wind availability from its loss stack, instead of always `None` (#1615). Reporting only; KPI impact none.
+
+The multi-technology generation view now records, per technology, the scenario key that supplied its AEP (`aep_source`) and how the run's CFADS was apportioned to it (`cfads_basis`: `operating_margin` or `aep_share`). Metadata only: AEP, CFADS and KPIs are unchanged (#1615).
+
+The module coverage map now records that live config validation reaches the wind, ERA5 and crossval interface schemas (#1615). `analytics.schema_guard` imports them through its `_MODULE_IMPORTS` table, which the scan now reads (`IMPORT_TABLES` in `scripts/module_coverage_map.py`); they were listed as unreached. New tests pin that the strict pipeline's `["cashflow", "debt"]` validation enforces `resource.wind` and `resource.era5` on the lender case whenever those blocks are declared. No validation behaviour or KPI changes.
+
+- The three AEP helpers with live callers now live in the main wind engine (#1615 step A;
+  owner ruling 2026-11-16). The Weibull-by-power-curve integral `gross_aep_farm_gwh` moved to
+  `wind_resource/aep_integral.py`, and the AEP summary builder, including
+  `build_aep_summary_from_config` and the wind-rose resolver, moved to
+  `wind_resource/aep_summary.py`. Cross-validation, the ARCO assessment, the report wind rose,
+  the met-mast transfer and the Blue Whale wind scripts import them from there.
+  `analytics.wind.aep_tornado` and `analytics.wind.aep_summary_builder` re-export the moved
+  names, so there is one implementation. The AEP cluster's boundary-guard allowlist is now
+  empty, and the deprecation decision record carries both #1615 rulings. The code moved
+  unchanged: AEP summaries, tornadoes and wind roses for every committed wind scenario hash
+  identically before and after. No engine, scenario or KPI figure changes. The F-5 hold
+  applies.
+
+Derived LKR native CAPEX conversion from `fx.start_lkr_per_usd` on authored configurations (`DOM-1645-03`, `#1629`), and landed `#1696` API/packaging follow-ups:
+
+- `normalize_native_capex` now derives the effective LKR-to-USD conversion rate from `fx.start_lkr_per_usd` when resolving authored `capex.input` configurations, so lone `fx.start_lkr_per_usd` overrides move native CAPEX conversion cleanly instead of being refused. Already-resolved `capex.native_input_applied` configurations still refuse FX spot mismatches as stale provenance, and `capex.input.conversion.rate_lkr_per_usd` remains required and validated.
+- Monte Carlo (`_refuse_native_capex_conflicts`) now permits `fx.start_lkr_per_usd` and `fx_calibrated` sweeps on authored native-CAPEX scenarios while keeping them refused on already-resolved `capex.native_input_applied` scenarios and keeping `capex.input.conversion.rate_lkr_per_usd` refused.
+- Raised `pydantic>=2.12` floor in `pyproject.toml` (matching `Field(exclude_if=...)`) and tightened `ManifestBlock.native_capex` OpenAPI schema to a non-nullable optional object.
+
+Native flat CAPEX now cross-checks its existing unrounded financed USD amount against the shared currency-cost contract verifier using the effective dated FX input. Legacy USD and resolved native values are unchanged; disagreement fails closed. No new OPEX, equipment, fee or reserve ingestion or FX certification is introduced.
+
+Native CAPEX tests: a resolved scenario re-checks its saved provenance each time it is normalized, and new refusal rows now pin each of those checks on the resolved path. They cover a close year that no longer matches COD (with and without a price basis), a price date after close, a conversion dated off close or on another basis, a basis written in another case, a cost basis year off the price date, an amount that underflows to zero USD or a rate that makes it overflow, and a resolved config with its USD total removed. Test only; no behaviour changes (#1629 follow-ups from the #1645 review, ASSURANCE-1645-R8 and R10).
+
+- The lender report now tests a scenario's own covenant thresholds (#1668, owner decision
+  2026-11-14: "scenario - 1.3"). The minimum-DSCR floor comes from
+  `constraints.min_dscr_covenant` and the balloon ceiling from `constraints.max_balloon_pct`.
+  `config/report_defaults.yaml` (1.20x and 40%) applies only to a threshold the scenario
+  does not declare. The covenant table and verdict notes say which source each threshold
+  came from. Where the scenario declares its covenants, the report and the engine now judge
+  the same covenant (FRAMEWORK-03). Every runnable committed Dutch Bay, Blue Whale, Kalpitiya,
+  NSO and CEB case declares them. A scenario that does not keeps the labelled report defaults, while
+  the engine's own fallbacks differ (follow-up below).
+- **Two verdicts change.** Two cases met the 1.20x report default and now breach their
+  1.30x covenant: the lender case (minimum DSCR 1.22x) and the optimistic case (1.21x). In
+  both, the IC summary gains a high-severity covenant-breach flag ("Minimum DSCR ... breaches
+  the lock-up covenant"). Neither headline changes ("Value-destructive" in both). No balloon
+  verdict changes, because the balloon row already followed the engine's breach flag. The
+  covenant table now shows the scenario's 10% ceiling instead of 40%.
+- Wording (owner decision 2026-11-15): a scenario's DSCR covenant is called its lock-up
+  covenant in the covenant table ("&ge; 1.30x lock-up covenant (scenario)"), the verdict
+  note and the IC flag, all read from one mapping. The report default (1.20x) is called the
+  "lender floor" ("&ge; 1.20x lender floor (report default)"). The note's target (1.30x) is labelled "report-default target", because it
+  comes from `config/report_defaults.yaml`, not from the scenario.
+- A minimum DSCR that breaches but would round to the covenant at 2 dp is printed with
+  more places, so a 1.2973 DSCR reads "1.297x breaches the 1.30x lock-up covenant", not
+  "1.30x breaches the 1.30x lock-up covenant". The verdict is unchanged.
+- A minimum DSCR sculpted to exactly the covenant (it reads 1.2999999999999998) is compared
+  with the engine's 1e-9 lock-up tolerance (#1508), so it is "Met", not a breach. Without
+  it, eight committed cases sized to 1.30x would have printed a false breach: the
+  EIA-prudent and Sinohydro-lean capex variants, the hybrid BESS, hybrid wind-solar and
+  solar-only cases, the 5 US-cent fixed-LKR lender case, the Kalpitiya lender case and
+  Mullikulam 2x50 MW.
+- No engine figure changes. The F-5 hold applies: no figure here supports a covenant,
+  lender or IC representation.
+- Follow-up: the report reads only `constraints.min_dscr_covenant`. The engine's shared
+  resolver (`analytics.mc.covenant.resolve_min_dscr_covenant`) falls back through
+  `Financing_Terms.target_dscr` and others; the engine's equity lock-up falls back to a
+  1.25x code default when a scenario declares no covenant, where the report shows the
+  1.20x lender floor; and an undeclared balloon ceiling is 10% in the engine but 40% in
+  the report.
+
+- Show the #1456 equity IRR ranking caveat, with equity NPV beside it, on these surfaces that print equity IRR: the lender report's Executive Summary and its Key Financial Indicators table, the executive workbook (Summary and ScenarioSummary sheets), the CASPER payload's `scenario.equity_performance` block (additive `equity_irr_caveat` key) and the solar assessment's deterministic finance table. The caveat appears only when the waterfall's `equity_irr_ranks_reliably` flag is False, and it stays out of `kpis`; `EquityPerformance.metadata` now carries the flag and the sign-change count. Its wording follows Descartes' rule of signs: an odd sign-change count says more than one rate can solve the cash flows, and only an even count adds "or none". The workbook's ScenarioSummary sheet gains an `equity_irr_caveat` column after `equity_irr` on every run, which shifts the later columns right by one. The web wizard's KPI cards, the case-surface API, the web API's `KpiBlock` (`api/pipeline_api.py`), the IRR bridge, the lender report's capital-risk sections, the synthetic QSTS finance report and the solar assessment's per-point tables do not carry the caveat yet (#1829). Also aligns the lender report's lock-up limitation wording with scenarios that declare no lock-up covenant (#1750 review). No KPI moves (#1688).
+
+- One cash basis now decides a cash sweep's post-maturity balloon payments and its senior-fee
+  deferral, and the debt engine and the equity waterfall agree on it (#1736, owner ruling
+  2026-11-15). The basis is the cash the SPV actually has: the year's cash after scheduled
+  service and grossed-up interest WHT, on the equity-facing rows (the tax the SPV pays, every
+  deduction taken), plus the cash it holds for the sponsor (the reserve, lockup-trapped cash
+  and retentions). Before this the engine swept on the sizing-basis CFADS, which carries no
+  senior fee and no fee deduction, while the waterfall paid from its own cash: in the year the
+  balloon fell due the reserve release and any trapped cash went to equity while the balloon
+  stayed unpaid, and the waterfall settled fee arrears the engine did not know about (and could
+  hand them back to equity later). `plan_debt` takes the cash as `sweep_cash_usd`, the
+  waterfall publishes it per year as `cash_available_for_balloon_usd`
+  (`waterfall_sweep_cash`), and the pipeline iterates the two to a fixed point (USD 0.01 a
+  period). On a cash sweep the waterfall now funds the balloon payment from lockup-trapped
+  cash and then retentions before any sponsor cash call; other treatments are unchanged.
+  Every fee paid is the engine's, so the tax deduction, project NPV, PLCR and the statements
+  all carry it, and the `senior_fee_deferred_residual` KPI equals the engine's figure (no
+  rename; the 43-key schema is unchanged). `plan_debt` warns when a deferred fee is still
+  unpaid at the horizon, so a run with the waterfall off still says so. The reported
+  `wht_on_interest` row column is now on the interest paid, whatever
+  `tax.balloon_interest_tax_basis` deducts (#1539 DOM-4; the same figure on the default
+  `paid` basis).
+- **Equity KPIs move on the six committed scenarios that sweep a balloon after maturity**:
+  `dutchbay_basecase_2025Q4` (equity IRR -3.14% to -7.52%, balloon residual USD 120.74M to
+  104.46M), `dutchbay_master_config_v14` (2.07% to 1.51%), `dutchbay_optimistic_2025Q4` (1.71%
+  to 1.11%), `dutchbay_lendercase_5usc_fixed_lkr` (-16.44% to -17.59%),
+  `mullikulam_2x50mw_mannar` (-19.24% to -20.61%) and `kalpitiya_lendercase_160m_fitted`
+  (-5.87% to -5.72%). Project IRR, DSCR and the sized debt do not move; LLCR and PLCR move in
+  the fourth decimal place on some. The refinance lender case does not move. On the base
+  case the equity IRR no longer responds to the corporate tax rate: its only taxed years are
+  locked up, and their cash now pays the unpaid balloon (the tax lands on the balloon
+  residual instead). Released as 15.29.0.
+- Limit: a fee deferred and still unpaid is not accrued in the three statements (they carry
+  the fee paid, as before).
+
+- A Monte Carlo trial with no defined IRR now ranks below every defined trial in the
+  Monte Carlo summary and the lender risk table (bundle F6; #1746 step 2, owner ruling
+  2026-11-15). A percentile that falls on those trials is reported as undefined, at or
+  below the lowest defined IRR, rather than as a number taken from the defined trials
+  only. Upper percentiles are read from the same ranking and move down a little; the
+  mean and standard deviation stay over the defined trials and say so; the IRR minimum
+  is undefined and `min_defined` keeps the lowest defined value. A run whose trials all
+  have a defined IRR is unchanged. API contract 2.4 (additive, `engine_result` only).
+  The capital-risk report keeps the step 1 coverage disclosure.
+
+- Model code no longer falls back to a particular site (#1759, U9 of the owner's 2026-11-16
+  ruling that the model is universal and every site input comes from configuration).
+  - `run_full_pipeline_v14.py` with `wind_auto_orchestrate=true` refuses a scenario that
+    names no location, instead of running it as one site.
+  - `finance.irr_config.load_config` needs a path; there is no default scenario.
+  - `analytics.gis.gis_export` and `wind_resource.era5_retrieval` need `GIS_EXPORT_CONFIG`
+    and `ERA5_REQUEST_CONFIG`; there is no default site config.
+  - The web app's base variants are read from `conf/web_base_scenarios.yaml`; they load the
+    same scenarios as before.
+  - The approved AEP source registry is read from `conf/aep_approved_sources.yaml`; its
+    content is unchanged.
+  - The resource-assurance evidence register and the demo dashboards no longer name a site,
+    a met mast or a site scenario.
+  - `tests/lint/test_no_site_literals_in_model_code.py` refuses site names, site scenario
+    and config paths, the bare location value and coordinates as literals in model code. The
+    remaining site-named schema strings are listed with the work item that removes them
+    (U2 to U4).
+  - No engine, scenario or KPI figure changes. The F-5 hold applies.
+
+- The 5 US-cent fixed-LKR lender variant's Monte Carlo runs its trials (#1762, R3 half).
+  `scenarios/dutchbay_lendercase_5usc_fixed_lkr.yaml` declares `reconcile_breakdown:
+  pro_rata` on its `capex.usd_total` sweep, so each trial scales every `capex.breakdown` line
+  with the sampled total: a uniform CAPEX overrun or underrun across the line items, a new
+  lender-facing CAPEX-risk assumption for this variant. Before this, the pre-sampling dry
+  run refused the sweep (on main, the run stopped at trial 0). The scenario's deterministic
+  run does not read the key, so no deterministic KPI moves. The capital-risk report for
+  this variant still fails, now on undefined IRR observations, which #1763 and #1746 own.
+  The same variant's tariff sweep is re-centred on its own tariff: `tariff.lkr_per_kwh` now
+  spans 16.69 LKR/kWh +/-20% (13.352 to 20.028), where it carried the canonical lender
+  case's 20.3 band and so sampled almost only upside. The band was dormant until the
+  trials ran. Its Monte Carlo distributions move (KPI applied under owner delegation; the
+  table is on the pull request), and more trials have an undefined project IRR, which
+  #1763 owns.
+
+- Monte Carlo IRR statistics say how many trials they leave out, and the capital-risk
+  report shows each IRR metric with that coverage instead of refusing (bundle F5; #1763,
+  #1746 step 1). A trial whose cash flow changes sign more than once has no unique IRR.
+  Each IRR statistic is taken over its defined trials, as before, and no figure changes
+  for a run in which every trial has a defined IRR.
+  - Summary (`analytics/mc/aggregate.py`): every metric's summary gains `defined_count`
+    and `excluded_count`. An IRR that excludes trials gains `coverage_note`, also listed
+    under `metadata.irr_coverage_notes`, and a warning is logged. `MonteCarloResult`
+    gains `project_irr_excluded_count`.
+  - Lender risk table (`analytics/mc/exports.py`): an IRR row that excludes trials gains a
+    `coverage_note` column; CASPER's JSON conversion carries it as text.
+  - Capital-risk report (`analytics/capital_risk_layer_v14.py`): built when only IRR
+    observations are incomplete (owner ruling 2026-11-16, "Report with coverage"). Each
+    IRR metric's VaR/CVaR, mean, percentiles and the probability below the equity hurdle
+    are over its defined trials, recorded in `CapitalRiskReport.irr_coverage`. NPV, DSCR,
+    LLCR and PLCR keep the complete-cohort refusal, and an IRR with fewer than 20 defined
+    trials is still refused.
+  - Report, web and API: the note is stated before the capital-risk figures, each return
+    metric shows its defined-of-total trials, and the hurdle probability states its trial
+    count. API contract 2.3 (additive): `CapitalRiskMetric` gains `defined_count`,
+    `total_count` and `coverage_note`; `CapitalRiskSurface` gains `irr_coverage_notes`
+    and `hurdle_defined_count`.
+  - The ranking of undefined-IRR trials (#1746 step 2) is a separate R3 change.
+
+- The standalone battery-project economics (`finance/bess_project_economics.py`: landed capex,
+  the capacity-charge effective-cost curve, the charging-cost lever, and the battery's own
+  cashflow with IRR, NPV and LCOS) now run for any scenario that declares
+  `bess_economics.enabled: true` (#1774, after the owner's 2026-11-16 ruling that all code
+  must be available to any scenario). Until now nothing called the module. The canonical
+  pipeline returns the result under `bess_project_economics`, at the scenario's own project
+  discount rate and project life. A scenario that opts in without a capacity-charge battery
+  gets a `not_applicable` entry with the reason. A declared block is checked strictly in
+  pre-flight, naming the path. `bess_economics.discharge_cycles_per_year` is now a required
+  input: the code no longer defaults it to one tender's figure. The module names no supplier,
+  quote or tender, and `ceb_effective_cost_curve` is renamed
+  `capacity_charge_effective_cost_curve`. The battery's IRR and NPV are reported in USD:
+  each year's LKR flow is translated at the scenario's operating FX curve (with its
+  construction offset) and discounted at the project rate, on a nominal, pre-tax, unlevered
+  basis the result states; the LKR series and its IRR are kept for reference. The block
+  describes one battery, so a scenario with two capacity-charge batteries is refused, and
+  the unused `charging.cycles_per_year` input is removed. No committed scenario declares the block, so no
+  engine, scenario or KPI figure moves. The F-5 hold applies.
+
+- The no-site-literals lint from #1759 now also reads `scripts/`, `analysis_tools/` and
+  `feasibility_reproduce/` (and `monte_carlo/`, which holds no Python today), and it knows
+  Kolonnawa, Sri Jayewardenepura Kotte, Battaramulla and Colombo (#1775, after the owner's
+  2026-11-16 ruling that all code must be available to any scenario). Every literal it finds
+  there is fixed or allow-listed with the work item that removes it. The Blue Whale runners
+  wait for U2 to U6, and the solar assessment report's site block waits for #1784 and the
+  financing questionnaire's scenario paths for #1783. Each file waived whole has its count of
+  site literals pinned, so a new one fails. `scripts/process_era5_wind_data.py` no longer
+  holds the DutchBay turbine positions or treats all 15 as DutchBay's. It reads the layout
+  from a YAML argument (DutchBay's is `conf/dutchbay_wake_14_turbines.yaml`), processes the
+  counted turbines and lists T2, the Blue Whale turbine, as skipped. Its hub height comes from
+  `turbine.hub_height_m` beside the layout and is required, and its outputs are named
+  `wind_hub_*.csv` with `ws_hub` columns. The wake re-baseline's turbine role `dutchbay` is
+  renamed `counted`, so the role names no site. Help text names `scenarios/example.yaml` or no
+  path, and two scripts now require the path they used to default to a site file. No engine,
+  scenario or KPI figure moves.
+
+- The distribution lock-up now also tests a refinanced balloon tranche (#1779, bundling plan
+  F9). Balloon service sits outside the scheduled DSCR (#1396), so a year that services only
+  the refinanced tranche had no scheduled DSCR, was never locked, and paid equity while the
+  tranche's own coverage was below the covenant; the sponsor was then called for cash in the
+  years after. Each year the tranche is serviced, its published coverage
+  (`debt_result.refinance.coverage_by_period`) is now tested against the scenario's lock-up
+  threshold (`equity_distribution.min_dscr_threshold`, else `constraints.min_dscr_covenant`),
+  with the tolerance the scheduled test uses. A year below it traps its distribution. On a
+  refinance, as on a cash sweep, a later shortfall is met from lockup-trapped cash and then
+  retentions before any sponsor cash call, and what is left is released by the usual cure:
+  the next year that is not locked. Each equity row publishes `refinance_coverage` and
+  `refinance_tranche_locked`.
+- **Equity KPIs move on the two capex variants**:
+  `dutchbay_capex_sinohydro_lean_2025Q4` (years 15 to 17 locked; equity IRR -6.36% to -6.25%,
+  equity NPV USD -77.05M to -77.09M, equity multiple 0.431x to 0.433x, total distributed
+  USD 38.43M to 38.61M) and `dutchbay_capex_eia_prudent_2025Q4` (years 16 and 17 locked;
+  equity IRR -9.25% to -9.21%, equity NPV USD -144.07M to -144.09M). The lender case now
+  reports its three refinance years as locked (`equity_covenant_locked_years` 1 to 4), but no
+  cash is trapped there, so its distributions and every other KPI are unchanged. Project IRR,
+  DSCR, the debt result and every other committed scenario are unchanged. Released as
+  15.31.0.
+
+- The EPC construction-margin model (`finance/epc_margin.py`) now works for any scenario
+  (#1780). Before this, only a standalone script that read one site's scenario could reach
+  it. This follows the owner's 2026-11-16 ruling that all code must be available to any
+  scenario.
+  - A scenario that declares an `epc` block gets `result["epc_margin"]` from the pipeline,
+    beside its own figures. No scenario KPI moves.
+  - Pre-flight checks a declared block strictly and refuses unknown keys.
+  - With validation off, a bad block is listed with its reason and the scenario's figures
+    are still written.
+  - An EPC-only scenario, one with an `epc` block and no operating project, runs through
+    `run_full_pipeline_v14.py` and prints its margin as JSON. It exits 1 when the block does
+    not compute. It follows the main run's rules: a bad emit switch is refused, each emitter
+    is listed as not run with its reason, an earlier `summary.json` is removed first, and the
+    written summary carries a run manifest and follows run scoping.
+  - A null `annualized_irr` carries an `irr_note` with the reason, and a cost total that is
+    not finite is refused.
+  - `scripts/run_epc_margin.py` is retired.
+  - The module no longer names a site or a utility.
+
+- **The financing questionnaire takes its scenario from configuration (#1783).**
+  `analysis_tools/financing_questionnaire.py` no longer holds a fixed map of two scenario
+  paths, and the generator's Hydra config is renamed from
+  `conf/blue_whale_financing_questionnaire.yaml` to the generic
+  `conf/financing_questionnaire.yaml`. Run it as
+  `python scripts/generate_financing_questionnaire.py scenario=scenarios/<name>.yaml output_name=<stem>`;
+  both values are required and neither has a default. Any scenario that declares every field
+  the questionnaire reads is exported; one that lacks a field is refused with that field's
+  path. The scenario must be a regular file under `scenarios/`. The export's `project` key is
+  replaced by `scenario` (the path) and its `schema_version` moves from `1` to `2`. Both
+  files leave the site-literal lint's waiver list. No KPI changes.
+
+- The solar assessment report now runs on any solar scenario (#1784, after the owner's
+  2026-11-16 ruling that all code must be available to any scenario, and the card "drop the
+  site, reuse its code"). Its code moves into `app/reports/solar_assessment.py`, which reads
+  the location, PV design, tariff, capex, covenant and Monte Carlo drivers from the scenario,
+  takes its breakevens from `solve_tariff_breakeven`, forces the Monte Carlo toy fallback off,
+  and renders a DBPL PDF. `scripts/generate_solar_assessment_report.py` is a thin command line
+  that requires `--scenario`. The one site's settings, its narrative, its national GHI grid,
+  the country outline, place labels and the illustrative bifacial uplift are removed. An
+  analysis or map that cannot run is listed in the report with its reason. No engine,
+  scenario or KPI figure moves.
+- The report's gearing sweep records the debt each debt-ratio ceiling actually raises. When a
+  scenario sizes its debt to a DSCR target and the ceiling never binds, the report says so and
+  names no gearing optimum. A best DSCR sizing target at the edge of the sweep, or below the
+  scenario's lock-up covenant, is flagged. The IRR breakeven is labelled as the base case's
+  discount rate with its figure, because the engine re-derives the rate at each tariff. An
+  undefined sensitivity swing prints as undefined, not zero. The one-way sensitivity on a
+  scenario with per-technology generation is listed as not run and cites #1787.
+
+- The Monte Carlo engine refuses a parameter named `capex` (any case or padding) before
+  sampling on any scenario that has a capex section (#1793). Every trial of such a
+  scenario refuses the name, so the run could only report toy KPIs or fail late. Sweep
+  `capex.usd_total`, or `capex.input.amount` on a native-CAPEX scenario. The minimal
+  smoke config, which has no capex section, keeps the name. The emitter plan lists the
+  refusal with its reason.
+
+- Retired the single-site shims, scripts, and configs for FX/tenor screening, wind battery options, equipment cost parity, and solar + BESS project sizing (`#1799`) now that the scenario-block runners (`scripts/run_fx_tenor_screening_v14.py`, `scripts/run_wind_bess_options_v14.py`, `scripts/run_equipment_parity_v14.py`, `scripts/run_solar_bess_sizing_v14.py`) are the sole active paths.
+- Removed `analytics.finance.blue_whale_fx_tenor_screening` and `analytics.wind.blue_whale_equipment_parity` from `config/module_roles.yaml`, regenerated `docs/MODULE_COVERAGE_MAP.md`, and dropped the retired pins from `tests/lint/test_no_site_literals_in_model_code.py`.
+
+- Added opt-in CPU worker pool parallelization (`n_workers`, defaulting to `1` serial execution) via `ProcessPoolExecutor` in `solar_resource.pv_bess_sizing` and `solar_resource.pv_bess_sizing_runner`, preserving bit-exact seeded parity with single-core execution while calling `evaluate_with_overrides` unchanged.
+
+- **Lender report: F-5 line and a "not computed" tornado** — every lender report built through
+  `app.reports.report_orchestration` (the API route and the command-line report) now carries the
+  F-5 non-reliance notice on its cover and as a caption beside the tornado. When the tornado has
+  no usable driver rows, the section keeps its heading and says it was not computed, with the
+  sweep's outcome, instead of being left out silently. Report text only; no KPI moves (#1818).
+
+- **B2's deferred pins (#1820).** The site-neutral wording check now also catches "PR #<n>" and "PR#<n>" spellings, and the project-IRR status reader's edge cases are pinned: an explicit `None` status is no status, and an empty, differently cased or non-string status gives no IRR. Two provenance tests pin that a scenario run's `site` comes from its `solar_storage_sizing` block, and that the single-site script's run lists its own and its project limitations and digests its own script. The pricing config's supplier-name comment is left as it is: the solar + BESS project sizing summary byte-pins that file, so the wording waits for a PR that regenerates the summary anyway. Tests only; no KPI moves; HOLD union unchanged: F-5, #1110, v15.6.1.
+
+- **Solar + BESS pricing comment wording and sizing-summary provenance (#1820).** Reworded the BESS blend basis comment in `conf/blue_whale_pv_bess_pricing.yaml` to reference a generic battery supplier (without changing any YAML data value), regenerated `docs/blue_whale/solar_bess_project_sizing_summary.json` and `docs/site_analyses/blue_whale_wind_lot5b_2026/storage_options.json` so all provenance digests match the repository tree, and pinned the semantic parsed-YAML digest of `conf/blue_whale_pv_bess_pricing.yaml` alongside the pre-redaction raw digest in `tests/solar/test_pv_bess_sizing.py` so the frozen superseded PR 3 summary (`docs/blue_whale/pv_bess_sizing_summary.json`) is not shifted. Items 3 and 4 of `#1820` landed earlier via `#1881`. Zero KPI movement; HOLD union unchanged: `F-5, #1110, v15.6.1`.
+
+- **Blue Whale wind carries its held battery in the headline KPIs (15.30.0, #1823).** A scenario's `storage_options` block may name one held option as `headline_option`; the evaluation then adds that battery to the project (capex and O&M only) exactly as the wind battery options analysis builds it, through the same `scenario_with_battery`, with its size from the option and its price, O&M and efficiency from the same block (`analytics/storage_headline.py`). Nothing is restated. The step runs once per evaluation in the canonical pipeline, the reload gateway (`evaluated_scenario_config`) and the batch surface, and records what it added under `storage_options.headline_option_applied`. Only a held option can be carried, the turbine plus the battery must fit the block's `export_limit_mw`, and a native-currency `capex.input` or a capex without `usd_total` is refused. Tariff basis, a WORKING ASSUMPTION: the held battery earns no storage tariff, because PUCSL's BESS tariff names solar PV only. `scenarios/blue_whale_wind_lot5b_2026.yaml` (v0.7) names the options analysis's recommended `held_0_5_0_5` (0.5 MW / 0.5 MWh); turbine plus battery is 10.0 MW, inside the 10 MW export limit. Its KPIs move to the options analysis's figures for that option: project IRR 12.41% -> 12.31%, equity IRR 10.55% -> 10.42%, project NPV USD 1,398,803 -> 1,319,305, equity NPV USD -740,793 -> -815,083, min DSCR 0.8671 -> 0.8678; the financed capex rises by the battery's 70,370 (73,888.50 at the 2027 draw). No other committed scenario moves. The options analysis still compares every option with the wind-only case, and its committed summary changes only in its scenario digest and model version. HOLDs that survive: the met-mast HOLD (no measured Dutch Bay wind, no P90 for lenders); F-5 (no quarterly CFADS or intra-year DSCR figure supports a lender representation); #1110; and the `v15.6.1` release hold.
+
+- **`DOC-02` states the owner's 2026-11-21 ruling on `VERSION` (#1826, option B).** A change
+  that can affect IRR, DSCR, NPV or covenant logic adds its `changelog.d/` fragment and bumps
+  `VERSION` in the same PR; no PR edits `CHANGELOG.md`, which release cuts compile from the
+  fragments. The CSV row is amended, and `CLAUDE.md`, `AGENTS.md`, `Rules to follow.md` and
+  `RELEASING.md` now restate it. `tests/lint/test_doc02_reconciliation.py` pins all four to the
+  row, with a negative control for each way they can drift. No model code; no KPI changes.
+
+- Carry the #1456 equity IRR ranking caveat (`analytics.equity_irr_caveat`) to the remaining surfaces not covered by #1821 (#1829):
+  - `CaseSurface` (`app/api/surface.py`, additive optional `equity_irr_caveat`, bumping `API_CONTRACT_VERSION` from `2.6` to `2.7`) and the web wizard results fragment (`app/web/templates/_results.html.j2`, under Lender KPIs and Capital risk).
+  - `api.pipeline_api.KpiBlock` (`equity_irr_caveat: Optional[str] = None` populated from `equity_irr_caveat_from_run` in `POST /v1/run-pipeline`).
+  - The lender report's Project → Equity IRR Bridge and capital-risk sections (`app/reports/templates/report.html.j2` and `_what_if_lender_risk.html.j2`).
+  - The segregated synthetic QSTS finance counterfactual report (`analytics/synthetic_qsts_finance_counterfactual.py` and `app/reports/templates/synthetic_qsts_finance_report.html.j2`).
+  - The solar assessment's per-point tariff sweep, gearing sweep, and DSCR sizing-target tables (`app/reports/solar_assessment.py`, adding a per-row `IRR ranks?` flag column and table notes).
+  - Retarget `scripts/research/optimization.py:optimize_capital_structure` default `objective` from `"equity_irr"` to `"npv"` (#1456).
+  - External workbook consumer notice (D-5): #1821 added an `equity_irr_caveat` column at index 3 of the executive workbook's `ScenarioSummary` sheet on every run, shifting later columns right by one.
+
+- Treat missing or malformed equity IRR ranking evidence as unknown in the solar per-point tables; only explicit affirmative evidence permits yes.
+- Financial impact (DOC-02): the segregated vintage V12 research optimiser now defaults to NPV instead of equity IRR; it may select different financing structures. No canonical v14 scenario KPI is recalculated or rebaselined by this change. In the frozen synthetic default-parameter diagnostic with minimum equity IRR 0.10 and minimum DSCR 1.30, the IRR/NPV objective runs both converged at debt ratio 0.8, project IRR 0.10935037897693367; equity IRR 0.7406358837068179 / 0.7406358827438526, NPV at 12% 114.8015355737082 / 114.80153548446191 (legacy model units), minimum DSCR 412.55475370018985 / 412.554705823866. Differences are numerical-scale for this fixture; a controlled conflicting-objective oracle distinguishes the objective selections. These are research diagnostics, not reliance figures. VERSION remains 15.37.0 (no canonical v14 KPI moves under DOC-02 Option B).
+
+- **Lender case sized to the annual covenant DSCR (#1845, 15.33.0, KPI-moving)**: a new
+  `Financing_Terms.sizing_dscr_basis` (`period`, the default and the behaviour before, or
+  `annual_covenant`). On `annual_covenant` the sculpt takes the half-year bridge's service
+  out of operating year 1, and the gearing solve also holds every covenant year
+  (`dscr_by_year`) at `target_dscr`. `scenarios/dutchbay_lendercase_2025Q4.yaml` opts in
+  (owner decision 2026-11-22): its year-1 covenant DSCR rises from 1.2214 to 1.30 with less
+  senior debt. No other scenario changes.
+
+- Equity waterfall reserve months now fall back to the declared DSRA months (#1862 DOM-1,
+  #1429 E01):
+  - `finance.equity_distribution_v14_hydra.resolve_equity_min_reserve_months` resolves
+    `<equity_section>.min_reserve_months` (case-insensitive key) and, when absent, falls
+    back to `finance.debt_v14.resolve_dsra_target_months` with no 6-month code default.
+  - Both paths are bounded to `[0, 24]` and refuse null, boolean, non-numeric, non-finite,
+    or out-of-range values naming the exact YAML path in both `_build_distribution_config`
+    and `analytics.schema_guard` strict pre-flight.
+  - `equity_distribution.equity_summary.min_reserve_months_source` now records the
+    declared DSRA key (e.g. `Financing_Terms.reserves.dsra_months`) when
+    `min_reserve_months` is not explicitly authored under the equity section.
+- No committed scenario figure moves: every committed scenario declares 6 DSRA months.
+
+The solar + BESS sizing summary no longer stamps or pins `VERSION`. A run records
+`spec.inputs_digest`, one SHA-256 over the code tree, the config and scenario files it
+read and the sizing config. The committed-summary check now fails when a unit, pricing,
+scenario or regulatory file it recorded changes, or when the sizing config's values
+change, rather than when `VERSION` moves; it does not compare the code digests. A version bump therefore no longer
+forces the ~70-minute regeneration (#1864; `RELEASING.md` notes). No figure, config, scenario or
+committed summary changes.
+
+The committed sizing-summary check now also recomputes `spec.sizing_config_sha256` from the
+sizing config as the CLI composes it, so a value change such as the trial count fails it (a
+comment-only edit does not). A known-answer and sensitivity test pins what
+`spec.inputs_digest` covers: the code tree, the recorded input files and the sizing config,
+and not `VERSION`, `model_version` or per-run fields (#1867, the follow-up to #1865). No
+figure, config, scenario or committed summary changes.
+
+Both copies of the steward skill and `docs/dutchbay-epc-model-brief.md` now state `DOC-02`
+option B: a PR that changes committed financial behaviour bumps `VERSION`, and
+`CHANGELOG.md` moves only at release cuts. `tests/lint/test_doc02_reconciliation.py` keeps
+the pre-#1826 wording out of them (#1872, the follow-up to #1835).
+
+- Revenue SSCL is no longer charged in the 15 scenarios that still charged it (#1874).
+  The SSCL Act First Schedule exempts the generation and supply of electricity other than by
+  the Ceylon Electricity Board, so an IPP selling to CEB owes no SSCL on its revenue. The
+  lender case has recorded this since #738. On 2026-11-22 the owner ruled that every scenario
+  follows it. Each of the 15 now sets `statutory.social_services_levy_pct: 0.0` (was 0.025),
+  and the Sri Lanka pack's disagreement inventory drops its 15 `discrepancy_for_owner` entries.
+  The engine's revenue-levy mechanism stays for a scenario that does owe one.
+  `regulatory.social_services_levy_pct`, which the engine does not read, is unchanged in the
+  five files that carry it.
+- **KPIs rise in all 15 scenarios.** Project IRR rises by 0.26 to 0.49 points, and sculpted
+  debt grows where the DSCR sizing allows. Examples:
+  - `dutchbay_basecase_2025Q4`: project IRR 4.20% to 4.52%, equity IRR -7.52% to -5.44%.
+  - `dutchbay_lendercase_5usc_fixed_lkr`: project IRR -5.45% to -5.03%.
+  - `blue_whale_wind_lot5b_2026`: project IRR 12.31% to 12.76%, project NPV USD 1.32M to 1.73M.
+  - `kalpitiya_lendercase_160m_fitted`: project IRR 1.52% to 1.83%.
+
+  The canonical lender case does not move. The PR has the full table.
+- Two committed summaries are regenerated because they pin a changed scenario:
+  `docs/blue_whale/wind_bess_options_summary.json` and
+  `docs/blue_whale/solar_bess_project_sizing_summary.json`. Neither recommendation changes.
+  Two solar + BESS alternatives, the best P50 project IRR and equity IRR, move to larger units.
+  The KPI fixtures for the capex variants, the 5 US-cent case and Mullikulam are re-baselined.
+- The refinanced-tranche lock-up test (#1779) changes case. The EIA-prudent variant's year 17
+  now covers 1.18x, above a 1.10x threshold, so the threshold-not-floor control now uses the
+  Sinohydro lean variant at 0.90x.
+- Released as 15.32.0.
+
+CI now splits the test suite into eight shards instead of six, so the slowest shard (the gate's wall-clock) is shorter. Raising xdist workers per shard was measured first and gained nothing: the hosted runner's 4 vCPUs are 2 cores (#1878).
+
+- The Sri Lanka tax and levy code now refuses a scenario that declares another jurisdiction
+  (#1882). `TaxConfig.from_yaml` and `resolve_indirect_taxes` raise a `ValueError` naming
+  #1841 when `project.jurisdiction` is present and is not Sri Lanka (`Sri Lanka`, `LK` or
+  `LKA`, any case), so a project elsewhere can no longer inherit Sri Lanka corporate tax,
+  loss rules, WHT, SSCL or import levies by accident. Scenarios that say Sri Lanka, or do
+  not set the key, run exactly as before; no KPI moves. Making the key required stays with
+  #1841's PR 3. The Dolphin 2 charter's stale "no global `ProjectCase`" line now carries a
+  dated status note naming #1191, #1842 and #1843.
+
+Lifted `F-5` from canonical `HOLD_UNION` (`("#1110", "v15.6.1")`) per explicit Owner directive (`2026-12-21`, `#2541#issuecomment-7913946984`), updated `F5_NON_RELIANCE_NOTICE`, `DFI_WORKBOOK_F5_CAVEAT`, `analytics/finance/f5_exit_evidence.py`, `docs/finance/f5_exit_evidence_1893.json`, `docs/finance/F5_EXIT_EVIDENCE_PACK_1893.md`, and coupled tests while preserving `#1110` and `v15.6.1` screening/unexecuted-contract HOLDs (`report_go=False`, `release_authorized=False`, zero KPI changes, `VERSION` unchanged at `15.39.0`; `#1893`).
+
+- Pin the monthly CFADS cascade's lines that the lender case leaves at zero (#1893, #1894 review notes): a hand-built month on a hybrid BESS scenario with statutory rates, an FX hedge and a senior fee checks that tax and the BESS capacity charge spread by days, not by the energy shape, and that the hedged USD view, the levies and the fee are applied; a BESS scenario's augmentation year checks the capex deduction. New tests also show that the reconciliation guard fires at a tenth of its tolerance, scales its USD tolerance by FX and checks every year, and that the rounding residual closes on the last positive-weight month. The `analytics/schema_guard.py` comment now says the `cashflow.monthly` check runs only after the period grid resolves. No code path or figure changes.
+
+- **The Monte Carlo samples FX depreciation (#1898, #924 study O-7; 15.35.0).** Each
+  scenario's Monte Carlo held its FX depreciation fixed. The DutchBay lender case now draws
+  `fx.annual_depr` per trial from a normal band of 2.22% to 9.57% (95%) around its 5.89%/yr
+  base: the standard-error interval of the 20-year mean depreciation from the BIS vintage
+  that sets the base (`analytics.fx.fx_calibration.long_run_depreciation_band`). The band
+  is parameter uncertainty only, so it is a lower bound on lifetime FX risk (#1917). Blue
+  Whale wind keeps its flat reporting rate (owner, 2026-10-28) and draws only the LKR
+  depreciation of its USD opex share, `opex.currency_split.usd_lkr_depreciation_pct`, from
+  -1.11% to 5.99% around its 2.44% PPP base, with the same BIS half-width (owner,
+  2026-11-22). The engine refuses an FX depreciation band with no `source`, and refuses
+  sampling `fx.annual_depr` beside a calibrated FX driver that also sets it. Deterministic
+  KPIs do not move. As merged (256 trials, seed 42), against a control run with the new
+  band collapsed onto its base, which isolates the FX effect from the re-stratified draws
+  (P10 / P50 / P90):
+  - Lender case: equity NPV USD -122.8M / -96.6M / -71.1M -> -124.7M / -97.1M / -70.1M;
+    project IRR -4.01% / -0.97% / 1.73% -> -5.23% / -1.08% / 2.88%; project NPV USD
+    -119.3M / -93.2M / -66.6M -> -121.4M / -93.0M / -63.6M. 10 of 256 trials, all at
+    depreciation draws of 6.9% or more, now have no project IRR or equity IRR root and are
+    ranked worst (#1746). Above about 6.4%/yr the equity cash flows change sign three times,
+    so the equity IRR lower tail (P10 -17.6% -> -52.7%) is root-ambiguous (#1456) and is not
+    a measure of risk; read equity NPV.
+  - Blue Whale wind: project IRR 9.17% / 12.41% / 15.80% -> 8.91% / 12.31% / 15.80%;
+    equity IRR P10 6.56% -> 6.27%; equity NPV P10 USD -3.4M -> -3.6M. The upper tail does
+    not move.
+
+- **FX depreciation Monte Carlo band includes interannual realised-path variance (#1917; 15.36.0).**
+  `analytics.fx.fx_calibration.long_run_depreciation_band` now accepts `horizon_years`
+  (project life $H$) and computes the combined standard error
+  $\sigma \sqrt{1/T + 1/H}$, adding the project-life realised-average variance to the
+  historical-mean parameter variance (`horizon_years=None` remains available for the
+  parameter-only lower bound). Both scenario Monte Carlo bands are re-derived with
+  $H = \text{returns.project\_life\_years} = 20$:
+  - DutchBay lender case (`fx.annual_depr`): 2.22%–9.57% → **0.70%–11.09%** around the
+    5.89%/yr base.
+  - Blue Whale wind (`opex.currency_split.usd_lkr_depreciation_pct`, USD opex share only):
+    -1.11%–5.99% → **-2.58%–7.46%** around the 2.44%/yr relative-PPP base.
+  Deterministic KPIs do not move. As merged (256 trials, seed 42; P10 / P50 / P90):
+  - Lender case: equity NPV USD -124.7M / -97.1M / -70.1M → **-125.7M / -97.1M / -67.2M**;
+    project NPV USD -121.4M / -93.0M / -63.6M → **-122.8M / -93.0M / -58.2M**; trials with
+    no project/equity IRR root rise from 10/256 to **26/256** (#1456 / #1746), so project
+    IRR P10 moves into the undefined tail (P50 -1.08% → -1.24%, P90 2.88% → 3.77%). Read
+    equity NPV for the economic tail.
+  - Blue Whale wind: equity NPV USD -3.57M / -0.84M / 1.77M → **-3.63M / -0.89M / 1.80M**;
+    project NPV USD -1.66M / 1.40M / 4.75M → **-1.82M / 1.35M / 4.73M**; project IRR
+    8.91% / 12.31% / 15.80% → **8.75% / 12.28% / 15.80%** (1/256 no-project-IRR-root trial).
+
+Harden R25 feature-writer preflight against protected branches, mismatched linked worktrees and stale live bases; explicitly report unresolved upstreams. Retire legacy automatic formatter/staging behavior. Reconcile R10 with the existing #1270 owner decision and R23 with the R21 test and CLEANUP-01 closure contracts; preserve local and CI type checks, existing hooks and #1262's open reachability limitation. (#1945)
+
+Require governed targeted mypy evidence on final formatter-stable typed-code candidates before checkpoint qualification. Bind command, versions, configuration, scope, result, log and candidate hashes; missing or failing evidence blocks qualification and persistence-only rescue remains unqualified. Existing local and CI type gates and #1270 hook decision remain unchanged. (#1945)
+
+Route canonical checkpoint readiness, final-byte verification, external journal, interruption recovery and incident classification through existing GWTF routines. Separate execution completion from reporting observation, preserve outstanding process handovers and retain all authority boundaries. (#1945)
+
+Define and implement the RECRUIT-01 reviewer-session lifecycle, exact-head evidence reconciliation, and safe retirement verifier (`scripts/gwtf_reviewer_lifecycle.py` and `docs/governance/recruit_01/03_independent_review_and_attestation.md` §9), keeping API and displayed UI states distinct, preferring headless structured review, failing closed on missing/stale evidence or unsafe cleanup, and preserving the shared governed environment and original evidence. (#1954)
+
+- A global sensitivity result (Morris, Sobol or PAWN) now states each metric's unit, how to
+  read its indices, and which usual drivers of the scenario it held at base, with the reason
+  (#1991, R09). A metric name that the model does not return is refused after one run instead
+  of running the whole sample. The report names the screened metric and prints Morris effects
+  in its own unit, so an NPV screening no longer shows percentages. No index changes.
+
+Monte Carlo outputs disclose the original requested and actual effective trial
+populations, legacy failed/degraded versus toy counts, and per-metric mean and
+raw percentile denominators. Fixed-debt stress exposes complete-coverage and
+breach populations without redefining the legacy effective-count alias.
+VaR/CVaR metadata records the actual finite numeric sample, inclusive lower-tail
+count and toy observations; existing numeric estimators and excluded-worst IRR
+percentile policy are unchanged. Consumer propagation is separately scoped in
+#2008; no financing, source admission or reliance HOLD is lifted. Part of #1991.
+
+Carry explicit Monte Carlo trial, statistic, raw-tail and fixed-debt population metadata into CASPER, and disclose each lender-risk CSV row's denominator and exceedance basis. Preserve numeric estimators and legacy summary compatibility; unavailable fixed-debt claims remain unavailable. Preserve these populations in the CASPER report projection and render the statistic-specific denominators and unavailable fixed-debt stress explicitly. Disclose actual capital-risk VaR/CVaR populations and the fixed-size sorted-tail rule separately from raw engine tail evidence in reports, API contract 2.8 and web; reject misaligned trial arrays without changing numeric estimators.
+
+Sync CASPER/API 2.8 Monte Carlo population documentation (`docs/api_contract_casper_result_v1.md` and `docs/CASPER_MC_INTEGRATION.md`), add additive `population_disclosure` parity to async Monte Carlo analysis job results (`app/jobs/analysis_runner.py`), and harden strict-int count validation in `analytics/mc/exports.py:_export_population` and `app/reports/what_if_lender_risk_section.py:_population_count` (#2008).
+
+- **Governance (`THREAD-01`, `ENV-01`)**: made `THREAD-01` project association agent-host neutral per owner decision (30 November 2026, `#1353#issuecomment-7274415150`), keeping Codex as a supported host while removing it as a mandatory operational dependency across `go_with_the_flow_rules_v3_0_clean.csv`, `AGENTS.md`, `CLAUDE.md`, `docs/governance/agent_session_routing.md`, and `Rules to follow.md`, with independently checkable binding controls and focused negative-control tests (`#2018`).
+
+Align DELIVERY-01, RECRUIT-01 and R21/R23 with owner-directed engineering-first draft delivery: fresh isolated worktree, targeted verification, no redundant operational custody wait or duplicate full suite, and unchanged independent merge qualification, required CI and HOLD boundaries.
+
+Add a strictly opt-in, hash-bound experimental engineering/policy/F5 cohort, exact historical reference reconciliation, explicit fixture-aware shard allocation, and a supplemental scheduled/change-sensitive policy workflow. The existing full regression gate, coverage denominator and financial oracles remain unchanged.
+
+Rebase WHALE experimental qualification onto post-#2015 main, protect all #2015 non-web tests, all sub-500ms non-web tests, all 14 previously zero-retained non-web modules, and critical financial/security oracles, recalibrate all eight engineering shards from fresh run 46827968038 hosted timings, and accept restored-core references including F5 in whale_cohort_reconcile.
+
+Rebalance experimental engineering shards from measured hosted JUnit timings and a focused F5 refresh, preserve module fixtures and all previously selected/new cases, and add an explicitly timing-only fresh calibration mode that cannot authorize historical coverage comparison.
+
+Classify retained exhaustive compatibility and policy mutation cases for future CI qualification, archive unwired legacy stress-engine tests, and share the debt-boundary source scan. Ordinary CI selection otherwise remains unchanged.
+
+Use exact-tree hosted timing weights for CI shard scheduling, consolidate repeated debt and sensitivity computations without dropping assertions, and provide explicit shadow core/extended qualification targets. The required full suite and combined coverage gate remain in force pending comparative qualification.
+
+Repair scripts mypy namespace collision and add opt-in exact-head comparison of full and proposed core test outcomes and executed line coverage. Preserve mandatory full CI and the unchanged coverage floor; comparison is evidence only.
+
+Isolate deferred web presentation, dashboard, deployment and selected transport infrastructure in a reversible web-publication preview lane. Retain offline DBPL rendering, finance, security and shared contracts. The mandatory full gate remains unchanged until comparative qualification.
+
+- Coverage is now recorded with Python 3.12's own monitoring instead of a trace function
+  (#2041). It records the same lines, and long model runs in the test suite are several times
+  faster under it. The 95% floor and the measured packages are unchanged.
+
+DBPL reports now print their PDF once instead of twice (#2041). The provenance lines stamped into each report do not depend on the printed PDF, so the new `app.reports.dbpl.dbpl_render_provenance()` returns them without printing, with the same `[report]` stack check as a render. The lender report, its four internal annexure PDFs, the project accounting PDF and the solar assessment PDF use it, and the stamped lines are unchanged. The lender PDF test took 13 s instead of 25 s in a cloud container.
+
+- Four repository rule checks run faster with the same findings (#2041). The debt boundary,
+  argparse and Typer checks no longer parse a file whose text does not name what they look
+  for, and the module coverage map check no longer parses the test files, which it never used.
+
+- The tests of the grid report run an identical grid screen once instead of starting a new
+  process each time (#2041). `tests/api/test_cashflow_v14.py` is removed: all three of its
+  tests, with the same settings and assertions, are in `tests/api/test_risk_haircut.py`.
+
+`tests/app/test_lender_report_emit_1752.py` now builds its 40-trial capital-risk report once per worker process instead of once in each of eight tests (#2041). The fixture stays function-scoped, so shard and worker placement is unchanged (#2183), and each test gets its own deep copy. The test population and assertions are unchanged; the file ran in 91 s instead of 151 s in a cloud container.
+
+- Debt sizing with quarterly sculpting is several times faster, with the same results
+  (#2041). The solver tries many gearings, and each trial used to rebuild a monthly split of
+  the same annual rows. It now builds that split once per solve. No figure changes on any
+  scenario.
+
+- The tests make PDFs with the font library that the product image uses,
+  `libharfbuzz-subset0` (#2041). The runners and the cloud session hook now install it.
+  Without it WeasyPrint reduced every font in Python, a path the product never takes, and
+  that was most of the time of the PDF tests. No report changes.
+
+Default complex AGY assignments to supervised streamed execution without a CLI print deadline; retain evidence-based termination, custody recovery, independent review and existing authority boundaries.
+
+- A run that emits the capital-risk Monte Carlo report can now close a native receipt (`native_receipt.path`). Each Monte Carlo emitter records the content identity of the cohort it used (`cohort_content_id`), and the emitter receipt records the single shared one (`shared_cohort_content_id`, written only when set). The capital-risk emitter now declares its NPV-distribution chart. The closed verifier admits such a run only when every Monte Carlo emitter names that cohort and it equals the cohort the caller expects. Runs without a Monte Carlo keep their receipt bytes. KPIs are unchanged (#2170).
+
+The Test Suite shard job now has `timeout-minutes: 25` (#2182). Before this, a hung or lost hosted runner could hold the required gate for GitHub's 360-minute default. On #2147 that cost about 50 minutes. A lint test pins the cap.
+
+`.hosted_test_timing.json` now holds per-test medians over seven green hosted runs instead of one (#2183). `scripts/ci/hosted_test_timing.py` gains `--median-run RUN JUNIT...` and a `dutchbay.hosted-test-timing.v2` profile that records the source runs. The source run must still cover the whole collection exactly. Hosted runners vary in speed by up to about 3x and a shard's tests share one runner, so a single run's timings carry that runner's speed. In leave-one-out checks over the seven runs, the per-test estimate error drops by about 15%.
+
+The `lender_run` fixture in `tests/app/test_lender_report_emit_1752.py` is now function-scoped (#2183). The pipeline run takes about 1 s, but under module scope the shard scheduler and xdist `loadscope` pinned all ten heavy consumers, about 444 s under CI coverage, to one worker. That block set the floor for the slowest Test Suite shard. Now the tests can spread across shards and workers. The test population and assertions are unchanged.
+
+Each Test Suite shard now samples memory, swap, disk and load every 10 seconds (`scripts/ci/shard_resource_monitor.sh`, #2183). It prints the peaks as a job notice, flags kernel OOM-killer lines, and uploads the samples as a `resources-<python>-<shard>` artifact. This leaves evidence when a runner is starved, slow or near its limits. It is telemetry only and never changes a shard's result.
+
+Test Suite shards now restore their installed Python environment from `actions/cache`
+(keyed on OS, exact interpreter and every install input, no partial
+restores), cutting the ~111s per-shard dependency install on cache hits (#2183).
+The environment is built and saved on `main` by the new `Test Environment Cache`
+workflow, from the shared recipe `scripts/ci/install_test_env.sh`; shards only restore.
+
+The shard environment cache lint now pins that the `Test Environment Cache` warm-up job
+installs and saves only on a cache miss, so a disabled install step cannot save a bare
+interpreter under the live key (#2183).
+
+Rebuild `.hosted_test_timing.json` from the per-test median of the seven newest green hosted full-suite runs (#2193); scheduling only, KPI impact none.
+
+Rebuilt `.hosted_test_timing.json` from the per-test median of seven green full-suite hosted runs. Source run 47618684384 is at the `origin/main` tree `204a2a2e`. The profile now covers 16,747 collected tests (up from 16,018) with 3,694 explicit weights. Measured against the new medians, the previous profile left the slowest shard about 33% above an even share. (#2193)
+
+- **Ingestion dependency group (#2260)** — markitdown 0.1.10, pdfplumber 0.11.11 and pymupdf /
+  pymupdf4llm / pymupdf-layout 2.2 (Dependabot), with `pypdfium2` raised from 5.13.0 to 5.15.2
+  because pdfplumber 0.11.11 requires `pypdfium2>=5.15.2`; the old pin made every install fail
+  with ResolutionImpossible. The ingestion version guard in
+  `tests/integration/test_ingestion_tooling.py` moves with the lock.
+
+Refresh hosted shard timing weights from ten completed GitHub runs, including the latest green #2347 suite, to distribute newly collected tests using current source-tree observations.
+
+Raise the Test Suite shard job timeout from 25 to 35 minutes after recent healthy shards approached the former cap. The lost-runner timeout and complete eight-shard coverage gate remain in force. (#2364)
+
+- ANN-C accounts no longer hardcode a 30% corporate tax rate. The books' deferred tax, the stress schedules, the impairment case and the tax-finance feedback all use the scenario YAML's `tax.corporate_tax_rate` as the plant run executed it (`scenario_tax_rate`), and refuse a rate the plant rows were not taxed at or a stress that states another rate. `SyntheticAccountingStress.tax_rate` now defaults to `None` (take the scenario rate). The run intake questionnaire drops its tax-rate question (54 inputs). The example_a ANN-C fixture declares 24%, so its accounting oracles move from 30% to 24% figures; no lender-case figure changes.
+
+- The ANN-C synthetic accounting modules (fixture, lifecycle, stress, impairment, statement schedules) now read their calendar, construction and closing FX, ownership shares, land, component lives, tax depreciation rate, intercompany charge, source identity checks and default stress terms from `config/ann_c/accounting_terms.yaml` via `finance/ann_c_accounting_terms.py`, instead of literals (GWTF ARCH-01). Values and outputs are unchanged; remaining numeric tolerances carry `# arch01:` reasons.
+
+- BESS revenue and LCOS fallback values (cycles per year, round-trip efficiency, state-of-health floor, depth of discharge, CEB tender 97% availability guarantee and 2x LD derate) now load from `config/bess_revenue/defaults.yaml` with their sources instead of module literals (GWTF ARCH-01). Results are unchanged; `finance/bess_lcos.py` no longer keeps its own 365 cycles and 0.70 floor copies.
+
+- ARCH-01 guard now also counts non-zero numeric fallbacks of config lookups (`cfg.get("key", 1.25)`) as hardcoded values (kind `default`), per the owner's REAL-YAML-first directive; the 51 existing ones are baselined and listed in `docs/governance/arch01_inventory.md`.
+
+- ERA5 retrieval and the ARCO assessment no longer carry their own wind-shear literals: the alpha_min/alpha_max/alpha_default fallbacks (0.05/0.40/0.143) now come from the shared `wind_resource/config/era5_config.yaml` `wind_shear` block, loaded fail-closed. A `reference.mode: latest` window must now declare `n_years` and `end_year_lag` (no 20-year / 2-year fill; GWTF ARCH-01). Fixed-window runs are unchanged.
+
+ARCH-01: externalize synthetic ANN-C group cash calendar bounds; inventory total 312→311.
+
+- The Sri Lankan statutory ledger (`finance/lk_statutory_ledger.py`) now reads its CIT rate, loss and financial-cost carryforward windows, thin-capitalisation multiple, statutory asset lives, ECA bands and multiples, and the import valuation uplift from `config/lk_statutory/terms.yaml` (each with its statute locator and hashed source) instead of hardcoded literals (GWTF ARCH-01). Values are unchanged; the ledger receipt now records the terms file's SHA-256.
+
+- ARCH-01: the Monte Carlo toy-metric fallback (smoke configs only, `monte_carlo.allow_toy_fallback: true`) now reads its coefficients from the synthetic-only `config/mc/toy_fallback.yaml` instead of literals; results are bit-identical.
+
+Clarify generic Command specialist support without permanent personnel bindings while preserving execution-task preflight and task-specific independent review.
+
+- **DutchBay lender case re-pinned to Envision EN-206/10.5, 147.0 MW, and Wariyapola South 220 kV POI** — the OEM power and thrust table stays outside the repository (handling `KALPITIYA60MW-WIND-HANDLING-2026-09-21`; set `DUTCHBAY_EN206_CURVE_CSV` to regenerate AEP). The 14-turbine capex WBS is not scaled again by nameplate. Lender KPI oracles move to project IRR ≈ −0.58%, equity IRR ≈ −8.32%, NPV ≈ −$91.1M.
+
+`AGENTS.md` (one short line, kept under its 32 KiB guidance cap), `CLAUDE.md` and the steward skill (both mirrors) now name successor tracker #2541: new tracker comments go there because #1353 reached GitHub's 2,500-comment cap on 16 Dec 2026, items already recorded on #1353 keep their standing, and cleanup never closes #1353 or #2541. Wording is additive; the GWTF ruleset CSV is unchanged.
+
+- The landings and messages trackers rolled over at the 500-comment limit: #2666 continues #1713 and #2667 continues #1714, both registered in `config/trackers.json`. A later landings or messages roll-over no longer needs test edits; a roadmap roll-over still does, in the intake tests that name its newest tracker (#2541).
+
+- `docs/MODULE_COVERAGE_MAP.md` no longer holds the module counts and the number of test files per module (#2541). `scripts/module_coverage_map.py` prints them. A live row also keeps the entry point it names while that entry point still reaches the module. Pull requests that add a test or an importer therefore no longer change each other's lines in the map. The check on the map is unchanged.
+
+- Tail-risk metrics no longer assume a 0.95 confidence level or a 1.0 DSCR covenant. Capital risk and the pipeline's deterministic risk block now read the scenario's `monte_carlo.var_confidence` (or `risk.confidence_level`, which no committed scenario declared, so 0.95 was always hardcoded) and `constraints.min_dscr_covenant`. Capital risk fails closed without them; the pipeline skips its risk block with a warning. Every committed lender scenario declares both, with the same values as the old defaults, so its numbers are unchanged. Scenarios that declare no confidence level (`blue_whale_hybrid`/`solar_bess_lot5b_2026`, `ceb_*`, examples) no longer get the deterministic risk block.
+
+- Small tidy-ups from the review of old tracker comments (#2541). Tests now cover a `cashflow` setting given as a list, text or a number, and pin the lender case's equity multiple and total distributions. The guard on "the writer reimplements, never copies" refuses any exception inside the rule's own paragraph. The steward skill, Makefile, Dependabot notes and changelog guide say what the tools do. No result moves.
+
+`scripts/steward_registry.py` leaves an existing, verified search index in place when its comments, dispositions, obligations, source file and builder are unchanged, so the STEWARD collector no longer rewrites the whole index on every poll.
+
+- **A scenario takes its wake loss from the wake study's output** (#2541): a new optional `wake_basis` block names the output of a recorded wake study, and the loader reads the figure from it. Four Dutch Bay scenarios no longer type in 7.32%. The three 2032 plants name their own turbines in the 14-turbine study of the 150 m machine (`docs/wind/dutchbay_14_pad_150m_wake_study.json`, inputs in `conf/dutchbay_wake_14_pads_150m.yaml`) and take the wake loss, net energy and capacity factor from it: 8.94% for T15, 13.36% for T2 and 19.66% for T3 to T15. The run is refused when the scenario or its energy summary states another figure, or when the study describes another turbine, rotor, hub height, wind record, capacity or number of turbines. Four scenarios whose wake figure has no matching study now say so as a placeholder, with what is missing: the 123.5 MW aggregate, the 160 m case, Mullikulam and the sprint 17 example. No result changes.
+
+- **The hourly wake solver names the hour it refuses** (#2674): when no single downwind order of
+  the turbines exists, the message gives the hour in UTC and the two turbines. A year of data
+  stopped before without saying which of its 8,760 hours was the cause. No result changes.
+
+- A pull request that changes the register of admitted audit evidence, or a file that the register names, now needs both the Domain and the Assurance review, whatever risk class it states (#2688). The merge check reads the changed files and judges such a pull request as R3.
+
+- Shrink the `ARCH-01` baseline (`config/arch01/baseline.json`) and inventory (`docs/governance/arch01_inventory.md`) from `794` to `732` literals, retiring the 62 stale entries removed by `#2848`–`#2854` with zero new or stale entries remaining (#2697, #2865).
+
+- **ARCH-01 check: three gaps closed (#2697).** A pull request can no longer raise its own
+  allowance: the lint job compares its source with the base branch's and refuses any
+  hardcoded value the base does not have. The check now also sees the numeric defaults of
+  function arguments and class fields, and covers `scripts`, `api`, `hydro_resource` and the
+  modules at the repository root. An `# arch01:` marker needs a reason. The count of existing
+  values goes from 305 to 673 because the check sees more; no value was added and no
+  calculation changes.
+
+- **WACC equity share is derived, not filled in (#2697, ARCH-01).** When a WACC result does
+  not state `target_equity_to_value`, it is now `1 - target_debt_to_value`. Before, the code
+  used 1.0, so a project with debt could be shown as 100% equity. Debt and equity shares that
+  do not sum to one are refused. Results of the committed scenarios are unchanged.
+
+- **FX drift tolerance moved out of the code (ARCH-01, #2697).** A scenario whose `fx.source`
+  sets no `drift_tolerance_pct` now takes it from `config/fx/source_defaults.yaml`, where the 5%
+  is labelled as an assumption. A missing or invalid value is refused. Results do not change.
+
+- The check for hardcoded values (`ARCH-01`) now sees the forms that let one through (#2697): a plain constant of any size, such as a covenant of 1.3; a class field without a type; `Decimal("1.3")` and `13 / 10`; a tuple used as a default; and `x or 1.3`, `getattr`, `setdefault` and `pop` with a number. It also reads `analysis_tools` and `config`. A pull request that adds one fails. The list of known values grows because the check sees more, not because the code gained any. No model code changes.
+
+- **Monte Carlo no longer assumes a band (ARCH-01, #2697).** A `monte_carlo.parameters` entry
+  with no `low` or `high` was sampled between 0 and 1. It is now refused with the name of the
+  field to declare. Every committed scenario declares both, so results do not change.
+
+- **Reactive screen: assumed impedances moved to YAML (#2697, ARCH-01).** The series
+  impedances used when a scenario declares none now come from
+  `config/grid/reactive_screen_defaults.yaml`, each labelled as an assumption. A scenario's
+  own `grid.poc_transformer` and `grid.collector_equivalent` still win, key by key. The
+  values are unchanged, and so are all results.
+
+- **Random seeds moved to YAML (#2697, ARCH-01).** The Monte Carlo runs, the scenario
+  evaluation, the command line and the Pareto search now take their seed from the scenario's
+  `monte_carlo.seed`, or from `config/mc/seeds.yaml` when it declares none. The global
+  sensitivity, wind energy and CAPEX runs always take the shared value unless their caller
+  gives another. Before, the code filled in 123, 42 or 12345, and the solar
+  report's Monte Carlo ignored the scenario's seed. A seed that is not a whole number is
+  refused instead of being replaced without a word.
+
+The energy helpers no longer assume figures of their own: `compute_aep_from_curve` needs the wake, availability and electrical losses when it applies losses, `run_mc_aep` needs the Weibull uncertainty, and the PySAM sandbox needs the yearly degradation and the project life. The reports already pass the scenario's figures, so no result changes (#2697).
+
+- **The site's turbulence and the energy sensitivity ranges leave the code** (#2697): the turbulence of a live wake calculation and the ranges of the AEP tornado stand in `config/defaults.yaml` as shared defaults. A scenario can state its own under `resource.wake.turbulence_intensity` and `resource.aep_tornado`, one by one, and the wake source and the report name each shared figure that they used. No committed result changes.
+
+- **The energy uncertainty figures leave the code** (#2697): the seven wind and eight solar one-sigma figures behind every P75 and P90 stand in `config/defaults.yaml` as shared defaults that belong to no project. A scenario's own figure under `resource.uncertainty` or `resource.solar.uncertainty` takes precedence, one by one. A run names each shared figure that it used: in the log, in the AEP summary (`uncertainty.sigmas_from_shared_defaults`) and in the report's note on the committed P90. The wind pipeline now checks the site's year-to-year variability against the scenario's own figure where it states one. No energy figure changes.
+
+- **Equity NPV uses the equity rate that the scenario states** (#2697): a scenario that does not discount at its WACC had its equity NPV at 10%, a number in the code, whatever `returns.equity_discount_rate` said. It now uses the stated rate. A scenario that states none has no equity NPV, and the result says so. The scenario form now offers the rate. The owner chose this on 25 December 2026.
+  **Effect:** equity NPV moves in six committed scenarios (USD million): `dutchbay_basecase_2025Q4` -32.23 to -33.93, `dutchbay_equitycase_2025Q4` -54.36 to -66.35, `dutchbay_master_config_v14` -22.07 to -25.10, `dutchbay_optimistic_2025Q4` -22.33 to -25.11, `dutchbay_pessimistic_2025Q4` -53.58 to -52.88, and the test file `edge_extreme_stress` -80.65 to -78.25. The example and test files that stated no rate now state the 10% they were always discounted at, so their results stay. No IRR, DSCR, LLCR, PLCR or project NPV changes, and neither the lender case nor Blue Whale changes.
+
+- **Two finance figures leave the code** (#2697): the equity distribution settings have no default reserve of six months any more, and refuse to run without the project's own. The battery project economics read an unstated round-trip efficiency from `config/bess_revenue/defaults.yaml` instead of a second copy, and the result says so. No committed result changes.
+
+- **The grid screens' figures leave the code** (#2697): the system frequency, the continuous band, the droop with its dead band and response band, the response time, the flicker coefficient and limit, the voltage window and the fault current of a PV inverter stand in `config/grid/screening_defaults.yaml`, each with its source. A scenario can now state its system frequency (`grid.nominal_frequency_hz`), so a 60 Hz project is screened at 60 Hz, and also its droop dead band and response band. A continuous band that does not hold the system frequency is refused. The harmonics and frequency results name each shared figure that they used. No committed screening figure changes.
+
+The Monte Carlo command takes its trial count from `conf/cli_monte_carlo.yaml` or the command line only. The second copy of the number in its code is removed, and a run without a count is refused. The normal command still runs 10,000 trials. Part of #2697.
+
+- **The floor for an undeclared PLCR covenant comes from YAML** (#2697): the tail-risk breach test read a 1.0 written in `analytics/capital_risk_layer_v14.py`. It now reads `coverage_floor` in the new `config/mc/undeclared_covenants.yaml`, the same for every scenario, and a scenario may declare a real PLCR covenant in `monte_carlo.min_plcr_covenant` or `constraints.min_plcr_covenant`, like its LLCR covenant. Two different values, or one that is not positive, are refused. The start-date checks of the joint portfolio, held-equity, risk-constrained debt and shared battery modules are marked as technical, with the reason. No scenario declares a PLCR covenant and the floor is still 1.0, so no result changes.
+
+- **The solar plant's figures leave the code** (#2697): the PV producer no longer supplies an array tilt, azimuth, DC/AC ratio, system loss, air temperature or wind of its own. A scenario states them, or the run is refused with the name of each missing one; with an hourly weather file, the annual temperature and wind are not needed. The module temperature coefficient and the inverter efficiency stand in `config/defaults.yaml` as shared defaults that belong to no project: the scenario's own takes precedence, and the log, the result and the solar assessment name each shared one that was used. No committed scenario's yield changes.
+
+- **Turbine figures leave the wind code** (#2697): a power curve whose source does not state its cut-in or cut-out speed takes them from its own points, instead of 3 and 25 m/s for every machine, and a curve without power is refused. The functions that need a hub height, a cut-in, a cut-out or the site's turbulence have no default for them. The committed curves and every committed scenario give the same figures.
+
+- **The capex and solar resource script works for any scenario** (#2698): `scripts/run_capex_solar_resource_v14.py scenario=<file>` replaces `scripts/run_blue_whale_capex_solar_resource_v14.py`, and `solar_resource/site_inputs.py` replaces `solar_resource/blue_whale_site_inputs.py`. The scenario names its inputs file in a new optional `capex_solar_resource` block; a scenario without one gets "not applicable" with the reason. `parts=[solar]` or `parts=[capex]` runs one part, a project may hold a wind or a battery blend alone, and the private file is asked for only when the inputs file leaves out an anchor's value or its DC-block share (a public battery price may state `dc_block_share` beside it). Blue Whale's committed figures do not change; the summaries' schemas are now `dutchbay.epc.capex_blend.v1` and `dutchbay.epc.solar_resource.v1`. No finance result changes.
+
+- The shared pipeline, the override gateways, the web run and the batch comparison now
+  recognise a construction-only scenario (#2698). They say the operating model does not
+  apply, instead of listing missing inputs, and the batch comparison lists such a scenario
+  under `not_applicable`, not as a failure. The margin result and the report's margin section
+  carry the scenario's own review status, for example "Illustrative", and say when costs were
+  spread evenly for want of a cost schedule. An `epc` block without a `payment_schedule` is
+  now refused: payment terms set the cash the contractor must fund, and they used to be
+  spread evenly without notice. An unknown `scenario_kind` is refused on any scenario, and so
+  is an operating scenario that states `epc_only`, which the web run used to accept. No
+  committed scenario's figures change.
+
+- **Every scenario gets the two-driver sensitivity grid** (#2698): only the five scenarios
+  with their own `interaction_grid` block had it. Any other now uses the general ranges in
+  `config/interaction_grid_defaults.yaml` around its own figures, with the first two drivers
+  that move its result. The report says that the ranges are general. A scenario that states
+  fewer than two of the drivers is listed as not run, with the reason. No headline figure
+  changes.
+
+The land-lease waterfall no longer falls back to one project group's lease terms: a scenario that is evaluated without `spv_commercial_structure.config_path` (or an explicit file) is refused with a plain message (#2698). The four committed scenarios that use the waterfall already name their file, so their results are unchanged.
+
+- **The met-mast transfer script works for any scenario** (#2698): `scripts/run_met_mast_transfer_v14.py scenario=<file>` replaces `scripts/run_blue_whale_met_mast_transfer_v14.py`. The scenario names its transfer file in a new optional `met_mast_transfer` block, with the statements that only the project can make: its HOLD text (required), the mast's name, the clock's name and the season of the record. A scenario without the block gets "not applicable" with the reason. Dates, years, air density and losses in the output texts now come from the run; they were fixed to one mast record. Blue Whale's results, HOLD text and committed files do not change; new summaries carry the schema `dutchbay.epc.met_mast_transfer.v1`. No finance result changes.
+
+- The synthetic grid report and the offline PySAM check now need a named scenario (#2698). The
+  run intake page protects every committed scenario from its clean-up step, not a list of
+  four. No result moves.
+
+- **Shared settings files are named by what they hold, not after Blue Whale** (#2698 item 12): `conf/pucsl_fit_2026.yaml`, `conf/wind_solar_bess_pricing_2026.yaml`, `conf/capex_blend_solar_resource_2026.yaml` and `conf/met_mast_617725_transfer.yaml`. The DutchBay and 2032 scenarios name them so. The former names stay as links to the same files, because committed evidence cites them. The files' bytes, and every result, stay the same.
+
+- **The solar and battery unit script works for any scenario** (#2698, #1775): `scripts/run_solar_bess_unit_v14.py scenario=<file>` replaces `scripts/run_blue_whale_solar_bess_v14.py`. The scenario names its unit file in a new optional `solar_storage_unit` block, or through its `solar_storage_sizing` block. A scenario with neither gets "not applicable" with the reason. Changes for one run go in `unit_overrides`. Blue Whale's committed hourly and layout files keep every figure; the sentence that names the script and project changes. No finance result changes.
+
+- Every committed scenario now states what its tariff legally rests on (#2698). The register
+  covered four scenarios and reported "not recorded" for the rest. An entry names a recorded
+  rate, or gives the reason why the legal status is not known or why the scenario sells no
+  energy. A new scenario without an entry still reads "not recorded", and a committed one
+  without an entry now fails a test. No tariff value and no result changes.
+
+- `tests/lint/test_no_site_literals_in_model_code.py` now reads every tracked text file, not
+  only Python (#2698): settings, templates, workflows, shell scripts and data. It also
+  refuses a file named after a project, a committed scenario's own tariff, capacity, capacity
+  factor, exchange rate, capex or opex used outside that scenario, and a scenario that points
+  to another scenario's file. The ties that already exist are listed in
+  `tests/lint/site_literals_baseline.json` with the item that removes each. The list can
+  only shrink. No model code or figure changes.
+- Added the lesson that a construction-only scenario is another kind of scenario, not a
+  failed one, to the LESSON-01 register.
+
+- The trade-finance assessment runs on every scenario that states a turbine cost (#2698). The
+  placeholder shipment is 20% of that scenario's own cost line, not a fixed USD 20 million, and
+  the other placeholder amounts follow the shipment. A scenario without the line is refused with
+  the reason. Only the advisory trade-finance annexures change. On the lender case the placeholder
+  shipment is now USD 20,556,480.
+
+The Mullikulam and fitted Kalpitiya scenarios no longer carry the DutchBay lender case's source path, output folders, chart title and BOI reference. Mullikulam also no longer names the DutchBay company as its developer; its developer and BOI date read "not known" (#2698). No engine input or result changes.
+
+- **Each scenario has its own feasibility volume plan** (#2698): a scenario names its plan in `feasibility_volume_plan`, and the plan states how many volumes, annexes and registers it has. A scenario that names none gets a plan for a single project that holds no project's facts. Before, every scenario got the plan of the DutchBay and Blue Whale portfolio. That plan keeps its content and its path, and the five scenarios of the portfolio name it. No calculation changes. The feasibility contract projection of the other scenarios, the lender case included, now shows the digests of the single-project plan.
+
+- **The three wake scripts work for any scenario** (#2698 item 15): `scripts/run_wake_rebaseline_v14.py` (was `run_dutchbay_wake_rebaseline_v14.py`), `scripts/analyze_wake_gap_v14.py` (was `analyze_dutchbay_wake_deficit_gap_1589.py`) and `scripts/run_neighbour_wake_sensitivity_v14.py`, each with `scenario=<file>`. A scenario names its study files in a new optional `wake_studies` block, or holds a study there itself; one without a study gets "not applicable" with the reason. Turbine names, counts and project notes in the results come from the study files. In the three committed wake summaries every figure stays the same; key names such as `wake_loss_14_pct` become generic (`rebaselined_wake_pct`), and the input digests follow. No finance result changes.
+
+- **The web form serves every scenario** (#2698): it offered three DutchBay cases and opened
+  with one project's figures typed into the page, whichever case was picked. It now asks for a
+  scenario first, offers all 32 that run, and fills in that scenario's own figures. Submitting
+  it unchanged gives the scenario's own result. Requests to the API and the job queue must now
+  name their `scenario_variant`: before, one that named none took DutchBay's lender case. Web
+  Monte Carlo and Morris runs accept every scenario that declares its ranges. An edited figure
+  now either changes the result or is refused by name: a new capacity factor on Blue Whale, which
+  states its yearly energy outright, was printed in the report and changed nothing, and a battery
+  paid for capacity could be given energy revenue. An edit that the model finds inconsistent
+  shows the reason instead of a server error, and so does a wind assessment job.
+
+- **The wind siting script works for any scenario** (#2698): `scripts/run_wind_siting_v14.py scenario=<file>` replaces `scripts/run_blue_whale_wind_siting_v14.py`. The scenario names its siting file in a new optional `wind_siting` block; a scenario without one gets "not applicable" with the reason, and a siting file without a coastline is refused. Changes for one run go in `siting_overrides`, and the power curve can be given as `power_curve_csv`. Blue Whale's committed lot and flicker files keep every figure; only the sentence that names the script and project changes. No finance result changes.
+
+- **The wind assessment takes project facts from the scenario** (#2698): the losses, tariff,
+  exchange rate, PPA term, site, turbine, count and hub height came from shared files that
+  held one project's figures. `scripts/run_wind_analysis_v14.py` now takes `scenario=<file>`
+  instead of `location=`, and a missing field is refused by name. A web wind job for a
+  scenario without `resource.losses` must give its `losses`. `locations.yaml` is removed.
+  A figure under a key that is not a known loss is refused instead of left out.
+  **Effect:** no committed scenario run changes. A web wind job passes this energy to the
+  finance run, so its results do change where the scenario states its own losses. For the lender
+  case with one fixed wind distribution, project IRR goes from -1.91% to -2.29%, equity IRR from
+  -36.8% to -40.3% and project NPV from USD -101.5 million to -103.8 million. A job that is given
+  the former shared losses reports the former figures.
+  `VERSION` 15.39.2.
+
+- The release and currency workflows read their scenarios from `config/scenario_runs.yaml`
+  (#2698). A release packs each scenario's results in its own folder, and the currency check
+  runs scenarios of four projects, not one. No result moves.
+
+- **The project life comes only from the scenario's stated life** (#2712): the cash-flow engine no longer takes it from a component's life, the loan tenor or another field whose name mentions life. It reads `project.life_years`, `returns.project_life_years` or the other named life fields; those that are stated must agree, and a scenario that states none is refused by name. Operating-year counts must agree with it too. The web form writes one life into every field that states it.
+  **Effect:** results are unchanged for every committed scenario except `dutchbay_master_config_v14`, which now runs its stated 20 years in place of the 15-year loan tenor: project IRR 4.75% to 5.62%, project NPV USD -43.62 million to -39.68 million, PLCR 1.306 to 1.370; equity IRR (1.51%), minimum DSCR (1.30) and LLCR (1.306) do not change.
+
+- Refresh `.hosted_test_timing.json` with the authentic 5-run median hosted timing profile across Trains 11–15 (`51733598031`, `51740204730`, `51762737810`, `51769066065`, `51774280858` on exact tree `f2dfc555941e8ecfb1d200f7277009c7a4c4060e`; `19,255 -> 23,841` observed nodes, `4,119 -> 5,839` explicit weights, `TOTAL_SHARDS=8`) and trim redundant loop/trial repetition counts in `tests/integration/test_assessment_report.py`, `tests/analytics/test_mc_sobol_sampler.py`, `tests/analytics/test_mc_correlation_wiring.py`, and `tests/analytics/test_fx_calibration.py` while preserving all statistical, QMC, seed-reproducibility, trial-48 undefined-IRR (`n_trials=64` / `len(irr)==63`), and report-contract assertions (#2801).
+
+- Refresh `.hosted_test_timing.json` from the 5-run median of live green hosted full-suite runs across Trains 27 and 29–32 (`51843364049`, `51876630175`, `51878850662`, `51881098817`, `51883260927` on exact tree `dd3e6461e80390ec604e63bf44c123c4ff32fa47`, post-`sysmon`/`libharfbuzz`; `23,841 -> 25,212` exact observed nodes, `5,839 -> 4,511` explicit weights, `TOTAL_SHARDS=8` unchanged) (#2864).
+
+- Made `jetty_lat_deg` and `jetty_lon_deg` optional (fail-closed if only one is supplied) on `analytics.gis.visual_emitter.GisVisualEmitSpec` so inland projects emit neutral `pad_layout.png` and corridor plates without marine-jetty assumptions while coastal specs stay backward-compatible, and attached fail-closed post-emission `verify_gis_visual_bundle` verification in `app.reports.visual_provenance_verify` (#2879). No KPI or financial-model changes.
+
+- Completed W7 Pipeline Wiring final wave (#2883): published the per-guard audit for all 13 remaining unreached readiness guards (`docs/governance/w7_readiness_guard_audit_2883.md`, zero Tier-A modifications), attached all 5 remaining verifiers fail-closed on their natural owning modules (`finance.bess_synthetic_settlement_verify` -> `analytics.bess_synthetic_assessment`, `finance.bess_contract_profile_verify` -> `analytics.bess_contract_terms`, `analytics.storage_dispatch_qualification` and opt-in `finance.covenant_replay_verify` -> `app.reports.shared_bess_emit`, opt-in `finance.wbs_lifecycle_cost_verify` -> `app.reports.ann_c_shared_run` + `scripts.ann_c_run_identity_consumer`), retired the 2 unused skeleton modules (`finance/timeline_v14.py`, `finance/errors.py`) with their skeleton-only tests and registry entries (`finance/irr_config.py` retirement deferred to its own separate PR per Owner directive), and regenerated `docs/MODULE_COVERAGE_MAP.md`. No KPI changes (KPI-neutral per DOC-02; `VERSION` unchanged).
+
+- **Ruff coverage expanded across `scripts/` and `tests/` (`#2918`)** — cleared all
+  pre-existing Ruff findings in `scripts/` and `tests/` and removed both directories
+  from `extend-exclude` in `ruff.toml`.
+- **`hydro_resource` coverage, type-check & security gating (`#2918`)** — added
+  `hydro_resource` to `.coveragerc` `source`, CI shard/comparison `--cov` flags
+  (`.github/workflows/test-suite.yml`, `.github/workflows/whale-coverage-comparison.yml`),
+  `Makefile` (`SURFACE`/`COV`), and the strict `mypy` CI target in
+  `.github/workflows/test-suite.yml`.
+- **Script basename uniqueness lint (`#2918`)** — added
+  `tests/lint/test_script_basename_uniqueness.py` enforcing `LESSON-01`
+  (`give-scripts-unique-names.yaml`) against duplicate script basenames and top-level
+  package collisions, and relabelled the misnamed `tests/api/test_cashflow_v14_rows.py`
+  step in `.github/workflows/regression-smoke.yml`.
+
+- Retire ratcheted non-zero lookup defaults across `analytics`, `wind_resource`, `solar_resource`, `run_full_pipeline_v14.py`, and `scripts/run_global_sensitivity.py` into governed YAML configuration or fail-closed validation, ratchet the `ARCH-01` baseline and inventory from `732` to `707` literals, add the `local-sysmon-xdist-lint-preflight` `LESSON-01` entry, and document the local GNU Make / `COVERAGE_CORE=sysmon` / xdist preflight practice in `steward/SKILL.md` (`#2697`, `#2919`).
+
+- `docs/STANDARDS_WATCH.md` watch item 2 and register row G2 (the 6-month DSRA against a lender
+  term sheet) now point at #1399 Part B. #920 closed when #1727 landed, under the owner ruling
+  of 2026-11-15. Docs only; no figure moves.
+
+Recalibrated the config-first 22-year SPV landowner-majority and lease-back waterfall (`config/spv/land_ownership_lease_waterfall.yaml`, `finance/spv_land_lease_waterfall.py`) to the Owner's `edit-01` commercial terms (25.0% gross-revenue intermediary fee, USD 1,000/yr nominal base operating lease per turbine, 0.0% variable net-surplus share, USD 20,000/yr x 2 construction years capitalized, plus a strictly validated `land_covenant` block recording the 3.0-acre pad lease, 253.0 m tip-height safety-margin setback, non-resale, no-habitable-building, and agricultural-use-only covenants across 14 turbines), added three harmonized 2032 scenarios leaving historical fixtures untouched (`scenarios/blue_whale_wind_10mw_2032.yaml`: project IRR 12.46%, project NPV USD 1,287,726.91, equity IRR 10.95%, equity NPV USD -430,928.72, min DSCR 0.8677, avg DSCR 1.3105, LLCR 1.7139, yield parity VERIFIED delta 0.000072%, 22-yr lease paid USD 55,000.00, intermediary fee USD 14,695,503.39, landowner 22-yr total CF USD 3,494,529.82 / NPV USD 606,838.40, shortfall USD 5,000.00 across lease years 3-7; `scenarios/dutchbay_spv_t15_10mw_2032.yaml`: project IRR 13.32%, project NPV USD 1,993,445.39, equity IRR 12.26%, equity NPV USD 105,433.45, min DSCR 0.8670, avg DSCR 3.6379, LLCR 1.7043, yield parity VERIFIED delta 0.000019%, 22-yr lease paid USD 55,000.00, intermediary fee USD 15,445,362.14, landowner 22-yr total CF USD 3,896,945.74 / NPV USD 670,712.76, shortfall USD 5,000.00 across lease years 3-6 and 8; `scenarios/dutchbay_consolidated_130mw_2032.yaml`: 2026->2032 CAPEX/OPEX price-date aligned on the single `5.89%/yr` model FX curve, project IRR 7.25%, project NPV USD -11,624,856.04, equity IRR 1.94% (3 sign flips — rank on equity NPV USD -21,076,429.02 per #1456), min DSCR 1.3000, avg DSCR 1.3926, LLCR 1.3434, 3 lock-up yrs, balloon resolution USD 31,416,708.06, yield parity VERIFIED delta 0.000087%, 22-yr lease paid USD 637,000.00, intermediary fee USD 96,309,478.27, landowner 22-yr total CF USD -7,263,252.33 / NPV USD -496,180.41, shortfall USD 143,000.00 across lease years 9-19, with Electricity Act No. 36 of 2024 s.11(3) 10 MW contiguous-location SPPA legal-risk caveat and +26.75% tariff uplift vs. 20.30 LKR/kWh benchmark disclosed on all three 2032 scenarios), wired four Role GEO GIS plates into `config/feasibility_volume_plan.yaml` (marking `spv_lease_basis` active in Dolphin 2), codified the four-tier descending `DBPL-02` institutional prose hierarchy (Oxbridge, *The Economist*, *The New Yorker*, and *Wall Street Journal*, harmonized with ADB) and co-primary Dona M. Wong *WSJ Guide to Information Graphics* chart standard into `docs/dbpl_styleguide.md` and `config/feasibility_volume_plan.yaml`, updated scenario-census guards (`tests/finance/test_price_dates_1569.py`, `tests/analytics/test_site_analysis_blocks.py`, `tests/finance/test_event_calendar.py`, `tests/fixtures/jurisdiction_packs/lk_1_0_0_scenario_disagreements.yaml`), and bumped `VERSION` to `15.38.0` with coupled engine-identity and manifest pins (`#924`, `#2541`).
+
+Implemented Owner Decision Cards 1–3 (`#924` / `#2541`, Dolphin 3): (1) converted the 22-year SPV landowner-majority and lease-back waterfall (`config/spv/land_ownership_lease_waterfall.yaml`, `finance/spv_land_lease_waterfall.py`) to LKR-fixed zero-USD-exposure landowner payouts anchored at lease-signing FX `334.34 LKR/USD` (`LKR 334,340/yr` base operating lease + `LKR 334,340/yr` nominal 51% landowner equity + `LKR 321,228.63/yr` nominal 49% intermediary equity per SPV) with dynamic residual-sweep intermediary fee optimization (`intermediary_fee_mode: optimized_residual_sweep`, flexing fee to zero in tight years; legacy 25.0% `fixed_pct_of_revenue` mode retained for opt-in comparison); (2) aligned `scenarios/dutchbay_consolidated_130mw_2032.yaml` to 100% LKR financing (`lkr_max: 1.0`, `lkr_nominal: 0.1339`), flat model FX (`fx.annual_depr: 0.0`), and `opex.currency_split.usd_lkr_depreciation_pct: relative_ppp`; (3) set `capex.price_basis.escalation_pct: 0.0` (fixed 2026 USD/EPC contract basis) across all three harmonized 2032 scenarios leaving historical fixtures untouched, yielding: `scenarios/blue_whale_wind_10mw_2032.yaml` (project IRR 15.33%, project NPV USD 3,037,254.42, equity IRR 16.05%, equity NPV USD 1,163,316.47, min DSCR 0.8676, avg DSCR 1.5907, LLCR 1.6735, yield parity VERIFIED delta 0.000072%, optimized intermediary fee USD 20,877,680.52 = 35.52% of revenue, 1 tight/shortfall yr at lease year 3 = USD 1,000.00, landowner 22-yr total CF USD 35,443.14 / NPV USD 15,674.98); `scenarios/dutchbay_spv_t15_10mw_2032.yaml` (project IRR 16.27%, project NPV USD 3,695,134.48, equity IRR 17.59%, equity NPV USD 1,646,445.45, min DSCR 0.8835, avg DSCR 1.3441, LLCR 1.7513, yield parity VERIFIED delta 0.000019%, optimized intermediary fee USD 23,019,196.07 = 37.26% of revenue, 1 tight/shortfall yr at lease year 3 = USD 1,000.00, landowner 22-yr total CF USD 55,618.67 / NPV USD 31,758.78); `scenarios/dutchbay_consolidated_130mw_2032.yaml` (project IRR 16.34%, project NPV USD 51,288,890.53, equity IRR 18.19%, equity NPV USD 23,304,170.97, min DSCR 1.3000, avg DSCR 1.5227, LLCR 1.8765, 0 lock-up/shortfall yrs, 0 balloon, yield parity VERIFIED delta 0.000087%, optimized intermediary fee USD 317,089,548.62 = 44.75% of revenue, 0 tight/shortfall yrs, landowner 22-yr total CF USD 1,040,000.00 / NPV USD 665,540.66, intermediary 49% equity USD 249,803.92, intermediary total CF USD 317,339,352.54 / NPV USD 87,096,960.70, `landowner_equity_irr: null` as all operating equity payouts are strictly positive); updated `config/feasibility_volume_plan.yaml`, `tests/finance/test_price_dates_1569.py`, and `tests/finance/test_spv_land_lease_waterfall_2541.py`, and bumped `VERSION` to `15.39.0` with coupled engine-identity and manifest pins.
+
+- Aligned the five-volume feasibility report plan (`config/feasibility_volume_plan.yaml`, `app/reports/feasibility_volume_plan.py`) to schema v2 (`dutchbay.rw.volume_plan.v2` / `dutchbay.rw.held_volume_inventory.v2`): `V1`–`V4` now cover the consolidated 13-SPV DutchBay Farm (`consolidated_farm`), `V5` covers Blue Whale (Lot 5B) and representative SPV Turbine 15 (`dedicated_entity_and_representative_spv`), annexes/registers use `portfolio_shared`, and config-first editorial word-count floors, front/back matter, ADB-grounded DBPL visual standards with five required conceptual illustrations, and bounded `O_NOFOLLOW | O_NONBLOCK` plan reading are enforced fail-closed without granting admission or release authority (#924).
+
+- The lender case's two CAPEX cost variants, `scenarios/dutchbay_capex_eia_prudent_2025Q4.yaml`
+  and `scenarios/dutchbay_capex_sinohydro_lean_2025Q4.yaml`, now declare
+  `monte_carlo.allow_toy_fallback: false` (#962 item 1; owner ruling 2026-11-16 extending the
+  #1721 ruling to these variants). A Monte Carlo trial whose full v14 evaluation raises now
+  stops the run instead of reporting fabricated figures.
+- A healthy run is unchanged: a 64-trial run (seed 42) of each variant gives an identical
+  summary with the fallback on and off, with no failed or toy trials. No deterministic KPI
+  changes. The engine default and declared run modes are unchanged.
+
 - The lender case's Monte Carlo now runs fixed-debt stress (#962 item 4, owner ruling
   2026-11-15). `scenarios/dutchbay_lendercase_2025Q4.yaml` declares
   `monte_carlo.fixed_debt_stress: true`, so each trial's CFADS is also tested against the debt
@@ -1017,7 +2206,694 @@ its placement in the independence section, and its resistance to an exception ad
   directional test now asserts NPV. This re-baselines the committed canonical KPI
   vector; it does not change the Board/lender circulation HOLD.
 
+### Removed
+Retire the two legacy wind runners under the owner's fix-or-retire decision on #1424 (the D1340-D-06 item in the 2026-10-11 handover). Removed: `scripts/legacy_runners/run_wind_download_v14.py` (its Hydra `config_path="conf"` resolved to a directory that never existed, so it failed under every Hydra version), `scripts/legacy_runners/run_complete_analysis_fixed.py`, `scripts/legacy_runners/README.md`, and `conf/wind_download.yaml`, whose only consumer was the download runner. Git history keeps all four.
+
+**Deprecation note — use these instead.** For the full wind-resource assessment, including the ERA5 download, run `python scripts/run_wind_analysis_v14.py location=<site>` (Hydra config `conf/wind_analysis.yaml`; pass `force_download=true` to refresh the ERA5 cache). From Python, call `wind_resource.WindPipeline(...).run_complete_assessment(force_download=...)`. There is no model, KPI or report effect. `tests/lint/test_legacy_wind_runners_retired.py` keeps the retired paths absent and the replacement runner wired to the repository-root `conf/`.
+
+- Retired the zero-production-caller compatibility shim `analytics/wind/aep_summary_builder.py` (#1615 Slice A), repointed the six remaining test imports to the canonical `wind_resource.aep_summary`, removed its registry entry from `config/module_roles.yaml`, and pinned its absence in `tests/lint/test_aep_analytics_cluster_boundary.py`. Zero KPI or scenario-output impact (`VERSION` remains `15.37.0`).
+
+- **Retired the standalone AEP Monte Carlo driver (#1615 Phase 1)** — deleted
+  `analytics/simulation/monte_carlo_aep.py` and its only consumers, the
+  `analytics/wind/wind_integration.py` wrappers `run_aep_monte_carlo` and
+  `compute_aep_p_values` and the `monte_carlo_config` mode of `integrate_aep_into_config`
+  (now a `TypeError`). No live entrypoint called any of them. The lender report's labelled
+  resource sensitivity is unchanged and still uses `analytics/wind/mc_aep_weibull.py`.
+
+Retire the zero-caller deprecated `analytics/wind/pipeline_aep_v14.py` module, its coverage test (`tests/analytics/test_pipeline_aep_v14_coverage.py`), and its `analytics.wind` package re-exports (`#1615` Phase 1). `analytics/wind/wind_interface_schema.py` and `analytics/wind/era5_interface_schema.py` remain retained because `analytics/schema_guard.py` auto-enforces them on wind/ERA5 scenarios. No canonical KPI or pipeline path changes.
+
+Retired the never-deployed STEWARD dispatcher. The `steward_recovery` watchdog no longer probes `org.dutchbay.steward-dispatch` or raises a "dispatcher: NOT_LOADED" alert. `docs/governance/steward_dispatch.md` is marked retired and describes the self-watch replacement.
+
+- Removed files that nothing uses (#2698): three one-off checking scripts that read a results
+  file no command writes, a wind settings file for a retired command, and the old V12 model
+  and optimiser with their test. `analytics.optimization_v14` is the live optimiser.
+
+- Retired unused `finance/irr_config.py` and `tests/finance/test_irr_config.py` standalone per Owner directive (split out of `#2883`), removed the `finance.irr_config` entry from `config/module_roles.yaml`, stale `scripts/ci/quick_test_set.txt` / `tests/analytics/test_no_site_defaults_1759.py` / `docs/MODULE_REFERENCE.md` references, and dead `irr_validation:` blocks from `dutchbay_master_config_v14.yaml`, `dutchbay_optimistic_2025Q4.yaml`, `dutchbay_pessimistic_2025Q4.yaml`, and `edge_extreme_stress.yaml`, and regenerated `docs/MODULE_COVERAGE_MAP.md` (`unreached: 19 -> 18`). No KPI changes (KPI-neutral per DOC-02; `VERSION` unchanged).
+
 ### Fixed
+Hardened `finance/debt/dsra_terms.py` to fail closed on duplicate or blank `assumption` keys in list-form `evidence_register.entries`, non-canonical case/whitespace key variants in `dsra` and `evidence_register.entries`, and `OverflowError` on extreme `lc_fee_pct` values (#1399).
+
+- **Lender report states the run's own operating reserve (#1399)** — when no DSRA is funded at
+  close, the funding note now quotes the reserve months the run's equity waterfall actually
+  builds, from `equity_distribution.equity_summary`, and names the scenario key that set them
+  (with "an assumption; no term sheet" for the committed basis). An equity-section
+  `min_reserve_months` override is no longer reported as the financing-side `dsra_months`. A
+  zero target reads "sets no operating reserve target", and a report built without a run
+  result says the run's reserve is not shown. No engine, API, scenario, cash-flow or KPI change.
+
+- The PR intake check no longer fails every pull request once tracker #1353 passes 1,000
+  comments (#1418). `scripts/ci/check_pr_intake.py` used to read the tracker's comments oldest
+  page first and fail closed after ten 100-comment pages. It now reads newest page first and
+  stops at the first passing verdict, which for a new PR is usually the newest page. Otherwise
+  it reads every page that the tracker's own comment count names before failing. Every tracker
+  test in the check asks whether some comment qualifies, so a verdict that passes on part of the
+  comments also passes on all of them. A missing or invalid comment count, or a page that is not
+  a list, still fails closed. The open-PR sweep keeps its ten-page bound (1,000 open PRs).
+
+- `app/ops/extras.py` now evaluates PEP 508 compound and environment markers (such as `extra == "report" and python_version >= "3.12"` or platform-gated declarations) during `probe_extra`/`probe_extras` health checks and supports Yoda-form single-equality extra selectors (`"report" == extra`), while preserving lossless compound-marker retention in `resolve_declared_extras()` so strict lender provenance continues to fail closed (#1435).
+
+The lender report's sensitivity tornado now prints an undefined sweep point as "undefined", following the KPI table's #1436 convention, instead of the em-dash the report uses for an absent value. A note under the table gives the number of undefined points and names the drivers (#1487).
+
+- The one-way sensitivity tornado now runs on a scenario that declares its generation per
+  technology (#1787, #1487 item 3). The capacity-factor driver scales each technology's
+  capacity factor with the project figure, so the pipeline's year-1 reconciliation holds at
+  every shocked point. The DutchBay solar-only and hybrid scenarios and the Blue Whale wind
+  and hybrid scenarios now get a tornado. Every other scenario's tornado is unchanged.
+  - The solar assessment report runs its one-way sensitivity on a per-technology scenario
+    instead of listing it as not run.
+  - The report tornado's heading and caption name the swept metric, its columns read
+    "Downside case" and "Upside case", and a driver whose swing is undefined is listed
+    after every defined one, as the caption now says (#1487 item 1).
+  - The web results tornado shows an undefined value as "undefined", with a note, rather
+    than a dash.
+  - The comment on the debt-tenor driver no longer says it is flat for the project IRR: on
+    the DutchBay lender case it is not (#1487 item 2, a finance question left open).
+
+- Carry ``undefined_base``, ``undefined_points``, and ``undefined_drivers`` onto ``TornadoBlock`` and record tornado ``outcome`` as ``partial`` (or ``degraded`` when no point solved) instead of ``completed`` when any sweep point arrived undefined (#1488).
+
+- Filter non-finite (``NaN`` / ``inf``) shock values and bar impacts out of ``_tornado_tail_stats`` and ``_aggregate_metric_snapshot``, flagging undefined bars rather than letting Python ``min``/``max`` produce order-dependent ``NaN`` tail bounds (#1489).
+
+- Read equity schedule ``debt_outstanding_usd`` through ``annual_row_debt_period_map`` instead of indexing raw ``debt_result['debt_outstanding']`` by operating row, and add ``debt_period``, ``operating_year``, and ``phase`` fields onto ``DebtScheduleRow`` in ``api.pipeline_api`` (#1506).
+
+- Refuse construction draw schedules whose fractions do not sum to 1.0 or whose length is shorter than ``construction_periods`` so unscheduled build periods cannot silently skip IDC (#1507).
+
+- Derive ``audit_status`` in ``apply_debt_layer`` from the bridge-folded operating-year minimum DSCR compared against ``target_dscr - _DSCR_LOCKUP_EPS`` (1e-9) rather than exact comparison on the unfolded period minimum (#1508).
+
+Pad post-operating debt timeline periods with `0.0` in `finance/debt/terms.py:_build_cfads_timeline` instead of repeating the last operating year's CFADS, and record `tenor_outruns_operating_life` in `plan_debt` output (#1509). Prevents senior debt sizing and cash sweep from drawing on phantom cash beyond asset operating life.
+
+- The SECDEP-01 workflow guard now rejects three committed shapes that could silence the daily
+  main audit while `run: make security` stays unchanged (#1512):
+  - a `cancel-in-progress` that is not false, at workflow or job level in
+    `.github/workflows/security-audit.yml`, because a cancelled run leaves no audit status for
+    its commit;
+  - a `concurrency` value written wholly as one expression, at either level, because it can
+    evaluate to a mapping that cancels an in-progress run;
+  - any `strategy` on the audit job, because an empty matrix expands to zero jobs and GitHub
+    reports them as skipped.
+- Limits: the guard bounds only this workflow's own in-progress cancellation. Concurrency
+  groups are repository-wide and case-insensitive, so another workflow or job that joins the
+  audit's group with `cancel-in-progress: true` could still cancel an in-progress audit; no
+  committed group collides today. GitHub also still cancels a pending run when a newer run
+  joins the same concurrency group (the default `queue: single` keeps at most one pending
+  run; `queue: max` keeps up to 100, and the guard requires neither). The
+  SECDEP-01 text now says so, and also says that the guard does not bind any preceding
+  workflow step, which can change the checkout, the toolchain or the GitHub runtime
+  environment files.
+- Twelve negative controls in `tests/lint/test_security_gate_coverage.py` fail on the previous
+  guard and pass now. `tests/lint/test_gwtf_canonical_source.py` pins the new SECDEP-01
+  phrases. No workflow, Makefile recipe or finance behaviour changes.
+
+Equity IRR caveat: `equity_irr_ranks_reliably` and the equity summary's `equity_irr_ranks_reliably` flag are now True only for exactly one sign change. A series with no sign change has no IRR, so the flag is now False there instead of True (#1522 review D-1). The pipeline now uses the helper itself rather than its own copy of the rule, and its multiple-roots warning still fires only for more than one sign change. New tests pin the two-change boundary and the skipping of zero years. No KPI moves.
+
+Project solar and BESS sizing now derives O&M from the scenario's named components,
+scaling installed DC battery energy with the declared 10% oversize assumption and
+applying price-date escalation to unit-only cash flows. Historical sizing summaries
+remain stale and require a fresh governed study. This addresses the project O&M part
+of #1578 L-7; hybrid grid, civils and development duplication remains separate.
+
+At the committed 20 MWh nominal reference, BESS O&M is USD 39,600/year
+(1.80 USD/kWh-DC-year × 22,000 kWh DC), replacing the sizing placeholder's
+USD 50,000/year. Total price-year project OPEX is USD 246,630.40/year rather
+than USD 257,030.40/year. The existing scenario inputs and their lender KPI vector
+are unchanged; future sizing metrics also apply the scenario's three pre-COD
+escalation steps. No new production-size recommendation is asserted.
+
+The sizing metrics move in opposite directions. On the test sizing grid, the engine
+metrics improve (project NPV about +84k to +105k USD, equity NPV about +70k to
++88k USD at the base case) because the BESS O&M rate is lower. The unit pre-tax
+metric worsens (NPV about -63k to -72k USD) because its year-1 O&M now also
+takes the three pre-COD escalation steps.
+
+- **Blue Whale capex and solar resource: one turbine point, and the settled disclosure wording**
+  (#1578 L-16 and the capex-config half of W-4). `conf/blue_whale_capex_solar_resource.yaml`
+  no longer keeps its own, stale copy of the turbine point (79.752666 E, the #1530 setback spot).
+  The runner reads the point from `conf/blue_whale_wind_siting.yaml` through the new
+  `analytics.gis.shadow_flicker.placed_turbine_lat_lon`, and refuses a copy beside it. The
+  descriptive `distance_to_turbine_m` in `docs/blue_whale/solar_resource_summary.json` moves
+  from 123.4 m to 197.0 m (to DutchBay T2); every irradiance and energy figure is unchanged.
+  The config's `disclosure_note`, and its copy in `docs/blue_whale/capex_blend_summary.json`,
+  now carry the #1560 wording used by the scenarios. No KPI moves.
+
+- **FX drift reaches every gateway, and is fully tested (#1578 next-20 item 4 and the #1730 follow-ups).** `POST /run-pipeline` now takes the USD opex FX drift step that the Python override gateways take (`with_usd_opex_fx_reference`), so an FX drift override over the web API gives the same result as `evaluate_with_overrides`; before, the route ran the stress on the USD share's own authored path. A drift override on a key the FX curve does not read (for example `fx.annual_depr_pct` beside `fx.annual_depr`) is now refused for every scenario, not only those with a USD opex path. A spot-only override beside an explicit `fx.curve` list keeps the USD share's own path instead of reading as a drift. `opex.currency_split.usd_fx_reference` and `usd_fx_drift_override` are gateway-only: the scenario loader and the route's inline configs refuse them. New tests hold the shape comparison (drift only in later or earlier years, drift below the base curve), the `DEFAULT_ENGINE_PATH_STATUS` fallback and one calibrated Monte Carlo trial. No committed scenario changes.
+
+`opex.currency_split.components` now refuses a negative `usd_per_unit_year` or a negative `units` on its own (#1578 L-12, D-5). Before, only their product was checked, so a negative rate times negative units passed as a positive cost. No committed scenario uses a negative factor, so no KPI moves.
+
+Apply `DSCR_COVENANT_EPSILON = 1e-6` tolerance in `analytics/pipeline_v14_enhanced.py:_build_debt_covenant_snapshot` to absorb machine floating-point rounding noise on sculpt-at-target operating years (#1588). Operating years solved to hit `target_dscr` (1.30) that evaluate to `1.2999999999999996` (one ULP below threshold) are no longer falsely counted as covenant breaches, preventing cross-platform and Python version variance on covenant audit status. Genuine financial shortfalls (> 1e-6 below target) remain properly classified as breaches.
+
+Capex price dates: when a scenario declares `capex.price_basis`, the price-year factor now applies to every capex amount the engine reads, not only `capex.usd_total`. That covers `finance.capex_usd` and `finance.capex_total_usd`, the other `capex` and `costs` total aliases, the numeric `capex.breakdown` line items (with or without QRA contingency), `capex.lkr_total`, the tax bases `tax.depreciable_capex_lkr` and `tax.dep_base_lkr`, and the top-level aliases. Before, these amounts skipped the price date silently, so debt, NPV and tax could sit on different price years. The factor is applied automatically, as the owner ruled on 2026-11-14, and always disclosed: each key and its stated amount is listed under `capex.price_basis_applied.automatically_escalated`, a warning is logged, and the pipeline result gains a `capex_price_basis` block, present only when this happened. No committed scenario combines the block with these keys, so no committed result changes (#1591 review residual D-1/A-1, under #1578).
+
+- Set the repository-wide CODEOWNERS rule to the confirmed `@arunakulat` owner.
+
+Clarify the off-path legacy AEP injector and guard against new direct and qualified production imports and wildcard access without changing its compatibility behavior or canonical finance calculations.
+
+Reject native-LKR opex keys that were silently ignored, and refuse ambiguous native-LKR capex alongside USD project costs in strict preflight and affected resolvers (#1627). Supported USD inputs and explicit LKR tax depreciation bases retain their behavior. Native-currency project-cost conversion and commercial financing/source decisions remain separate work; this guard grants no lender, Board or release reliance.
+
+Web API with native CAPEX: `/run-pipeline` now returns the `native_capex` provenance block in its manifest, alongside the schema 1.1 label it already carried. A USD-authored run has no such block, and its manifest leaves the key out, so a USD response keeps the manifest keys it had before. An override that a native-CAPEX scenario refuses, such as an `fx.start_lkr_per_usd` spot that no longer equals the conversion rate, now returns HTTP 422 with the refusal's own message instead of the generic "see the server logs" text. This holds whether the run is started from `config` or from `config_path`. The engine still receives the authored config. The API contract version moves from 2.1 to 2.2 (a minor, additive change). The bump also covers the optional debt schedule row fields `debt_period`, `operating_year` and `phase`, which #1640 added to the same response without a bump. #1629 follow-ups from the #1645 review (DOM-1645-R4-01, ASSURANCE-1645-R11).
+
+Make currency-cost verifier cent rounding and conservation tolerances independent of ambient Decimal precision and traps.
+
+Reject finite OPEX component inputs whose per-unit product or currency-split rollup overflows before a nonfinite cost share can reach cashflow or reporting. Preserve valid existing splits and legacy behavior.
+
+Monte Carlo with native CAPEX: the pre-sampling guard now also refuses the `capex` alias, `capex.contingency_pct` and `capex.input.conversion.rate_lkr_per_usd` on a scenario authored with `capex.input` (or already resolved). Every trial of such a run refused these parameters, so a permissive failure policy reported fallback results instead of a risk distribution. Names are matched case-insensitively, and USD scenarios are unaffected (#1629 follow-up from the #1645 review, DOM-1645-R5-01).
+
+Reject native-LKR costs hidden in any case-variant CAPEX or OPEX section in strict preflight and direct finance paths (#1643). Preserve the exact canonical legacy LKR-only tax fallback and existing USD/explicit-tax behavior; no committed scenario or financial formula changes.
+
+- **Capex inputs resolve one way, or are refused (#1745; #1578 next-20 item 3).** The native-LKR cost guard now refuses an LKR line item under `capex.breakdown` (which the debt engine summed as USD when `capex.derive_from_breakdown` is set), hyphen, space and camelCase spellings of an LKR key (`lkr-per-year`, `lkrPerYear`), and a `capex` or `opex` section in any spelling that is not a mapping, in strict preflight and on the direct finance paths, naming the YAML path.
+  The tax depreciation base now reads the same capex resolver as debt sizing and NPV, so a capex stated only under an alias (`finance.capex_usd`, `capex.total_capex` and the others) is depreciated instead of booking no depreciation; a stated capex that does not resolve is refused, and the toy capex fallback is never depreciated. Explicit `tax.depreciable_capex_lkr` and `tax.dep_base_lkr` keep their precedence. No committed scenario changes: a sweep of all 48 committed scenarios through the v14 gateway and the direct cashflow path gives identical results.
+
+- Monte Carlo trial-path guards (bundle F4; #1762, #1728, and the #1629 dry-run item). No
+  deterministic KPI and no committed figure changes.
+  - Pre-sampling dry run (#1629). `analytics/mc/engine.py` merges the base config with each
+    parameter's low and then high bound, as a trial builds its overrides, and runs the trial
+    path's own checks: the strict pre-flight (native CAPEX normalisation and
+    `validate_config_for_v14`) and the CAPEX resolution (`_extract_capex_usd`). A sweep they
+    refuse is refused before sampling with the parameter, bound and reason named, instead of
+    failing at trial 0 or falling back to toy trials. It catches the six native names the
+    #1695 domain lane listed (M-1), a bare `capex` sweep on a USD scenario, and
+    `capex.input.amount` on an already resolved native config (with a message to start from
+    the authored config). A base config that does not itself resolve is left to the trials,
+    so smoke configs behave as before. Every committed list-form Monte Carlo scenario passes
+    except the 5 US-cent fixed-LKR variant, whose trials all failed already (below).
+    The hand-kept native guard list stays as the first, more specific check.
+  - Breakdown reconciliation (#1762, engine half). A `capex.usd_total` sweep on a
+    `capex.derive_from_breakdown` scenario failed the breakdown cross-check on every trial.
+    A parameter can now declare `reconcile_breakdown: pro_rata`: each breakdown line scales
+    with the sampled total, a uniform overrun or underrun. The engine refuses the key on
+    any other parameter, without `derive_from_breakdown`, with a QRA contingency, or with
+    an empty breakdown. No committed scenario declares it yet, so the 5 US-cent fixed-LKR
+    variant's sweep is now refused before sampling, with the fix named, instead of
+    stopping at trial 0; declaring it on that lender scenario is a separate R3 change.
+  - Fixed-debt stress on the covenant basis (#1728). `metadata.fixed_debt_stress` now divides
+    each trial's operating-row CFADS, net of the base (committed-debt) senior fee, by the base
+    debt service, with the bridge period's service folded into operating year 1 as
+    `dscr_by_year` does. With trial = base it reproduces the base `dscr_by_year` minimum
+    exactly. It reads `annual_row_debt_period_map` and no longer the deprecated
+    `raw_dscr_series`. The block gains `status` and `basis` keys. A run with the toy fallback
+    off (the lender scenarios, lender and IC modes, the capital-risk report) raises when the
+    stress is on and the base has no covenant period or a trial publishes no CFADS for one; a
+    permissive run records `status: unavailable` with the reason and a warning, instead of
+    leaving the key silently absent. Stated limits: a trial's CFADS is its own pipeline's, so
+    a CFADS term that depends on its re-sized debt is not re-based, and the refinanced balloon
+    falls outside the stress (its coverage is disclosed separately). The lender case's
+    stress figures move onto the stricter basis; they remain metadata under F-5 and support no
+    covenant, lender or IC representation. Monte Carlo summaries and trials are unchanged.
+    The lender case's comment and the web job's docstring that called the stress basis
+    unfolded are corrected.
+
+The tornado and the global sensitivity analysis now read a scenario's declared `reconcile_breakdown: pro_rata` on `capex.usd_total`: a CAPEX shock scales `capex.breakdown` pro rata, as the Monte Carlo engine already did, so the 5 US-cent scenario gets a tornado for the first time (a report change, not a KPI change). A driver the model still refuses is shown as "not computed" with its reason, and the other bars render. One helper now decides which technologies a capacity-factor shock moves, for the tornado, the global SA and the Monte Carlo engine alike (#1817).
+
+- Fall back to ``project_npv`` / ``equity_npv`` in ``compute_report_tornado`` when ``equity_irr_ranks_reliably`` is ``False`` or IRR is undefined across the sweep, formatting currency tornado rows with ``fmt_usd_or_undefined`` (#1819).
+
+- The DFI workbook foundation (`analytics/dfi_workbook/foundation.py`) now refuses display
+  formats that would show a reader something other than the stored value (#1828). Text and
+  boolean inputs accept only `General` or `@`, so a format such as `;;;` can no longer blank a
+  text cell and `;;;"X"` can no longer show a different word. An explicit negative section must
+  print the sign as `-` or parentheses, so `0.0;0.0` can no longer show `-1234.5` as `1234.5`,
+  and the positive and zero sections may print neither. Conditional sections such as
+  `[>=1]0.00;0.0%` are refused, because LibreOffice drops the sign in them. Quoted literals
+  may hold only a unit token (`%`, `x`, `MW`, `MWh`, `kWh`, `GWh`, `USD`, `LKR`, `days`,
+  `years`, `yrs`) or one punctuation character, so free wording such as `" (lender case)"`
+  can no longer sit beside a value. The package is reached from no pipeline root, so no
+  shipped output or KPI changes.
+
+- The FX risk profile no longer drops a single-currency debt mix to float rounding (#1850).
+  The debt-concentration Herfindahl index is the sum of the squared currency shares, and with
+  all debt in one currency the shares can round so the index comes out a few ulps above 1.
+  `FXRiskProfile` refused that value, so the run went on without its FX risk profile and
+  logged a warning (seen on a share of the Blue Whale wind Monte Carlo trials). An index
+  within 1e-9 of 1 is now 1; a value clearly outside [0, 1] is still refused. Reporting
+  only: no KPI or Monte Carlo metric moves.
+
+- **Harden `Independent review (RECRUIT-01)` against malformed head records, duplicate train cars, and `base.sha` lag (#1857).** `scripts/ci/check_pr_review_pair.py` now fails closed on any trusted comment containing `Review-Record:` and naming the current head SHA that fails parsing or has an invalid/stray `Car:` field (so a malformed `REJECT` cannot be ignored beside an accepting pair), prints non-empty `Notes:` on passing verdicts as well, and refuses repeated car numbers in `train_cars()`. `.github/workflows/pr-review-pair.yml` omits `ref` on `actions/checkout` under `pull_request_target` so the check runs from `main`'s tip rather than a potentially lagging `base.sha`. `docs/governance/recruit_01/03_independent_review_and_attestation.md` §8 clarifies that every car on a train requires a full domain and assurance pair (including cars reviewed with one lane outside a train). No KPI changes; HOLD union unchanged: F-5, #1110, v15.6.1.
+
+- Follow-ups from the review of #1860, the #1429 DSRA-months and balloon-limit slice (#1862):
+  - `dsra.fund_at_close` is now read from the same financing section as the DSRA months
+    (`Financing_Terms`, else `financing`, else `debt`, else the top level). On the simple
+    `financing:` or `debt:` schema the flag was ignored without a message while the months
+    were honoured.
+  - The two required terms are range-checked. `constraints.max_balloon_pct` must lie between
+    0 and 1: a limit written as a percentage (`10`) is refused, not read as 1000%, which no
+    balloon would breach. The DSRA months may not be negative. Strict pre-flight and the debt
+    engine refuse the same values, naming the path.
+  - The lender report reads the `constraints` section as the engine does, in any case, so a
+    scenario keyed `Constraints:` has its own limits tested by the report too, not the
+    report's default.
+  - The financing questionnaire asks for `constraints.max_balloon_pct`, now a required term
+    with no default.
+- No figure moves: every committed scenario declares a balloon limit of 0.10 or 0.15 and 6
+  DSRA months under `Financing_Terms`.
+
+The INTAKE-01 check (`scripts/ci/check_pr_intake.py`, job "Verification intake" in the
+PR Receipts workflow) now requires a PR's open-PR sweep to name only the PRs that were open
+when that PR was opened, as INTAKE-01 states ("before opening a PR"). A PR opened later no
+longer fails every older PR's intake; its own sweep names the older one. A missing or
+unreadable creation time still requires the PR (fail closed) (#1875).
+
+INTAKE-01: a reopened PR now dates its open-PR sweep from its latest `reopened` event, not `created_at`, so it must name PRs opened while it was closed (#1877).
+
+- **Reconcile three-statement cash flow and balance sheet to the equity waterfall**
+  (`#1896`, `#924` study O-1). Previously, `analytics.three_statement` swept 100% of
+  post-debt free cash to equity with no DSRA reserve, no covenant lock-up, no risk-haircut
+  or dividend/interest WHT alignment, and unlevered tax — causing Year 1 over-distributions
+  and negative closing cash during refinance / cash-sweep years while the balance sheet
+  still balanced on the equity plug.
+  - `build_three_statement_from_run` now resolves the equity-facing (levered-tax) rows and
+    equity waterfall schedule (`finance.equity_distribution_v14_hydra`), seeds `opening_cash`
+    when `Financing_Terms.dsra.fund_at_close` is set, and reconciles distributions, dividend
+    withholding tax, DSRA reserve balances/movements, lock-up/retention cash, and closing
+    cash period by period across all runnable scenarios.
+  - `TieOutStatus` adds `waterfall_reconciles` and `max_abs_waterfall_residual` (included in
+    `all_pass`), and `verify_three_statement_waterfall_tieout` asserts period-by-period
+    equality and non-negative closing cash.
+  - Report three-statement tables (`Financial Statements (USD)`) now match the equity
+    waterfall; zero deterministic KPIs move.
+
+- **Lender report waterfall states its CFADS basis and reconciles to the DSCR covenant**. The
+  "Cash-Flow Waterfall by Payment Priority" netted debt service against the project-basis
+  (unlevered-tax) CFADS, and it said that figure was the DSCR numerator. So in the years after
+  the tax losses run out, it showed coverage under 1x and negative cash to equity beside a DSCR
+  profile that met the covenant.
+  - The section now says its CFADS is the project basis, and that cash to equity is the
+    project-basis residual, not the sponsors' distributions.
+  - Its basis note states the run's own figures: the years where project-basis CFADS falls
+    short of debt service, the covenant DSCR in those years, and any year below 1.00x. It
+    never asserts the covenant is met.
+  - When the run publishes the coverage CFADS, the section adds a "Reconciliation to the DSCR
+    covenant" table, with these columns:
+    - project-basis CFADS;
+    - any bridge CFADS credit (the `equity_cfads_match` treatment credits year 1 of the
+      waterfall with the bridge period's CFADS; the coverage basis carries none);
+    - the senior fee as the project basis carries it, deducted inside EBITDA and so after the
+      risk haircut, at the year's effective (hedged where a hedge applies) FX rate;
+    - the tax-basis difference, which is zero in a year with no tax;
+    - coverage CFADS;
+    - the senior fee;
+    - covenant CFADS;
+    - the covenant debt service, which includes the bridge period in year 1 under every
+      bridge treatment;
+    - the covenant DSCR, which equals the engine's annual `dscr_by_year`.
+  - It also drops the claim that the model sweeps 100% of cash to equity with no reserve
+    build-up.
+
+  Report only: no KPI moves (#1897, #924 study O-2).
+
+- Tools that read capex outside the pipeline no longer miss a declared capex price date
+  (#1899, the #1591 follow-up). `finance.capex_price_basis.refuse_unapplied_price_basis`
+  raises `UnappliedCapexPriceBasisError`, a `ValueError`, when a resolver is handed a
+  configuration whose `capex.price_basis` has not been applied. It is called by the debt,
+  KPI, EPC, equity-distribution and three-statement capex resolvers, `ReturnsConfig.from_yaml`,
+  the FX and tenor screening, the BESS LCOS resolver and the solar assessment. The multi-tech
+  WBS lets the refusal through instead of treating it as missing capex. The guard matches the
+  key in any letter case, so a mis-cased declaration that the engine would not apply is
+  refused rather than read as undated.
+- The tools that re-load a scenario now read it through
+  `analytics.evaluation_v14.evaluated_scenario_config`: `run_v14_pipeline_with_analytics`
+  (except a native-capex scenario, whose returns block stays omitted, DOM-1645-R4-03), the FX
+  and tenor screening (`run_fx_tenor_screening_for_scenario` and the Blue Whale loader) and the
+  solar assessment's deterministic analyses. The solar assessment's Monte Carlo starts from the
+  scenario as written, so each trial's pipeline escalates a capex draw from the price-year
+  range. The Monte Carlo dry run applies the price date as each trial does. The capex Monte
+  Carlo still perturbs the stated capex, which the pipeline escalates, and reports its capex
+  percentiles and base as each trial's financed capex: the escalated capex plus a declared
+  headline battery (#1823).
+- Engine KPIs do not change. Reported figures move on the two dated Blue Whale scenarios
+  (`blue_whale_wind_lot5b_2026`, `blue_whale_solar_bess_lot5b_2026`), so `VERSION` is 15.34.0
+  under DOC-02:
+  - Returns analytics (wind): capex USD 10,899,980 to 11,518,867.5; project IRR 16.34% to
+    15.15%; project NPV USD 4,265,405 to 3,646,517; project MIRR 11.83% to 11.52%; equity IRR
+    18.28% to 17.62%; equity NPV USD 2,439,297 to 2,253,631; equity MIRR 14.85% to 14.57%.
+  - Returns analytics (solar + BESS): capex USD 4,501,220 to 4,962,595; project NPV
+    USD -3,872,417 to -4,333,792; project MIRR 0.44% to -0.04%; equity NPV USD -1,264,198 to
+    -1,402,611; equity MIRR 1.27% to 0.81% (IRRs undefined on both).
+  - Solar assessment: the capex sweep's capex axis and the realised gearing in the gearing
+    and DSCR-target curves are now on the financed capex; on the wind scenario the sweep's
+    IRR, NPV and minimum DSCR also move at every factor other than 1.00, because the factor
+    now scales the headline battery too.
+  - The capex Monte Carlo's capex percentiles and base rise to the financed capex.
+  No committed output reads these paths.
+- A census test (`tests/finance/test_capex_price_basis_readers_1899.py`) classifies every
+  module outside `tests/` whose source names `usd_total` or a quoted `breakdown` key. A new
+  module that names either fails until it is classified; a reader that reaches capex by
+  another key is not caught by it.
+
+- Label minimum-DSCR thresholds as `"lock-up covenant"` only when the scenario declares an active distribution lock-up at that threshold; otherwise label scenario-declared thresholds `"minimum DSCR covenant"` in `app/reports/report_config.py` and `app/reports/report_model.py`, and label undeclared engine-default lock-up thresholds as the model's default minimum DSCR covenant in `app/reports/solar_assessment.py` (#1900). Zero KPI changes.
+
+- Widen the DFI workbook (`analytics/dfi_workbook/foundation.py`) quoted unit-token
+  grammar to accept any transactional ISO 4217 currency code, SI energy/power/electrical
+  unit, time unit, magnitude word (`k`, `m`, `mn`, `bn`, `tn`, etc.), ratio unit (`%`,
+  `x`, `bps`), `<currency> <magnitude>` pair, or `X/Y` per-unit expression instead of a
+  narrow hardcoded allowlist (#1906).
+- Close four display-format residuals from the #1902 review: refuse numeric formats
+  whose sections mix `%` or trailing scaling commas, restrict booleans to `General` only
+  (while keeping `General` and `@` for text), require a `0` placeholder in every numeric
+  section's integer part, and require trailing scaling commas to pair with a matching
+  magnitude unit token.
+- Commit a LibreOffice Calc displayed-value oracle fixture
+  (`tests/fixtures/analytics/dfi_workbook_libreoffice_display_oracle.json`) verified in
+  always-run parity tests and against live `soffice --headless` when available.
+- Zero KPI or shipped pipeline impact (`analytics.dfi_workbook` is reached from no
+  pipeline root). HOLD union unchanged: F-5, #1110, v15.6.1.
+
+- **Harden TopFarm layout optimizer (`wind_resource.layout_optimizer`)** —
+  validate simple non-degenerate boundary/exclusion polygons and physical
+  turbine curves, use boundary-aware smart-start candidate grids and
+  spacing-respecting initial-position padding, route non-convex vs convex
+  boundaries accurately, extract SLSQP driver iteration and convergence status,
+  and verify post-optimization boundary, exclusion, and spacing constraints
+  (#1924).
+
+Correct GWTF checkpoint utility import resolution for the existing scripts mypy gate while retaining both direct-script and module entrypoints; narrow malformed receipt data explicitly and return the computed digest as a string. No type suppression or gate changes. (#1945)
+
+Restore byte-identical Codex and Claude steward instructions, cite the recorded #1270 owner decision, and retain every active predecessor rule identity with deletion, deactivation and duplication negative controls while permitting additions. (#1945)
+
+Guard operative checkpoint instructions and canonical rule clauses against hidden, negated or relocated text; preserve exact CI type-check commands and existing failure settings, including the advisory FX step. (#1945)
+
+Resolve verifier Git commands through the system executable, disable Git replacement objects, pin the exact remote-tracking ref and refuse additional environment overrides. Exercise real replacement and ambiguous ref negative controls. (#1945)
+
+Control Python import paths and executable lookup for readiness and ordinary commit children; refuse shell, loader and cache overrides and symlinked installed hooks. Exercise a real ordinary commit with hostile imports and an actual failing hook. (#1945)
+
+Exercise a real checkpoint lifecycle through the external pinned verifier closure, including hostile candidate imports and substitution refusal after checkpoint. Require independently reviewed launcher and manifest custody before operational reliance; direct candidate invocations are diagnostics. (#1945)
+
+Bind actual execution sidecar digests to anchored journal records under an explicit observed-execution contract. Require exact prior tip, worktree, observation, time bounds and absence of authentication claims; reject missing, altered or inconsistent sidecars and log collisions. Retain older diagnostic compatibility; independent custody remains essential. (#1945)
+
+Reject duplicate keys, excessive JSON nesting and size, nonfinite values and non-UTF-8 in operational checkpoint, readiness, recovery and incident evidence. Detect intent-to-add index entries using explicit Git index views without rejecting genuinely staged empty files. (#1945)
+
+Require a versioned candidate-bound checkpoint journal, explicit typed-scope plan and check metadata, actual readiness and staged-object evidence, and a trusted externally retained tip. Reconcile committed Git object IDs, modes and contents before recording and again when verifying a checkpoint. Historical v1 records remain inspectable as claims only. No journal authenticates execution or grants approval. (#1945)
+
+Bind readiness to the initial index identity and candidate Git file modes; reject pre-staged or partially staged input, compare actual staged stage-zero blob contents and modes read-only, and invoke configured pre-commit with isolated Python module resolution. This is a local comparison, not writer authority, post-commit verification or approval. (#1945)
+
+Recompute recovery identity, scope and preserved working/index bytes against the exact revoked lease and actual Git state. Minimize observations to aggregate state digests and authorized scope; refuse malformed or special evidence objects, and expose read-only assessment without granting takeover authority. Residual ignored-path and concurrent-observation limits remain. (#1945)
+
+Bind incident drift to a supplied pre-operation baseline digest, reconcile unknown reporting and missing execution evidence, and return nonzero for held/incomplete execution even after receipt persistence. Reject malformed or special CLI inputs with bounded diagnostics and retain authority boundaries. (#1945)
+
+Replace frozen rule-count checks with required active identity and duplicate checks, and strengthen policy fences with scoped full normative clauses and hostile context controls. Record #1270 and #1262 predecessor boundaries without claiming closure or changing branch retirement authority. (#1945)
+
+- Canonical CFADS completeness and fixed-debt covenant qualification (#1991, part of #924):
+  - `analytics/mc/fixed_debt_coverage.py`: `fixed_debt_coverage_by_row` now enforces a fail-closed
+    completeness check. Required covenant rows are determined strictly from committed base debt
+    service (`svc > 0`), including allocated bridge debt service. The evaluator fails closed
+    (returns `[]`) on any missing, duplicate, or nonfinite required row, or malformed committed
+    schedule (bad period/row indices, non-contiguous operating rows, unmapped positive service,
+    or invalid bridge/construction alignment). Zero-service rows require no trial CFADS.
+  - `analytics/mc/engine.py`: Fixed-debt stress percentiles and breach probability are calculated
+    strictly when every trial produces complete covenant coverage (`len(fixed_dscr_vals) == n and n > 0`),
+    eliminating partial-sample survivor bias. Permissive runs with incomplete trials record
+    `fixed_debt_stress = {"status": "unavailable", "reason": ..., "n": ..., "n_requested": ...}` while
+    preserving unrelated valid metrics.
+  - `analytics/finance/p90_recomputed_downside.py`: Recomputed P90 downside requires complete covenant
+    coverage across all evaluated views (`ratio_rows`, `down_rows`, `own_rows_cov`, and `sizing_rows`
+    if present), failing closed with `status: "unavailable"` upon any missing covenant row.
+  - `docs/finance/f5_exit_evidence_1893.json`: Refreshed source-file SHA-256 digest pin for `analytics/finance/p90_recomputed_downside.py` (`a3d5cb234890849dbb8b3363eb7b8eb0f8eb184fa3c67f20631eb8253f192d19`), with 100% bit-for-bit invariance verified across Gates 1–6 (`HOLD_UNION` unchanged: `F-5, #1110, v15.6.1`).
+  - Financial impact & DOC-02 Option B rationale: Zero baseline KPI movement (0.00% across all committed scenarios; all 48 runnable scenarios produce identical DSCR, IRR, and NPV metrics); pure fail-closed defensive completeness guard per #1826 Option B / #1951 precedent; `VERSION` remains `15.37.0`.
+
+Morris screening checks whole-trajectory nonfinite coverage before finite-output flatness, distinguishes entirely undefined metrics from finite constants, and preserves coverage when the usable finite residue is flat. Per-metric `coverage` counts are additive; existing conditional `masked` disclosures and finite influence calculations remain.
+
+The existing global-sensitivity CLI adds Morris status, reason and row/trajectory coverage columns to its CSV and table output. Unavailable compatibility placeholders export as missing influence cells, and the stderr headline discloses unavailable rankings and coverage. Finite numerical results and finance KPIs are unchanged. This output schema correction changes no scenario, source admission, covenant, release or reliance authority. Part of #1991 and #924; independent review and owner gates remain.
+
+Distinguish retained versus analyzed trajectories, refuse non-finite estimates or fewer than two complete trajectories, and suppress unavailable rankings in CSV and reports.
+
+Bind `docs/research/envision14_wariyapola_2026_11_24/tools/reproduce_wind_screening.py` `_load_curve()` and `execute()` to a single immutable byte snapshot verified against an independently supplied 64-hex SHA-256 digest before resource/layout reads, refusing missing, malformed, or substituted curves with synthetic regression tests in `tests/lint/test_wind_curve_digest_2004.py` (`#2004`). No actual OEM inputs, site results, or canonical KPIs changed.
+
+Integrate the sibling bound-PDF structural profile (`verify_bound_generated_pdf`) on a single immutable byte snapshot and add strict PNG chunk framing, CRC-32, allowlisted chunk/metadata, trailing-byte, and bounded zlib scanline screening in `docs/research/envision14_wariyapola_2026_11_24/tools/verify_public_package.py`, with positive and hostile regression tests in `tests/lint/test_site_verifier_bound_pdf_png_2005.py` (`#2005`). No site report/figure bytes or canonical KPIs changed.
+
+Replace the `assert grid["study_enabled"] is False` statement in `docs/research/envision14_wariyapola_2026_11_24/tools/reproduce_grid_screening.py` with an explicit fail-closed `ValueError` guard that holds under both normal and optimized (`python -O`) execution, covered by synthetic YAML and `python -O` subprocess regression tests in `tests/lint/test_grid_baseline_guard_2006.py` (`#2006`). No site inputs, outputs, or canonical KPIs changed.
+
+Separate hybrid POC active-power (MW) reference base from apparent-power (MVA) SCR denominator in `analytics/grid/hybrid/poc_aggregation.py` and `analytics/contracts_v14.py`, enforcing converter MVA circle capping (`sqrt(S^2 - P^2)`), SoH-degraded BESS active-power feasibility, and refusal of mixed explicit/missing `rated_mw` fleets while preserving legacy MVA=MW compatibility with explicit basis disclosure (`#2027`, CAMP-01). No canonical finance KPI changes.
+
+- **Reports (`CAMP-02`)**: replaced unevidenced historical project narrative defaults in `config/report_defaults.yaml`, `app/reports/report_config.py`, `app/reports/report_model.py`, and `app/reports/templates/report.html.j2` with manifest-bound, evidence-checked methodology, risk-register, and resource-limitation narratives so unseen synthetic scenarios omit unsupported ERA5/Weibull, DSCR-sculpted, EPC/AACE, curtailment, and tax-regime claims while evidenced historical scenarios preserve their provenance and mismatched manifests fail closed (`#2028`).
+
+- **Reports (`CAMP-06`)**: separated report assembly provenance (`assembly_id`, `assembled_at`, `assembler_version`, `assembly_method`, `is_replay`, `input_artifact_digests`) from immutable computational run identity (`run_id`, `computed_at`, `config_sha256`, `scenario_variant`, `model_version`, `source_digest`) in `app/reports/assembly_provenance.py`, wired optional fail-closed binding into `app/reports/report_model.py` and `app/reports/templates/report.html.j2`, and added HTML/PDF/workbook surface-alignment verification and regression tests (`#2029`).
+
+Restore the live F5 financial evidence pack reproduction test to the ordinary WHALE preview after the exact-head hosted comparison established its indispensable coverage contribution. Consolidate two identical live SECDEP-01 assertions into one without changing the audit, canonical security recipes, or any negative control.
+
+Reuse immutable YAML-to-JSON jurisdiction-pack parsing by exact file content, while reading and validating every current pack and preserving registered identity checks and independent P90 financial rebuilds. Bound the conversion cache to 32 entries and add fresh-content, validation, identity, eviction, and numerical regression controls.
+
+Repair WHALE preview Makefile collection integration without changing SECDEP-01 and use an explicit comparison-report destination for the CI evidence utility. Require exact-head CI policy preflight before allocating comparative shards.
+
+Distinguish REVIEW-01 draft deferral from documentation-only CI skips, without changing required test selection or the 95% coverage floor.
+
+- **Two STEWARD tests no longer fail by chance** (#2041): each test worker of `tests/lint/test_steward_dispatch_role_c.py` has its own conversation id, so one worker's fake command line tool no longer makes another worker's recipient look busy; and the shutdown test in `tests/lint/test_steward_persist.py` waits for the collector's `ready` line before it opens the journal. Every test and every check stays.
+
+Reject internally rehashed annual shared-BESS operating receipts with unmet dispatch instructions, invalid physical rows or inconsistent interval-local energy balances before financial admission. Preserve the existing hourly synthetic settlement and allocation contract; authored dispatch bounds and authenticated entitlement remain separate prerequisites.
+
+Reject non-hourly dispatch at the hourly shared BESS settlement boundary before simulation or financial allocation; retain quarter-hour physical dispatch support and existing hourly settlement receipts.
+
+- Hardened `finance/trade_finance.py` synthetic quote custody and date-type bounds: enforced `O_NOFOLLOW` regular-file and 64 KiB size limits on `load_synthetic_quote`, rejected duplicate JSON keys and non-finite JSON constants (`NaN`/`Infinity`), required strict `YYYY-MM-DD` ISO dates and non-empty party labels after `HYPOTHETICAL:`, and rejected `datetime` subclasses on `SyntheticQuote` dates and `evaluate_synthetic_quote(..., as_of=...)` (#2060).
+
+Require the released netCDF4 source declaration correction for NumPy ndarray
+size checks, retaining the existing NumPy and PyWake versions. Add fresh-process
+warning-strict imports and compressed NetCDF round trips across netCDF4, h5py
+and xarray, with Ubuntu/macOS Python 3.12 qualification. This dependency draft
+does not authorize shared-runtime modification, project execution or HOLD exit.
+
+- Refuse CRC-correct PNGs with invalid row filter bytes or unsupported IHDR bit-depth/color modes and reject unavailable PDF metadata explicitly before admitting source-safe Envision report artifacts (#2131).
+
+- Refuse coercible noninteger Envision private OCR page identifiers before PDF inspection, and add source-independent generated 292-page coverage/untargeted-change regression tests (#2133). Include the strict selection and synthetic PDF QC controls in the standard CI test collection.
+
+Reject Boolean, string-coerced and nonfinite report covenant thresholds at the validated presentation-config boundary while preserving finite numeric inputs and existing policy values.
+
+Reject coerced feasibility-binding evidence/HOLD/enforcement flags and nonfinite, nonnumeric or temporal KPI parity inputs; preserve tolerance sign before float conversion and verify referenced immutable payload snapshots when a byte map is supplied, preserving valid and metadata-only behavior without changing calculations or release authority.
+
+Refuse raw Monte Carlo export vectors that disagree with the declared v1 effective population, preserving aligned null placeholders and legacy export behavior.
+
+Align MC tail diagnostics with ranked-worst IRR populations; use exact equal-tail binomial rank inversion under a continuous-IID reference, expose raw lower and upper tails and mean coverage, disclose conditional breach intervals separately from empirical all-trial bounds, and reject invalid confidence inputs.
+
+Reject fabricated or contradictory Monte Carlo populations at lender-report ingress, bind declared counters to trial vectors, and reject malformed or multidimensional trial observations without changing financial calculations. Validate legacy fallback trial storage alongside primary vectors and bind positive legacy iteration claims to available vectors. Bind canonical capital-risk reports to a versioned SHA-256 identity of their validated ordered trial content, with a shared consumer verification guard.
+
+- **Reports (`CAMP-06`)** verify assembly provenance (`#2161`). A pass establishes only that the supplied embedded payload (HTML JSON or PDF attachment) and workbook mapping, including declared artifact digests, agree with the expected record. The visible table and PDF page text are not verified.
+
+Prevent failed capital-risk report producer callbacks from leaking provisional Monte Carlo results into lender reporting and emitter receipts.
+
+Emit explicit `invocation_config_sha256` alongside backward-compatible `config_sha256` in `EmitterRunReceipt.as_dict()`, and update `scripts/verify_native_artifact_receipt.py` to accept `invocation_config_sha256` and fail closed when both keys disagree (#2170).
+
+Reject dated settlement FX fractions that overflow or round to zero at the floating-point boundary, preserving exact rational quotes and existing allocation policy.
+
+TRANSCRIPT-INGEST T02d (#2208): the snapshot builder now refuses a pull request whose `base` or `base.repo` is null or not an object with a `ValueError`, instead of skipping the repository check or raising `AttributeError`.
+
+Bind opted-in paired native capital-risk HTML and executive MC workbook to the existing producer and pair receipts; preserve non-paired paths and authoritative RiskConfig.
+
+Contain optional VIS-01 policy validation failures in the actual lender emitter while preserving explicit refusal and off precedence.
+
+Re-admit exact canonical realized population rows before coercion at R05/R10 boundaries; reject malformed committed mode and overflowing scalar admission.
+
+Reconcile R04 holdout receipt counts, schedule binding and confidence bound before reporting; preserve valid outputs and declared-IID limitation.
+
+Verify integrated receipt and nested paired/native digest and shared cohort identity before cross-emitter annexure output.
+
+Correct opt-in standalone BESS landed CAPEX to count a duty-classified warranty invoice once. Synthetic equipment USD 1,000,000 plus warranty USD 200,000 and 10% duty yields USD 1,320,000 (previously USD 1,520,000), or LKR 396,000,000 at 300 LKR/USD. The USD 200,000 reduction in time-zero cost increases same-series USD NPV by USD 200,000; IRR is recomputed from the corrected series. Non-dutiable warranties and default-off paths retain their prior treatment. No duty eligibility, project inputs or reliance approved.
+
+- **Structural balloon covenant (#2235):** use the debt-resolution engine's existing USD 1 materiality boundary before testing the authored percentage ceiling. Synthetic USD 0.50 and USD 1 residuals no longer breach a zero cap; USD 1.01 on USD 100 IDC-inclusive principal still breaches a 1% cap, even when later swept. Structural balance, ratio, funding and resolution are unchanged; no actual-project KPI rebaseline is asserted.
+
+- Reject duplicate grid identities and missing or non-native interpolation sources before GIS export fetches cells or writes artifacts. Preserve valid native/interpolated exports, default coarse source and manifest upserts. This is configuration preflight, not a guarantee of atomic writes after preflight.
+
+Hardened `wind_resource/era5_grid.py` with WGS84 geographic footprint bounds validation (`validate_wgs84_bounds`), strict `GridSpec` parameter checks, non-finite/bool rejection in `assemble_grids` and `spatial_representativeness`, and shape/finiteness validation on coarse input arrays in `downscale_bilinear` (#2248).
+
+- Reject ERA5 downscale grids extending beyond their native source footprint before GIS acquisition or writes; explicitly disclose the existing within-footprint linear edge extension policy.
+
+The GIS export now refuses a projected or unknown `gis.crs` before it builds an ERA5 provider, fetches a cell or writes a file (#2248 increment A). Its grids, bounds and resolution are geographic degrees, so labelling them with a projected CRS wrote rasters whose bounds were in the wrong units. `EPSG:4326` (the default) is still accepted, and the standalone GeoTIFF writer still takes projected bounds. No finance or KPI path changes.
+
+- GIS export (#2248 increment C): native ERA5 cell results are now checked against the requested grid before anything is assembled or written. `order_cell_results` in `wind_resource/era5_grid.py` refuses missing, extra, duplicate, non-finite or misplaced cells (for example latitude and longitude swapped) and returns the rest in the documented north-to-south, west-to-east order, so a provider that returns the right cells in another order still writes the correct rasters. `run_gis_export` validates every native grid before the first raster or manifest write. `assemble_grids` is unchanged. No finance or KPI path changes.
+
+- Distinguish injected GIS providers from declared ERA5 requests; bind ordered source populations, output variables, raster readback and artifact digests without claiming authenticated source origin. Refuse output path aliases before acquisition and recheck the complete new artifact population before manifest publication; raster writes remain nontransactional.
+
+- Accept breakdown-derived CAPEX without a duplicate flat total in strict preflight by delegating to the canonical pre-levy resolver; reject malformed monetary lines and inconsistent fixed totals while retaining the existing QRA and price-basis contracts.
+
+Use stable Role GEO for restricted STEWARD routing instead of a workspace display name; retain historical messages and existing authority boundaries.
+
+Fail closed on unqualified Role C recipients; bind synthetic wake qualification to exact CLI identity, sequence-range deduplication, external custody, verified acknowledgement and ambiguous-replay refusal.
+
+- IRR/NPV kernel (#2313): on long series the discount factor left the float range and the kernel gave wrong answers or crashed. Near -100% it underflowed, so `approx_project_irr` reported -99% (from about 163 periods) and `irr` crashed on a series with no root. At high rates it overflowed, so `npv`, `irr` and `approx_project_irr` crashed or returned the bracket cap. Each discounted term now saturates to a signed infinity or zero instead of raising. `irr`, `xirr` and `approx_project_irr` now find the lowest rate where the NPV is representable by bisection, never past their upper bound. `xirr` no longer accepts a bound where every term is tiny as a root. Long horizons match a closed-form annuity oracle. Every value the kernel returned before for a representable series is unchanged, and committed scenarios (about 20 to 30 annual periods) are untouched, so no KPI moves.
+
+- WACC (build-up and CAPM) now reads the scenario tax rate through the cash-flow engine's resolver when neither `wacc.tax_rate` nor a jurisdiction pack sets it (#2331). Before, `tax.corporate_rate` was ignored (build-up WACC silently used 0% tax), `tax.corporate_tax_rate_pct: 1.0` was read as 100%, and `corporate_tax_rate_pct` outranked `corporate_tax_rate`, so a WACC that drives the discount rate could price NPV on a different tax rate from the cash flows.
+
+Embed canonical assembly provenance in the single DBPL PDF render. Refuse withheld fingerprints and unexpected embedded files, preflight the verifier, and publish verified HTML/PDF with security metadata checks and original-inode recovery after a failed or interrupted rename (#2336).
+
+Isolate the registry CLI refusal test so its process-wide umask cannot alter subsequent permission-sensitive tests.
+
+Added subprocess process-umask isolation regression tests (`tests/lint/test_steward_registry_umask_2340.py`) verifying that `scripts.steward_registry` CLI `build`, `search`, `verify`, `exact`, and refusal paths never mutate the parent pytest process's `os.umask` while enforcing owner-only (`0o077`) permissions on created SQLite artifacts (#2340).
+
+The STEWARD watchdog alert now asks before acting. It shows a Dismiss (default) or Bring ChatGPT forward dialog that expires after 60 seconds, instead of a banner that opened Script Editor when clicked. It opens the installed ChatGPT app only on that choice, checks it came to the front, and records the real outcome (`dismissed`, `expired`, `opened`, `open_unverified`, `open_failed` or `failed`) rather than `submitted`.
+
+- Tests that failed only in cloud sessions now pass there: the GWTF checkpoint, receipt, workflow, interruption-recovery and legacy-reconciliation tests clear host-injected `GIT_CONFIG_*` proxy settings first (`clean_host_git_config`), which the scripts rightly refuse, and the DFI LibreOffice display oracle treats the `?` placeholder's figure-space padding (LibreOffice 26.8) and plain-space padding (24.2) as the same blank. No production code changes.
+
+- The STEWARD collector's settings accept a lasting link for the GitHub tool, such as
+  `/opt/homebrew/bin/gh` (#2541). An upgrade of the tool no longer stops the collector.
+
+Notices, error messages, report captions and hold lists no longer call the `F-5` hold active; the owner lifted it on 2026-12-21 (#2541). They now take the active holds from `HOLD_UNION` in `analytics/run_identity.py` (`#1110`, `v15.6.1`), or state the limit without naming a hold. Every "not for lender reliance" limit stays, including the ones on monthly and quarterly coverage figures, and no figure changes. A new check fails when a live text calls a lifted hold active.
+
+- The opt-in feasibility annexures (`emit_feasibility_annexures`) now produce their content. Since #2649 a pipeline run had no way to pass them inputs, so 11 of the 14 could only be skipped, and those that did compute a result recorded only its type name. Inputs are now declared in the scenario YAML under `feasibility_annexure_inputs`, each with an evidence tier that is shown on the output. Every annexure writes its full result, a refusal is recorded as `refused`, a selected annexure without inputs stops the emitter, and `verify_feasibility_annexures_on_disk` re-hashes every file. The bundle schema is now `dutchbay.feasibility_annexures_bundle.v2`. The emitter stays off by default and no KPI changes (#2541).
+
+- INTAKE-01 (`scripts/ci/check_pr_intake.py`) now accepts work items recorded on tracker #2541 as well as #1353 (#2541). #1353 reached GitHub's 2,500-comment limit on 16 Dec 2026, so new work items could no longer be recorded and every new PR would have failed intake. Items already recorded on #1353 keep passing, and a bare tracker number is still refused. The PR template points to #2541.
+
+- The LLCR covenant is now read where every lender scenario declares it, `monte_carlo.min_llcr_covenant` (owner ruling, 18 Dec 2026); `constraints.min_llcr_covenant` is still accepted, and the two must agree. Capital-risk LLCR breach probabilities were previously measured against a 1.0 floor because nothing read the declared 1.25x; they now use the declared covenant and fail closed when a scenario declares none. The capital-structure search also screens on the declared LLCR covenant. VERSION 15.37.7.
+
+- `docs/MODULE_COVERAGE_MAP.md` heading restored (a stray `wrote …` line had replaced it).
+
+STEWARD backup retention (`scripts/steward_recovery/backup.py`) now verifies each snapshot before removal against the tracker scope its manifest recorded, which must be at least three trackers inside the configured set. After adding #2541, snapshots taken with three trackers were rejected on every run ("tracker scope mismatch"), so the backup reported DEGRADED and old snapshots were never pruned.
+
+STEWARD backup and recovery (`scripts/steward_recovery`) now accept three or more distinct `tracker_ids`. Since #2557 the collector anchors four trackers (#1353, #1713, #1714, #2541), and the old exactly-three rule meant no configuration could verify a current journal backup. A journal whose anchored trackers differ from the configured set is still refused.
+
+Constrain the lender-report yield reconciliation table to its page content width, allowing long evidence source paths to wrap while preserving all numeric columns. Add a PDF regression with a synthetic long evidence path.
+
+Keep role acknowledgement backlogs in actionable role-specific watchdog status; remove generic ChatGPT foreground dialog and restrict desktop alerts to specific service-health failures.
+
+Render explicitly authorized public successor tracker IDs into CAMP historical source sync and fail closed on journal lineage, census or identity mismatch; preserve semantic review and restricted-source boundaries.
+
+STEWARD and CAMP tooling now also reads successor tracker #2541 (dispatch, tracker watch, persist collector, registry, ops connect, delivery, CAMP gateway and supervisor). #1353 reached GitHub's 2,500-comment cap on 16 Dec 2026, so new tracker comments were invisible to these tools. The CAMP publication census keeps #1353, #1713 and #1714 mandatory and reports #2541 when the runtime supplies it.
+
+STEWARD backup, watchdog and semantic ingest no longer stop when macOS gives their disk a new
+device number at restart. They accept it only if the inode and the permanent volume UUID still
+match (#2541). Backup and watchdog need the new optional `journal_volume_uuid` setting.
+Governance tooling only; no model output changes.
+
+`scripts/steward_dispositions.py` stops before its first write if the journal, the register and
+the search index share a file name, because one backup would replace another (#2670). Governance
+tooling only; no model output changes.
+
+- The clean-room recovery evidence guard (#1158) no longer reports `checkpoint_recovery_verified=True` for submissions that a caller only declares (#2679). Each of the four categories now needs a registered record in this repository whose bytes match the declared SHA-256 and which states the same reviewer, commit, artifact root and locator. No such record exists today, so the check stays unverified. No HOLD, gate or model output changes. An assessment that lifts a HOLD, or whose counts and open questions disagree with its evidence, is refused. A record field that the format reserves, such as `outcome`, can no longer be claimed as a fact.
+
+- The portable-manifest attestation guard (#1159) no longer accepts evidence that a caller only declares (#2679). An attestation now counts only when its record is a file in this repository, its bytes match the declared SHA-256, and the committed register `config/qualification/audit_evidence_admissions.yaml` lists it. The reliance check repeats the full check for the same run, so a relabelled or hand-built result is refused. The register is empty, so `canonical_finance_eligible` stays `False`. The shared check is `analytics.audit_evidence_admission`; the result schema is `v2`. No HOLD, gate or model output changes.
+
+- The P01 completion guard (#1160) no longer returns `complete` for placeholder hashes and caller flags (#2679). Each of the four evidence items now needs a registered record in this repository whose bytes match and which states the same facts as the candidate. A receipt built by hand that claims evidence is refused, so the readiness summary's open-gate count cannot fall without registered evidence. No HOLD, gate or model output changes. A result that lifts a HOLD, or whose counts and open questions disagree with its evidence, is refused.
+
+- The P02 adjudication guard (#1161) no longer accepts invented finding IDs or declared closures (#2679). The findings must be exactly those in the committed audit register, and a finding counts as closed only when a registered independent result states these exact rows. The receipt digest now covers every row, so two different sets can no longer share one digest; its schema is `audit.p02-adjudication-guard.v2`. No finding, HOLD, gate or model output changes. A result that lifts a HOLD, or whose counts and open questions disagree with its evidence, is refused.
+
+- The P03 claim and retained-object guard (#1162) no longer accepts invented claim IDs, a typed object count or lowered totals (#2679). Claims and objects must match the committed review plan, and none counts as verified without a registered independent result that states this exact submission. The settings `expected_claim_count`, `expected_retained_object_count` and `retained_object_count` are removed; `retained_objects` replaces the count. The decision now carries a digest of the whole submission. The guard stays off by default, and no HOLD, gate or model output changes. A result that lifts a HOLD, or whose counts and open questions disagree with its evidence, is refused.
+
+- The clean-room adoption guard (#2402) no longer sets `adoption_authorized=True` for four references that a caller only declares (#2679). Each item now needs a registered record in this repository whose bytes match the declared SHA-256. A receipt built by hand that claims evidence is refused, so the readiness summary's open-gate count cannot fall without registered evidence. No HOLD, gate or model output changes. A result that lifts a HOLD, or whose counts and open questions disagree with its evidence, is refused.
+
+- Audit evidence that states a blank fact is refused (#2679). The clean-room adoption guard (#2402) says that nothing counts while its commit is empty, but four registered records that also stated an empty commit would have set `adoption_authorized=True`. The shared check behind the six audit guards now refuses a blank claim, and a result cannot carry one. The register is empty, so no result, HOLD or gate changes.
+
+- **Outside callers can no longer switch scenario validation off (#2680).** `POST /run-pipeline`
+  accepted `validation_mode: off`. With it, the lender case with its currency depreciation
+  removed returned a project IRR of 6.2% instead of being refused. The endpoint and
+  `app/services/pipeline_service.py` now accept only `strict` and say so in the refusal.
+  The endpoint also returns the field errors of a scenario that fails validation, which it
+  used to leave in the server logs. `scripts/export_to_excel.py` ran with validation off and
+  now runs `strict`. `analytics.evaluate_scenario.evaluate_with_overrides` and the technology
+  comparison report no longer have a weaker mode. Requests that
+  leave the field out, or send `strict`, are unchanged. `docs/ARCHITECTURE.md` lists the
+  remaining internal uses. No model output changes.
+
+- **A swept field now changes the calculation or is refused with the reason (#2690).** The
+  interaction grid overrode `project.capacity_factor` alone. In the five scenarios that declare a
+  grid, the headline battery step then put back the wind block's value, so the grid showed no
+  effect for the capacity factor. The grid now moves the technologies' own capacity factors with
+  it, as the tornado, the Monte Carlo and the global sensitivity analysis already did. For the
+  Blue Whale wind scenario, 0.44 gives a project IRR of 12.58% against the base 14.36%. An
+  override of the project value alone is refused, and so is a scenario with a headline battery
+  whose two capacity factors differ. A sweep that moves no figure at all, or that covers one
+  value only (a percentage range around zero), is reported as not computed instead of as zero
+  effect. The web analysis job for the Morris method now moves the technologies too. Headline
+  results do not change.
+
+- **The statements check no longer fails when the debt reserve is funded at close (#2691).**
+  `verify_three_statement_waterfall_tieout` took the opening cash as zero unless the caller gave
+  it, so a reserve paid in at close was counted twice in year 1. The three statements were right.
+  The check now reads the opening cash from the statements, and refuses a given figure that
+  disagrees with them. No model result changes. Tested for every way of funding the reserve on
+  four scenarios from three projects.
+
+The grid screening report now names each assumed input of the reactive load-flow (transformer and collector impedances, voltage window) with its value and the scenario key that replaces it (#2697). A scenario that declares them all gets no such sentence. No figure changes.
+
+- **The Excel export shows the engine's debt figures** (#2697): `scripts/export_to_excel.py` read yearly fields that no longer exist, so every project got zero debt service and principal, an empty DSCR and a "PASS" each year against a fixed 1.30. It now shows the engine's own service, interest, principal and DSCR, judges them against the scenario's own `target_dscr`, and stops when a figure is missing. The pipeline's covenant check has no assumed 1.30 either: a project with its loan terms in the short `financing` or `debt` block was judged against 1.30 whatever it stated, and is now judged on its own target. `scripts/run_full_pipeline_sprint12.py`, which reported invented results for any scenario, is removed, and the scenario generator proposes no project figures. No committed result changes.
+
+- Three more numbers that stood in for a stated term are gone from the code (#2697). An equity NPV asked for without a rate is no longer discounted at 10%: there is none. `ScenarioAnalytics` built directly without a rate no longer uses 10%: it takes each scenario's own `returns.project_discount_rate`, and a scenario that states none fails and says why. The batch command still takes its rate, 12%, from `conf/run_scenario_analytics_v14.yaml`. The DSCR of 1.20 below which the batch workbook marks a year is now `dscr_warning_threshold` in the same file. No committed result changes.
+
+- A scenario that states no DSCR covenant is no longer tested against 1.30, a number that stood in the code (#2697). Monte Carlo keeps the DSCR distribution and counts no breach, the lender-risk table leaves the breach row out, the what-if section says that it did not run, and a refinanced balloon asks for the covenant. Every committed scenario with a financing block states its own, so no result changes.
+
+The prudential discount rate uses the spread that the scenario states. A `wacc` block without `prudential_spread_bps` had 100 basis points added without a word; it is now refused and told which field to state (0 for none). Every committed scenario with a `wacc` block states the spread, so no result changes (#2697).
+
+The P90 yield over the project life averages over the life that the scenario states, for wind and for solar, instead of 20 years for every project. A scenario that states no life is refused by name. The debt sizing (target DSCRs, gearing cap, rate) and the capital-risk layer (DSCR covenant) no longer carry figures of their own: the caller states them. No committed result changes (#2697).
+
+- **The dashboard's sensitivity table starts from the entered scenario** (#2698): it opened
+  with DutchBay's tariff, capacity factor and exchange rate for every project. It now shows
+  the scenario's own value for each standard driver, with the ranges that the sensitivity
+  engine applies. A driver that the scenario does not have is left out.
+
+- A construction-only scenario can now state its kind with `scenario_kind: epc_only` and
+  carry registers and profiles beside its `epc` block (#2698). Before this, any extra block,
+  such as `governance_profile`, sent it to the operating pipeline, which refused it for
+  missing operating inputs. The result lists the blocks it did not evaluate. A scenario that
+  states this kind and also declares an operating block is refused with the reason. No
+  committed scenario's figures change.
+
+- **The grid report tests each project against its own ride-through limits** (#2698): the
+  screen read Envision's equipment data from a test file for every project, and printed the
+  evidence of two battery tenders in every report. The limits now come from the scenario
+  (`grid.ride_through`, then `grid.gridcode`), and what it leaves out comes from a labelled
+  generic placeholder in `config/grid/ride_through_placeholder.yaml`. Tender evidence is
+  printed only for a scenario that names that tender in `grid.tender_reference`. For a
+  project that declares no equipment data, the dip limit moves from 0.89 to 0.90 pu and the
+  swell gain from 1.9 to 0. Advisory report only; no financial figure changes.
+
+The Mullikulam scenario names its own wind data source instead of DutchBay's, and no longer carries the DutchBay lender case's tariff in USD, EUR and CNY, which nothing read (#2698). A new check compares every scenario's wind data source with the point that source was fetched for. No result changes.
+
+The bankability pack no longer lists DutchBay's site gates for other projects. A scenario gets the governance profile that it names, else the one that claims its project name, else the new profile `any_project`. That profile keeps the same holds, notice and platform gates and asks for the site evidence that any project needs. The pack refuses a profile without the programme's holds. DutchBay scenarios keep their fifteen gates. No hold, release flag or financial figure changes. Part of #2698.
+
+- Clearer results for every scenario (#2698). The before-and-after grid case says that it does
+  not cover the sales of a battery paid for energy (#1078). The accounting list leaves out rates
+  that are switched off and a single tax life that the results do not use (#2052). A wrong
+  battery contract name now stops the run at the start (#2062). No figure changes.
+
+The lender report's risk register now follows each scenario instead of printing DutchBay's for every project (#2698). The rows state the scenario's own tariff basis and the currency of its debt, and a risk that does not apply (resource risk for storage alone, refinancing without a balloon or debt) is listed with the reason. A scenario can declare its own `risk_register`, and the report says which register it prints. The DutchBay lender case keeps the same rows, and no severity or figure changes.
+
+- `wind_auto_orchestrate=true` now gives the wind assessment the scenario file, so it runs for
+  any project whose scenario states its site, turbine, losses and tariff (#2698). It used to
+  pass the project's postal address, which the assessment cannot run on. A refusal now shows
+  the assessment's own reason. The wind command now logs to
+  standard error, so its result can be read, and a refusal gives its reason alone.
+
+- **A wind job on the web now changes the wind plant's own figures, in every scenario that has
+  one (#2698).** The job wrote its capacity and capacity factor to the project only. In the five
+  scenarios with wind and a headline battery the calculation used the wind block instead, so the
+  job gave the same result whatever the wind. In the three wind and solar hybrids every job
+  failed. The job now writes the wind block and restates the project figures as the total of the
+  generating plants. A scenario with no wind plant, or with several, is refused with the reason.
+  No committed result changes.
+
+- **The 15-turbine feeder placeholder solves at 50 Hz (#2761).** The solver worked at its own
+  60 Hz, where the 50 Hz source is dead, so every voltage was zero. The feeder now states its
+  frequency, the solver's own setting is put back after every study, and a solve that converges
+  with every voltage at zero is refused. At 50 Hz the made-up 1 km connection cannot carry more
+  than about 79 MW, so generator v2 uses 0.1 km. Voltages are then 0.955 to 1.004 pu. The energy
+  totals and the main financial results do not change. The wiring report now states the voltages
+  that were found.
+
+- Fixed `lender_report.dbpl.evidence_readiness.enabled=true` pipeline crash by constructing an honest default `DbplEvidenceReadinessInput` (all sections `missing`, `not_reviewed`, `ungraded`, internal non-reliance screening, `#1110` / `v15.6.1` HOLDs preserved), attached fail-closed post-emission self-verification hooks (`verify_project_accounting_annexure` and `verify_visual_bundle`), and recorded the `analytics.grid._pandapower_worker` subprocess edge in `scripts/module_coverage_map.py` (`33 -> 30` unreached) (#2871).
+
+- Remediate all P1 and P2 scientific citation hygiene findings catalogued in `#2893` (replacing unverified `DNV GL (2019)` and `IEA Wind (2021)` placeholders, fixing `Bolinger (2017)` title, correcting `NREL (2019)/(2020)` to `Hamilton et al. (2020, LBNL, Joule)` and `Cunden et al. (2020)` volume `205 -> 211`, qualifying `Sheridan et al. (2025)` and `Niayifar & Porté-Agel (2016)` docstrings/docs, backfilling canonical authors/DOIs/scope, updating `docs/SCIENTIFIC_CITATION_INDEX.md`, and adding `LESSON-01` entry `verify-scientific-citations-against-primary-sources.yaml`) (`#2895`; docstrings/comments/docs only, zero executable logic or KPI changes, `VERSION` unchanged).
+
+- Hardened NetCDF ABI ingress, analysis-catalogue filtering, and `LESSON-01` register (#2903): restored `verify_roundtrip=True` as the default on `wind_resource.era5_retrieval._ensure_netcdf_abi_qualified`, attached structured `netcdf_abi_receipt` metadata to `build_hub_height_series` (`df.attrs`) and `run()` results, deferred eager `xarray`/`cdsapi` imports and gated `xr.open_dataset` behind `_ensure_netcdf_abi_qualified()` in `wind_resource/era5_fetcher.py` and `scripts/process_era5_wind_data.py`, enforced canonical catalogue technology-set validation in `scripts/list_analyses.py` (exiting `2` on unknown technologies such as `technology=nuclear`), and recorded 3 `LESSON-01` entries from the 2026-12-26 Grok review (`symlink-ancestor-guards-must-allow-host-volume-mounts`, `keep-production-guard-defaults-fail-closed-across-all-callers`, `gate-evidence-completeness-on-independent-verification`). No KPI changes (KPI-neutral per DOC-02; `VERSION` unchanged).
+
+- Refused missing FX depreciation (`fx.annual_depr` / `fx.annual_depr_pct` / `fx.depr_pct`) and non-finite, boolean, non-positive-spot, or `<= -100%` depreciation values in `finance.cashflow_v14_fx._fx_curve` whenever a parametric start rate is declared unless `allow_flat_fx=True` is passed explicitly, closing the `validation_mode="off"` flat-FX bypass while preserving explicit `annual_depr: 0.0` / `annual_depr_pct: 0.0` declarations (#2906). Zero KPI changes on valid scenarios (KPI-neutral per DOC-02; `VERSION` unchanged).
+
+- Replace the unqualified `"Bankable at the modeled assumptions."` report verdict headline with screening-qualified non-reliance wording validated by `check_no_hold_withdrawal`, default `ReportContext.f5_notice` to `F5_NON_RELIANCE_NOTICE` for standalone report builders, refuse non-strict `validation_mode` runs in `build_report_context`, and stamp `hold_union = HOLD_UNION` with `report_go = False` on `ScenarioResult` and top-level v14 pipeline outputs (#2907).
+
+- Fail closed on missing, non-positive (`<= 0`), non-finite (`NaN`/`±inf`), or boolean (`bool`/`np.bool_`) `fx_rate` across USD conversions in `analytics/three_statement.py`, `finance/monthly_cascade_v14.py`, `finance/cashflow_v14_production.py`, and `analytics/core/metrics.py` (`_derive_cfads_series`), and gate `app/reports/report_model.py`'s three-statement/waterfall assembly on `tie_outs.all_pass` plus `verify_three_statement_waterfall_tieout` against `equity_distribution` (`D-03`, `#2908`).
+
+- Add boolean-only `security_posture` diagnostics to `/health/readiness`, enforce production posture booleans and `Strict-Transport-Security` (`max-age > 0`) on `https://` targets in `scripts/verify_deployment.py` (with explicit `--allow-dev-posture` opt-out for local smoke checks), and block OmegaConf `${...}` interpolation with `resolve=False` in `scripts/run_intake.py` and `scripts/scenario_lifecycle.py` (#2909).
+
+- Aligned `analytics.schema_guard` pre-flight validation with the v14 finance engine (#2910, D-05): accepted `fx.annual_depr` (scalar or per-year decimal list `> -1.0`) or `fx.annual_depr_pct` (with `(0.0, 1.0]` scale-ambiguity and contradictory co-declaration guards, plus explicit `allow_flat_fx=True` unit-test keyword parity), pre-flight-required at least one explicit positive funded debt tranche rate via `finance.debt.terms.resolve_funded_debt_tranche_rates` when `debt_ratio > 0` without `allow_toy_fallback`, and required explicit boolean `tax.interest_deductibility` across operating scenarios (backfilling `interest_deductibility: true` into non-pinned operating scenario YAMLs with zero KPI drift and zero byte-pinned scenario edits).
+
+- Warp mismatched-CRS DEM rasters with `Resampling.bilinear` in `analytics/gis/dem_ingest.py` and categorical land-cover rasters with `Resampling.nearest` in `analytics/gis/landcover_roughness.py`, verify slope GeoTIFF CRS and bounds in `analytics/gis/exclusion_mask.py`, clamp `downscale_bilinear` query coordinates to the coarse cell-centre hull with physical `[0, 1]` CF and non-negative wind bounds in `wind_resource/era5_grid.py`, and record the `LESSON-01` raster-warping lesson (#2911).
+
+Harden ERA5 ingestion and NetCDF qualification across `era5_retrieval`, `era5_fetcher`, `netcdf_import_qualify`, `process_era5_wind_data`, and `inspect_era5`: select the nearest spherical `(lat, lon)` grid cell and assert unique timestamps, confine site/archive paths against traversal/ZipSlip/symlinks and ambiguous multi-`.nc` archives, map calm-hour `±inf` wind-shear singularities to `alpha_default` (`LESSON-01`), and promote NetCDF `RuntimeWarning` ABI diagnostics to fail-closed errors (#2912).
+
+Enforce fail-closed finite/non-negative/non-boolean wind-speed validation, sub-annual partial-series refusal (`allow_partial_year=True` opt-in), strict cached wind CSV schema validation, and fail-closed numeric parsing across `energy_calculator`, `oem_parser`, `wind_pipeline`, `power_curve_sourcing`, and `weibull_fit` (#2913).
+
+- Stop substituting undiscounted `dscr_mean` for missing or invalid `llcr`/`plcr` and stop defaulting absent-waterfall `equity_irr` or uncomputed/failed `project_npv`/`npv` to `0.0` in `analytics.core.metrics.calculate_scenario_kpis`; emit `None` with explicit `kpi_statuses` disclosure (`not_computed` / `undefined`) when unavailable, while preserving genuine computed `0.0` values (#2914, D-09).
+- Clear `kpi_statuses["equity_irr"]` (and drop the mapping when empty) inside `analytics.pipeline_v14_enhanced._update_kpis_with_equity_distribution` so all canonical reference vectors retain their exact key counts and bit-identical SHA-256 digests.
+- Make `ScenarioResult.project_npv`, `analytics.pipeline_v14_enhanced`, `analytics.cost.mc_capex`, `analytics.wacc_sensitivity`, `analytics.fx_sensitivity_real`, `analytics.core.parameter_solvers`, and `analytics.scenario_analytics._export_board_comparison_charts` handle `None` cleanly without `TypeError` or silent `0.0` coercion (#2914).
+
+- Hardened NPV/IRR helper input validation, non-convergence guards, and independent lender NPV/DSCR oracles for D-10 (`#2915`, Grok Packages 16 & 28): `finance.irr.npv`, `finance.irr.xnpv`, `finance.irr.project_npv_from_cfads`, `finance.debt.helpers._npv` (preserving period-1 indexing for LLCR/PLCR), and `analytics.core.returns.calculate_npv` now fail closed with `ValueError` on `rate <= -1.0`, non-finite, boolean (`bool`/`np.bool_`), or non-numeric inputs instead of clamping or returning `0.0`; `project_npv_from_cfads` rejects invalid `capex_total` / `construction_years` and stops swallowing NPV exceptions; `returns.calculate_npv` now evaluates valid negative discount rates in `(-1.0, 0.0)` via `finance.irr.npv`; `_irr_bisect` and `_xirr_bisect` verify root residuals before returning loop-exit midpoints (`None` when unverified); replaced brittle float boundary assertions in `tests/finance/test_debt_dscr_series_unification.py` and `tests/api/test_debt_v14_construction.py` with tolerance checks; updated `scripts/ci/quick_test_set.txt` for renamed tests; and added `tests/finance/test_d10_irr_npv_helpers_and_oracles_2915.py`. No canonical KPI changes (`VERSION` remains `15.39.6`).
+
+- Bound HTMX wizard routes (`/wizard/run`, `/wizard/report.{html,pdf,xlsx}`) and `POST /v1/run-pipeline` through the shared concurrency semaphore and timeout runner, enforce config-sourced physical upper bounds (`num_turbines`, `hub_height_m`) and per-subject active wind/analysis job quotas, add a CWE-307 sliding-window `(ip, username)` failed-login rate limiter (`429` + `Retry-After`) across `/v1/token` and `/login`, and harden `analytics/run_intake_server.py` (`Host`/`Origin` empty-header & `/api/health` guards, sanitized error payloads) plus `flushCurrentStep()` before `download()` (`D-11`, `#2916`).
+
+- Pass explicit `f_hz` (defaulting from `config/grid/screening_defaults.yaml` and rejecting non-finite, boolean, or non-positive frequencies) into `pandapower.create_empty_network` in `analytics/grid/short_circuit.py` and `analytics/grid/reactive_screen.py`, extend `#2761` OpenDSS base-frequency lint in `tests/grid/test_opendss_base_frequency_2761.py` to catch circuits omitting both `DefaultBaseFrequency` and `frequency=`, stamp `bankable=False` / `lender_reliance_granted=False` / `screening_only=True` / `hold_union=HOLD_UNION` on `CommercialBessLpResult`, promote `deep_merge_config` to public on `analytics/evaluation_v14.py` while removing the `visit_FunctionDef` blind spot in `tests/lint/test_contracts_gateway_imports.py`, mark `docs/AUDIT_IMPORT_GATEWAY_PATTERN.md` as historical, add a `LESSON-01` corpus-handling lesson, and add default-run HOLD-payload absence regression tests (`D-12`, `#2917`).
+
+- **Web (`#788`):** Hardened `require_same_origin` in `app/web/auth_cookie.py` to enforce scheme matching (blocking `http://` to `https://` downgrade bypasses), strict RFC 6454 `Origin` syntax (rejecting userinfo, path, query, and fragment), default port normalization (`:80`/`:443`), and malformed `DUTCHBAY_WEB_ALLOWED_ORIGINS` entry rejection.
+
 - Make the legacy bootstrap use the canonical environment resolver and validator, recognizing the configured shared runtime while refusing invalid selections and dependency or import-path drift (#2115).
 
 - Correct the pre-merge netCDF handover context and add an adopted-runtime CAMP successor with live delivery pointers, unresolved gates and preserved authority boundaries (#2114).
@@ -1921,6 +3797,1361 @@ that runs the hook corrects the file to name itself.
   substituted 0.0, which would read as break-even (#782).
 
 ### Added
+- Grid connection data for every scenario (#1075): one YAML package holds the nine items a
+  grid study needs, and the questionnaire asks for them one at a time. An item without data
+  keeps a labelled placeholder sized to the scenario's plant. `feeder_data.run_study=true`
+  solves the study beside the normal results, which do not change and still refuse it. The
+  feeder evidence guard no longer accepts a declared "authenticated by utility" flag: it
+  checks the file, and waits for the evidence review. A scenario that
+  only builds a plant states its size in the new `epc.plant_mw`, which no margin figure uses.
+
+- Add default-off, fail-closed runtime POC feeder & QSTS evidence-submission guard (`analytics.grid.feeder_evidence_guard`) emitting `IntendedDecision` owner questions and enforcing `bankable=False` + `HOLD_UNION` (#1075, #1076, #1078, #2346).
+
+Add opt-in real-feeder QSTS engineering-validation sign-off and telemetry guard (#1076).
+
+- Add default-off, fail-closed runtime Q&A and evidence guard for authenticated AEP/QSTS financial outcomes and finance wiring (``finance/aep_qsts_wiring_guard.py``) (#1078).
+
+- What a grid study's curtailment would do to any scenario's results (#1078): with
+  `grid_curtailment_case.enabled: true` in its YAML, a scenario also gets its energy,
+  revenue, returns, NPV and minimum DSCR before and after the plant's own curtailment, beside
+  its normal results, which do not change. Every figure carries a placeholder label until all
+  feeder data are supplied, and is never accepted for finance. Energy that the grid operator
+  orders held back is paid, so it takes nothing off. The questionnaire asks for the real
+  study, its engineering review and the owner's decision.
+
+- Added default-off runtime P01 clean-room checkpoint-recovery and evidence-submission guard (`app/ops/p01_recovery_evidence_guard.py`) keeping `bankable=False` and `release_status="HOLD"` until all four P01 gates (`Q-P01-01`..`Q-P01-04`) have authenticated, owner-approved runtime evidence (#1158).
+
+- Add default-off, fail-closed runtime P01 portable-manifest and evidence-integrity attestation guard (`app.ops.portable_manifest_attestation_guard`) emitting `IntendedDecision` owner questions and enforcing `bankable=False` + `HOLD_UNION` (#1159).
+
+Add opt-in runtime P01 additive hash-bound completion decision guard (#1160).
+
+Add opt-in P02 111-finding adjudication and evidence-submission guard (#1161).
+
+- Add default-off, fail-closed P03 42-claim / 74-retained-object evidence verification and runtime Q&A guard (``analytics/p03_claim_object_guard.py``) (#1162).
+
+- **test_codex_local_environment split bounded** — track bash `if`/`fi` depth when
+  extracting `existing_branch` and `created_branch` in `setup_venv.sh` so downstream
+  blocks (such as pre-commit hooks) do not leak into `created_branch` (#1265).
+
+- Add direct refusal controls and immutability tests for `FinanceUpdateProposal` in `tests/contracts/test_eya_bridge_refusal_controls.py`, verifying all 17 fields, malformed digest rejection, and post-construction tampering protections across `model_dump()`; complete formal delivery closure of D4 EYA-to-actual gap bridge and default-off finance proposal under Issue #1334 following landing of #1404 and #1511.
+
+- Add bounded D5 climate-risk disclosure contract and standalone Jinja2 template partial in `app/reports/climate_risk_disclosure.py` and `app/reports/templates/climate_risk_disclosure.html.j2`, mapping physical and transition risks to financial transmission channels with strict double-counting guards, explicit missing-analysis disclosure, and statutory non-assurance caveats (#1335).
+
+Add a sub-period coverage view (`finance.subperiod_coverage_v14`, #1395 part c): debt service, coverage CFADS and DSCR per sub-period of a sub-annual grid, beside the annual figures. Scheduled service follows a new `debt_service` event-calendar kind and the bridge period's service lands in year 1; an undeclared one is spread evenly and flagged as assumed, because instalment dates are not yet evidenced (#920), and neither debt kind may be declared as `profile`. Each sub-period DSCR covers its instalment over its calculation period, the cash earned since the previous instalment. A sub-period is an instalment only where the placement gives it weight; the rounding residual closes on the last such sub-period, so no residual becomes a phantom instalment. Each year re-aggregates to the debt engine and reproduces `dscr_by_year`; interest on a balloon carried past maturity is read from the debt result and shown per sub-period but, as in `dscr_by_year`, kept out of the DSCR. The headline min DSCR and debt sizing do not change, no KPI moves, and F-5 bars every sub-period DSCR from a covenant, lender or IC representation.
+
+- Docs (#1395 part (d)): `docs/finance/WITHIN_YEAR_ROWS_ALLOCATED_VERSUS_COMPUTED_1395.md` states, key by key, which within-year rows are allocated from the annual engine, placed on calendar dates, re-derived per sub-period or carried as year-level facts, and how annual tax and the loss carry-forward reach a sub-period. A test reads its table against the code so it cannot drift. No figure changes; F-5 stands.
+
+- The DSRA funding form is a scenario input, and the DSRA basis label comes from the
+  scenario's evidence register (#1399 Part B, slice 1; owner re-scope 2026-12-10 recorded on
+  #2295). Labels only: no committed scenario's figures move.
+  - `Financing_Terms.dsra.funding_form` takes `build_from_cfads` (the default) or
+    `cash_at_close`. The older `dsra.fund_at_close` flag still works; a scenario that sets
+    both must make them agree. `letter_of_credit` is recognised and refused by name until it
+    is modelled.
+  - `debt_result["funding"]` adds `dsra_funding_form`, `dsra_funding_form_source` and
+    `dsra_target_basis_source`.
+  - `dsra_target_basis` and `equity_summary.min_reserve_months_basis` are read from
+    `evidence_register.entries.debt_terms`: `term_sheet_evidenced` only for a `contracted`
+    entry that cites an `evidence_ref`, `<tier>_no_term_sheet` for any other tier of the
+    taxonomy, and `assumption_no_term_sheet` when there is no entry. A malformed register
+    or entry, a tier outside the taxonomy, `measured`, and a `contracted` entry with no
+    `evidence_ref` are refused naming the path.
+  - `dsra` must be a mapping, and `dsra.fund_at_close` must be true or false (a bool, 0/1
+    or a yes/no word). Null or other values are refused instead of being read as false.
+
+- A DSRA can be held as a standby letter of credit (#1399 Part B, slice 1b). Default-off:
+  no committed scenario uses it, so no committed figure moves. VERSION 15.37.4 marks the
+  new covenant-logic path (DOC-02).
+  - `Financing_Terms.dsra.funding_form: letter_of_credit` needs `dsra.lc_fee_pct`, the
+    annual fee on the LC amount as a decimal in [0, 0.2]. It has no default. Setting
+    `lc_fee_pct` under any other form is refused as dead config.
+  - The equity waterfall builds no cash reserve. The LC amount is `min_reserve_months` of
+    each year's debt service. A debt-service shortfall draws the LC after any cash
+    reserve. The fee and then the reimbursement of earlier draws are paid ahead of the
+    balloon and equity. A draw this year's cash cannot reimburse is repaid from cash
+    trapped by a lock-up, then retained cash, before any of that cash is released to
+    equity. A fee the year's cash cannot pay is a sponsor cash call. A draw still
+    unreimbursed at the horizon is repaid from the released cash, and any remainder is a
+    final cash call.
+  - A letter-of-credit DSRA is refused with `balloon_treatment: cash_sweep`, whose sweep
+    is sized on a cash basis that does not carry the LC yet (#1736).
+  - Rows carry `dsra_lc_amount_usd`, `dsra_lc_fee_usd`, `dsra_lc_draw_usd`,
+    `dsra_lc_reimbursed_usd` and `dsra_lc_drawn_balance_usd`, and `equity_summary` carries
+    their totals. Funding publishes `dsra_lc_fee_rate` and
+    `dsra_at_close_basis: none_letter_of_credit`.
+  - The three statements carry the fee as an operating cost and the draws and
+    reimbursements as financing flows. An unreimbursed draw is a liability to the LC bank,
+    shown in the balance sheet's debt line. The #1896 waterfall verifier rolls the same
+    flows, so statements and waterfall still reconcile. Held-financing Monte Carlo returns
+    refuse a letter-of-credit DSRA until they carry these flows, whether the held base or
+    a trial declares it, at any fee including 0%.
+
+- **DSRA top-up and release terms are scenario inputs (#1399 Part B).** `dsra.top_up_years`
+  limits each year's top-up of the cash reserve to an even share of the requirement.
+  `dsra.release` returns spare reserve cash to equity as the requirement falls, or holds it
+  until the year after the last scheduled debt service (`after_final_service`). Both are off
+  by default: a scenario without them, or with the default values, gives the same result as
+  before. They move the timing of equity cash only, so project IRR, project NPV and DSCR are
+  untouched. A letter-of-credit reserve, a cash-sweep balloon and the held-financing Monte
+  Carlo refuse them. The report and the scenario form show them. `VERSION` 15.39.1.
+
+Add opt-in runtime lender/term-sheet Q&A and evidence-submission guard (#1399, #1629).
+
+- Distribution lock-up terms as default-off scenario inputs (#1400 Part B slice 2a, #2295): `equity_distribution.lockup_tests` names the DSCR tests that lock distributions (`historical`, `forward`, or both; the forward test is the next year's projected DSCR), and `equity_distribution.lockup_cure_periods` (1 to 10) sets how many consecutive passing years release trapped cash; a breach during a cure restarts it. Malformed values are refused naming their YAML path. When neither key is declared the waterfall, its rows and its summary are unchanged; declared terms add `forward_dscr`, `lockup_historical_breach`, `lockup_forward_breach` and `lockup_cure_pending` to each row and the terms to the equity summary. Held-financing equity returns refuse non-default terms until they can replay them. No committed scenario declares the keys, so no committed KPI moves.
+
+- Major-maintenance reserve account as a default-off scenario input (#1400 Part B slice 2b, #2295): `reserves.mmra.events` lists `{operating_year, amount_usd}` and `reserves.mmra.funding_years` (1 to 30) sets how many years before each event the reserve builds, evenly, so it holds the full cost by the end of the year before. The reserve ranks after senior service, the DSRA, the balloon and senior-fee arrears, and ahead of distributions; an event is paid from the reserve, then the year's cash, then cash trapped by a lock-up or retained, then a sponsor cash call. That SPV-held cash meets only the event's own shortfall (`mmra_spend_from_spv_cash_usd`), so a reserve never changes how another deficit, such as a bullet balloon's cash call, is met. Rows gain `mmra_*` fields and the equity summary the totals; the three statements treat the spend as capitalised investing outflow and the balance as reserve cash. Malformed blocks, unknown keys, events beyond the horizon and a `cash_sweep` balloon are refused; held-financing equity returns refuse a reserve. Without `reserves.mmra` nothing changes, and no committed scenario declares it, so no committed KPI moves. A declared reserve moves equity cash flows and returns, so VERSION 15.37.6 marks the new covenant-logic path (DOC-02).
+
+- Add default-off, fail-closed runtime MMRA and multi-tier lock-up evidence-submission guard (`finance.mmra_lockup_evidence_guard`) emitting `IntendedDecision` owner questions and enforcing `bankable=False` + `HOLD_UNION` (#1400).
+
+Add three non-canonical what-if cases (#1403): a delayed grid connection (6, 12 and 24 months), developer-funded connection assets (owner amount, default 0, reimbursement held at 0) and the published LKR 25.73/kWh tariff reference. Each is a YAML case file under `scenarios/what_if/` with its source, limitations and parameter provenance, applied to a named base scenario by the location-agnostic `analytics.what_if_cases`. The engine gains a default-off input, `project.first_year_grid_unavailable_months` (0 to under 12), which cuts operating-year-1 energy by months / 12 for a grid connection that is late by less than a year. No committed scenario or canonical KPI changes.
+
+- Add CI handover resolver workflow and policy tests in `.github/workflows/handover-resolver.yml` and `tests/lint/test_session_handover_policy.py`, verifying live repository history execution, recording git version, and fencing startup-record and carried-forward state declarations with negative controls (#1409).
+
+`scripts/pr_delivery_baseline.py` computes the four-week pull-request delivery baseline asked for in #1419 (roadmap P2.2) from GitHub REST data: merged-PR count, creation-to-merge and ready-to-merge lead time by author cohort and week, formal review rounds, rework proxies (force pushes, commits after a first review) and, with `--with-checks`, a gates-that-caught-a-defect proxy (a check that failed on an earlier head and passed on the merged head). Raw captures can be saved and replayed offline. Read-only; changes no gate.
+
+Scope the five challengeable resource assessment strands, evidence request register (EV-REQ-01..04), and labelled fixtures protocol under Milestone P1.2 in docs/P1_2_INDEPENDENTLY_CHALLENGEABLE_ENERGY_CASES.md and wind_resource/resource_assurance.py (#1425).
+
+- **Reader guide to product 15.x versus the v14 contracts (#1426, roadmap P2.1).** New
+  `docs/VERSIONS_AND_ENTRYPOINTS.md` explains the product version in `VERSION`, the latest
+  published release (`v15.6.1`, still under #1110's circulation `HOLD` and the F-5 bar), the
+  `v14` contract and pipeline generation in module names, and per-document schema versions. It
+  lists the supported entrypoints and states that canonical imports are not renamed without a
+  migration case. `README.md` gains a short versioning paragraph and an index link.
+  Documentation only; no KPI changes.
+
+- Record comprehensive P2.3 inventory of run/evidence identity, units, within-year covenant segregation (F-5), and reliance labels across report, workbook, and API surfaces in `docs/P2_3_REPORT_WORKBOOK_API_IDENTITY_INVENTORY.md` with five focused delivery issue proposals (Refs #1427).
+
+- Add default-off carbon-credit eligibility, issuance, and cashflow contract (`finance/carbon_credits_v14.py`) with synthetic placeholder config (`conf/carbon_credits_placeholder.yaml`) and closed-form oracle tests (`tests/finance/test_carbon_credits_1428.py`), keeping carbon revenue strictly zero by default and out of covenants/canonical KPIs (#1428).
+
+- Carbon credits are an opt-in, advisory result for any scenario (#1428). With
+  `carbon_credits.enabled: true` a run shows estimated, issued and sold credits and what they
+  might earn, beside the main results. It is refused unless
+  `conf/jurisdiction_carbon_credits.yaml` says that credits are available in the scenario's
+  jurisdiction; Sri Lanka is unconfirmed. Every input must be given with its evidence status:
+  the contract's silent zeros are gone. The scenario form offers the inputs. No canonical
+  figure changes.
+
+Add opt-in runtime carbon-credit three-trigger guard and owner-question register (#1428).
+
+- Added the #1429 project-input defaults inventory of 28 October 2026 under
+  `docs/analysis/issue_1429_inputs_2026-10-28/`: a README, a 241-row migration register in
+  49 groups, and a source manifest that pins every inspected file at base `c283565a`. It
+  is a dated snapshot and a proposal register, not a migration. No production, scenario or
+  KPI byte changes. Groups D01 (gearing), D06 (DSCR target) and D07 (downside factor) are
+  the scope of draft #1733. Group N01 (the default project discount rate) was resolved
+  after the snapshot by #1524, which removed the constant, so N05's fallback now reaches
+  the declared project discount rate; the other groups remain open proposals. The
+  README's line numbers are from that base, and its local evidence ledgers live on the
+  owner's Mac.
+
+- **Lint: no text comparison of `declared_spec` (#1435)** — `tests/lint/test_declared_spec_no_text_compare.py`
+  refuses production code that compares `PackageStatus.declared_spec` as text or calls a
+  text-matching method on it, because the same pin reads differently depending on which
+  artifact answered. Rendering the text stays allowed; compare `SpecifierSet` values instead.
+
+- **R2 and R3 pull requests need their independent review pair to be green (#1486).** Owner
+  decision 2026-11-21: a new check, `Independent review (RECRUIT-01)`
+  (`scripts/ci/check_pr_review_pair.py`, workflow `.github/workflows/pr-review-pair.yml`), reads
+  the body's `Risk class:` line and, for R2 or R3, passes only when an accepting domain record
+  and an accepting assurance record are on the pull request, each bound to its exact head, each
+  with a matching stated SHA-256, and neither from a session that wrote a commit on it, and no
+  counted reviewer's latest record at that head withholds acceptance (one veto blocks). A
+  Dependabot pull request with no class line is read as R2; a `TRAIN-01` train needs one pair
+  per car. It runs on `pull_request_target` from `main`'s workflow and script with no
+  pull-request code executed, so a pull request cannot weaken the check that judges it, and is
+  deferred on drafts. It cannot authenticate the session a record declares, so the coordinator
+  still verifies independence. `MERGE-01`, `REVIEW-01`, `RECRUIT-01` module 3 (new §4.1, the record
+  header), `AGENTS.md`, `Rules to follow.md` and the PR template name it. The owner's settings
+  steps are to allow `pull_request_target` for this workflow in the Actions event policy
+  (GitHub blocks it in public repositories from 2 December 2026) and to make the check required
+  in the `main` ruleset. No KPI changes.
+
+- Surface the refinanced-balloon coverage block (``debt_result['refinance']``) in ``ReportContext`` and the lender report template under the mandatory F-5 non-reliance caveat (#1491).
+- The block refuses a refinance result with no boolean `coverage_breach` flag or a period missing from the annual period map, rather than show it as within the floor or label a debt period as an operating year.
+
+- Add D4 arithmetic-identity control verifying that fabricating +123,456.75 kWh in ``method_model`` shifts ``unknown_residual_kwh`` identically while ``full_reconciliation_residual_kwh`` remains 0 with ``arithmetic_identity_not_independent_check`` (#1511).
+
+- **debt resize and Financing_Terms alias pinned** — assert that `_resize_for_amortization`
+  returns a full deep copy sharing zero containers with caller input (#1521 O-1), and pin
+  the alias semantics of `_config_at_debt_ratio` ensuring anchored aliases under sibling
+  sections remain unmutated (#1521 O-2), with negative controls.
+
+A test now tells the WHT gross-up on balloon interest paid apart from interest accrued (#1539, #1526 assurance A-4). It runs the capitalising base case with `wht_gross_up` on, where the two differ, so a mutant that reads the accrued column fails. Test only; no KPI moves.
+
+Add LibCST architecture boundary guard in tests/lint/test_aep_analytics_cluster_boundary.py and deprecation ADR docs/AEP_ANALYTICS_CLUSTER_DEPRECATION_DECISION.md freezing live entrypoints from importing orphaned parallel AEP analytics modules (#1551).
+
+- Record the SCMC Foundation phase facilitator handbook (#1558) in `docs/source_materials/scmc_ananda_coe_2026/`: 20 `ARTIFACT_REGISTER.tsv` rows by SHA-256 for the handbook and its build sources, held in the private corpus, plus the matching work-record and README updates. No model input, KPI or canon value changes.
+
+Add config-first bridge period treatment options to the equity cashflow waterfall (Issue #1564): resolves the structural asymmetry where Year-1 operating debt service bears 1.5 periods of debt service (operating year 1 plus the pre-COD bridge half-year) against only 1.0 period of CFADS, triggering artificial sponsor shortfall cash calls under the post-#1452 shortfall model across 11 scenarios. The new configuration key `finance.debt.bridge_period_treatment` (or `Financing_Terms.bridge_period_treatment`) supports `historical_fold` (default, preserving exact byte-identical baseline scenario outputs), `equity_cfads_match` (Option A: credits matching bridge CFADS of 0.5 * year-1 CFADS to year 1 equity cashflow, curing synthetic shortfalls), and `construction_capitalized` (Option B: capitalizes bridge debt service as pre-COD financing cost). Enforced at pre-flight via `validate_config_for_v14` and documented in `docs/finance/BRIDGE_DEBT_SERVICE_AND_CFADS_EQUITY_WATERFALL_1564.md`.
+
+- The FX and tenor screening runs for any scenario that declares a `financing_screening`
+  block (#1578 U4 of the owner's 2026-11-16 ruling that every scenario includes the site
+  analyses; block contract #1754).
+  - `analytics/finance/fx_tenor_screening.py` holds the arithmetic with no site name, path or
+    figure, and no default scenario: capex, tariff, O&M, FX at close, timeline, tax and the
+    gearing cap come from the scenario itself. A scenario whose tariff indexes its O&M part
+    (`tariff.om_indexation`) is screened on that two-part tariff, year by year as the engine
+    prices it; the block then leaves out its own O&M escalation, which only a flat-tariff
+    scenario states.
+  - `scripts/run_fx_tenor_screening_v14.py scenario=<path>` runs it, with the method text in
+    `conf/fx_tenor_screening.yaml`. A scenario without the block reports "not applicable".
+  - The block contract gains what the screening reads: the lender tail, the three screening
+    thresholds, the tariff O&M escalation, the reference generation, and optional tenor
+    variants, named sensitivities, a fixed-debt FX stress grid and dated FX history.
+  - `scenarios/dutchbay_basecase_2025Q4.yaml` carries the block, moved from
+    `conf/blue_whale_fx_tenor_screening.yaml`. The engine does not read it.
+  - The single-site module re-exports the moved functions and keeps its entry point, which
+    now needs its scenario named in its config. #1799 retires it with its config and script. Its script prints byte-identical output
+    (stdout hash pinned by a test), and the block-driven run reproduces it exactly.
+  - No engine, scenario KPI or committed figure changes. The F-5 hold applies.
+
+- The PV + BESS project sizing runs for any scenario that declares a `solar_storage_sizing`
+  block (#1578 U3 of the owner's 2026-11-16 ruling that every scenario includes the site
+  analyses; block contract #1754).
+  - `solar_resource/pv_bess_sizing_runner.py` holds the run, its code digest (MRM-02) and its
+    concise summary, moved from the single-site script with no site name. The concise
+    summary's eligibility columns follow the readings' own names.
+  - `scripts/run_solar_bess_sizing_v14.py scenario=<path>` runs it, with the Monte Carlo
+    settings and the objective in `conf/solar_bess_sizing.yaml`. A scenario without the block
+    reports "not applicable".
+  - The block contract is rewritten to what the sizing reads (configs, unit overrides, search
+    grid, readings, uncertainty, battery health, plant, curtailment, sensitivities, the recorded
+    choice and the stated limitations); no scenario declared the old one.
+  - `scenarios/blue_whale_solar_bess_lot5b_2026.yaml` carries the block, moved from
+    `conf/blue_whale_solar_bess_project_sizing.yaml`. The engine does not read it. A reduced run
+    through the block reproduces the single-site run point for point.
+  - The single-site script keeps its output through the moved run; #1799 retires it.
+  - #1725 review residuals: a reading may not be named `by_reading`, the module's comments
+    drop the input-sheet cell, 10 MW and placeholder-lot wording, and the site-neutral tests
+    pin the readings' config order and scan comments.
+  - No engine, scenario KPI or committed figure changes.
+
+- The wind battery options run for any scenario that declares a `storage_options` block
+  (#1578 U2 of the owner's 2026-11-16 ruling that every scenario includes the site analyses;
+  block contract #1754).
+  - `analytics/wind/wind_bess_options_runner.py` holds the evaluation with no site name, path
+    or figure. `scripts/run_wind_bess_options_v14.py scenario=<path>` runs it, with the method
+    inputs in `conf/wind_bess_options.yaml`. A scenario without the block reports "not
+    applicable".
+  - The `storage_options` contract gains what the options read: turbine air density and
+    losses, battery prices and reserve, the hourly-profile reference, an operation per option,
+    the cross-check tariff lines and adjustment weights, the export-cap readings and ramp limit,
+    the firming supplier's prices and the wind-yield uncertainty.
+  - `scenarios/blue_whale_wind_lot5b_2026.yaml` carries the block, moved from
+    `conf/blue_whale_wind_bess_options.yaml`, and an `equipment_cost_parity` block moved from
+    `conf/blue_whale_equipment_parity.yaml` (#1755). The engine reads neither.
+  - The single-site script is a shim over the runner. Its output is byte-identical, and the
+    block-driven run reproduces every figure. `docs/blue_whale/wind_bess_options_summary.json`
+    is regenerated for the new scenario digest only.
+  - The wind options doc and the review follow-up fragment now say the bottom-up swap of two
+    middle-ranked options depends on where the all-in factor is calibrated, and that the flat
+    price is a floor for the short units only. The ranking test pins only what holds under both
+    calibrations.
+  - No engine, scenario KPI or committed figure changes. The F-5 hold applies.
+
+Blue Whale wind: battery options for the separate 9.5 MW wind project (no solar), screening only. New `conf/blue_whale_wind_bess_options.yaml`, `analytics/wind/wind_bess_options.py`, the Hydra CLI `scripts/run_blue_whale_wind_bess_options_v14.py` and `docs/blue_whale/wind_bess_options_summary.json` / `WIND_BESS_OPTIONS.md`. The base peak rate is the owner's "whole wind peak rate": PUCSL's solar + BESS formula with the wind tariff as R_charging, 20.80 / 0.90 + 27.08 + 4.93 / 0.90 = 55.67 LKR/kWh (BESS component 27.08 derived from both Table 7 lines). No option beats wind-only. The cheapest black-start battery is 0.5 MW / 0.5 MWh held, at about USD 79k of project NPV; every cycled option keeps a 0.5 MWh black-start reserve, and cycling 0.5 MW / 2 MWh with it costs about 125k. It does not firm a grid down-ramp: if a wind lull counts against the ramp limit, firming needs about the rated 9.5 MW at any allocation, which sets only the energy; at 0.79 MWh such a unit costs USD 0.55M-0.76M (generic battery supplier prices, owner-approved). The 40 MW black-start figure is UNCONFIRMED. No committed scenario or KPI changes.
+
+- Each DutchBay turbine now has its own live PyWake wake loss and waked wind rose, recorded
+  as a labelled resource sensitivity (#1589, owner's card 2026-11-16 "Build it, reopen
+  #1589"). `wind_resource.bankable_aep.model_wake_loss` returns every turbine's gross and
+  waked energy, its loss and its loss and energy share by wind-rose sector, beside the farm
+  figures it computes exactly as before. The wake re-baseline runner adds a
+  `per_turbine_sensitivity` block to `docs/wind/dutchbay_14_turbine_wake_summary.json`: each
+  turbine's live loss, the same loss scaled so the farm total sits on the lender basis
+  (`wake_loss_14_pct`, 7.32%), and its roses. Setting
+  `wake_rebaseline.per_turbine_rose_png` draws the roses through the new
+  `app.reports.wind_rose_plot.render_turbine_wake_roses_png`. The lender basis, every
+  scenario and every KPI are unchanged; the gap between the live farm loss and the frozen
+  value stays open in #1589.
+
+- The wake-gap investigation is rebuilt (#1589): `scripts/analyze_dutchbay_wake_deficit_gap_1589.py` decomposes the gap between the frozen wake value and the live PyWake loss on the #1577 re-baseline's own inputs (`conf/dutchbay_wake_gap_1589.yaml`), and `docs/wind/dutchbay_wake_loss_gap_investigation_1589.md` answers the issue's three questions from its summary. The recorded layout's tight spacing accounts for almost all of the gap; the frozen value describes the single row it cites, not the recorded layout. A live-loss P50/P90 change is disclosed as a relative sensitivity only. No scenario input, calibration or KPI changes; the lender basis stays 7.32%.
+
+- **Lender report: wind-resource AEP sensitivity** — the command-line lender report gains a
+  "Wind Resource Sensitivity — Net AEP" section built from the AEP cluster's resource-side
+  tornado and Monte Carlo AEP (owner ruling on #1615, 2026-11-16: wire into reports). It is a
+  labelled resource sensitivity beside the committed net P50/P90, reconciled against it with
+  the reasons the figures differ, and supports no bankable resource claim. One report seam,
+  `app/reports/aep_resource_sensitivity.py`, may import the two cluster modules; the boundary
+  guard keeps finance, the API, `wind_resource/` and the runners closed. A scenario without the
+  inputs lists the section under "Sections not run". A run that bills more than one generating
+  technology (wind and solar) gets no comparison, because its committed basis is not wind-only.
+  No KPI moves (#1615 step B).
+
+- Added AST import-graph architecture guard (`tests/analytics/test_orphaned_aep_import_guard_1615.py`) for `#1615`, enforcing that retired AEP modules stay absent/unimported across `finance/`, `wind_resource/`, `app/`, and `analytics/`, `finance/` and `wind_resource/` never import the legacy AEP cluster, and live entrypoints outside `analytics.schema_guard` never directly import the AEP interface schemas (with relative/absolute hostile AST negative controls and `analytics.wind.losses_model` exemption).
+
+Add a fail-closed November 2026 validation runner alongside the historical feasibility reproducer. It exercises the current DutchBay 14-turbine and Blue Whale finance, wind, PV, BESS, grid and independent test oracles; provides full regression, qualification, optional analytical-study and network-audit lanes; records per-stage receipts; and keeps unavailable confidential inputs and external engineering approvals explicitly outside software PASS claims. Runtime portability: isolate imports to the active checkout; require GNU Make 4+ for full security regression; and use a private, per-run, whitespace-free temporary directory when the external output volume contains spaces.
+
+The runner writes nothing into the checkout, and a final `checkout-residue` stage enforces it: the run fails if any file in the checkout (outside `.git` and the venv) is newer than the run's start, or if `git status` changed. It does not see an empty directory or a file written with an older mtime. The grid-study stage leaves out the base-candidate receipt test, which writes `outputs/` into its working directory (the checkout); CI's Grid Study job runs it. Every Hydra entry point's run directory goes under `--out`; pytest's cache, Hypothesis's database and the ruff, mypy and black caches go there too; and two suite tests that ran a Hydra CLI from the checkout (`test_sensitivity_cli_smoke.py`, `test_mc_sobol_sampler.py`) now give it a temporary run directory. `--out` is refused inside the checkout, with a `.` or `..` component, when another user owns it, or when group or others can write to it, and is checked again after it is created; the `gmake` shim lives in a fresh private temporary directory. `--require-private` exits 3 before any stage or write when a confidential input is missing; relative private-input paths are taken against the caller's directory. The manifest records whether the tree was dirty, untracked files included. The full profile also runs CI's `mypy scripts/` gate and mirrors CI's grid-receipt ignore. The opt-in study lane no longer replays the August 15-turbine grid-on lender fork (main's AEP reconciliation guard refuses it); each study scenario's receipt names its basis, read from its own YAML (`feasibility_reproduce/lib/scenario_basis.py`): turbine count, each technology's capacity and, for a case with no turbine layout, its capacity factor, and the synthetic micrositing wiring check is labelled as such.
+
+The runner no longer lists the #1589 wake-gap test that #1618 reverted. `tests/lint/test_run_all_nov26_paths.py` fails if any file, pytest marker, node id, Hydra config name, entry point or make target the runner names is missing; if any config it or a kit helper hands the engine is outside `scenarios/`, does not load, or states a turbine count other than the lender case's; if a Hydra entry point runs without a run directory under `--out`; if a reviewed write location, receipt line or CI-mirrored gate changes; if the residue check stops catching a planted write or stops being the last stage; if a study note stops matching its own YAML; if any missing private input stops exiting 3 or a relative one stops being made absolute; or if an `--out` refusal stops working.
+
+- Added fail-closed currency-aware project-cost contract verifier (`finance/currency_cost_contract_verify.py`) and test suite (`tests/finance/test_currency_cost_contract_verify_1629.py`) for `#1629`, enforcing separate `capex`/`opex`/`equipment`/`fees_reserves` buckets, centralized exact `Fraction`/`Decimal` USD conversion with retained original currency/date/FX source, strict rejection of unknown/conflicting monetary keys and missing FX rates, and unchanged-legacy USD pass-through parity (`commercial_fx_terms_certified=False`, `independent_r3_approved=False`).
+
+Add opt-in runtime native-currency and FX-mismatch evidence guard (#1629).
+
+Added an opt-in flat pre-levy native-currency CAPEX input with declared financial-close FX provenance, strict ambiguity checks, and a single USD resolution for finance and report consumers. Existing configurations remain unchanged; no transaction FX or commercial terms are supplied by this feature. Financial results change only when the new input or its overrides are used; regression and independent review are required before reliance.
+
+The default tornado shocks `capex.input.amount` as its CAPEX bar when CAPEX is authored natively, so the bar no longer disappears. These surfaces do not yet support native CAPEX and refuse it rather than report on it (#1629 boundaries):
+
+- D3B feasibility execution refuses a native scenario at its compatibility check. D3C result projection and the feasibility manifest check accept only run-manifest schema 1.0, while native runs emit 1.1.
+- Monte Carlo refuses, before sampling, any `capex.usd_total`, `fx.start_lkr_per_usd` or `fx_calibrated` parameter on a native scenario. Sweep `capex.input.amount` instead.
+- Batch scenario analytics refuses a native scenario that also declares `capex.price_basis`. Without a price basis, batch results equal the USD equivalent, but the batch run manifest is stamped from the authored scenario. It keeps schema 1.0, carries no `native_capex` provenance block, and binds the native input only through its config hash. Direct finance runs (`evaluate_with_overrides`, the app finance case) emit schema 1.1 with the `native_capex` provenance block. The web API `/run-pipeline` response is labelled 1.1, hashes the resolved config, and carries the `native_capex` provenance block.
+- The multi-technology tornado refuses a native scenario in which a generation technology declares `capex_usd`; per-technology CAPEX held only in a storage block runs unchanged. The enhanced-analytics returns block is omitted (`None`) for a native scenario.
+- An `fx.start_lkr_per_usd` override is refused unless it also moves `capex.input.conversion.rate_lkr_per_usd` to the same value, because the conversion rate must equal the financial-close spot. Analysing FX risk on native LKR CAPEX is an open design question under #1629.
+- The CAPEX breakeven solver, the contingency optimizer and the what-if connection case also refuse a native scenario.
+
+Added a public-model financing questionnaire export for the separate Blue Whale projects, with blank response fields and source-byte provenance. Actual transaction evidence remains subject to the existing private F5-02 return gate.
+
+Pin four rendering properties of the lender report's refinanced-balloon coverage block (#1676, the #1636 assurance follow-ups first logged on #1491). `tests/app/test_report_refinance_block_1491.py` now checks the "WITHIN FLOOR" state when every coverage figure is at or above the floor, the pill's colour class (`rag-red` on a breach, `rag-green` within the floor), that the F-5 caveat banner is shown rather than only present in the HTML (no hiding class, inline style, `hidden` attribute or stylesheet rule), and that a non-boolean `coverage_breach` such as `"yes"`, `1` or `None` is refused. Test only; no model, KPI or report output change.
+
+- Add Blue Whale equipment-cost parity benchmark, uncalibrated sensitivity calculator, and ``None``-safe road/marine cost-buildup guard from the owner's private review brief of 2026-11-14 without altering frozen scenario CAPEX (#1677).
+
+- Add Blue Whale dual-currency financing, FX drift/shock, debt tenor-tail, and evidence-status screening module and Hydra CLI from the owner's private research hand-off of 2026-11-14 complementary to PR #1678 (#1681).
+
+- `docs/MODULE_COVERAGE_MAP.md` (#1751) lists every module in `analytics`, `finance`, `app`,
+  `wind_resource` and `solar_resource` with where its results end up: the pipeline run, an
+  emitter step, the lender report, the web app, only a script (or run as one), or nowhere at runtime (with
+  the reason, such as "tests only"). `scripts/module_coverage_map.py` writes it from a LibCST
+  import scan and keeps the hand-written notes; `tests/lint/test_module_coverage_map.py`
+  fails when a module is added or removed without the map, or when a module's status or
+  entry point no longer matches the imports. No engine, scenario or KPI figure changes.
+
+- **Command-line lender report, HTML and a DBPL-01 PDF** — `run_full_pipeline_v14.py` gains an
+  `emit_lender_report` emitter (follows `emit_all`) that writes the combined lender report
+  `POST /v1/cases/report.pdf` builds, through `app.reports.report_orchestration` with the
+  production sensitivity profile (tornado, Morris, PAWN), plus the capital-risk section. The
+  Monte Carlo is the capital-risk emitter's own when it ran in the run, otherwise it runs under
+  the same lender guards (toy fallback off, at least 1,000 trials). Every section left out is
+  listed on the report with its reason, the cover carries the F-5 notice, and the PDF is printed
+  through the DBPL base template and print core: document ID on every page, a document-control
+  block with revision history, the F-5 caveat band under every section heading (capital-risk
+  pages included), a documentary source note under every table naming the model run and the
+  section, numeric columns right-aligned, and the font and print provenance. The report
+  subtitle now names the scenario's own technologies (for example "Wind + Battery Storage")
+  instead of always "Wind". A scenario that declares no `generation.technologies` runs the
+  engine's single-technology wind path and still reads "Wind" (or its own `project.technology`
+  when declared), so every wind scenario's report, the API report included, keeps its subtitle.
+  No KPI moves (#1752).
+
+- Scenarios can declare four optional blocks for the site analyses (#1754, U1 of the owner's
+  2026-11-16 ruling that every scenario includes them): `storage_options` (wind battery
+  options), `solar_storage_sizing` (PV + BESS sizing), `financing_screening` (FX and tenor
+  screening) and `equipment_cost_parity`. Each holds what is site-specific (location, sizes,
+  technology, tariff inputs and file references) under a shared envelope of site, retrieval
+  date and sources. `analytics/site_analysis_blocks.py` defines the contracts, and the
+  pre-flight schema guard checks a block only when a scenario declares it: unknown keys,
+  wrong types, out-of-range values and missing files fail loud, naming the path. Every
+  analysis is on by default (owner ruling 2026-11-16): `plan_site_analyses()` lists all
+  four for any scenario, planning to run each one whose block is declared and listing the
+  rest as `not_applicable` with the reason. No
+  scenario declares a block yet and no analysis reads one yet, so nothing changes for any
+  committed scenario: no engine, scenario or KPI figure moves. The F-5 hold applies.
+
+- The equipment-cost parity analysis runs for any scenario that declares an
+  `equipment_cost_parity` block (#1755, U5 of the owner's 2026-11-16 ruling that every
+  scenario includes the site analyses; block contract #1754).
+  - `analytics/wind/equipment_parity.py` holds the arithmetic with no site name, path or
+    figure.
+  - `scripts/run_equipment_parity_v14.py scenario=<path>` runs it, with the method inputs
+    in `conf/equipment_parity.yaml`.
+  - A scenario without the block reports "not applicable".
+  - Result keys are site-neutral: `benchmark_*` and `site_*` replace the single-site names.
+  - The single-site module and script now adapt their old config to the universal module
+    and print byte-identical output.
+  - The site-neutral module holds for any pair of lives and any site status:
+    - the break-even premium is scaled by the ratio of the site life to the benchmark life,
+      so it reaches parity when the two differ;
+    - the reference-scaling rows divide by the authors' common life from the method config
+      (`reference_scaling_common_life_years`), not by the site's life;
+    - the result states the energy summary's own `hold` field, which every summary must
+      carry, and no fixed status sentence. The single-site adapter keeps its old wording.
+  - A test pins the single-site script's stdout to its sha256 on main.
+  - The block-driven run reproduces the single-site result exactly under the key map.
+  - No engine, scenario or KPI figure changes. The F-5 hold applies.
+
+- `run_full_pipeline_v14.py` gains `emit_all` (#1756), one switch for every optional emitter
+  (executive workbook, capital-risk report, interaction grid, technology comparison and grid
+  screening). By the owner's rulings of 2026-11-16 it is **on by default**, so every run
+  produces the analyses its scenario has inputs for.
+  - An explicit switch wins, so `emit_all=true emit_grid_screen=false` runs everything
+    except grid screening, and `emit_all=false` runs no emitter, as before.
+  - An emitter whose inputs the run lacks is not run. The run records why under
+    `result['emitters']`, which every default run now carries. Monte Carlo parameters are
+    read with the engine's own parser before the run, so a block the engine cannot read,
+    including a non-numeric bound such as `low: null`, is listed with the parser's error.
+    A malformed `tech_comparison` block is listed the same way, with its reason, rather than
+    stopping the run: a block that is not a mapping (a list, a number), a `scenarios` value
+    that is not a list, or an entry without a `label`, without a `config` or naming a file
+    that does not exist. The check applies the emitter's own rules. Any other error while
+    reading an emitter's inputs, such as an interpolation that cannot resolve, is listed with
+    its reason too. After the figures are written, a config value read only to decide which
+    earlier files to clear (an emitter's `path`, the capital-risk `npv_metric`) that cannot
+    be read is logged and its default used, so it never stops the run; an emitter that runs
+    reads the same key itself and fails as before.
+  - `emit_all` writes files only in a run that writes its figures. With
+    `write_artifacts=false` it switches no emitter on: each one not switched on by name is
+    listed as not run with that reason, and the run writes nothing into the export
+    directory, as before. A switch set by name still runs. The committed conf sets
+    `write_artifacts: true`, as on main, so this is not what a plain CLI run does (below).
+  - The default export directory is shared between runs, so one rule decides what a run
+    does with an emitter's earlier output at its default path. While `emit_all` is on and
+    the run writes its figures, every default path is the run's own: all are cleared before
+    any emitter runs, so an earlier run's report never sits beside this run's figures, even
+    when an emitter switched on by name fails and stops the run. An emitter that ends
+    without writing its default path (not run, failed, switched off by name such as
+    `emit_capital_risk_report=false` for a fast run, or writing to a configured path) names
+    the removed files, relative to the export directory, under `removed_stale_outputs`; one that fails is cleared again of
+    anything it wrote before failing. Otherwise (`emit_all=false`, or no figures written),
+    an emitter attempted at its default path clears its own earlier output first and
+    nothing else is touched. A configured path is never touched; an earlier default-path
+    file beside it is cleared like any other, and a companion file the emitter writes again
+    there (the capital-risk PNG) is not listed as removed. A
+    run that writes its figures removes an earlier `summary.json` first and writes its own
+    last, so a run that stops early leaves none.
+  - The run writes `kpis.json`, `debt_result.json`, `equity_distribution.json` and
+    `annual_rows.csv` before it plans or runs any emitter. An emitter switched on by `emit_all` that
+    fails is recorded as `failed` with its error and logged; the run completes. An emitter
+    switched on explicitly still stops the run when it fails.
+  - **Every plain CLI run changes.** The committed conf sets `write_artifacts: true`, as on
+    main, and the `feasibility_reproduce` kits and the release run use it, so a run with no
+    extra switches now writes the executive workbook, and it writes the capital-risk report
+    for any scenario whose Monte Carlo parameters the engine can read.
+    The report runs its 2,000-trial Monte Carlo, which takes about 1 min 40 s on the lender
+    case (the run took 2 s before). The export directory gains `executive_workbook.xlsx`,
+    `capital_risk_report.html` and `npv_distribution_equity_npv.png`. `summary.json` gains
+    `emitters`, `executive_workbook_path` and `capital_risk_report_path`.
+  - Other effects of the default: such a run's stdout grows from about 0.2 MB to about
+    58 MB on the lender case, because the Monte Carlo writes a log line per trial. The
+    `feasibility_reproduce` kits use the default command, so they now run the 2,000-trial
+    Monte Carlo for each scenario that has readable parameters, and the
+    `run_all_NOV26.sh` workbook and capital-risk step repeats what the default already
+    wrote. The release asset gains the three files above.
+  - The executive workbook carries the F-5 non-reliance notice in cell A1 of its first
+    sheet ("Summary"), so it shows on opening; the KPI table follows from row 3, unchanged
+    (owner ruling, 2026-11-16 07:19Z). The
+    capital-risk report carries the same notice on its cover. Other reports are unchanged.
+  - KPIs, `debt_result`, the equity distribution and `annual_rows.csv` are byte-identical
+    with `emit_all` on and off.
+  - The emitters' lender guards are unchanged.
+  - A switch must now be `true`, `false` or `null`; any other value is refused.
+  - A lint test ties `emit_all` to every `emit_*` switch the CLI reads.
+  - The report's model-limitations text no longer calls the Monte Carlo surface opt-in,
+    because a default run now writes it.
+  - No engine, scenario or KPI figure changes. The F-5 hold applies.
+
+Every `run_v14_pipeline` result now carries a `yield_reconciliation` block (#1768). The AEP <-> capacity-factor gate (`analytics/aep_reconciliation.py`) failed loud on a mismatch but left nothing behind when it passed, so a reader of `summary.json` could not tell a reconciled run from a run with nothing to reconcile. The block records the bankable references compared with `capacity_mw x capacity_factor x 8.760`, each signed deviation, the tolerance and whether it is an audited override of the default, the frozen-P90 comparison, a status (`reconciled`, `outside_tolerance`, `not_applicable`, `not_checked`) and whether the fail-loud gate ran on this exact configuration, with where it ran (`gate_site`): the scenario load for a scenario file, the `/run-pipeline` API boundary, or the service seam behind the `/cases` routes. An inline configuration the engine receives directly, such as a Monte Carlo trial or a screening run, is marked as not gated. It carries the run manifest's `config_sha256`; the manifest's own fields and the web API's response are unchanged. The lender report adds a "Yield reconciliation" table to its audit section, with a caveat that it discloses a consistency check and is not a yield basis. The D3C result catalogue lists the key as an audit artifact. Disclosure only: the gate is unchanged and no figure moves.
+
+The executive workbook now carries a `Manifest` sheet with the run's identity fields
+(config hash, engine version, git SHA, generation time, manifest schema version, validation
+mode and seed), read back by `read_workbook_run_manifest`. The new `analytics.run_identity`
+helpers (`run_identity`, `require_same_run_identity`) check that the API response, the report
+context and the workbook carry the same run identity, and name every field that differs
+(#1815, inventory gap W-1).
+
+Reconciled cross-surface unit contracts, section dispositions (`computed`, `allocated`, `degraded`, `omitted`, `not_run`), F-5 / synthetic-grid / allocated-within-year reliance disclosures, and the cross-surface consumer matrix across API (`CaseSurface` / `RunPipelineResponse`), HTML/DBPL reports, executive workbook openpyxl unit formats, and DFI foundation workbook metadata (#1815, `API_CONTRACT_VERSION` 2.6; zero KPI changes; HOLD union unchanged: F-5, #1110, v15.6.1).
+
+- **Hybrid BESS dispatch pilot charter, on assumed terms (#1816, roadmap P1.4).** New
+  `docs/HYBRID_BESS_DISPATCH_PILOT_CHARTER.md` scopes the pilot the owner chose to scope on
+  2026-11-21: it reuses the #1402 chronological input contract and SOC/POC ledger, states how the
+  pilot relates to `chronological_dispatch`, `solar_resource/pv_bess_dispatch.py` and the
+  `energy_tariff` model in `finance/bess_revenue.py`, adds six pilot invariants, labels every
+  contract and revenue term (including currency, indexation, tenor and any grid-charging price)
+  as an assumption with no source, and specifies an optimisation oracle and a finance oracle
+  that both land before the code they check. Results stay screening-only and default off; every
+  implementation slice is a separate R3 slice with the owner's sign-off. #1816's
+  evidenced-arrangement done-when stays open. Documentation only; no KPI changes.
+
+- The Blue Whale wind scenario now carries a Monte Carlo block (#1822), so a default run
+  of it emits the capital-risk report and the P10/P50/P90 IRR with trial coverage. Four
+  drivers are swept, each band taken from the scenario's own inputs or the summaries it
+  cites, and a test re-derives each one: yield (the met-mast lifetime 1-sigma, a normal
+  95% interval), capex (the blend's low, mode and high cases, triangular), opex (the
+  3-4% O&M benchmark band, a placeholder) and the FX spot (the declared 5% move). The
+  tariff and curtailment have no declared band and are not swept. The toy fallback is
+  off and the fixed-debt covenant stress is on. Screening only: the met-mast HOLD stands
+  and no P90 from this block is a lender P90. The deterministic result is unchanged.
+
+- **Site-analysis report sections** — one report section per site analysis a scenario
+  declares (wind battery options, equipment cost parity, FX and tenor screening, PV + BESS
+  sizing) and one for the wind resource transfer they read. Each section shows its status
+  (completed, stale, not run, failed or not applicable), its screening labels (no lender P90,
+  the wind + BESS tariff working assumption, the contiguous-location standardised-PPA limit)
+  and where its figures came from. `scripts/run_site_analysis_v14.py` runs any analysis for
+  any scenario and writes a summary stamped with its code and config digests; a report marks
+  that summary stale once either digest no longer matches, and a lint test keeps every
+  committed summary current. The command-line lender report (`emit_lender_report`, #1752) builds these sections for the run's effective scenario; a builder that cannot run is listed under the sections not run. A report whose caller passes no sections is byte-identical. No
+  KPI moves. HOLD union unchanged: F-5, #1110, v15.6.1 (#1824).
+
+- **Lender report: capital-structure screening (opt-in)** — the command-line lender report can now
+  run the debt tranche mix, capex contingency and gearing-ceiling optimizers around the committed
+  case, each held to the scenario's own covenants (`constraints.min_dscr_covenant`, and
+  `min_llcr_covenant`, `max_balloon_pct` and the refinancing cap
+  `refinancing.max_refinance_pct` where declared) and ranked on equity NPV (#1456). The section
+  shows every candidate with its headline minimum DSCR and sized debt, the realised gearing
+  behind each ceiling, how the re-sized debt responds across the contingency range (it names no
+  contingency), and the infeasibility register (#741) when nothing clears. When the debt is
+  re-sized to the DSCR target, it says the DSCR screen holds by construction. A declared
+  covenant the committed case itself fails is shown per candidate and not screened on. Off by
+  default (`lender_report.capital_structure.enabled`); when off or not buildable it is listed
+  under "Sections not run" with its reason. Screening only: no KPI moves (#1825 slice i).
+
+- **Lender report: cost and storage (opt-in)**: the command-line lender report can now add six
+  cost and storage analyses that were reachable only from their own modules. They are the
+  scenario's AACE estimate class and accuracy band; a CAPEX Monte Carlo held to the lender
+  guards (at least 1,000 trials, toy fallback off, a fixed seed, and a factor-1.0 trial that
+  must reproduce the committed project IRR, project NPV and minimum DSCR); the chronological
+  storage dispatch ledger; the levelised cost of storage of each battery at the run's own
+  discount rate; and the battery-project economics and EPC construction margin the run
+  already publishes. The CAPEX Monte Carlo takes the scenario's declared CAPEX uncertainty, or
+  else the spread its declared estimate class implies, and says which. A part that does not
+  apply, lacks an input or raises is listed with its reason, and the rest still renders. Off
+  by default (`lender_report.cost_storage.enabled`). It sits beside the committed case: no
+  KPI moves (#1825 slice iii).
+
+- **Lender report: lender sensitivities (opt-in)**: the command-line lender report can now add
+  five sensitivity analyses of the committed case that were reachable only from their own
+  scripts. They are one-at-a-time tornadoes on the per-period minimum DSCR and on the sized debt,
+  a cost-of-equity band on the build-up WACC, LKR/USD rate, hedge-ratio and hedge-spread sweeps,
+  and a financing Pareto screen around the scenario's own tenor and DSCR target. Sobol indices
+  sit behind their own flag. Every point goes through the canonical evaluation gateway, and
+  the tornadoes and Sobol go through the coupled-input seam (`coherent_overrides`). The Pareto
+  screen refuses a coupled input instead of making its own copy of the coupling. Each part shows
+  the committed figure it is measured from, and says so when its own base point does not
+  reproduce that figure. A part that lacks an input, or raises, is listed with its reason, and
+  the rest still renders. Off by default (`lender_report.sensitivities.enabled`). It is a
+  sensitivity only: no KPI moves (#1825 slice ii).
+
+- **Lender report: what-if cases and lender risk (opt-in)**: the command-line lender
+  report can now surface the `#1403` non-canonical what-if cases (`analytics.what_if_cases`,
+  with the `#1523` source, per-parameter provenance, and limitations preserved verbatim) for
+  any scenario that matches a declared case's `base_scenario`, alongside the `FRAMEWORK-01`
+  CASPER lender-risk blocks (`analytics.mc.exports.build_casper_risk_blocks`) guarded by
+  `app.reports.capital_risk_emit` (`allow_toy_fallback` forced off, at least 1,000 trials,
+  and zero toy-fallback trials permitted). Any part that does not apply or lacks an input is
+  listed explicitly with its reason. Off by default (`lender_report.what_if_lender_risk.enabled`).
+  It sits beside the committed case: no committed KPI moves (#1825 slice iv).
+
+- Derive `analytics.dfi_workbook` ledger status vocabulary directly from `#1813`'s `ModuleExecutionStatus` contract (removing the separate hardcoded tuple and including `degraded`), add canonical projection (`project_module_execution_record`, `project_module_execution_ledger`) and strict 1-to-1 validation (`validate_ledger_against_execution_records`) in `analytics/dfi_workbook/foundation.py`, and refuse missing execution records, orphan ledger rows, duplicate `module_path` entries, or mismatched stage/role/status/representation fields before touching the destination path (#1827).
+- Close `#1812` deferred residuals R1/R2 under `#1815` Slice 2a: refuse hold-withdrawal and reliance-qualification wording in free-text `Control_Provenance` metadata fields (`scenario_note`, `formula_boundary_note`, `project_name`, `scenario_name`, `run_mode`, `engine_version`), label the `scenario_note` row unambiguously (`SCENARIO_NOTE_ROW_LABEL`), and update `test_scenario_note_has_its_own_row_and_a1_is_exact` with benign sample wording and dedicated negative controls. No shipped pipeline path or KPI changes; `F-5`, `#1110`, and `v15.6.1` remain on HOLD.
+
+- **Recomputed P90 downside beside each scenario's sizing downside (#1836)**:
+  `analytics/finance/p90_recomputed_downside.py` re-runs every scenario with an
+  `expected_results` P50/P90 pair at P90 energy (fixed opex, tax and waterfall recomputed by
+  the engine) and sets it against the base case's committed debt. The P90 case is taxed on
+  the committed loan's interest, not on the interest of the debt it would size for itself:
+  its covenant CFADS is rebuilt with the engine's cashflow builder, after a check that the
+  same rebuild on its own interest reproduces the engine's published figure. The own-debt
+  figure and the effect of the re-basing are reported too. All of this is set beside two
+  CFADS-scaling approximations: the downside factor the scenario's own sizing used (read from the
+  engine's `dual_dscr` detail: P90/P50 only where `bind_downside` is set, otherwise the flat
+  `dscr_p99_downside_factor`, which does not bind the gearing) and the P90/P50 ratio.
+  Minimum and average annual DSCR, LLCR and the differences are in
+  `docs/finance/p90_recomputed_downside_summary.json` (Hydra CLI
+  `scripts/run_p90_recomputed_downside_v14.py`). Against the flat 0.80 factor the
+  recomputed P90 is milder on some scenarios and harsher on others; the summary reports
+  each. The per-row fixed-debt coverage moved, unchanged, from the Monte Carlo engine to
+  `analytics/mc/fixed_debt_coverage.py`. No sizing, input or KPI change.
+
+- **Tariff legal status in committed storage-options summary and registry** — the wind battery
+  options runner (`analytics.wind.wind_bess_options_runner`) now records the machine-readable
+  `tariff_legal_status` block directly in `docs/site_analyses/blue_whale_wind_lot5b_2026/storage_options.json`,
+  and `conf/tariff_legal_status.yaml` adds entries for the DutchBay lender case (`20.30 LKR/kWh`,
+  `unconfirmed` unexecuted CEB SPPA assumption) and the Blue Whale hybrid scenario (`24.97345 LKR/kWh`,
+  `analogy_unpublished` energy-weighted blend of PUCSL Annex 2 component rates). Labelling and
+  metadata only: no tariff value and no KPI changes (#1837).
+
+- **Tariff legal status beside revenue** — a shared registry, `conf/tariff_legal_status.yaml`,
+  records for each rate a scenario prices its status (`published`, `analogy_unpublished` or
+  `unconfirmed`), the instrument and clause that set it, and its effective window, quoted from
+  the pinned PUCSL decision, annex and methodology (DATA-01). The reader
+  (`analytics.tariff_legal_status`) refuses a rate without a status, an unknown key or a
+  dangling reference. The command-line lender report adds a "Tariff Basis and Legal Status"
+  section after the key indicators, prints the headline rate's status above the income
+  statement, flags an assumed SPPA signing date or COD outside a rate's window, and labels every
+  wind battery options figure that rests on the solar + BESS formula applied to wind
+  ("Analogy, unpublished"). A scenario the registry does not list is reported as "Legal status
+  not recorded", never as published. Labelling only: no tariff value and no KPI changes. Not a
+  legal opinion (#1837).
+
+- **Battery dispatch property tests (#1838)**: Hypothesis tests for both dispatch paths
+  (`analytics/wind/wind_bess_options.py` `dispatch()` and `analytics/storage_dispatch.py`)
+  pin energy conservation, SOC bounds, the export cap, window rules, the reserve floor,
+  monotonicity, a single RTE booking and the standby-loss exclusion. Tests only; no code,
+  output or KPI change.
+
+- Direct tax now reads statutory parameters from the scenario's resolved jurisdiction pack
+  (#1841 PR 4). When `project.jurisdiction` is declared, `finance/cashflow_v14_tax.py`,
+  `finance/equity_distribution_v14_hydra.py`, and `finance/wacc_v14.py` resolve corporate
+  income tax, tax-loss carry-forward years, asset-class depreciation lives, and interest /
+  dividend withholding tax rates from `conf/jurisdiction_packs/lk/1.0.0.yaml` through
+  `analytics/jurisdiction_packs/resolver.py`.
+  - Direct tax resolves only operating-period year-end valuation dates (`YYYY-12-31`),
+    excluding pre-COD construction years, with no mid-period pro-rating.
+  - Conflict records (`not_run_conflict`), unsupported jurisdictions or packs
+    (`not_run_unsupported_jurisdiction`), unknown jurisdictions, out-of-window valuation
+    dates, and overrides without provenance fail closed.
+  - Explicit runtime overrides in `analytics/evaluation_v14.py` and
+    `analytics/evaluate_scenario.py`, as well as synthetic test fixtures via
+    `tax.pack_overrides`, carry provenance into the resolver. Gate A zero-diff sweep
+    across all 33 committed runnable scenarios shows zero KPI differences.
+
+Add unbound Sri Lanka statutory-source reconciliation pack and exact arithmetic research controls; retain active project values and all admission gates.
+
+- Every committed scenario now binds to a registered jurisdiction pack (#1841 PR 3). A
+  scenario names its jurisdiction in `project.jurisdiction`. The new registry
+  `conf/jurisdiction_scenario_bindings.yaml` maps that name (`Sri Lanka`, `LK` or `LKA`, any
+  case) to the Sri Lanka pack `dutchbay.jurisdiction.lk` 1.0.0, and
+  `analytics/jurisdiction_packs/scenario_binding.py` turns it into one `JurisdictionBinding`
+  per subject the pack covers (contract, supply, tax). A scenario with no jurisdiction or an
+  unknown one is refused, with no fallback to Sri Lanka.
+- Ten scenario files that had no `project.jurisdiction` now declare `Sri Lanka`, the
+  jurisdiction the engine already applied to them: `contracts_edgecase_base_v14`,
+  `dscr_sensitivity_example`, `dutchbay_mc_enhanced_2025Q4`, `dutchbay_sprint17_enhanced`,
+  `example_a`, `example_b`, `example_fx_structured_blocks`, `good_unit_test`,
+  `test/base_scenario` and `test_base_scenario`. A new test requires every scenario with a
+  `project` section to bind and to resolve through the pack.
+- Nothing in the engine reads the binding yet. The zero-diff scenario sweep shows no
+  change to any figure.
+
+Add explicit internal Sri Lankan statutory assessment and import invoice ledger; retain all active scenario tax settings pending source and integrated financial qualification.
+
+- Jurisdiction rule packs, first slice (#1842, tracking #1841; owner activation of #1353 P3
+  "Second jurisdiction (D3)" for Phases 1-2 only, 21 Nov 2026). `analytics/jurisdiction_packs/`
+  adds a strict schema and loader for versioned packs. Each parameter carries its value, unit,
+  governed subject, scenario key, source citation, effective window and source status. A v1
+  pack can be "supported" but never "assured".
+  `conf/jurisdiction_packs/lk/1.0.0.yaml` holds 13 Sri Lanka statutory values (direct tax,
+  import levies, VAT, revenue SSCL) as the repository recorded them, each with its citation.
+  No primary text is pinned, so every value has status `as_recorded`. Data only: nothing in
+  the engine reads the pack yet, and no output moves.
+  - Scenario disagreements with the pack are listed and classified in
+    `tests/fixtures/jurisdiction_packs/lk_1_0_0_scenario_disagreements.yaml`, and a test keeps
+    that list in step with `scenarios/`. Fifteen scenarios still charge 2.5% revenue SSCL. The
+    lender case records IPP supply to CEB as exempt (#738). These are listed for the owner to
+    rule on, not corrected here.
+
+- Jurisdiction pack resolver, not yet wired (#1843, second slice of #1841).
+  `analytics/jurisdiction_packs/resolver.py` takes a project's jurisdiction bindings (the
+  `ProjectCase` `JurisdictionBinding` record), its period valuation dates and any project
+  overrides. It returns, for each subject and date, the pack values in force on that date,
+  the pack used, every override applied with both values, and any conflicts. The output
+  carries a digest of its canonical form.
+  - It fails closed with a typed refusal. An unknown jurisdiction, an unregistered version,
+    a missing binding for a required subject, a subject the pack does not cover or a date
+    with no value in force is refused, never filled from another jurisdiction.
+  - Two packs bound to one subject, or an override without provenance, are reported as
+    conflicts with every candidate value, and the value is withheld.
+  - A property test shows that an amendment effective after a run's valuation dates never
+    changes that run's resolved values. Nothing in the engine calls the resolver, and no
+    output moves.
+
+- **Blue Whale wake loss from the DutchBay turbines, as a labelled sensitivity (#1887)**:
+  `scripts/run_neighbour_wake_sensitivity_v14.py` (Hydra, site-free; its inputs and labels in
+  `conf/neighbour_wake_sensitivity.yaml`) runs the turbine at T2 as the only counted
+  turbine, waked by every DutchBay turbine, on Blue Whale's long-term 130 m resource with a
+  proxy machine. Results, pinned by SHA-256 to their inputs, are in
+  `docs/blue_whale/wake_from_dutchbay_1887_summary.json` and cited in
+  `docs/blue_whale/STATUS.md`. Nothing is applied: no scenario input, budget value or KPI
+  changes.
+
+- **Independent PySAM energy cross-check (#1888).** `scripts/run_pysam_energy_crosscheck.py`
+  recomputes the lender case's gross, modelled net and bankable net wind energy with NREL
+  PySAM `Windpower` from the scenario's own declared inputs. The record,
+  `docs/wind/pysam_energy_crosscheck_1888.json`, agrees with the committed AEP summary to
+  within 0.03% against a 0.5% band, and its control (no density shift) fails as it should.
+  PySAM stays out of the lock: the run is out-of-repo, pinned by SHA-256, and
+  `tests/wind/test_pysam_energy_crosscheck_1888.py` fails when the record goes stale. No KPI
+  or scenario output changes.
+
+Quarterly debt sculpting on the monthly CFADS cascade (#1893, dolphin 3, opt-in via `cashflow.monthly.quarterly_sculpting.enabled: true`). Adds `finance/quarterly_sculpting_v14.py` and wires it into `finance/debt/{layer,plan,sizing}.py` and `finance/monthly_cascade_v14.py`: (1) explicit month-level adverse risk haircut (`risk_haircut_rule: month_adverse`) so negative months inside positive years are stressed downward rather than attenuated toward zero; (2) time-weighted quarterly senior credit-support fee accrual on the falling outstanding balance; (3) true-length sub-annual bridge period (`bridge_months`, default 6, pro-rating bridge interest by actual bridge length rather than 1.0 year); and (4) quarterly debt sculpting on declared or assumed `instalment_quarters` (default `[1, 2, 3, 4]`), reporting quarterly DSCR beside the annual covenant `dscr_by_year`. Default-off across all committed scenarios (zero KPI movement); not a lender representation (`F-5` stays in force).
+
+- Resolve deferred `#1893` Dolphin 3 parity items in `analytics/pipeline_v14_enhanced.py` (`cfads_coverage_usd` populated from `debt_result["annual_row_debt_period_map"]` for mixed-sign waterfall parity and `1e-7` fixed-point convergence tolerance under opt-in quarterly sculpting) and `analytics/finance/p90_recomputed_downside.py` (`_covenant_cfads_on_interest` cascading through `month_adverse` when quarterly sculpting is enabled) so `#1836` recomputed P90 downside and `#1895` `p90_cover_min_dscr` reconcile with quarterly debt sculpting (#1893 Dolphin 4).
+- Add config-first F-5 exit evidence pack verification harness (`analytics/finance/f5_exit_evidence.py`, `scripts/run_f5_exit_evidence_v14.py`, `conf/f5_exit_evidence_1893.yaml`, `docs/finance/f5_exit_evidence_1893.json`, `docs/finance/F5_EXIT_EVIDENCE_PACK_1893.md`, `tests/finance/test_f5_exit_evidence_1893.py`) preserving `0` KPI movement on all committed scenarios and keeping `HOLD union unchanged: F-5, #1110, v15.6.1` pending explicit owner disposition and external evidence (#920, #1399, #1400).
+
+- Add `finance.monthly_cascade_v14.build_monthly_cascade`, an opt-in monthly CFADS cascade (#1893, dolphin 1 of 4). A scenario that declares `cashflow.monthly` (`cod_month`, and optionally a calendar-month `energy_shape`) gets one row per operating month: energy by the declared shape, generation revenue and statutory charges computed per month, fixed opex, senior fee and BESS capacity charge accrued by days, and CFADS in LKR and USD. Tax and augmentation capex are still the annual figures spread by days until dolphin 2 dates them. Every line of every year must reconcile to the annual engine or the build refuses. `cashflow.monthly` is validated at v14 pre-flight. Nothing reads the cascade yet, so no committed figure or KPI changes. F-5 stays in force: no monthly figure supports a covenant, lender or IC representation.
+
+Offtaker receivables lag, switched off (#1893, dolphin 2a). A scenario may declare `cashflow.monthly.receivable_days` (a whole number, 0-365). The annual row builders then deduct the year's change in month-end receivables from CFADS after the risk haircut, so the debt sizing, covenant tests and waterfall see cash as collected. EBITDA and tax do not move, and the last balance is collected in the final month. The monthly cascade computes the change month by month, and the quarterly event calendar keeps it in its CFADS re-derivation. No committed scenario sets the key, so no KPI moves; turning it on for the lender case is a separate R3 change.
+
+- The lender report discloses the recomputed P90 cover of the committed debt (#1895). Its
+  debt table prints the recomputed P90 case's minimum and average annual DSCR and LLCR
+  (#1836) beside the P90/P50 ratio method. On `main` the lender case covers 1.06x, not the
+  1.14x to 1.17x in the issue text. A scenario with no P50/P90 pair lists the rows under
+  "Sections not run".
+- An opt-in `Financing_Terms.p90_cover_min_dscr` sizes the debt against the recomputed P90
+  case as well as P50. When a scenario declares it and the recomputed P90 case does not
+  cover the committed debt at that minimum annual DSCR, the P50 sizing target is raised to
+  the smallest value at which it does.
+  - The run's debt result then carries a `p90_cover` block with the declared cover,
+    whether it bound, the target it set and the recomputed P90 minimum DSCR before and
+    after. The report prints it.
+  - The term needs an `expected_results` P50/P90 pair and a DSCR sizing mode.
+  - Strict pre-flight and the pipeline refuse a value below 1, a non-number, or a scenario
+    that has no pair, naming the path.
+  - It has no default. No committed scenario declares it, so no figure moves.
+- Owner ruling on #1895 (option A, 22 Nov 2026): keep the 1.30x P50 sizing, disclose the
+  recomputed P90 cover, and add the opt-in term.
+
+- Add `docs/SESSION_HANDOVER_2026-11-22_GATES_AND_VERSION_LINE.md`, the `PERSIST-01` successor to the 13 November handover record (#1903). It names the startup record and the carried-forward state, and records the gates now enforced in CI, the 15.28.0 to 15.33.0 version line and where open work is tracked. Docs only: no code, scenario or KPI change.
+
+Add an explicitly synthetic, source-independent screening and verification methods package for #1939; withhold site-specific evidence, derived results and private reports pending their separate rights and review gates.
+
+Add an opt-in, lease-bound checkpoint readiness utility that runs the exact configured pre-commit hook set twice on an authorized candidate and rejects Git-visible content, index or identity drift. Readiness is not a checkpoint, independent review, CI or release decision. The normal commit hooks remain mandatory. (#1945)
+
+Add a local hash-linked checkpoint journal and Git-object reconciliation helper. Execution completion, recorded checkpoint and observed reporting remain distinct; receipts cannot confer independent acceptance, merge authority or confirm notification delivery. (#1945)
+
+Add a read-only interruption observation and reconciliation helper. Authorized candidate-byte preservation is explicit, observed state must remain stable, and ownership and stop evidence must be independently reconciled before a coordinator issues a fresh lease. No automatic takeover, restore, commit or platform retry is authorized. (#1945)
+
+Add a fixed-schema local incident classifier separating execution failure, formatter drift, platform restrictions and reporting disposition. Ambiguous evidence remains subject to reconciliation; classification never grants execution, recovery, merge or notification authority. (#1945)
+
+Add an isolated external verifier bootstrap that checks the fixed module closure against an independently retained manifest pin and rejects substituted, extra or uncontrolled bundle sources. Candidate-owned copies and self-issued pins do not establish trust; independent bootstrap review and custody remain prerequisites. (#1945)
+
+Add schema-3 candidate-bound ordered command/log contracts, reject observation mismatches and false successful completion, and bind readiness configuration and hook argv. Preserve version-2 diagnostic compatibility; a plan remains a claim, not authentication or proof of command adequacy. (#1945)
+
+Capture actual planned type and regression subprocess exits and logs through a subject- and journal-tip-bound coordinator command with pre/post candidate checks and exclusive execution evidence. No staging, commit, authentication or authority is granted; independent custody and durable observation binding remain separate requirements. (#1945)
+
+Add explicit historical object comparison against a retained journal anchor and full commit ID, checking recorded parent/tree/base ancestry, scope, blob/mode and configuration evidence independently of current worktree state. Historical comparison is not live qualification, execution authentication or authority. (#1945)
+
+Expose the v2 checkpoint lifecycle through an anchored coordinator CLI and document its operational sequence. Every journal append after start requires a separately retained prior tip. Explicit writer staging/commit and independent evidence remain mandatory; the CLI grants no execution, writer or merge authority. (#1945)
+
+Add the source-safe Dutch Bay Envision 14-turbine, Blue Whale T2 wake, Wariyapola 220 kV, and EIA evidence screening package and controlled DBPL P05 annex for independent R3 review. No lendercase inputs, accepted P50/P90, grid approval, financial KPIs or F-5 release are changed. Do not merge without prior explicit approval from Aruna.
+
+Add opt-in CFADS completeness and feasibility evidence-submission guard (#1991).
+
+Added fail-closed CFADS completeness and fixed-debt covenant qualification verifier (`analytics/cfads_qualification_verify.py`) independently auditing `fixed_debt_coverage_by_row` for bridge-period allocation parity, zero partial-sample survivor bias across Monte Carlo trials, and strict non-finite/duplicate-row refusal (#1991).
+
+- The outside evidence and independent reviews of #1991 for any scenario: with
+  `feasibility_inputs.enabled: true` in its YAML, or evidence in the run's questionnaire
+  record, a run lists each battery and wind input as real, estimated or placeholder, and each
+  of the three specialist reviews as done or not done. The model answers the debt-year
+  coverage question itself. A new `feasibility_inputs` annexure prints the list. No figure
+  changes and nothing is qualified. The CFADS evidence guard no longer accepts declared
+  flags (#2679).
+
+Add internal opt-in annual external grid-charged storage operating settlement to held-interest canonical tax/CFADS, with exact shared paired-trial identities for risk-debt and joint-SPV screening. Preserve default results and F5 HOLDs; no new loan or CAPEX/depreciation admission.
+
+A Monte Carlo result now records its draws. `metadata.draws` holds one SHA-256 digest after each step: the draws as generated, after correlation, after the distribution shapes, after the figures that follow a drawn one, after the exchange-rate transform, and the final inputs of each trial. `analytics.mc.draw_record.check_draws` draws a recorded run again from its scenario, without evaluating a trial, and names the first step that differs; another scenario, seed or sampler is refused. It works for every scenario. Draws and results are unchanged. Runs made before this change have no record, and their yearly figures are not recovered. Part of #1991.
+
+- Add default-off, quarantined LP05/LP06 LiteParse spatial shadow contract (#2001), with bounded one-pass yield-time owned scalar snapshots (including nested geometry and pre-iteration configuration), strict page geometry and exact Unicode spans, revalidated envelopes, and a Tesseract-relative page/cell/text coverage gate. The module file uses only the standard library; its existing package initializer loads shared third-party contracts. OCRia licence attestation is not commercial clearance. No production indexing, source admission, or reliance authority.
+
+- Added fail-closed `CLEANUP-01` worktree custody reconciliation and archive-gated historical branch retirement verifier in `app/ops/cleanup_custody.py` with full C05 negative-control regression tests (#2002).
+
+Add a default-unused immutable financial-close schedule validation adapter. Distinguish model USD-equivalent tranche amounts from explicitly declared native currency, preserve scheduled and post-maturity obligations and bridge allocation, and reject ambiguous or incomplete schedules. No MC, P90 or deterministic KPI calculations are changed.
+ Dated native obligations also have an explicit expected event calendar, separate tranche denomination declarations, event-date FX valuation and paid/accrued interest checks. Documentary source admission is not implied.
+
+Add a default-unused canonical covenant CFADS reconstruction seam with explicit LKR deductible and paid interest inputs, complete operating-year alignment and own-interest reconciliation before committed-interest re-basing. Reuse tax-loss vintages, WHT, receivables and opt-in month-adverse aggregation without changing existing calculations or P90/MC consumers.
+
+Added canonical `#2009` committed-schedule adapters (`covenant_interest_from_model_schedule`, `covenant_interest_from_native_schedule`) to `finance.cashflow_v14`, consolidated `analytics.finance.p90_recomputed_downside` onto `build_covenant_cfads_on_interest`, and regenerated `docs/finance/f5_exit_evidence_1893.json` with verified numerical gate invariance (#2010).
+
+- Add explicit opt-in `monte_carlo.fixed_debt_tax_basis: committed_model_interest` Monte Carlo covenant stress (`R03-C`, `#2011`), freezing the financial-close model USD schedule via `finance.debt_v14`, binding each evaluated trial config to `run_manifest.config_sha256`, translating held USD-equivalent interest at trial operating-year FX via `finance.cashflow_v14.covenant_interest_from_model_schedule`, preserving legacy/default outputs and web suppression, and withholding stress distributions unless every effective trial qualifies (retaining source-independent research contract and synthetic acceptance oracles in `docs/research/r1991_2011/`). Not native lender agreement admission or fixed-financing equity returns.
+- Record accepted levered-CFADS sizing-iteration interest inputs (`covenant_sizing_interest_basis`) for opt-in runs in `analytics/pipeline_v14_enhanced.py` and verify exact `1e-6` USD replay plus unchanged `covenant_cfads_convergence_tolerance_usd` final-schedule residuals in `finance/cashflow_v14.py`, with analytical base-identity DSCR tolerance and unified fail-closed case-insensitive `monte_carlo` resolution across `analytics/mc/{covenant,correlation,degradation,engine}.py`, `analytics/sensitivity/engine.py`, `analytics/pipeline_v14_enhanced.py`, `app/jobs/analysis_runner.py`, and `finance/cashflow_v14.py`.
+- Exact-head 1,000-trial model-assumption qualification evidence (annual `scenarios/dutchbay_lendercase_2025Q4.yaml`, seed 42, 7 declared drivers, 1,000 effective trials, 0 failures/exceptions, 0.0 independent DSCR & sizing-CFADS oracle residuals, `9.060744e-05` USD max final-schedule residual): same-cohort breaches at `1.30x` were `804/1,000` (`0.804`, raw median min DSCR `1.0629593141x`) on `trial_own_interest` versus `812/1,000` (`0.812`, raw median min DSCR `1.0428193441x`) on `committed_model_interest`, with identical trial-resized KPI arrays. Across all 48 YAML files in `scenarios/**/*.yaml`, all 33 runnable committed scenario KPI vectors were byte-identical with the opt-in mode off (and all 15 intentional negative/incomplete fixture rejections were unchanged; F-5 Gate 1 separately verified 47 runnable scenario configs across the suite with 100% numeric invariance across all 6 F-5 gates). `VERSION` and `pyproject.toml` remain `15.37.0` during draft engineering review because the mode is opt-in and default-off with zero baseline KPI change; final `DOC-02` `VERSION` disposition and merge require explicit owner approval, and all `F-5`, `#1110`, and `v15.6.1` HOLDs remain in force.
+
+Add source-independent research contract and executable synthetic acceptance oracles for #2011; not wired into the production pipeline. No canonical scenario or KPI change, source admission, independent acceptance or HOLD disposition.
+
+Add opt-in finite-lattice model debt selection through the canonical evaluation gateway, holding model schedules and interest across complete realized cohorts, with deterministic covenant checks and a separately declared IID holdout. Explicitly distinguish model USD equivalents from authenticated native obligations. No change to the default optimizer. Includes declared native annual event-date schedule replay, internal emit-all annexures and an explicit web non-reliance disposition. Unsupported contractual allocations fail closed.
+
+Add an opt-in two-entity realized-driver population and paired breach accounting contract with explicit ownership, scenario provenance and strict dependence controls; no default KPI or calibrated risk claim. Canonical committed-interest pair evaluation, joint breach counts, weakest normalized covenant downside, internal emit-all annexures and public non-reliance controls.
+
+Add an opt-in chronological fixed-SoH shared BESS conservation ledger and exact external event allocation contract; not dispatch optimisation, contractual entitlement or a default KPI change. Integrate canonical hourly dispatch, reserve budgets, currency-specific settlement, modelled LCOS benchmark and internal emit-all annexures.
+
+- **Inputs (`CAMP-03`)**: added `analytics/scenario_builder.py` to build evidence-bound new-project draft YAML scenarios and companion evidence manifests validated strictly through `analytics.schema_guard.validate_config_for_v14`, separating `measured_evidenced`, `assumption`, `unknown`, and `rejected` fields, enforcing explicit unit consistency, project-namespace isolation, and no inherited historical project data (`#2030`).
+
+- **Reports (`CAMP-04`)**: extended `app/reports/module_ledger.py` with `ModuleCoverageReconciliation` and `reconcile_module_execution_coverage()` to reconcile actual module execution records against the canonical `config/module_roles.yaml` registry, explicitly accounting for `unassessed` modules, requiring artifact/provenance evidence for `executed`/`degraded` claims, and rejecting duplicate or unregistered modules fail closed (`#2031`).
+
+- **Reports (`CAMP-05`)**: extended `analytics/feasibility_sections.py` with `SectionArtifactBinding`, `FeasibilityCompletenessBinding`, and `bind_feasibility_completeness_to_artifacts()` to bind the canonical 20-section feasibility skeleton to hash-verified run artifacts, preserve `not_run` vs `missing` distinctions and active HOLDs, refuse heading-only completion and stale/wrong-run/duplicate/unknown bindings, and enforce cross-format KPI parity (`#2032`).
+
+- **CLI (`CAMP-07`)**: extended `analytics/emit_selection.py` with `validate_emitter_config_placement()`, `EmitterOutcomeReceipt`, `EmitterRunReceipt`, and `reconcile_emitter_outcomes()` to reject misplaced run-level emitter/annexure config inside scenario YAML, enforce strict opt-in annexure booleans, verify shared Monte Carlo object identity (no duplicate MC), and reconcile planned vs actual emitter outcomes without conflating CLI exit 0 with full output coverage (`#2033`).
+
+- Added read-only dependency minimisation audit, lock verification, and deterministic CycloneDX 1.5 SBOM generation in `app/ops/dependency_sbom.py` preserving scientific and KPI numerical core pins (#2036).
+
+- Draft pull requests now run a quick test set (#2041). It holds about 3,800 of the 12,000 or so
+  tests, which together reach every line that the faster tests reach, plus every test in a file
+  that the pull request changes. The check is advisory: the full suite, its 8 shards and the
+  95% coverage floor are unchanged and still decide a merge.
+
+Extend internal R03-R06 screening with close-dated shared capital allocation, canonical full-project sources/uses and depreciation, explicit dated USD/LKR operating settlement and separate native paired covenant replay. Add integrated workbook and DBPL screening annexures; no authenticated source or release authority.
+
+Require separately declared native source registers for integrated native replay, reconcile every tranche-period and dated native payment in integer minor units, enforce balance roll-forward and explicit zero-service periods, and bind source control receipts to internal reports. No documentary authentication or release authority.
+
+Added fail-closed R10 realized operating settlement & common R03–R06 covenant replay verifier (`finance/covenant_replay_verify.py`) enforcing symlink/regular-file custody, strict duplicate-key and non-finite JSON rejection, contiguous period indices, exact DSCR replay, zero distribution leakage during covenant lock-up, and summary parity (#2049).
+
+Add opt-in runtime R10 operating settlement and covenant replay intake guard (#2049).
+
+Extend internal shared-capital replay with explicit WBS invoice classifications, inherited per-SPV indirect levy cascade, component plant/civil tax lives and exact signed funding attribution. Preserve unmodified default and flat capital paths; no new statutory or source admission.
+
+- The 12 accounting and tax determinations of #2052 for any scenario: with
+  `accounting_determinations.enabled: true` in its YAML, or a signed determination in the run's
+  questionnaire record, a run lists each one for each legal entity as signed or as a named
+  placeholder, with what the model does meanwhile. The questionnaire asks for them one at a
+  time. The accounting annexure prints the same rows. No figure changes. The compliance guard's
+  subjects now follow #2052, and a declared "authenticated" flag no longer admits a
+  determination (#2679).
+
+Promote project-bound shared accounting to opt-in finance modules; add fixed liability/lease and replacement schedules, held statutory/book cashflow bridge and manifest-bound internal accounting annexure.
+
+Research-only project-bound shared infrastructure accounting oracles, with separate book, funding and externally declared tax bases; production activation remains evidence gated.
+
+- Added standalone read-only post-emission verifier for private project accounting annexures (`app/reports/project_accounting_verify.py`) enforcing `O_DIRECTORY | O_NOFOLLOW` + `dir_fd` regular-file custody, strict duplicate-key/non-finite JSON parsing, exact `receipt_sha256`/`scenario_sha256` cross-file parity, zero-orphan artifact SHA-256 verification, `%PDF` header check, and verbatim `F5_NON_RELIANCE_NOTICE` enforcement (#2052).
+
+- Add default-off, fail-closed runtime ``ACC-01``..``ACC-12`` Q&A and jurisdiction-bound accounting compliance guard (``finance/project_accounting_compliance_guard.py``) (#2052).
+
+Add explicitly declared synthetic operating-to-assessment-year allocations with exact day and cash conservation, full assessment-period controls and pre-operating CIP population; preserve default April-aligned accounting and refuse unsupported actual calendar assumptions.
+
+Add six shared agent skills for evaluation, Python verification/performance, finance reconciliation, report parity, renewable benchmarks and delivery recovery, with canonical project content, Claude aliases, source references and public development cases. Route Codex, Claude and Gemini startup through shared guidance that distinguishes skill discovery from measured capability and grants no additional authority.
+
+- Add a default-disconnected Budget 2027 evidence register, Wariyapola grid evidence checklist and refusal-gated PAL/BESS advisory calculations (#2058). Canonical finance, tax, grid and report inputs remain unchanged. Adds a source-status successor, strict MPIP reconciliation and planning-year gap screen; no grid-readiness or finance inference. Record the publisher-matched D2842-LK DFIL and verified private page retrieval; distinguish its uncompleted forms from disbursement evidence and retain the separate Letter Agreement, shared semantic and independent-review gaps.
+
+- The trade-finance annexures use the bank quotations in the run's own questionnaire record
+  (#2060). Every label says whether each quotation was supplied (and is not authenticated), was not
+  available, or is still open. The bundle records each supplied file's name and SHA-256, never its
+  text. A changed or expired file is refused. The bundle schema is now v3. No committed result
+  changes.
+
+Add opt-in runtime trade-finance Q&A and bank-quotation evidence guard (#2060).
+
+Added the opt-in, synthetic-only trade-finance extended joint-risk and post-COD replay layer (#2060: `finance/trade_finance_extended.py`, `analytics/trade_finance_postcod.py`, `app/reports/trade_finance_extended_emit.py`, `conf/trade_finance_extended_2060.yaml`, and `conf/trade_finance_provider_evidence_2060.json`) reconciled with `#2061`/`#2358`/`#2497` (`HOLD_UNION` disclosure, strict JSON/date/path guards, zero commercial reliance), and routed cumulative GEO engineering and STEWARD communication lessons (`docs/governance/geo_engineering_delivery.md`, `tests/lint/test_geo_governance_routing.py`, mirrored `steward/SKILL.md` skills, and `RECRUIT-01` module 3) without altering canonical scenario KPIs, `VERSION`, approval gates, or active `HOLD` states.
+
+Add an opt-in synthetic trade-finance security, multi-leg LC and funded-credit ledger; reconcile exact ACT/365 dated project/equity valuation against shipment-date ordinary procurement, fixed-senior schedule, stochastic fee/interest risk and JSON/DBPL/XLSX annexures. No canonical KPI changes or commercial reliance; bounded foundation only (#2060).
+
+- A scenario can name its battery's contract (`revenue.contract_profile`), and the run then
+  reports the contract's open terms in `result["bess_contract_terms"]`: each clause, its
+  readings, the placeholder in use, and the payment under every reading (#2062). The
+  synthetic battery assessment now takes any scenario with one capacity-charge battery,
+  including a battery inside a larger plant (#2698 item 17). The run's own results do not
+  change.
+
+- Added default-off runtime BESS contract-profile Q&A and evidence-submission guard (`finance/bess_contract_evidence_guard.py`) keeping `bankable=False` until all four unresolved contractual gates (`Q-BESS-01`..`Q-BESS-04`) have authenticated, owner-approved runtime evidence (#2062).
+
+Added fail-closed verifier (`finance/bess_contract_profile_verify.py`) proving structural integrity, source-reference uniqueness, schedule monotonicity, unresolved-gate preservation, and strict separation between the governed CEB 2025 Addendum 2 and NSO 2026 250 MW BESS contract profiles (#2062).
+
+Add disconnected source-bound CEB 2025 and NSO 2026 BESS contractual parameter profiles and recovered Appendix A equation provenance. Preserve source defects and cross-volume conflicts, and refuse settlement qualification pending contractual resolution. Record historical artifact findings without changing default revenue, physical degradation, scenarios or financial outputs. No merge, contract entitlement or reliance authority is granted.
+
+Added fail-closed invariant and deterministic replay verifier (`finance/bess_synthetic_settlement_verify.py`) for `BessSyntheticSettlementResult` enforcing `SYNTHETIC_NOT_CONTRACTUAL` labelling, contiguous calendar/contract periods, stored-energy carryover conservation, monthly-to-annual payment and refund identities, cycle allocation conservation, and deterministic replay parity (#2064).
+
+Add an explicitly labelled, default-off synthetic BESS monthly settlement and annual reconciliation path, with separate CEB cap and NSO efficiency-policy alternatives, conserved meter/SOC ledgers, cycle accounting and rate-bound provenance. Feed opted-in payments into both existing revenue consumers without applying physical SoH to the payment twice; retain physical degradation and augmentation costs. Add seeded synthetic downside assessment and reconciled JSON, executive workbook and DBPL evidence outputs. Synthetic assumptions confer no contractual entitlement or HOLD exit; official source profiles still refuse settlement qualification. Default scenarios are unchanged. Version 15.38.0.
+
+Add canonical CAMP-03C hub-height engineering constraint screening, optimum-blocking feasibility gates, and native-currency CAPEX/annual-OPEX WBS reconciliation in `wind_resource/hub_height_engineering.py` with independent geometry and exact Decimal cost-conservation oracle tests (`#2074`).
+
+Add canonical CAMP-03D hub-height financial evaluation, CFADS NPV replay parity validation, engineering-before-finance feasibility gating, and common-basis candidate ranking/Pareto screening in `analytics/hub_height_finance.py` (`#2074`).
+
+Add canonical CAMP-03E joint Monte Carlo covenant-breach receipt consumer, committed-vs-resized debt regime guard, shared WBS / constrained BESS dispatch validator (zero uncontracted storage revenue), and Pareto screening in `analytics/hub_height_joint_risk.py` (`#2074`).
+
+Add canonical CAMP-03F Hydra orchestration (`conf/hub_height_orchestration.yaml`, `analytics/hub_height_orchestration.py`), typed opt-in prerequisite graph, static module-role registry vs. actual execution-receipt parity, and canonical `plan_emitters` coverage reconciliation (`#2074`).
+
+- Add a screening-only complete-UTC-calendar-year chronological yield bridge
+  (#2074 CAMP-03B3), with explicit non-wake loss accounting, reconciled owner
+  energy and independent portfolio uncertainty. No canonical source admission
+  or default AEP/finance change.
+
+- Add explicit UTC-aligned height-resolved MCP diagnostics to the existing wind
+  engine (#2074 CAMP-03B1), retaining separate physical and density-equivalent
+  speeds and supplied per-height direction. No source admission or default KPI change.
+
+- Add screening-only common-direction chronological mixed-height wake scoring
+  for fixed layout candidates (#2074 CAMP-03B2); preserve physical flow and
+  density-equivalent curve lookup, exact hourly energy and owner attribution.
+  No default AEP or finance KPI change.
+
+- Add a source-independent hub-height candidate ranking research contract (#2074 HH01)
+  with synthetic constraint, basis and cost/yield trade-off checks. No production
+  wiring, scenario or KPI changes; all reliance HOLDs remain.
+
+- Add research-only read-only full-option control/module review preflight (#2074
+  HH05a) with canonical emitter applicability. No production or HOLD changes.
+
+- Add a default-off mixed-height distribution screening mode to the wind Hydra
+  CLI (#2074 CAMP-03A), digest-bound fixed-fleet candidates and explicit
+  screening-only output. No default AEP, cashflow export or KPI changes.
+
+Add import-safe runtime NumPy/netCDF4 ABI qualification guard (#2086).
+
+Added fail-closed NumPy / `netCDF4` / `xarray` native import and ABI qualification probe (`wind_resource/netcdf_import_qualify.py`) classifying missing dependencies, `numpy.dtype size changed` ABI mismatches, and dynamic library load errors with structured receipts (#2086).
+
+- **Opt-in DBPL feasibility evidence-readiness annex (#2120).** Added strict literal-Boolean
+  `lender_report.dbpl.evidence_readiness.enabled` (default `false`, never implicitly enabled by
+  `emit_all`) and the fail-closed `app/reports/dbpl_evidence_readiness.py` projection embedded at
+  the DBPL PDF output boundary (`to_dbpl_print_html` / `emit_lender_report_from_pipeline`). When
+  omitted or `false`, existing HTML and DBPL print-input HTML outputs remain byte-identical. When
+  `true`, validated run, scenario config, `#2191` assembly provenance, canonical 20-section
+  artifact bindings (`byte_verified` vs `metadata_only` and explicit
+  `missing`/`not_run`/`deferred` dispositions), review state, CPs/gaps, restricted-source
+  filtering, and surviving `F-5`/`#1110`/`v15.6.1` HOLDs are projected without re-running
+  evaluations, inventing KPIs, escalating grades, or resolving approvals. No KPI changes.
+
+- Recover an independently opt-in native financing-source manifest reconciliation screen and explicit deferred senior-fee closing-balance snapshots from preserved #2009 work. Structural matching never authenticates original loan documents or changes canonical debt service, tax, cashflow or lender-case defaults (#2126).
+
+- Add default-disabled Executive Workbook Monte Carlo risk/population sheets bound to the already available canonical trial cohort, with explicit no-run status, population denominators and F-5 nonreliance labeling; no additional Monte Carlo or default scenario changes (#2127). Paired capital-risk workbook publication verifies the versioned producer cohort-content identity before opening the file, records the verified identity, and refuses mismatching DSCR covenant floors or breach probabilities before opening the workbook. The landed #2160 producer contract is now a direct typed dependency. Require validated non-toy MC inputs on every workbook path, refuse ambiguous flattened metadata, publish only after atomic staging and normalization, and disclose failed capital-risk output instead of reusing its callbacks.
+
+- Add opt-in model-basis held-financing sponsor return analysis (`analytics/mc/held_equity_returns.py`, `#2141`): freezes base model-USD-equivalent debt service, interest, senior fees, IDC capitalization, initial DSRA, equity waterfall terms, and deterministic balloon obligations across an ordered cohort of bound model evaluations; reconstructs trial equity cash flows and canonical IRR/NPV via `finance.irr` while keeping committed-financing DSCR (`analytics.mc.fixed_debt_coverage`) and trial-resized IRR disclosures strictly separate, leaving existing MC, DSCR, and reporting entry points unchanged, and failing closed on unsupported calendars, conditional `cash_sweep` balloon/deferral paths, financing cash mismatches, incomplete or unordered cohorts, and non-finite inputs.
+
+- Added standalone read-only VIS-01 post-emission bundle provenance verifier (`app/reports/visual_provenance_verify.py`) enforcing `O_NOFOLLOW` regular-file custody, strict manifest schema/duplicate-key validation, `assembly_id` recomputation, zero-orphan asset inventory and SHA-256 verification, confidentiality audience gates, and optional output-document hash parity (#2156).
+
+Specify the candidate VIS-01 cross-volume visual augmentation contract, evidence provenance, report integration and staged verification plan; no runtime change.
+
+Add candidate VIS-01 visual discovery, provenance, chart/illustration and canonical report augmentation capability as one integrated WHALE; no model calculation changes.
+
+Project the canonical Monte Carlo cohort-content identity into native report HTML/PDF and capital-risk JSON, explicitly identifying unbound trial reports without claiming file or source authentication. Bump the additive public API contract to 2.9 and verify the bound/unbound native DBPL print path.
+
+Preserve the retired CAMP-MQM controller research, bounded synthetic qualification tests and lessons learned without wiring automatic execution or altering financial-model behaviour.
+
+Add an opt-in detached native-output byte receipt and verifier binding explicitly expected run and invocation identities to a closed file inventory after successful emission. Refuse unsafe paths, conflicting outcomes and changed bytes; require an independently retained receipt digest. Producer-side cohort and automatic CLI receipt binding remain separate. Require independently expected emitter ownership and planner parity, exact coverage status and finite JSON, and reject unsupported MC payloads. Add a separately versioned detached cohort-pair receipt for the native capital-risk HTML producer receipt and paired executive workbook; legacy stochastic CLI receipts remain unqualified. Pair v2 requires an independently expected workbook byte digest and covenant floor, canonical native manifest seed decoding, literal risk population and F-5 structure checks. No financial recomputation or trusted workbook producer claim.
+Add closed paired native output receipt verification with explicit expected inventory, trusted producer and pair digests, and actual PDF/CSV/PNG/JSON/XLSX/HTML byte binding. Legacy receipt schemas remain unchanged.
+
+Add an opt-in `native_receipt.path` to `run_full_pipeline_v14.py` that writes a detached, producer self-attested closed native artifact receipt after `summary.json` and fails the run on any extra, missing or changed file or failed emitter (#2170). Default off; KPIs unchanged.
+
+Add an opt-in native capital-risk HTML producer receipt binding the strict resolved run manifest, canonical MC cohort identity and actual emitted bytes. Refuse stale destinations and cohort or scenario changes; retain the default emitter and existing non-reliance scope. Whole-CLI receipt integration remains separate. Preflight positive requested/minimum trials and timezone-aware assembly timestamps before computation, and refuse undersized effective cohorts.
+
+Add an opt-in validated native MC workbook producer adapter requiring the MC-capable workbook writer. Recompute copied tail statistics and IRR coverage from the trusted canonical cohort and scenario risk configuration before writing; emit a detached actual XLSX byte receipt. Default CLI remains unchanged. Pass the authoritative scenario RiskConfig to the native writer and verify the real XLSX/receipt path, including omitted fallback configuration and publication failure.
+
+Add SPECTRUM-01 as the first canonical governance rule, with a host-neutral
+context lifecycle, source-preserving compaction, explicit supersession and
+obligation/HOLD continuity, and a bounded receipt-validation contract.
+No financial or project execution behaviour changes; all existing approval
+and release controls remain in force.
+
+Add a separately selected read-only persistent STEWARD tracker collector with durable per-tracker observations, independent consumer acknowledgement, gap recovery, and gated macOS LaunchAgent preparation. Existing supervised watcher remains unchanged.
+
+TRANSCRIPT-INGEST T02b (#2208): `scripts/transcript_extract.py` lists deterministic, rule-based candidate decisions, supersessions, completion claims, blockers, leases, HOLDs and dependencies from a normalized transcript receipt, each with an exact quote, digest, character-span locator, speaker class, branch state and negation/uncertainty flags, as untrusted, review-only data with no I/O or automatic apply.
+
+TRANSCRIPT-INGEST T02c (#2208): `scripts/transcript_reconcile.py` checks the issue/PR numbers and commit tokens cited by extracted transcript candidates against a caller-supplied repository snapshot, marking completion claims confirmed, contradicted, hedged or not in snapshot, as untrusted, review-only data with no network access or automatic apply.
+
+TRANSCRIPT-INGEST T02a (#2208): `scripts/transcript_diff.py` deterministically classifies a current normalized transcript receipt against a prior one (added, unchanged, changed conflict, absent, branch change, duplicate text) as untrusted, review-only candidate data with no I/O or automatic apply.
+
+- Added standalone read-only offline transcript handover verifier (`scripts/transcript_handover_verify.py`) enforcing `O_NOFOLLOW` regular-file custody, strict duplicate-key/non-finite JSON parsing, untrusted candidate authority pinning, `source_sha256` and per-message `text_sha256` recomputation, optional raw-source normalization parity, and fail-closed secret/credential leakage scanning (#2208).
+
+TRANSCRIPT-INGEST T03a (#2208): `scripts/transcript_store.py` adds validated JSON round-trip serialization for T01–T02d receipts, deterministic secret redaction, a `RagSink` chunk protocol for `DutchBay_RAG`, dry-run-by-default CLI, resumable batch checkpoints, and an outside-Git `0700` SQLite WAL + FTS5 provenance ledger with explicit review-before-apply dispositions.
+
+TRANSCRIPT-INGEST T02d (#2208): `scripts/transcript_snapshot.py` builds the T02c `RepoSnapshot` from caller-supplied GitHub REST issues, pulls and commits JSON, refusing payloads that disagree with each other or name another repository, with no network access of its own.
+
+Add opt-in durable STEWARD wake dispatch with independently registered role endpoints, bounded delivery and no implicit reconciliation or writer authority.
+
+Add bounded offline structured transcript candidate normalization with explicit graph and visibility provenance; no automatic state changes.
+
+Add separate opt-in closed deterministic native artifact receipt and verifier operations, retaining legacy listed-file and paired-cohort contracts.
+
+Add a synthetic-only ANN-C shared-BESS native attribution preview for physical capital, lifecycle capital and physical OPEX. Revalidate the raw A01 register and exact synthetic evidence, bind a declared line scope and two-owner shares, use the existing shared-asset allocation producer, retain separate ledger identities and excluded lines, and refuse held, duplicate or nonrepresentable events. No actual settlement, finance/config activation, FX, dispatch or reliance.
+
+Add a synthetic-only initial shared BESS equipment and installation BoQ with exact nameplate, native currency, A01/A06 and shared allocation checks.
+
+Add synthetic-only dated BESS lifecycle cost and canonical degradation, augmentation and shared allocation receipts.
+
+- Derive synthetic gross foundation, excavation, reinforcement and exclusive road/pad aggregate quantities from pinned schedules and unit rates; execute the landed physical-year producer and A06 without effective project admission.
+
+Add a versioned held/synthetic-only ANN-C cost-line provenance and coverage contract composing canonical native WBS; no effective project admission.
+
+- Add a synthetic-only ANN-C cross-consumer coverage reconciliation contract: bind a closed independent assignment plan and exact native-input claims to the A01 register, refuse missing or duplicate consumption and preserve held lines without pricing. No effective financial admission or model-output change.
+
+- Add an explicit default-off synthetic ANN-C A01 evidence annex at the canonical DBPL print edge. Revalidate raw source and approval bindings, distinguish held amounts and native ledgers, and keep separate source notes and all non-reliance gates. No effective input, producer completeness or release implied.
+
+Add a default-off synthetic ANN-C package 10 development, land, insurance and ESG cost producer with native physical-year CAPEX/OPEX and exact A01/A06 reconciliation; no effective project admission.
+
+Add bounded synthetic collector cable and equipment supply quantity production and canonical physical-year/A06 reconciliation (#2226).
+
+- Derive synthetic serial crane hire days, active erection and commissioning person-hours, and an exclusive mobilization lot from separately pinned fixture capacity and task schedules; execute canonical physical-year and A06 previews without actual crane certification or project admission.
+
+Add a synthetic-only ANN-C dated native CAPEX escalation preview using the existing canonical price-basis factor for each explicitly dated event, retaining exact original amounts and refusing mixed or held scope. No effective model execution, project COD inference, construction phasing or finance eligibility.
+
+- Add default-off, fail-closed runtime ANN Q&A and evidence-submission guard for ``RT-02``/``RT-03``/``RT-04``/``RT-06`` (``analytics/ann_c_evidence_submission_guard.py``) (#2226).
+
+- Add an opt-in synthetic package 13 reconciliation for a closed single-owner USD exact-cent construction register. Bind physical CAPEX, embedded financing fees and dated IDC to the existing debt layer and funding disclosures, without duplicating debt calculation or authorizing effective inputs.
+
+- Bind candidate-specific synthetic ANN-C physical package registers and fixture engineering evidence to the canonical hub-height screen; reconcile native costs and dispositions without effective finance admission.
+
+Add a synthetic-only ANN-C import invoice preview binding explicit CIF and statutory line identities to the canonical import ledger, without inferring statutory eligibility or authorizing finance use.
+
+- Reconcile actual synthetic statutory-import and risk producer calls against one exact A01 register, with disjoint native populations, separate currencies and gross/net invoice and risk views; no effective finance admission.
+
+- Calculate synthetic homogeneous cargo trips, loaded tonne-km and buyer-paid leg costs from pinned transport schedules and rates; keep supplier-covered freight explicit, validate A01 and execute native WBS/A06 preview without effective admission.
+
+Add a synthetic-only native physical WBS price-date preview using the canonical native reconciliation, pre-levy CAPEX resolver and annual OPEX component reader. No effective scenario, admission, project run or KPI change is enabled.
+
+Bind synthetic ANN-C source-verified dated admission to the physical-year WBS preview, preserving exclusions and rejecting incomplete or held in-scope costs without activating project inputs.
+
+- Execute landed shared BESS allocation and dated CAPEX escalation previews on one admitted synthetic A01 register, verify returned populations, native amounts and held exclusions, and retain separate cost and transformation views without double counting.
+
+Add synthetic-only ANN-C price-basis and contingency preview, separating a fixed risk provision from canonical QRA and refusing mixed basis or implicit inputs. No project execution or effective cost admission.
+
+Add synthetic-only wind and shared BESS annual LTSA and residual service OPEX with closed coverage and canonical physical and allocation receipts.
+
+- Add synthetic-only ANN-C SPV allocation and matched internal cash elimination preview using existing shared accounting allocations. Preserve distinct ownership, funding and beneficiary weights; retain unresolved funding differences without inferring legal consolidation or effective financing.
+
+Add default-off ANN-C statutory invoice execution receipts that reconcile canonical import cash, recoverable VAT and exact single-destination A06 coverage without admitting effective tax or finance inputs.
+
+- Derive synthetic tower steel quantities from a pinned section schedule, bind rates and exact A01 approval, invoke canonical native WBS preview and reconcile landed A06 coverage; default off and not finance eligible.
+
+- Any scenario can now be repriced with supplied cost package registers (#2226, #2698 item
+  13). The questionnaire offers a blank register for each of the 14 questions. With
+  `cost_packages.use_registers=true`, each register takes the place of the scenario cost
+  lines it names, and `result["cost_packages"]` shows which of the 15 packages are real and
+  the main results before and after. Off by default. The run's own results do not change.
+
+Added fail-closed ANN-C.COST.01–15 evidence-linked bottom-up WBS & lifecycle cost verifier (`finance/wbs_lifecycle_cost_verify.py`) enforcing `O_NOFOLLOW` file custody, duplicate-key/non-finite JSON rejection, exact native USD/LKR conservation via `Decimal`/`Fraction`, FX/price-vintage date parity, USD summary rollup parity, and financed-CAPEX over-attribution bounds (#2226).
+
+- Added default-off runtime `ANN-C.COST.01-15` WBS & lifecycle-costing evidence-submission guard (`finance/wbs_lifecycle_evidence_guard.py`) keeping `bankable=False` until all four cost categories (`Q-WBS-01`..`Q-WBS-04`) have authenticated, owner-approved runtime evidence (#2226).
+
+Add a synthetic-only standalone transmission-project investment and explicitly declared external-payer receipt preview, with independent asset partition, exact A01 source admission and separate native-currency totals; no recovery formula, financing, actual contract or effective model admission.
+
+Add opt-in closed A06 coverage reconciliation at the canonical synthetic transmission finance boundary, preserving separate investment and external receipt identities.
+
+- Add default-off, fail-closed runtime transmission investment and annuity evidence-submission guard (`analytics.contracts.transmission_evidence_guard`) emitting `IntendedDecision` owner questions and enforcing `bankable=False` + `HOLD_UNION` (#2234, #2226).
+
+- Add opt-in synthetic annual transmission financial screening using canonical debt planning, bridge-folded obligations and IRR/NPV, without generation capacity or tariff. Explicit cash-tax inputs, bounded USD fixture, no effective configuration or actual receipt admission.
+
+- Bind synthetic A01 transmission investment and explicit annual receipt populations to the landed standalone USD finance preview before canonical debt and valuation execution. Retain excluded projects and declared OPEX/cash-tax assumptions; no actual source admission or effective run.
+
+Opt-in prospective CGU impairment depreciation and component retirement adjustments; explicit hypothetical lease/restoration deferred tax bases and tax-holiday-aware incremental current tax relief; source senior COD EIR verification; paired cash-valuation and combined-service coverage feedback in canonical MC and native lifecycle reporting. No actual statutory eligibility, integral-fee origination, new covenant or finance-model baseline change.
+
+- Bind an explicit default-off synthetic tower BoQ request to the canonical enhanced finance gateway, replace one declared fixture cost, and emit the A01/A06 and actual run-manifest receipt. No effective scenario admission.
+
+- Wired the three remaining unreached ANN-C contract reconciliation modules (`analytics.contracts.ann_c_hub_height_binding`, `analytics.contracts.ann_c_import_risk_reconciliation`, and `analytics.contracts.ann_c_producer_reconciliation`) into `app/reports/ann_c_shared_run.py` behind an opt-in, default-off `SharedReconciliationRequest` / `execute_shared_reconciliations` interface, writing `reconciliations.receipt.json` with per-producer and combined SHA-256 digests when supplied while keeping default `reconciliations=None` outputs and `shared_run.receipt.json` byte-identical, preserving `finance_eligible: false` and `HOLD_UNION`, and regenerating `docs/MODULE_COVERAGE_MAP.md` (#2249).
+
+Add opt-in ledger-derived ANN-C synthetic cash flow and changes in equity statements, profit-to-operating-cash reconciliation and senior debt cash/noncash rollforward to the existing native statutory-format forecast annex. Independently replay exact journal classifications and receipt digests; preserve legacy reports and all non-reliance restrictions.
+
+- Opt in to a bounded synthetic tower BoQ plan in the canonical Monte Carlo engine, deriving each sampled quantity and rate through A01/A06 before actual strict finance evaluation, retaining aligned trial receipts and prohibiting toy fallback.
+
+Add opt-in ANN pipeline execution and receipt-binding guard (#2249).
+
+Project caller-pinned native, paired MC and flat directory annexure evidence into the existing ANN-B module execution ledger without inferring transitive execution or applicability.
+
+Bind actual shared BESS allocation inputs to optional closed synthetic A06 coverage, preserving separate non-additive escalation and ownership views.
+
+Add a versioned opt-in ANN-C debt wire digest and strict historical native receipt verification after JSON reload.
+
+Add an opt-in native deliverable-to-code register that separates verified artifact ownership, exact Git source availability and unobserved consumer execution.
+
+Add an opt-in independent DFI foundation workbook consumer for source-bound inputs, module ledger and rollup expressions.
+
+Add synthetic GEO balanced-cycle regression coverage for quarter-hour dispatch, energy loss, source custody, terminal SOC and hostile receipt mutations (#2249).
+
+Add an explicit scenario-bound native diagnostic runner for all eight GEO producers, using source pins and canonical module-ledger records; generated engineering outputs remain outside Git.
+
+Add bounded independent legal-entity accounting for two participants in shared infrastructure, with explicit direct-asset interests or owner-service contracts, source-tagged annual energy conservation, reciprocal invoice and payment reconciliation, separate tax/debt/PPE/impairment and coverage, common FX draw execution and management-only combined cash reporting. Refuse unadmitted lease/JV/concession or unresolved rights; no statutory consolidation or effective financial scenario.
+
+Verify independent entity native HTML and PDF tables against the authenticated numerical result using reusable scenario-driven consumer checks.
+
+Extend the opt-in synthetic ANN-C joint execution with verified balanced-cent funding presentation, separate one-year LKR VAT recovery bridge, all priced plant-line escalation and additive QRA, explicit common-rate group valuation-period cash projection, canonical joint MC of all 15 producers and a closed native workbook/DBPL/JSON report bundle. No effective project, statutory group accounts, unrestricted tax relief or independently calibrated distributions are implied.
+
+Add an opt-in typed joint ANN-C synthetic execution coordinator covering all 15 package producers in one invocation. Bind development, invoice-level statutory cost, tower escalation and QRA, exact-cent funding, separately financed transmission and an identical physical-line SPV allocation view to actual plant outputs. Preserve separate economic scopes; no effective project, pooled group valuation, delayed VAT recovery or all-package MC eligibility is conveyed.
+
+Extend held ANN-C entity books through all 20 operating years with source-bound BESS component replacement, debt and tax rollforwards, plus a separate consolidated synthetic restoration, lease and discounted-note scenario and assessment-date impairment/deferred-tax sensitivity. Opt-in canonical per-trial accounting and a native lifecycle DBPL report with ledger and population bindings; no actual statutory compliance, new effective financing or revised financial KPIs.
+
+Add an opt-in exact-cent lifecycle statement consumer extending native receipt verification across baseline, stress and feedback trial statements.
+
+Add an opt-in independent ANN-C compact MC native producer claim and downstream reference consumer.
+
+Add a fixture-only opt-in canonical Monte Carlo adapter for nine native ANN-C producer families. Rebuild exact priced source payloads and closed producer claims per sampled rate vector, retain actual evaluated finance receipts, and reject undeclared inputs. Preserve ordinary MC and tower-only modes.
+
+- `run_full_pipeline_v14.py` gains an opt-in `emit_ann_c_joint` emitter (default off; skipped by `emit_all` without an explicit `ann_c_joint.plan` and private `ann_c_joint.directory`). It runs the shared ANN-C joint and lifecycle execution once, applies a submitted run intake record's wired answers, verifies the shared-run receipt and reports it under `result["ann_c_joint"]`. Synthetic only, never finance eligible; no lender-case figure changes.
+
+Add an opt-in held ANN-C cross-report identity consumer that distinguishes matching content from common execution authority.
+
+Add bounded synthetic SLFRS 10 consolidation of explicit legal-entity journal books, with SLFRS 18 comparative financial position and profit/OCI, exact intercompany and formation eliminations, NCI, opening/closing equity reconciliation, and a source-bound ANN-C book forecast using explicit separate accounting assumptions. Emit and verify a native DBPL PDF/HTML/JSON annex. Not actual statutory accounts or an assertion of full compliance.
+
+Add an opt-in typed synthetic ANN-C multi-package gateway for initial plant CAPEX and bounded BESS equipment, dated lifecycle and service OPEX. Validate native producer claims, ownership, FX and evaluated annual lifecycle cashflows; preserve the existing tower-only and default-off paths. This is fixture-only and conveys no effective project or financing eligibility.
+
+- Added default-off Role C recovery and live-endpoint qualification guard (`app/ops/steward_endpoint_guard.py`) keeping `production_activated=False` until all four live-endpoint gates (`Q-STEW-01`..`Q-STEW-04`) have authenticated, owner-approved runtime evidence (#2268).
+
+- Added read-only fail-closed superseded-writer retirement proposal bundle verifier (`app/ops/superseded_writer_verify.py`) and adversarial test suite (`tests/ops/test_superseded_writer_verify_2277.py`) for `#2277`, reusing `app.ops.cleanup_custody` with `O_NOFOLLOW` file custody, duplicate-key/non-finite JSON rejection, exact schema key enforcement, independent subject-hash recomputation, and live-recheck drift detection (`deletion_executed=False`, `auto_delete_authorized=False`, `remote_delete_permitted=False`, `independent_r3_approved=False`).
+
+Add a narrow local-only CLEANUP-01 planning route for archived pre-merge writer heads superseded by verified squash landings, requiring independent exact-subject disposition and recovery acceptance, fresh custody and compare-and-swap; preserve ordinary exact-head and remote deletion guards.
+
+- Add default-off ``Financing_Terms.dated_schedule.<LKR|USD|DFI>`` scenario YAML input backed by ``finance.debt.committed_schedule.NativeFinancingSchedule`` (#2295 T8).
+
+- The scenario form now takes the major-maintenance reserve (years to build it, and a list of events with year and cost) and the list of lender facilities (#2295). Both start as `unknown`, so a form left on its examples builds the same scenario results as before. The form also takes `balloon_treatment`, because the reserve does not work with the default `cash_sweep`; that pair is now refused when the scenario is validated, not only when it runs. A new `record_list` field kind holds rows of values.
+- A scenario that switches on `Financing_Terms.facilities.enabled`, or lists facilities without stating `enabled`, is now refused (#2295). Before, the list was only checked for shape, and the model sized debt from the other financing terms without saying so. With `enabled: false` the list is a record, and the bankability pack reports it with `used_by_model: false`. No committed scenario declares the block, so no IRR, DSCR, NPV or covenant result changes.
+
+- **The scenario form warns when a filled-in value will not be used** (#2295): an input whose
+  status is "unknown" is left out of the scenario. The form now says so beside the input and
+  lists all of them above the download button.
+
+- Per-tranche currency terms as a default-off scenario input (#2295 T7, slice 3): `Financing_Terms.tranche_currency.<LKR|USD|DFI>` takes `{denomination, repayment_currency}`. USD/USD is today's treatment for any tranche; LKR/LKR is now modelled for the LKR tranche. Its principal after IDC is converted to LKR at the first operating year's `fx_rate`, it keeps the repayment profile the engine builds (each period repays the same share of the original principal), accrues its LKR rate on its LKR balance, and each period's service is converted to USD at that period's `fx_rate`. The balance's USD value moves with the rate; the three statements book that as a non-cash translation gain or loss (IAS 21) and still tie out. `debt_result.tranche_currency` discloses the terms, the conversion rate, the LKR principal and interest, and the translation by period. Refused: unknown tranches, currencies or keys, LKR denomination repaid in USD, LKR-denominated USD or DFI tranches, an LKR tranche left with a balloon (sweep, bullet and refinance carry the balloon on the USD numeraire), quarterly sculpting, and a USD-numeraire model-schedule snapshot of an LKR tranche. Undeclared, nothing changes; no committed scenario declares it, so no committed KPI moves. The DutchBay F5-02 gate under #1110 is unchanged.
+
+- The scenario input form (#2295 slice 5) now offers the held lender terms that have landed: the LKR tranche's currency of lending and repayment (`Financing_Terms.tranche_currency.LKR`, #2295 T7) with its local interest rate (`Financing_Terms.rates.lkr_nominal`), and the distribution lock-up tests and cure (`equity_distribution.lockup_tests`, `equity_distribution.lockup_cure_periods`, #1400 slice 2a). Each example is the engine's default, so a form left on its examples models these terms as before. A new `choice_list` field kind takes one or more listed choices.
+- Scenario pre-flight (`validate_config_for_v14` with the debt module) now refuses malformed or unmodelled `Financing_Terms.tranche_currency` terms, naming their YAML path, through the debt layer's own resolver; before, they were refused only when the debt layer ran.
+- The scenario form also offers the `grid:` block (#872, #873), which feeds the advisory grid-strength screen only, so no KPI moves. A `utility_provided` fault level (#1075) is entered with its `grid.thevenin.evidence` citation (document and SHA-256), and the build refuses it without them. A catalog entry's new `default_status` lets an optional input such as that citation start out of the YAML.
+
+- Offer landed standby-LC DSRA (`letter_of_credit` and `Financing_Terms.dsra.lc_fee_pct`) in the scenario input form catalog (#2295 slice 5c).
+
+- Scenario input form (#2295 slice 5): `scripts/scenario_form.py render` writes a self-contained HTML form from `config/scenario_form/catalog.yaml` (country and technology first; per-input help, synthetic example, editable value and evidence status). `build` turns its submission into a strictly validated draft scenario and evidence manifest through the evidence-bound scenario builder (#2030). No model figure moves.
+
+Add read-only CAMP-OPS observability helpers for operational resolution and acceptance evidence linkage, SQLite FTS5 REG-02 shadow verification, deterministic phase metrics and adaptive rate recommendations, and non-mutating cutover preflight (#2343).
+
+Add a gated, resumable CAMP-OPS supervisor candidate with durable attempt receipts, explicit publication and semantic handoffs, and read-only queue observation (#2343). No deployment or automatic merging.
+
+- Added the Phase-0 institutional tightening foundation (`docs/IMPROVEMENT_ROADMAP.md`, `finance/timeline_v14.py`, `finance/errors.py`, and `tests/finance/test_timeline_and_errors.py`) as a clean, purely additive successor to `#2345` with zero changes to existing finance engines or lender-case numerics.
+
+Add an opt-in canonical chronological QSTS absorption receipt with directional PCS limits, ordered evidence binding, and synthetic discharge qualification; preserve finance refusal.
+
+- Support explicit UTC quarter-hour intervals in the existing standalone chronological battery ledger, preserving hourly receipts and default-off nonfinancial behavior.
+
+Add gated CAMP publication and semantic recovery gateways and a default-off STEWARD-integrated durable SQLite action queue with exact CI/reviewer/producer/handback/dependency and supervisor adapters, typed receipts, exclusive worker custody and explicit ambiguous-outcome recovery (#2348). No production activation or automatic acceptance.
+
+- **Dispatch (`#2350`):** Added standalone opt-in hourly-v1 timestamp precision and canonical digest replay qualification (`analytics/storage_dispatch_qualification.py`), policy documentation, and negative-control tests rejecting sub-microsecond ISO truncation, `datetime` subclasses, and forged `DispatchStep` timestamps while preserving legitimate v1 receipts.
+
+Add opt-in clean-room reproducibility and private-artifact exclusion guard (#2402).
+
+Codify pinned-commit Git lineage verification for unresolved CAMP archival
+sources (#2402), emitting private exact-byte mapping evidence without fetch,
+ref mutation, retirement or activation.
+
+Add pinned offline CAMP/STEWARD launch-control parity generation (#2402),
+preserving watchdog throttling, backup I/O priority and disabled supervisor
+controls without installing or activating a service.
+
+Add source-only CAMP/STEWARD exact predecessor provenance census, static
+dependency hints, launch-control parity and non-activating rollback
+evidence verification (#2402). Keep generated inventory and private rollback
+objects outside Git.
+
+Add source-only CAMP count-first baseline/index generation, detached state
+reconstruction, pinned runtime hydration and missing-suffix evidence
+reconciliation (#2402). Preserve existing canonical inbox verifier and
+refuse activation or fabricated journal/ACK credit.
+
+Add source-only CAMP runtime materialization with explicit scenario configuration,
+predecessor provenance, candidate verification, and isolated regression coverage
+(#2402). No live runtime adoption, generated operational state or service activation.
+
+Add explicit adopted batch100/500 logical CAMP throughput compatibility
+across supervisor, gateway, action queue and observability (#2402). Preserve
+legacy mode and require a new exact runtime cutover; no activation or generated
+material is included.
+
+Codify scenario-configured STEWARD backup and watchdog source, offline verified
+journal recovery, launch definition generation and staged deletion guards
+(#2402). No live service or generated operational state is committed.
+
+Add an opt-in ANN-B native consumer parity verifier for caller-pinned closed output bundles, with literal workbook/CSV/JSON reconciliation and no financial reliance.
+
+Add opt-in native finance JSON and aggregate output parity verification with explicit funding component semantics and no financial reliance.
+
+Add opt-in held joint funding rounding, VAT bridge and management cash consumer parity without reliance.
+
+Add an opt-in held joint ANN-C consumer verifier for exact trial identity, independent raw percentiles and literal workbook parity.
+
+Add an opt-in held joint MC downside-exceedance consumer verifier with exact population disclosure and explicit covenant floor.
+
+Add opt-in native report disclosure parity for debt schedules, scenario headlines, covenant fields and equity IRR caveats without financial reliance.
+
+- Add default-off, fail-closed clean-room verification and runtime ANN Q&A guard for residual harness lots ``LOT-01``..``LOT-04`` (``analytics/ann_residual_harness_guard.py``) (#2403).
+
+`scripts/ann_b_finance_parity.py` now checks three coverage and return identities left over from the #2403 harness review: engine LLCR and PLCR equal their KPI copies, the headline minimum DSCR is never above the engine's, and a defined equity IRR zeroes the NPV of the disclosed equity cashflows. `docs/development/role_a_harness_dispositions_2403.md` records the disposition of all eight retained Role A harnesses.
+
+Add opt-in pinned submitted-to-resolved runtime config lineage with typed fields and separate invocation identity; no approval inferred.
+
+Add held native emitter omission review using canonical closed receipts and planner.
+
+Add held runtime field review observation and screening status parity without authority admission.
+
+Add held field-source candidate excerpt binding verifier without semantic or effective approval.
+
+Add opt-in held runtime MC authored-band review without sampling or recalibration.
+
+Add opt-in held runtime owner-source archive reference parity without effective admission.
+
+Add opt-in Report Writer predecessor knowledge inventory and RW-ITER iteration register verifier (#2408).
+
+Add opt-in editorial register disposition index with canonical artifact identity checks and no qualification or release authority.
+
+Add opt-in Report Writer editorial quality scorecard and cold-start handover verifier (#2408).
+
+Add source-safe Report Writer skill and eight-step editorial qualification procedure, with canonical discovery alias and structural checks. No execution or release authority changes.
+
+Add opt-in pinned pre-reboot volume and journal continuity evidence (#2438).
+Verify a device-number-only transition against exact dual backups, historical
+prefix, checkpoint versions and ACKs without rebinding live state.
+
+Add reviewer-owned canonical record preparation, actual train manifest checks and publication readback verification without relaxing the required review gate.
+
+- Opt-in shared ANN-C run (`app/reports/ann_c_shared_run.py`): one joint baseline and one canonical MC feed both the joint and lifecycle report bundles, bound by an invocation receipt. `verify_shared_ann_c_run` records common execution only when every identity check matches. `finance_eligible` stays False, and the emitters are unchanged when the option is not used.
+
+- ARCH-01 guard for hardcoded model parameters: `scripts/ci/check_magic_constants.py` scans finance, analytics, app, wind_resource and solar_resource with the AST for rate, ratio, year and amount literals (skipping unit conversions, tolerances, rounding and presentation keywords, or a line marked `# arch01: <reason>`). The 419 existing literals are frozen in `config/arch01/baseline.json` and listed in `docs/governance/arch01_inventory.md`; `tests/lint/test_arch01_magic_constants.py` fails on any new one. Burn-down PRs shrink the baseline.
+
+- Committed deliverable requirement set for the held ANN-C report families (`config/deliverable_requirements/ann_c_v1.yaml`), with a strict loader (`scripts/deliverable_requirement_set.py`). It feeds the deliverable-code registers and the 20-section census. A test builds all three registers and the census from fresh native output, and every declared link is observed.
+
+- Opt-in native DFI workbook adapter (`scripts/dfi_native_adapter.py`). It turns a verified closed native receipt plus the matching resolved config into the three-sheet DFI workbook foundation (module ledger from the receipt, inputs from the scenario form catalog), then re-verifies the workbook with the landed consumer. No DFI terms are inferred, and the result is `finance_eligible=False`.
+
+- `run_full_pipeline_v14.py` accepts an opt-in `dfi_workbook.path` (default null, no change when absent). Once the run's closed native receipt is written, it builds the native DFI workbook from that receipt and the resolved config through `scripts/dfi_native_adapter.py`, and echoes the workbook digest under `result["dfi_workbook"]`. It needs `native_receipt.path` and a fresh absolute `.xlsx` path outside `export_dir`.
+
+- Run intake answers for 12 of the 13 ANN-C accounting stress terms now apply: `apply_intake_to_plan` replaces each answered term, refuses terms the incremental schedules cannot book (`check_stress_terms`), and the shared run and lifecycle emitter accept any explicit `SyntheticAccountingStress`. The lifecycle report's notes state the terms used. The stress tax rate stays recorded only (`applies: with_tax_basis`) because the lifecycle tax base is inferred at 30%. Synthetic only; no lender-case figure change.
+
+- **Lessons from the first full scan of agent memories.** Forty reusable lessons join the
+  `LESSON-01` register under `docs/governance/lessons/`, one file each. No rule or existing
+  lesson changes.
+
+- Add the original values review (`analytics/value_review.py`, `scripts/value_review.py`): one self-contained page listing every original value inside the ANN-C cost packages and every value the joint run calculates from them (with how each group is calculated and each value's unit; inputs the run carries through unchanged are listed as echoed), apart from the inputs the run intake questionnaire already asks, for the owner to mark verified or needing change. A review is bound to the exact value inventory by digest and recorded as a hashed, never finance-eligible record that changes nothing by itself (#2541).
+
+- The GWTF rules now define the owner's shorthand orders. `SISIPISI` (clear, clean, prune and close) is in `CLEANUP-01`, and `REPOPROD` or `ROLEPROD` (full takeover of work or a role) is in `RECRUIT-01`. No check or HOLD changes. (#2541)
+
+- `run_full_pipeline_v14.py` checks the run intake questionnaire on every run and reports it under `result["run_intake"]`: `not_submitted` (with a warning) when `run_intake.record` is null, or the verified record's hash, counts and deferred answers when given. `run_intake.required=true` refuses a run without a record; a stale, tampered or other-scenario record is refused. Reported only, never applied; no figure changes.
+
+Added Option A 2032 plant-basis scenarios (`scenarios/dutchbay_spv_blue_whale_basis_2026.yaml` and `scenarios/dutchbay_aggregate_123p5mw_2032.yaml`), aligned `scenarios/blue_whale_wind_lot5b_2026.yaml` to the 19 December 2026 Haywind -15% / 2032-04-01 COD / 2-year build / FX 334.34 basis with `$40,000` capitalized construction land lease, added portable `docs/report_inputs/mullikulam_commercial_instruments.yaml` provenance, and introduced the config-first YAML SPV landowner-majority and 22-year lease-back waterfall (`config/spv/land_ownership_lease_waterfall.yaml`, `finance/spv_land_lease_waterfall.py`) with optional strict `schema_guard` preflight validation and refreshed coupled artifacts (`VERSION` 15.37.9, `#2541`).
+
+- Run intake ANN Q&A blocks now spell out each `RT-*` gate subject, GitHub work item, and what `ANN-C-RT-*-EVIDENCE` records. Scenarios with wind/solar but no `resource.era5` coordinates (e.g. Blue Whale Lot 5B) collect `site_coordinates` on the page and merge them at apply time. The scenario panel shows full scenario YAML by top-level section (paginated) plus a collapsible digest. `config/run_intake/bundles/dutchbay_blue_whale_integrated_wind_bess_2026.yaml` joins the dropdown as the #924 DutchBay + Blue Whale wind + BESS bundle. `scripts/scenario_lifecycle.py` plans and applies owner-approved scenario deletion (worktrees, branches, worktree venvs; PR still required for `origin/main`).
+
+The run intake questionnaire now asks for the seven report emitter inputs (RG-01 to RG-07): interaction grid drivers, technology comparison scenarios, grid study block, and the project accounting, risk-constrained debt, joint SPV and shared BESS requests. The answers are recorded only, as `applies: emitter_gate`. They never switch an emitter on or change the shared run.
+
+- Add the run intake questionnaire (`analytics/run_intake.py`, `config/run_intake/catalog.yaml`, `scripts/run_intake.py`): one self-contained page with the scenario dropdown (or a new scenario through the scenario input form), the ANN Q&A owner evidence questions and a questionnaire for the 55 shared ANN-C run inputs no scenario carries yet. Each input explains what it asks, what it calculates and when it applies, and keeps its synthetic value unless replaced. Submissions build into a hashed, never finance-eligible intake record that can be applied to the joint plan (#2541).
+
+- The run intake questionnaire adds eight GEO `wind_era5` fields (shear α min/max/default and ERA5 reference mode/window) with `applies: scenario_physical`. Provided answers merge into `resource.era5` on the scenario copy `run_full_pipeline_v14.py` evaluates; synthetic keeps governed `era5_config.yaml` fallbacks (ARCH-01 #2612). Intake catalog grows to 69 fields (#2541).
+
+Integrate opt-in editorial preparation projection and scorecard into held DBPL evidence-readiness PDF and receipt without changing release or calculation authority.
+
+Add a read-only held report recovery inventory with explicit deterministic/unpaired and MC-pair consistency dispositions.
+
+Add a standalone held Report Writer advisory preparation adapter over canonical tariff, readiness, conditions-precedent and explicit Budget screens.
+
+Reconcile pinned historical Hydra invocation and actual emitter omission accounting using the original planner, without executing producers or admitting evidence.
+
+Add a manifest-driven clean-room held Report Writer engineering replay for canonical emitter accounting, assembly provenance and report/DBPL contract regressions.
+
+Add a read-only pinned native report surface consistency audit with optional original scenario YAML resolution, scalar workbook KPI and run-identity checks, native JSON consistency and bounded PDF text geometry diagnostics.
+
+Add an independently pinned, same-run held DBPL binder with linked contents, bookmarks, source-bound components and canonical assembly provenance; no model execution or release authority.
+
+Add a held five-volume, annex and register inventory projection covering every canonical feasibility section without inferring content, evidence or acceptance.
+
+Added a read-only scenario coherence check (`scripts/scenario_coherence.py`, `analytics/scenario_coherence.py`). It reports PASS, HOLD or NOT_APPLICABLE for a scenario's own identities: nameplate vs turbines, per-kW vs totals, component and breakdown sums, Monte Carlo ranges containing their base, and AEP vs capacity factor. Tolerances are read from `config/scenario_coherence/rules.yaml`.
+
+- `scripts/steward_persist.py run --semantic-history … --general-registry …` calls the #2596 post-commit semantic projection at startup and after every committed collection, refreshes and verifies the general registry, and records failures privately for retry without touching collector health or any acknowledgement. The collector source digest now also pins the projection siblings and `config/trackers.json`.
+
+Add a resumable post-commit STEWARD event-to-history source projector and general-registry refresh hook; preserve raw ACK and semantic review boundaries.
+
+- STEWARD recovery configuration accepts optional `semantic_history` and `semantic_registry` keys. With them, the generated collector LaunchAgent runs the #2606 semantic projection, and launch parity accepts the 17-argument collector command.
+
+- Trackers now roll to a successor at 500 comments (owner, 17 Dec 2026). `config/trackers.json` names every tracker lineage once; INTAKE-01, the STEWARD collector, tracker watch, registry, delivery, ops-connect and dispatch tools, and the CAMP supervisor and gateway read it. `scripts/tracker_lineage.py status|roll` reports due lineages and opens a successor with predecessor pointers (#2541).
+
+- **Trying a values review on the example plan** (#2541): `scripts/value_review.py apply` puts
+  the values that a review proposes into a copy of the example ANN-C plan, runs it, and lists
+  which changes it accepts, which it refuses and why, and every result that moves. No source
+  and no project value changes.
+
+Add fail-closed intake register byte verification for RW2-10 (#2614 dolphin 2):
+`bytes_admission_enabled`, `ann_c_intake_register_bytes`, and lane loader/tests. No joint
+producer/consumer wiring yet.
+
+Implemented Stages 3 and 4 of the fail-closed RW2-10 real cost-register lane (#2614): added distinct non-synthetic `CostStatus.ADMITTED_REGISTER` and `EvidenceKind.ADMITTED_REGISTER` enum values in `analytics/contracts/ann_c_cost.py` (still refused by synthetic A01 validation), added `analytics/contracts/ann_c_real_register_producer.py` for strict YAML/JSON exact-Decimal parsing, duplicate-key and symlink rejection, `verified_source_sha256` evidence binding, and `reconcile_native_wbs` conservation checks, hardened `analytics/contracts/ann_c_intake_register_bytes.py` with single-fd `O_NOFOLLOW` regular-file verification, and wired `analytics/contracts/ann_c_joint_pipeline.py` (`admit_new`), `analytics/contracts/ann_c_joint_mc.py` (preserving existing empty-register digests byte-identically), and `analytics/run_intake.py:apply_intake_to_plan` behind the fail-closed `config/ann_c/real_register_lane.yaml` (`admission_enabled: false`, `bytes_admission_enabled: false`, `finance_eligible: false`). No KPI, lender scenario, or `HOLD_UNION` state changes.
+
+Document and fail-close the ANN-C real cost-register producer lane (#2614, RW2-10 P0
+dolphin 1): committed `config/ann_c/real_register_lane.yaml`, loader contract, and
+development guard doc. No change to finance outputs.
+
+- Added opt-in read-only `emit_feasibility_contract_projection` emitter (`app/reports/feasibility_contract_projection_emit.py`) projecting run identity, optional verified yield-consistency certificate digest, held schema-v2 five-volume/four-annex/two-register editorial inventory, emitter plan summary, and headline KPI snapshot into `feasibility_contract_projection.json` with zero finance re-execution and preserved HOLD/non-reliance/false authority flags (#2631).
+
+- Added the typed cross-technology yield-consistency certificate (`analytics/yield_consistency.py`), read-only post-run pipeline emitter (`app/reports/yield_consistency_emit.py`), standalone Hydra CLI (`scripts/check_yield_consistency_hydra.py`, `conf/check_yield_consistency.yaml`), and default-off `emit_yield_consistency` pipeline wiring (`conf/run_full_pipeline_v14.yaml`, `analytics/emit_selection.py`, `run_full_pipeline_v14.py`) reusing canonical AEP reconciliation, provenance, and production helpers with canonical SHA-256 tamper verification, `O_NOFOLLOW` bounded file custody, and preserved `HOLD_UNION` / F-5 non-reliance metadata (#2631).
+
+- Added opt-in standalone read-only `emit_fx_report` emitter (`app/reports/fx_report_emit.py`) emitting `fx_report.json` and detached sibling `fx_report.receipt.json` with per-currency exposures, FX curve, offline pinned-vintage regime calibration, enforced `LKR` revenue numéraire, zero network / zero finance re-execution, and preserved HOLD / non-reliance / false tranche-admission flags (#2632).
+
+- Added default-off exact-rational `finance.multi_currency_ledger` contract (`config/fx/multi_currency_ledger_defaults.yaml`) translating inflation-indexed tariffs, operating/capital currency legs, operating FX hedges (forwards, cross-currency swaps, collars exiting above CFADS), and un-netted per-tranche native debt service with triangular zero-arbitrage FX checks and `#1110`/`#2295` T7 HOLD enforcement, wired opt-in through `app/reports/fx_report_emit.py` with zero change to committed scenario KPIs (#2632).
+
+- Added four config-first reference statutory YAML tax packs (`gcc_reference_v1`, `uk_eu_atad_reference_v1`, `latam_wht_reference_v1`, `us_ira_ptc_itc_reference_v1`), implemented `ParametricTaxRules` and `ParametricCorporateTaxRegime` with exact-rational `Fraction` math (holiday/clawback, ATAD/CIR/§163(j) EBITDA interest barrier, straight-line/declining-balance/MACRS table depreciation, loss carryforward caps, WHT gross-up, first-class `wht_services`, indirect capex levy, mutually exclusive PTC/ITC with §50(c)(1) basis reduction and offset/transferable/direct-pay monetization), and wired opt-in `tax_regime_projection` into `app/reports/feasibility_contract_projection_emit.py` (promoting `finance.tax_regime_registry` to `emitter` in `docs/MODULE_COVERAGE_MAP.md`) (closes #2633). Default-off with zero impact on canonical scenarios or KPIs; `bankable` and `release_authorized` remain `false`.
+
+- Added opt-in pluggable `TaxRegime` protocol, registry, and exact-rational Sri Lanka statutory adapter (`finance/tax_regime_registry.py`, `config/tax_regimes/lk_ird_2026.yaml`) wrapping `finance.lk_statutory_ledger` with SHA-256 tamper verification against `config/lk_statutory/terms.yaml`, exact-rational JSON round-trip verification, Hydra JSON-first CLI (`scripts/run_tax_regime_hydra.py`, `conf/run_tax_regime.yaml`), and optional `tax_regime_id` hook on `TaxSensitivityConfig` (`analytics/sensitivity/tax.py`) (#2633). Default-off with zero impact on canonical scenarios or KPIs; `bankable` and `release_authorized` remain `false`.
+
+- Added opt-in mini-hydro physics producer package (`hydro_resource/` — `contracts.py`, `hydro_producer.py`, `cashflow_adapter.py`), config-first physical defaults (`config/hydro/physical_defaults.yaml`), Hydra JSON-first CLI (`scripts/run_hydro_assessment_hydra.py`, `conf/run_hydro_assessment.yaml`), and default-off frozen-export wiring in `conf/run_full_pipeline_v14.yaml` and `run_full_pipeline_v14.py` (`hydro_assessment_json: null`) (closes #2634). Registered `hydro_resource` in `scripts/module_coverage_map.py`, `tests/lint/test_no_site_literals_in_model_code.py`, and `config/module_roles.yaml` with zero `unreached` additions and zero impact on canonical scenarios or KPIs.
+
+- The second ledger of semantic dispositions: 155 verdicts of 25 December 2026, for the 146
+  public tracker comments that had none and nine earlier ones (#2670). It accepts no work,
+  closes no issue and changes no HOLD.
+
+- The third ledger of semantic dispositions: 312 verdicts of 26 December 2026, covering
+  the 312 undisposed public tracker comments posted through `2026-12-26T20:54:34Z` on
+  `#2541` (119), `#2666` (48) and `#2667` (145) (#2670). It accepts no work, closes no
+  issue and changes no HOLD.
+
+- The dispositions tool can read the restricted tracker into the private register and record a private ledger for it, with the same backup, rehearsal and undo as a public ledger (#2670).
+
+Added `scripts/steward_dispositions.py`, which backs up, ingests, rehearses and records a
+ledger of semantic dispositions, reads every verdict back and can undo a run, with the public
+ledger of 23 December 2026 and a runbook (#2670). It takes the journal, the register and the
+search index from the STEWARD settings file. Governance tooling only; no model output
+changes.
+
+A session handover record of 24 December 2026 replaces the one of 3 December, which was wrong on the rules, the version, the trackers, the F-5 hold and the open work. Four receipts that existed only on a review branch are kept on main unchanged. Documentation only. Closes #2673.
+
+- The hourly wake solver `score_hourly_layout` now accepts wind direction that changes with height (#2674, item 1). Each wake follows the wind at its source's hub height, and the waked speeds match a separate calculation from the published equations. An hour in which two turbines would wake each other is refused. Each turbine's result states the direction at its own hub height; the single farm-wide `direction_deg` is gone from `HourlyWakeResult`. Hours with one common direction give the same numbers as before. The solver stays a screening tool that finance cannot use, so no AEP, IRR, DSCR or NPV result changes.
+
+Added `LESSON-01`, one lessons learnt framework for every agent: a public register under `docs/governance/lessons/`, its canonical module, and `scripts/lessons_register.py`, which checks and searches the register and collects new lessons from private agent folders as pointers only (#2676). No KPI, `VERSION`, HOLD or approval change.
+
+- Every run now states all 15 cost packages for its own scenario, from the scenario's own
+  cost lines, as labelled placeholders until a register is supplied. A cost that the
+  scenario does not split is listed as such and never shared out, and the total equals the
+  scenario's own. The shared ANN-C run now says when it used its example and not the
+  scenario of the run. No result changes (#2226, #2698).
+
+- A construction-only run now writes a short report, `epc_margin_report.html`, beside its
+  `summary.json` (#2698). It shows the margin, the cash the contractor must fund, and what a
+  cost overrun does. Every scenario with an `epc` block now reports the overrun that removes
+  its margin, and the margin at each overrun it lists in `epc.cost_overrun_cases`; the lender
+  report's margin section shows the same table. The committed construction-only scenario
+  loses its $6.0M margin at a 12.5% overrun. No existing figure changes.
+
+The scenario form now offers seven kinds of project: wind, solar, a battery alone, and every mix of the three. A battery is paid by a capacity charge or by a tariff for discharged energy. In a mixed project each plant is entered, and the build refuses plants whose capacities do not add up to the project, a battery alone whose power differs from it or that has a capacity factor, and a battery cost above the total cost. The form, the draft scenario and its manifest say that the model books no cost for charging the battery, so the returns can be an upper limit. Wind and solar submissions are unchanged. Part of #2698.
+
+- **Questionnaire answers as a scenario file** (#2698): `scripts/run_intake.py propose` writes
+  the answers of a questionnaire record, and the values typed over the scenario's own rows,
+  into a proposed copy of any scenario file, with a list of each change and the main results
+  before and after. Until now the typed values were saved and used by nothing. No committed
+  scenario changes, and no result changes.
+
+The opt-in what-if section of the lender report now works for every scenario. A case file can state `base_scenario: every_scenario`, and a grid connection delay of 6, 12 and 24 months is such a case. These cases are in `conf/what_if`, because they belong to no scenario; the new setting `every_scenario_dir` names the folder. A project's own case of the same kind comes first, so the lender case keeps its three cases and their figures. Kinds that need a project's own figure, and delays that the engine refuses for a project, are listed as not applicable with the reason. A delay on a one-year build no longer fails when the scenario states no draw schedule. Part of #2698.
+
+- Add default-off BESS-1 extensions (`finance/bess_revenue.py`, `finance/cashflow_v14.py`, `finance/cashflow_v14_production.py`, `finance/bess_lcos.py`, `config/bess_revenue/defaults.yaml`, and synthetic placeholder profile `config/bess_profiles/envision_11mw_44mwh_synthetic_placeholder.yaml`): `soh_model: tabular_curve` with optional `rte_curve` and augmentation reset semantics, `held` and `capacity_charge_plus_night_peak` revenue models, deductible `bess_standby_cost_lkr` across both cashflow builders, and `bol_overbuild_diagnostics`; bump `VERSION` `15.39.4 -> 15.39.5` (DOC-02; zero KPI change on all existing scenarios) (#2870).
+
+- Fixed waked-2032 yield reconciliation in `analytics/wind/wind_bess_options_runner.py` (`build_profile` reconciles against `study_figures(scenario)` when `wake_basis` is declared while preserving the strict `5e-6` legacy `transfer_summary` check) and added config-first HiGHS LP/MILP optimizer `analytics/wind/commercial_bess_lp.py` wired into `analytics/wind/wind_bess_options.py` (`commercial_capacity_plus_night_peak`, zero simultaneous charge/discharge, standby/degradation/POC/peak-shaving support) (#2872).
+
+- Added generic uncertainty-based P50/P90 exceedance derivation in `analytics.finance.p90_recomputed_downside` (preserving `expected_results` pairs verbatim and returning `not run` when no net-AEP uncertainty is declared), wired `wind_resource.resource_assurance.assess_scenario_resource_assurance` into `run_full_pipeline_v14.py`, and surfaced `wake_basis` provenance and missing-`wake_basis` / `< 4.0 D` spacing warnings in `app.reports.lender_report_emit` (#2873). No committed scenario KPI changes (KPI-neutral per DOC-02; `VERSION` unchanged).
+
+- Added default-off `finance.bess_monthly_reconciliation` (with `config/bess_revenue/monthly_reconciliation_defaults.yaml`) and opt-in `monthly_bess_reconciliation` wiring in `finance.monthly_cascade_v14` providing 12-month physical/commercial reconciliation, seasonal monsoon dispatch splitting, monthly availability LDs, dated mid-life augmentation placement, and 4-quarter CFADS rollups conserving annual totals within `1e-6 LKR` (#2876). Default annual and monthly paths remain byte-identical; `VERSION` bumped `15.39.5 -> 15.39.6` (`DOC-02`).
+
+- Added RFC-8252 one-shot exit and bounded idle timeout to `analytics/run_intake_server.py` (`exit_on_finish`, `idle_timeout_seconds`, config-first `config/run_intake/server_defaults.yaml`) and extended `scripts/run_intake.py` with `--once`, `--timeout-seconds`, `--allow-non-tty`, `--out` record copy, and `--run-pipeline` batch subprocess dispatch while keeping `run_full_pipeline_v14.py` batch-pure (#2877).
+
+- Added import-safe `analytics.storage_simses_adapter` (with `config/bess_profiles/simses_adapter_bounds.yaml`) providing graceful `simses`/`blast-lite` availability probes, fail-loud 1-minute timestep and `<= 100%` RTE gates, explicit idle-converter and HVAC auxiliary overlay, `dutchbay.bess_profile.v1` YAML export, and bounded `BLAST-Lite` SoH cross-check comparison (#2880). No KPI or financial-model changes.
+
+- Wired opt-in non-covenant `finance.subperiod_coverage_v14` into `app.reports.bankability_pack_emit` (default-off; annual CFADS & debt-service conservation `< max(1e-6, 1e-9 * scale) USD`; moves `finance.subperiod_coverage_v14` from `unreached -> emitter`), added Hydra run-level `conf/tech_comparison/wind_vs_bess_2032.yaml` preset, and labelled `scenarios/dutchbay_spv_blue_whale_basis_2026.yaml` as the standalone unwaked 130 m Lot 5B basis superseded for contiguous 14-pad modelling by `scenarios/dutchbay_spv_t15_10mw_2032.yaml` (Owner Decision #4) (#2881). Zero KPI changes (KPI-neutral per DOC-02; `VERSION` unchanged).
+
+- Added declarative `config/analysis_catalogue.yaml` (1-to-1 parity with all 47 `script` rows in `docs/MODULE_COVERAGE_MAP.md`) with zero-`argparse` JSON query CLI `scripts/list_analyses.py`, and wired lazy `analytics.netcdf_abi_guard` and `wind_resource.netcdf_import_qualify` ABI checks into `wind_resource/era5_retrieval.py` (`unreached` drops by 2) (#2882). No KPI changes (KPI-neutral per DOC-02; `VERSION` unchanged).
+
+- Registered 10 reusable LESSON-01 entries under `docs/governance/lessons/` capturing BESS LP complementarity, augmentation-year SoH continuity, net-AEP vs Weibull/percentage-scale validation, symlink/scalar pre-coercion checks, cold-import ABI guard ordering and unresolved OmegaConf CLI parsing, raw timestamp qualification order, figures-first post-pipeline hooks, stale draft CI check filtering, watcher resilience, and PR template verbatim pre-audit discipline (#2890). Docs-only and KPI-neutral (`VERSION` unchanged).
+
+- Add verified `docs/SCIENTIFIC_CITATION_INDEX.md` auditing 3,876 tracked files (including `docs/source_materials/` metadata only; zero restricted clauses or raw vendor curve rows) across 37 peer-reviewed papers (`P-01`–`P-37`), 14 technical reports/monographs (`T-01`–`T-14`), 18 formal standards (`S-01`–`S-18`), 6 uncited academic methods, and an 8-item citation-hygiene follow-up register (`#2893`; docs-only, zero KPI/code changes).
+
+- Wire `analytics.gis.visual_emitter` into `run_full_pipeline_v14.py` as the opt-in, default-off `emit_gis_visual_plates` emitter (`gis_visual_emitter` config block), moving it from `unreached` to `emitter` in `docs/MODULE_COVERAGE_MAP.md` (`unreached: 18 -> 17`) with strict `GisVisualEmitSpec` validation, symlink refusal, honest `unavailable` status on missing optional plotting dependencies, and zero KPI/finance changes (`#2897`).
+
+- Wire all 13 external-evidence and readiness guard modules read-only into Step 2 (ANN / run-intake browser questionnaire, `GET /api/evidence/status`, CSRF-protected `POST /api/evidence/submit`, and additive `POST /api/intake/finish` snapshot) via `analytics/run_intake_evidence_guards.py` and `config/run_intake/evidence_guards.yaml`, displaying `"Evidence not presented — Finance and Board Hold applies"` and every missing/invalid item while preserving `HOLD_UNION` and `release_authorized=False` (`#2898`; `0/53` Tier-A hits, zero KPI changes).
+
+- Wire the final 4 `unreached` modules (Dolphin 3C/3D `feasibility_result_projection`, `context_binding`, `editorial_knowledge_register`, and quarantined `liteparse_shadow_adapter`) read-only via opt-in `app/reports/feasibility_contract_emit.py` and `app/reports/bankability_pack_emit.py`, bringing `docs/MODULE_COVERAGE_MAP.md` to **`unreached 0`** while preserving all fail-closed flags (`report_go=False`, `release_authorized=False`, `board_release_ready=False`, `DEFAULT_ENABLED=False`, `allow_production_index_write=False`, `OCRIA_COMMERCIAL_LICENCE_GATED=True`, `HOLD_UNION`) and zero KPI changes (`#2899`; `0/53` Tier-A hits).
+
+- **26 December 2026 session handover (`#2945`)** — added `docs/SESSION_HANDOVER_2026-12-26_GROK_REMEDIAL_COMPLETE.md` succeeding the 24 December handover record, recording `origin/main` `7b6dcccb` (`VERSION 15.39.6`), zero unreached modules across `517` mapped modules (`W0`–`W10`, `W6b`, `W7b`), completion of all 14 Grok #2 Remedial Dolphins (`D-01`–`D-14`, `#2906`–`#2919`), current `ARCH-01`/`LESSON-01`/lint gates, active HOLDs, operational traps, and live open work; added successor pointer to `docs/SESSION_HANDOVER_2026-12-24_ALL_SCENARIOS_AND_MERGE_TRAINS.md`. Documentation only; no `VERSION`, code, or HOLD changes.
+
+Opt-in durable job audit ledger (#788): set `DUTCHBAY_JOBS_AUDIT_LOG` to a JSONL path and every job that reaches a terminal state appends one line (job id, owner, state, timestamps, error, result digest, run-manifest and artifact references) that outlives the Redis job TTL. Both the in-memory and Redis job stores are covered. Unset (the default) leaves the job paths unchanged; no finance or KPI path is touched.
+
+- Both DSRA month figures are now labelled as assumptions, with the key that set each one
+  (#920, owner ruling 2026-11-15: keep the reserve at 6 months of debt service as a labelled
+  assumption until a term sheet sets it). The model holds two figures:
+  - `debt_result["funding"]` carries `dsra_target_basis` (`assumption_no_term_sheet`, the
+    same label the refinanced tranche's terms carry), `dsra_target_source` and
+    `dsra_target_governs`. These months size a reserve funded at financial close, and only
+    when `Financing_Terms.dsra.fund_at_close` is on; otherwise `dsra_target_governs` says
+    they size nothing (`nothing_reserve_sized_by_equity_min_reserve_months`).
+  - `equity_distribution.equity_summary` carries `min_reserve_months_source` and
+    `min_reserve_months_basis` beside `min_reserve_months`. These months size the reserve the
+    equity waterfall builds from operating cash, in every mode.
+- Each source is the YAML path that set the figure, or `code_default` when the engine's
+  6-month fallback did. That includes a winning key that is null or not a number: the months
+  and the source are now resolved in one walk, so a source name never sits beside a figure
+  its key did not set.
+- No figure moves: all 33 scenarios that run on `main` give identical KPIs, debt and equity
+  results apart from the new keys. On the funding side, 28 read
+  `Financing_Terms.reserves.dsra_months` and 5 use the code default; no committed scenario
+  turns `fund_at_close` on, so those months size nothing today. No committed scenario authors
+  `min_reserve_months`, so the reserve in the cash flows is the 6-month code default in all 33.
+  Unifying the two figures is #1399 part B.
+- The labels reach the results dict only. The web API's `FundingBlock` and the lender
+  report's reserve sentence do not show them yet.
+
+- Added `DBPL-02` (`institutional_clean` presentation profile) alongside the default `DBPL-01` `diagnostic_forensic` contract in `go_with_the_flow_rules_v3_0_clean.csv`, `app/reports/dbpl/style.py` (`--dbpl-size-caption: 9.0pt`), `app/reports/dbpl/templates/dbpl.css` (`@page dbpl-institutional` and `break-after: avoid` on `table.dbpl > caption`), `config/feasibility_volume_plan.yaml` / `app/reports/feasibility_volume_plan.py` (promoting Blue Whale and Representative SPV to `V2`, shifting Engineering/Capital/Returns to `V3`–`V5`, uniform 22-year SPV waterfall basis, `170 mm` single-panel visuals, `9 pt` captions, and `>=200`-word table-first CFA analysis), and `scripts/report_writer_bound_dbpl.py` (fail-closed anti-leak validation, compact 4-field Executive Summary control box, `page_break_before`, and final-paragraph HOLD/conditions-precedent disclosure while keeping `AssemblyProvenance`, `report_go=False`, and `release_authorized=False` intact) (#924).
+
 - Add unified default-off opt-in `emit_bankability_pack` emitter (`app/reports/bankability_pack_emit.py`) sealing all seven 2026 bankability surfaces (`facility_inputs`, `seasonal_sculpting`, `fx_hedging_schedule`, `pillar_two_globe`, `mrm_pma_register`, `bankability_readiness`, `benchmark_qualification`) behind `HOLD_UNION`, `F5_NON_RELIANCE_NOTICE`, and locked `False` release flags with zero KPI or finance-math changes (#2659).
 
 Added opt-in feasibility annexure dispatcher and sealed bundle emitter (`app/reports/feasibility_annexures_emit.py`, default-off `emit_feasibility_annexures` pipeline switch) covering 14 Bucket 2 modules, and formally retired 6 deprecated Bucket 5 legacy shims in `docs/MODULE_COVERAGE_MAP.md` (#2541).
@@ -2242,6 +5473,17 @@ Require a tracker-linked work item and open-PR sweep before development, with a 
 - Record the v15.6.1 release receipts, completed fragment/branch cleanup, surviving Board/lender reliance HOLD, and clean-thread startup checklist in the successor session handover.
 
 ### Security
+- **The security gate's invocation has named controls for the two bypasses in #1413.** Both
+  workflow guards in `tests/lint/test_security_gate_coverage.py` now carry negative controls
+  for `make -i security`, `make --ignore-errors security` and
+  `make security PIP_AUDIT_IGNORES=...`, which exact-equality on the gate step already refused
+  but no test showed. The module docstring records what no in-tree test can pin: repository
+  ruleset 17414541 decides whether a red gate blocks a merge, and on 2026-11-21 its
+  `Test Summary`, `fastlane` and `smoke` checks were not bound to the GitHub Actions
+  integration. Binding them is the owner's change. Tests only; no KPI changes.
+
+Wizard POST routes (`/login`, `/logout`, `/wizard/run`, report downloads) now refuse a cross-site request whose `Origin` (or `Referer`) names another host (#788 note 2); extra public origins can be allowed with `DUTCHBAY_WEB_ALLOWED_ORIGINS`.
+
 Remediate CVE-2026-134019 without suppression by removing PyTables from the lock and retaining PyWake 2.6.19, with a temporary dependency ceiling below 2.6.20 in the abstract wind extra and resolver constraints. PyWake 2.6.20 introduces pandas HDF5 extras that reinstall vulnerable PyTables even after its direct pin is removed. Preserve independently required HDF5, NetCDF, xarray and GIS dependencies; guard the safe lock and abstract bounds against reintroduction. Enforce an all-extras resolver closure check in hosted Security Scan, with fail-closed hostile-report regression tests.
 
 ## v15.6.1 - 2026-10-04

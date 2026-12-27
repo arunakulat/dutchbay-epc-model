@@ -1,1 +1,0 @@
-Add a synthetic-only native physical WBS price-date preview using the canonical native reconciliation, pre-levy CAPEX resolver and annual OPEX component reader. No effective scenario, admission, project run or KPI change is enabled.
