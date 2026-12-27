@@ -2179,6 +2179,7 @@ def cli(cfg: DictConfig) -> None:
         }
         print(json.dumps(error_result, indent=2))
         logger.error("Wind→scenario adapter raised drift error: %s", e)
+        _cleanup_patched_scenarios(patched_scenario_paths)
         raise SystemExit(1) from e
     except (FileNotFoundError, RuntimeError, ValueError) as e:
         # Catches: missing wind_assessment_json, [wind]-extra-missing subprocess
@@ -2194,6 +2195,7 @@ def cli(cfg: DictConfig) -> None:
         }
         print(json.dumps(error_result, indent=2))
         logger.error("Wind→scenario ingestion failed: %s", e)
+        _cleanup_patched_scenarios(patched_scenario_paths)
         raise SystemExit(1) from e
 
     # ------------------------------------------------------------------
@@ -2431,7 +2433,14 @@ def cli(cfg: DictConfig) -> None:
             else:
                 try:
                     ra_cfg = load_scenario_config(str(effective_config))
-                except OSError as exc:
+                except (
+                    Exception
+                ) as exc:  # noqa: BLE001 - recorded with its reason, never silent
+                    logger.warning(
+                        "Resource assurance scenario re-read failed (%s: %s)",
+                        type(exc).__name__,
+                        exc,
+                    )
                     result["resource_assurance"] = {
                         "status": "unavailable",
                         "reason": (
@@ -2444,6 +2453,31 @@ def cli(cfg: DictConfig) -> None:
                 result["resource_assurance"] = assess_scenario_resource_assurance(
                     ra_cfg
                 )
+
+        # #1756 / #2170: populate intake, cost-package, BESS contract-terms, and
+        # feeder_data blocks AFTER figures are written and BEFORE emitters,
+        # feasibility_inputs (which reads result["feeder_data"]), summary.json, and
+        # write_pipeline_closed_native so sealed summaries match stdout and errors
+        # abort before writing artifacts.
+        if isinstance(result, dict):
+            result["run_intake"] = run_intake_status
+            if cost_registers is not None:
+                result["cost_packages"] = cost_registers(effective_config)
+            result["cost_package_statement"] = _run_cost_package_statement(
+                effective_config, Path(str(config)).name, result.get("cost_packages")
+            )
+            # #2062: the open terms of the battery's contract, for a scenario that names one.
+            from analytics.bess_contract_terms import contract_terms_result
+
+            bess_terms = contract_terms_result(
+                _load_yaml_scenario(effective_config),
+                scenario=Path(str(config)).stem,
+                answers=bess_answers,
+            )
+            if bess_terms is not None:
+                result["bess_contract_terms"] = bess_terms
+            if feeder_data is not None:
+                result["feeder_data"] = feeder_data(effective_config)
 
         # #1756: under emit_all, decide which emitters apply to this run from the effective
         # scenario. One whose inputs are absent is recorded as not run with its reason; one that
@@ -2623,6 +2657,14 @@ def cli(cfg: DictConfig) -> None:
         npv_metric = _read_optional(
             capital_risk_report_cfg, "npv_metric", "equity_npv", "capital_risk_report"
         )
+        if not isinstance(npv_metric, str) or npv_metric not in (
+            "equity_npv",
+            "project_npv",
+        ):
+            raise ValueError(
+                "capital_risk_report.npv_metric must be one of "
+                f"('equity_npv', 'project_npv'); got {npv_metric!r}"
+            )
         from analytics.gis.visual_emitter import (
             DEFAULT_GIS_VISUAL_DIR_NAME,
             DEFAULT_GIS_VISUAL_FILENAMES,
@@ -2684,8 +2726,17 @@ def cli(cfg: DictConfig) -> None:
                 if isinstance(configured, str) and configured.strip()
                 else None
             )
+            export_root = export_dir_scoped.resolve()
             removed: list[Path] = []
             for stale in default_outputs.get(flag, []):
+                if stale.is_symlink():
+                    raise ValueError(
+                        f"Refusing to unlink symlinked default output path: {stale}"
+                    )
+                if not stale.resolve().is_relative_to(export_root):
+                    raise ValueError(
+                        f"Refusing to unlink path outside export_dir: {stale}"
+                    )
                 # Only the configured file itself is the caller's (#1760 domain D-1 at
                 # 7c595118); for the directory-valued GIS bundle, keep files directly
                 # inside the explicitly targeted directory.
@@ -2697,7 +2748,7 @@ def cli(cfg: DictConfig) -> None:
                     )
                 ):
                     continue
-                if stale.is_file():
+                if stale.is_file() and not stale.is_symlink():
                     stale.unlink()
                     removed.append(stale)
             return removed
@@ -3966,24 +4017,6 @@ def cli(cfg: DictConfig) -> None:
                 }
                 logger.info("Wrote native DFI workbook to %s", dfi_workbook_path)
 
-        result["run_intake"] = run_intake_status
-        if cost_registers is not None:
-            result["cost_packages"] = cost_registers(effective_config)
-        result["cost_package_statement"] = _run_cost_package_statement(
-            effective_config, Path(str(config)).name, result.get("cost_packages")
-        )
-        # #2062: the open terms of the battery's contract, for a scenario that names one.
-        from analytics.bess_contract_terms import contract_terms_result
-
-        bess_terms = contract_terms_result(
-            _load_yaml_scenario(effective_config),
-            scenario=Path(str(config)).stem,
-            answers=bess_answers,
-        )
-        if bess_terms is not None:
-            result["bess_contract_terms"] = bess_terms
-        if feeder_data is not None:
-            result["feeder_data"] = feeder_data(effective_config)
         print(json.dumps(result, indent=2, sort_keys=True))
 
     except Exception as e:

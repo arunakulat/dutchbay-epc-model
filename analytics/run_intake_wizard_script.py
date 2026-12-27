@@ -795,6 +795,7 @@ function parse(f, raw) {
 }
 
 function submission() {
+  flushAllCatalogFields();
   const merged = mergedFieldOverrides();
   const s = scenario();
   const pre = s ? (D.prefill[s.file] || {}) : {};
@@ -817,7 +818,6 @@ function submission() {
     }
     answers[f.id] = { status: st, value };
   }
-  flushAllCatalogFields();
   const ann = {};
   const qs = D.questions[currentScenarioFile()] || [];
   const annRoot = $('#ann-storage') || document;
@@ -1154,6 +1154,12 @@ if (scenarioEl) {
     Object.keys(evidenceRowValues).forEach(k => delete evidenceRowValues[k]);
     Object.keys(yamlFieldValues).forEach(k => delete yamlFieldValues[k]);
     Object.keys(stepDrafts).forEach(k => delete stepDrafts[k]);
+    Object.keys(fieldAnswers).forEach(k => delete fieldAnswers[k]);
+    siteCoordinatesMemory = null;
+    const siteLat = $('#site-lat');
+    const siteLon = $('#site-lon');
+    if (siteLat) siteLat.value = '';
+    if (siteLon) siteLon.value = '';
     buildFieldRoot();
     stepIndex = Math.min(stepIndex, 1);
     showStep();
@@ -1319,7 +1325,7 @@ function renderEvidenceGuardsPanel(report) {
 }
 
 async function refreshEvidenceGuardsStatus() {
-  if (!assistantAvailable) return;
+  if (!D.liveAssistant) return;
   try {
     const res = await fetch('/api/evidence/status', { method: 'GET' });
     if (!res.ok) return;
@@ -1335,7 +1341,7 @@ async function submitStep2Evidence() {
   const sel = document.getElementById('evidence-guard-select');
   const input = document.getElementById('evidence-payload-input');
   if (!sel || !input || !statusEl) return;
-  if (!assistantAvailable) {
+  if (!D.liveAssistant) {
     statusEl.textContent = 'Start the local intake assistant to submit evidence.';
     return;
   }
@@ -1386,8 +1392,12 @@ if (evidenceSubmitBtn) {
   const nextBtn = document.getElementById('next');
   if (nextBtn) nextBtn.disabled = true;
   await probeAssistant();
-  if (D.evidence_guards_initial) renderEvidenceGuardsPanel(D.evidence_guards_initial);
-  await refreshEvidenceGuardsStatus();
+  try {
+    if (D.evidence_guards_initial) renderEvidenceGuardsPanel(D.evidence_guards_initial);
+    await refreshEvidenceGuardsStatus();
+  } catch (err) {
+    console.error('evidence guards init failed', err);
+  }
   try {
     buildFieldRoot();
     showStep();
