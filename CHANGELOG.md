@@ -5,6 +5,158 @@ All notable changes to this project will be documented here.
 ## [Unreleased]
 
 ### Changed
+- The lender case's Monte Carlo now runs fixed-debt stress (#962 item 4, owner ruling
+  2026-11-15). `scenarios/dutchbay_lendercase_2025Q4.yaml` declares
+  `monte_carlo.fixed_debt_stress: true`, so each trial's CFADS is also tested against the debt
+  service committed at financial close, not only against debt re-sized for that trial. The
+  result is internal model metadata, written only to the run's `metadata.fixed_debt_stress`.
+  No report, KPI or summary reads it, and no summary or trial value changes. The one other
+  metadata change on a lender run with the stress on is that `metadata.var_cvar` no longer
+  lists `wacc_is_real`, a boolean flag with no meaningful VaR, because the stress path
+  evaluates full results.
+- Web-app Monte Carlo jobs never run the stress (owner decision 2026-11-15). They are seeded
+  from the lender case, but they are screening runs, and the job returns the whole metadata
+  block to API clients with no basis label. `app/jobs/analysis_runner.py` therefore sends the
+  engine a copy of the assessed scenario with `monte_carlo.fixed_debt_stress` set to false, so
+  a web job's result is as before this change (except the config hash, which any edit to the
+  scenario file moves). The stress stays on the main lender case only: the 5 US-cent variant
+  and the Kalpitiya lender case do not declare it (owner decision 2026-11-15).
+- What the diagnostic measures: the minimum, over the periods with committed debt service, of
+  trial CFADS divided by that period's committed service, on an unfolded per-period basis. It
+  is not the covenant basis. The covenant test folds the bridge period's service into
+  operating year 1, which is where the deterministic case's 1.22x minimum DSCR comes from; the
+  stress does not fold, so it reads that year at about 2.4x. At the base case the stress
+  minimum sits exactly at the 1.30x covenant, because debt is sculpted to leave no headroom in
+  operating years 2 to 14, so any trial with a CFADS shortfall in one of those 13 years shows
+  as a breach. Bringing the stress onto the covenant basis is a separate engine change
+  (#1728). Under F-5 the diagnostic supports no covenant, lender or IC representation.
+- The fixed-debt test fixture's "off" case now sets the stress off explicitly, since the lender
+  case turns it on. A new test pins that turning the stress on leaves the lender case's Monte
+  Carlo summary and trials unchanged, and another that a web job sends the stress off.
+
+- The lender cases' Monte Carlo no longer substitutes toy KPIs for a failed trial (#962 item 1,
+  owner ruling 2026-11-15, extended the same day to the 5 US-cent variant and Kalpitiya).
+  `scenarios/dutchbay_lendercase_2025Q4.yaml`, `scenarios/dutchbay_lendercase_5usc_fixed_lkr.yaml`
+  and `scenarios/kalpitiya_lendercase_160m_fitted.yaml` now declare
+  `monte_carlo.allow_toy_fallback: false`, so a trial whose full v14 evaluation raises stops the
+  run instead of reporting fabricated figures. The web app's `lendercase` Monte Carlo jobs are
+  seeded from the first file, so they stop on a failed trial too.
+- A healthy run is unchanged. On main and on this change, a 64-trial lender run (seed 42) gives
+  an identical summary with no failed or toy trials, and a 16-trial Kalpitiya run (seed 42)
+  gives an identical summary with the fallback on and off, with no failed or toy trials.
+- The 5 US-cent variant's Monte Carlo now stops. It derives CAPEX from its breakdown
+  (`capex.derive_from_breakdown`), so every trial refuses the sampled `capex.usd_total`. On main,
+  every trial of that run fell back to toy KPIs: 16 of 16 at seed 42. The fix belongs to a
+  follow-up on #962.
+- The engine default and declared run modes are unchanged. This settles the lender cases only,
+  without declaring `run.mode: lender`, whose report grade would imply lender reliance under
+  the F-5 HOLD.
+
+- The Monte Carlo engine's toy fallback is now off by default (#962, owner decision
+  2026-11-21). A config that does not declare `monte_carlo.allow_toy_fallback` stops at the
+  first trial whose full evaluation fails, with that trial's error, instead of reporting a
+  fabricated toy metric. A smoke config that exercises the toy path opts in with
+  `allow_toy_fallback: true`; declared lender and IC run modes refuse it even then. No
+  committed scenario's trials fail, so no committed KPI or Monte Carlo trial moves; only
+  the recorded `metadata.allow_toy_fallback` of the twelve committed scenarios that did not
+  declare the key changes from true to false.
+
+- Blue Whale: the solar + BESS battery fades and is augmented (#1578 L-11). Owner, 14 Nov
+  2026: take the fade from the OEM's performance curve in the private corpus; augment "when
+  capacity falls below 80%"; for the augmentation cost, "use an assumption". KPIs applied under
+  the owner's delegation of 7 Nov 2026. No VERSION bump (#1625).
+  - `solar_resource/pv_bess_sizing.py`: a strict `battery_health` block in the project sizing
+    config. The battery loses `fade_pct_per_year` of its nameplate energy a year, linearly,
+    plus each trial's residual fade; before any year that would start below
+    `augment_below_soh`, cells restore `restore_to_soh`, at `augmentation_usd_per_kwh` per kWh
+    added, paid in that year (the engine's `augmentation_schedule`, written so that it moves the
+    cash only) and in the unit's own cash flow. With `replaces_price_reserve` every BESS price
+    drops the augmentation reserve the all-in holds. Two new one-at-a-time inputs move the fade
+    rate and the augmentation price. PR 3's sizing is unchanged.
+  - `conf/blue_whale_solar_bess_project_sizing.yaml`: fade 1.5533%/yr, a linear rate derived from
+    the OEM curve (the curve stays outside the repository; a test re-derives the rate when
+    `DUTCHBAY_BLUE_WHALE_PRIVATE_SOH_CURVE` names it); augment below 80% SoH to the nameplate;
+    USD 103.55/kWh added (ASSUMPTION: the pricing config's equipment line, paid as stated); the
+    USD 8.89/kWh reserve removed; residual fade 0/0/0.5%/yr (was 0/0/2); three new cases.
+  - Result (seed 20261101, 256 trials, 514 points): the choice does not move, 107 tables,
+    3.5 MW AC and 0.1 MW / 0.4 MWh, still the grid floor. P50 after-tax project NPV USD
+    -4,440,814 (was -4,441,537), P90 -4,721,216 (was -4,721,153). The floor beats 0.2 MW by
+    USD 17,539 and 1.0 MW by 164,883 (paired P50, 100% of trials). 17 of 18 one-at-a-time
+    cases keep it; a 10% higher priority rate picks 0.3 MW by USD 418, a near tie. In the base
+    case, 0.2 MW overtakes it at a BESS all-in of USD 115.8/kWh (published basis) or a priority
+    rate of LKR 54.99/kWh. The sizing config's recommendation comment no longer restates run figures,
+    because the summary records its digest.
+  - Solar + BESS scenario v0.10: bess_1 capex 56,296 -> 52,740 (USD 131.85/kWh); an
+    augmentation of USD 8,363.90 before year 14; fade 0.0004990 -> 0.0110508; solar degradation
+    0.362809 -> 0.359233. Project NPV USD -4,477,787 -> -4,479,214; equity NPV -4,557,056 ->
+    -4,557,964; min DSCR 0.8717 -> 0.8719; equity multiple -0.099 -> -0.103; IRRs stay
+    undefined. Wind and the hybrid do not move.
+  - Not modelled: the RTE's decline with age, the curve's duty scaled to this battery's
+    cycling (the residual fade stands for it), O&M on added cells.
+
+- Blue Whale: the solar + BESS battery is searched, not fixed, and the committed size is the
+  search grid's floor, not an optimum. Owner, 7 Nov 2026, on PR 7's "Fix 5 MW / 20 MWh": "This
+  should not be a fixed choice. It needs an MC run and a sensitivity analyze to optimize"; on
+  the size to commit: "Whatever the optimiser picks"; 14 Nov 2026, after the review lanes found
+  the first floor (0.5 MW) beaten by a smaller battery: "Battery floor 0.1 MW, PV unchanged".
+  Work item: #1578 lines L-6, L-10, L-11 and the pricing half of W-4 (#1353 comments 6715108541
+  and 6872251348). KPIs applied under the owner's delegation of 7 Nov 2026. No VERSION bump
+  (#1625).
+  - `solar_resource/pv_bess_sizing.py`: one-at-a-time sensitivity cases
+    (`sensitivities.one_at_a_time`: any trial input, tariff, priority term, RTE, BESS O&M rate or
+    dotted scenario key) and break-even searches by bisection (`sensitivities.break_even`); a
+    best-PV-per-battery profile with paired-trial comparisons in each reading's recommendation;
+    an `at_grid_edge` flag for the PV tables, PV AC and battery power of each choice. A BESS O&M
+    shift re-prices the `bess_om` component of #1646's scenario O&M basis, so it cannot be
+    silently overridden. Every block is strict: unknown keys, duplicate names, empty or
+    non-physical shifts are refused. The fixed-battery child config and its summary are retired.
+  - `scripts/run_blue_whale_pv_bess_sizing_v14.py`: each summary records the code that ran by
+    content (`spec.code_sha256`: a `sha256sum` listing of every repository module imported, its
+    tree digest and any files that differed from `git_sha`), because a squash merge leaves the
+    run's commit outside `main` (MRM-02). A repository module imported from outside the
+    checkout is refused rather than dropped.
+  - Result (seed 20261101, 256 trials, 514 points, BESS 0.1-10 MW, on main after #1646): both
+    readings of the 10 MW limit choose 107 tables (4.01464 MWp), 3.5 MW AC and 0.1 MW / 0.4 MWh,
+    the lowest value of all three decision variables on the grid. P50 after-tax project NPV
+    USD -4,441,537 (P90 -4,721,153). Every extra unit of battery, PV DC or PV AC lowers the NPV,
+    so a smaller battery, or none, would lose less; the minimum admissible battery (input B18)
+    is reopened as an owner decision. The comparisons are against larger batteries only: 14 of
+    15 one-at-a-time cases stay on the floor (a 10% higher priority rate picks 0.5 MW, a near
+    tie); 0.2 MW overtakes 0.1 MW at BESS capex USD 118.9/kWh or a priority rate of LKR
+    54.14/kWh.
+  - Solar + BESS scenario v0.9: project NPV USD -5,579,964 -> -4,477,787; equity NPV -6,167,137
+    -> -4,557,056; min DSCR 0.8682 -> 0.8717; equity multiple 0.427 -> -0.099; discount rate
+    11.49% -> 11.79%; equity and project IRR stay undefined; capex 8,292,579 -> 4,504,776. No
+    corporate tax is paid at this size. Wind and the hybrid do not move. PR 3's sizing summary
+    is not regenerated here: a re-run on the #1646 basis moves its choice, which is outside this
+    change.
+  - Disclosed, not modelled: L-10 (a utility-scale per-kWh BESS price applied at 0.4 MWh
+    flatters a small battery) and L-11 (no fade or augmentation; cycling after the priority
+    term). L-6: `conf/blue_whale_solar_bess.yaml` keeps PR 2's illustrative 5 MW / 30 MWh,
+    DC/AC 1.2 and 0.96 inverter, now labelled, and a test shows the sizing ignores them. The
+    PUCSL config's stale note on O&M indexation is corrected. W-4's pricing half is recorded in
+    STATUS; the pricing config's own comments keep their wording until PR 3's summary, which
+    pins its bytes, is regenerated, so it stays open on #1578.
+
+De-duplicate redundant 8,760-hour standalone shared-BESS and repeated solar-assessment test sweeps, suspend ``coverage.py`` parser-frame tracing during read-only ``CST-01`` LibCST lint scans, and refresh ``.hosted_test_timing.json`` through ``loadgroup`` run ``49123665700``.
+
+Order intra-shard scheduling units by descending LPT weight and switch the sharded CI test runner from file-serializing `--dist loadscope` to fixture-only `--dist loadgroup --no-loadscope-reorder`, eliminating single-worker tail stranding on multi-test stateless files and low-test-count heavy modules while preserving scoped fixture affinity and JUnit timing profile parity.
+
+Consolidate four green Dependabot lockfile bumps in `requirements.txt` (`contourpy==1.4.0` from #1964, `pyomo==6.11.0` from #1965, `pyparsing==3.3.3` from #1962, and `Send2Trash==2.2.0` from #1963).
+
+Consolidate compatible Dependabot lock bumps in `requirements.txt`: `reportlab` `5.0.1 -> 5.1.2` (#2045), `blosc2` `4.11.0 -> 4.17.0` (#2046), and `pycparser` `3.0 -> 3.12` (#2047). Incompatible bumps `#2044` (`pdfplumber==0.11.11` requires `pypdfium2>=5.15.2` vs pinned `5.13.0`) and `#2048` (`watchdog==7.1.1` conflicts with `streamlit 1.66.1`'s `watchdog<7`) are excluded. Zero financial or KPI changes (`VERSION` remains `15.37.0`).
+
+- Consolidated weekly Dependabot `requirements.txt` lockfile bumps: `absl-py==2.5.1` (#2263), `fastapi==0.165.2` with required runtime dependency `opentelemetry-api==1.46.1` (#2261), `httpx==0.29.0` (#2262), and `scikit-learn==1.9.1` (#2264).
+
+- Consolidate green Dependabot `requirements.txt` lockfile bumps: `annotated-doc` (`0.0.5` -> `0.0.7`, #2538), `cyclonedx-python-lib` (`11.12.0` -> `11.14.0`, #2536), `fsspec` (`2026.7.0` -> `2026.9.0`, #2537), `jsonpointer` (`3.1.1` -> `3.12`, #2534), and `markdownify` (`1.2.3` -> `1.2.4`, #2535).
+
+- Declared temporary `SECDEP-01` `pip-audit` ignore for unpatched `CVE-2026-137940` on `pillow==13.0.0` (`cap: no-fix-published`, `lifted-by: unknown`, zero `PIL.ImageMath` usage in repository; latest published PyPI release is `13.0.0`) (#2541).
+
+Add proportionate daily analytical and engineering execution guidance to both synchronized STEWARD skills; preserve existing governance and review requirements. (#1353)
+
+Require supervised live GitHub CLI CI watching in both STEWARD skill mirrors, with immediate failure triage, exact-head revalidation and authority-preserving handoff.
+Add bounded supervised parallel tracker watching with fail-closed reads and explicit authority reconciliation.
+
 Narrow `TRAIN-01`'s shared-input test for merge trains. A runtime input shared by loading it, such as `VERSION`, `pyproject.toml`, a module `tests/conftest.py` loads, or an installed library, now links two cars only when one car's changed bytes are consumed by the other's code or tests, shown in both directions by `RECRUIT-01` module 3 §8's consumption artifact (the changed bytes with their old and new values, a reference search, and a differential run). Two kinds of change stay links whatever the artifact shows: a changed file that imports a module the other side changes, and a change that acts when files load or tests are collected (a `conftest.py` hook or autouse fixture, a module-level side effect, pytest's or coverage's configuration). Without the artifact the input is still a link. Single pull requests keep §7 unchanged, and the train's other limits stay as they were.
 
 Reconcile the 11 October capability roadmap with the subsequent PR queue, live tracker and carried-forward handover work without changing financial behavior or release authority.
@@ -866,6 +1018,12 @@ its placement in the independence section, and its resistance to an exception ad
   vector; it does not change the Board/lender circulation HOLD.
 
 ### Fixed
+- Make the legacy bootstrap use the canonical environment resolver and validator, recognizing the configured shared runtime while refusing invalid selections and dependency or import-path drift (#2115).
+
+- Correct the pre-merge netCDF handover context and add an adopted-runtime CAMP successor with live delivery pointers, unresolved gates and preserved authority boundaries (#2114).
+
+Removed the duplicate `pull_request` trigger from `.github/workflows/whale-policy-qualification.yml` while preserving scheduled (`schedule`) and manual (`workflow_dispatch`) execution (#1353).
+
 - **Changelog fragment boundaries (#1603).** Compilation retains internal blank lines and
   separates fragment bodies from one another and from earlier entries. The 111 entries
   compiled by #1602 have their source paragraph boundaries restored; wording, category order
@@ -1763,6 +1921,58 @@ that runs the hook corrects the file to name itself.
   substituted 0.0, which would read as break-even (#782).
 
 ### Added
+- Add unified default-off opt-in `emit_bankability_pack` emitter (`app/reports/bankability_pack_emit.py`) sealing all seven 2026 bankability surfaces (`facility_inputs`, `seasonal_sculpting`, `fx_hedging_schedule`, `pillar_two_globe`, `mrm_pma_register`, `bankability_readiness`, `benchmark_qualification`) behind `HOLD_UNION`, `F5_NON_RELIANCE_NOTICE`, and locked `False` release flags with zero KPI or finance-math changes (#2659).
+
+Added opt-in feasibility annexure dispatcher and sealed bundle emitter (`app/reports/feasibility_annexures_emit.py`, default-off `emit_feasibility_annexures` pipeline switch) covering 14 Bucket 2 modules, and formally retired 6 deprecated Bucket 5 legacy shims in `docs/MODULE_COVERAGE_MAP.md` (#2541).
+
+Document the mandatory DOG issue-to-PR delivery method, canonical root
+procedure, shared skill discovery and structural checks.
+
+- Added default-off, KPI-neutral multi-currency FX hedging and cross-currency swap cost schedule (`config/fx/hedging_schedule_defaults.yaml`, `analytics.fx.hedging_schedule`, lazily re-exported from `analytics.fx`) with `FacilityInputSpec` bridging (#2652). No existing scenario output, IRR, DSCR, NPV, or covenant logic changes.
+
+Added config-first DBPL-02 geospatial visual plate emitter (`analytics/gis/visual_emitter.py` and `config/gis/visual_emitter_defaults.yaml`) emitting four deterministic RGB PNG plates (`2,007 × 1,122 px`, 300 DPI), a fail-closed `VIS-01` candidate `Catalogue` JSON (`admitted-gis-catalogue.json`), and a `MANIFEST.sha256` seal (#2541).
+
+- Add config-first two-tier `ScenarioGovernanceProfile` loader (`analytics/governance_profile.py`) separating project-specific default holds (`config/qualification/project_gates/dutchbay_kalpitiya.yaml`, default via `config/qualification/governance_default.yaml`) from generic global platform screening gates (`config/qualification/project_gates/global_scenario_default.yaml` and `global_tier_b_gates.yaml`), and wire optional `governance_profile` support into `analytics/bankability_readiness.py` without touching `analytics/run_identity.py` or `config/qualification/external_bankability_gates.yaml` (#2662).
+
+- Added default-off, KPI-neutral `Financing_Terms.facilities` multi-facility schedule input schema (`finance.debt.facility_inputs`, re-exported via `finance.debt_v14`) and pre-flight validation in `analytics.schema_guard` (#2295 slice 3). No existing scenario output, IRR, DSCR, NPV, or covenant logic changes.
+
+- The run questionnaire asks for the loan and power purchase terms of any scenario (#1629): the two signed documents and every term behind them, each with the scenario's present value and what it rests on. An answer replaces the value on the run's copy of the scenario. An answer the results would not read is refused, and a term that Monte Carlo or the two-way grid tests over a fixed range needs its new range. A scenario file cannot claim an answer or a document. Every report now lists the terms, marks each one without a stated source as a placeholder, and says what the results use for the terms they do not read. No scenario's results change. The Blue Whale wind scenario declares its downside case, debt reserve form and the status of every term. Site coordinates are no longer written into a scenario that runs no ERA5 study, because pre-flight then refused the run.
+
+- Added 2026 MRM alignment with Fed SR 26-2 / PRA SS1/23 risk tiering, tamper-evident PMA override register (`config/qualification/mrm_pma_defaults.yaml`, `analytics.mrm_pma_register`), optional `pma_register` integration in `analytics.bankability_readiness`, and automated challenger-model gate (`evaluate_challenger_gate` / `verify_challenger_gate_receipt`) in `analytics.benchmark_qualification` (#2654). No finance math or KPI changes.
+
+Added `scripts/qualification_replay.py` and `config/qualification/replay_manifest.yaml`: a manifest-driven clean-room replay that runs named test suites on a fresh detached worktree of one commit, checks coverage floors and that the worktree bytes are unchanged, and writes a JSON receipt outside the repository. It refuses test-set drift between the manifest and the commit. First suites: the #2403 ANN-B and runtime verifiers, and STEWARD recovery.
+
+Added read-only contract-projection and yield-certificate serving endpoints with config-first `LocalizationSpec` metadata (`app/api/localization.py`, `app/api/jobs_router.py`, `config/serving/localization_defaults.yaml`), an import-safe Contract Projection Viewer in `analytics/dashboard/streamlit_app.py`, the public-domain benchmark qualification harness (`analytics/benchmark_qualification.py`, `conf/benchmarks/public_reference_benchmarks.yaml`), and the fail-closed `BankabilityReadinessSummary` aggregator (`analytics/bankability_readiness.py`, `config/qualification/external_bankability_gates.yaml`) (#2635).
+
+- Added default-off, KPI-neutral OECD BEPS Pillar Two (15% GloBE / QDMTT) top-up tax overlay (`config/finance/pillar_two_defaults.yaml`, `finance.pillar_two_globe`) with sealed `TaxScheduleResult` bridging (#2653). No existing scenario output, tax, IRR, DSCR, NPV, or covenant logic changes.
+
+- Added default-off, KPI-neutral semi-annual and quarterly debt-sculpting engine with seasonal CFADS weighting (`config/finance/seasonal_sculpting_defaults.yaml`, `finance.debt.seasonal_sculpting`, re-exported via `finance.debt_v14`) (#2651). No existing scenario output, IRR, DSCR, NPV, or covenant logic changes.
+
+Add delivery-first ANN/WHALE/GEO routing from recorded obligations and live PR observations.
+
+Add an offline STEWARD pilot for independently pinned comment censuses, recoverable lane-separated registry generations, and closed projections of exact delivery-router observations into local role inboxes.
+
+Add a bounded, rebuildable STEWARD FTS5 evidence index with exact-version retrieval and separate lane snapshots.
+
+- Add the Tier-A platform qualification reconciliation pack: a manifest and rendered dossier under `docs/governance/` that sort #1158-#1162, #2295 and twelve deal-level items into engine controls, open external gates and open deal gates, with file digests bound to one commit, and a verifier (`python -m scripts.tier_a_qualification_pack`) that the `fastlane` job runs against full history. It records 20 discrepancies without changing them, cuts no release and lifts no hold (#2663).
+
+- The run questionnaire asks for the three bank quotations behind the trade-finance assessment (#2060): confirming bank, letter of credit terms and procurement security. A supplied quotation's terms drive the assessment. "Not available" or an unanswered question uses the synthetic quote, labelled as a placeholder in every results section of the report and on the workbook's Control, Comparison, Bank quotations and MC summary sheets. Beside a supplied quotation the back-to-back option is not run, because no quotation covers its charges, and the funded credit's loan is marked synthetic. An expired, incomplete or hash-mismatched quotation is refused. `analytics/evidence_document.py` holds the shared rules for later questions. The trade-finance evidence guard no longer reports `bankable` from declared flags (#2679). No canonical KPI changes.
+
+- The loan's upfront fee can now be paid in cash at financial close (#1629). Set
+  `Financing_Terms.fees.upfront_paid_from` to `equity` or `capex_line`, or answer the question
+  in the run questionnaire. It is off by default, and no committed result changes. A fee that
+  the capital cost already holds is refused, so it is never counted twice.
+
+- Added config-first module role registry (`config/module_roles.yaml`) and strict frozen Pydantic contracts (`app/reports/module_ledger.py`) defining `PipelineStage`, `ModuleExecutionStatus` (including `degraded`), `OptionalExtraMode` (`none`, `required`, `casper_fallback`, `conditional`), `ExcelRepresentationKind`, `ModuleRoleSpec`, `ModuleRoleRegistry`, `ModuleExecutionRecord`, `ModuleExecutionLedger`, `build_module_execution_ledger`, and duplicate-key-strict `load_module_role_registry` (W1-1), converted `app/reports/__init__.py` to PEP 562 lazy attribute loading to preserve cold-import isolation, updated `docs/MODULE_COVERAGE_MAP.md`, and added completeness and negative-control tests in `tests/app/test_module_ledger.py`. The registry declares required extras per wind execution path, jobs backend, and base and PDF report paths for the API, wizard, and renderer. The ledger checks path-qualified skips and accepts only integer summary counts.
+
+- Add `analytics.dfi_workbook` foundation package (`CellRef`, `CellRegistry`, `DFI_WORKBOOK_F5_CAVEAT`, `DfiWorkbookMetadata`, `WorkbookInputItem`, `ModuleLedgerEntry`, `build_dfi_workbook_foundation`) to emit macro-free `.xlsx`, ZIP-byte-reproducible workbooks with `Control_Provenance` (including un-suppressible F-5 non-reliance notice and Option B formula-boundary disclosure), coordinate-registered literal-safe `Inputs`, and `Module_Ledger` with exact `=COUNTIF(...)`/`=SUM(...)` status rollup formulas. Accepted literal text, including Excel error-token spellings, retains text cell types in the control, input, and module-ledger sheets while rollup formulas remain executable. Text exceeding the supported cell capacity, invalid Unicode, and ambiguous empty scalar strings are refused before emission instead of being silently shortened or converted to blank cells.
+- Refuse XML 1.0-illegal text and numeric sources outside the documented Excel input domain before writing a destination. Supported numbers are exact integers within +/-999999999999999, finite zero, and floats within the documented input range whose value survives 15-significant-digit representation. Preserve unsupported sources externally and supply a textual reference that satisfies the workbook's literal-text rules.
+- Validate every section of a numeric format against the supported non-temporal grammar, including quoted and escaped literals, colors, and conditions. Revalidate all input, metadata, and ledger fields at emission for both mappings and typed records, including copied models. Serialized XML and readback with openpyxl and Calamine verify accepted values and cell types.
+- The F-5 non-reliance notice in `Control_Provenance!A1` must equal `DFI_WORKBOOK_F5_CAVEAT` exactly; any prefix or suffix is refused. Scenario wording goes in the new literal-safe `scenario_note` field, which has its own row. The formula-boundary note now states that `Inputs` values are literals and that the `Module_Ledger` rollups are the only formulas.
+- Partial W3-1 delivery: this is the workbook foundation only. Strict validation of ledger entries against `ModuleExecutionRecord` moves to #1827 (after #1813); display-format fidelity for inputs is tracked in #1828. Complete financial formulas and workbook qualification are not part of W3-1. F-5, #1110 and v15.6.1 remain on HOLD.
+
+- Added config-first `#2295` lender-term help text, synthetic non-bankable examples, and non-authoritative evidence-tier selectors (`config/serving/wizard_lender_fields.yaml`, `app/web/wizard_lender_metadata.py`) wired into the HTMX web wizard (`GET /wizard`, `POST /wizard/run`, `_results.html.j2`) (#2295 slice 5, #788). No finance calculation or KPI changes.
+
 Add deterministic, provenance-bound non-canonical operational energy and explicit loss-attribution results with exact matched-boundary reconciliation and unavailable-not-zero semantics.
 
 Add an exact, provenance-bound EYA-to-actual operational reconciliation bridge with
@@ -2030,6 +2240,9 @@ Track the Codex project defaults in `.codex/config.toml` (no approval prompts, f
 Require a tracker-linked work item and open-PR sweep before development, with a PR intake receipt checked at the merge gate.
 
 - Record the v15.6.1 release receipts, completed fragment/branch cleanup, surviving Board/lender reliance HOLD, and clean-thread startup checklist in the successor session handover.
+
+### Security
+Remediate CVE-2026-134019 without suppression by removing PyTables from the lock and retaining PyWake 2.6.19, with a temporary dependency ceiling below 2.6.20 in the abstract wind extra and resolver constraints. PyWake 2.6.20 introduces pandas HDF5 extras that reinstall vulnerable PyTables even after its direct pin is removed. Preserve independently required HDF5, NetCDF, xarray and GIS dependencies; guard the safe lock and abstract bounds against reintroduction. Enforce an all-extras resolver closure check in hosted Security Scan, with fail-closed hostile-report regression tests.
 
 ## v15.6.1 - 2026-10-04
 

@@ -1,1 +1,0 @@
-- Make the legacy bootstrap use the canonical environment resolver and validator, recognizing the configured shared runtime while refusing invalid selections and dependency or import-path drift (#2115).
