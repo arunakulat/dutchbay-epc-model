@@ -306,7 +306,7 @@ def test_lender_report_wake_warnings_and_kpi_neutrality(tmp_path: Path) -> None:
     assert "WAKE PROVENANCE WARNING" in html_lender
     assert out_lender.as_dict()["wake_provenance"]["wake_basis_declared"] is False
     scen_res = lender_res["scenario_result"]
-    assert scen_res["project_irr"] == pytest.approx(-0.00580971, abs=1e-5)
+    assert scen_res["project_irr"] == pytest.approx(-0.00606700, abs=1e-5)
     assert scen_res["min_dscr"] == pytest.approx(1.30, abs=0.01)
 
     # T15 declares wake_basis -> surfaces study reference and tight-spacing warning (< 4D).

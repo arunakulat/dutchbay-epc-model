@@ -334,8 +334,8 @@ def test_reconcile_weights_are_gross_shares_and_conserve_lines():
     rows = out["entities"]["A"]
     assert [x["settlement_identity"] for x in rows] == ["capex-usd", "capex-lkr"]
     assert sum(F(x["gross_weight"]) for x in rows) == 1
-    # Gross USD 554,600 + 40,000 for entity A (plant incl. levies, civil domestic).
-    assert F(rows[0]["gross_weight"]) == F(str(554600.0)) / F(str(594600.0))
+    # Gross USD 562,500 + 40,000 for entity A (plant incl. statutory 1.10*CIF levies, civil domestic).
+    assert F(rows[0]["gross_weight"]) == F(str(562500.0)) / F(str(602500.0))
     assert out["basis"] == r["financing_attribution_policy"]
 
 

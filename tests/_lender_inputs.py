@@ -59,10 +59,12 @@ def lender_capex_usd() -> float:
 def lender_levy_inclusive_capex_usd() -> float:
     """The financed (levy-inclusive) capex: pre-levy base plus capitalized levies.
 
-    Hand cascade of the YAML ``taxes_indirect`` block: CID, PAL and import SSCL on the
-    imported share (zero under the bonded scheme), then capex VAT on the imported share
-    (plus duties when ``vat_on_duties``, plus the domestic share when
-    ``vat_on_full_capex``) unless ``relief.vat_capex_relieved``.
+    Hand cascade of the YAML ``taxes_indirect`` block under the Sri Lanka statutory
+    valuation rule (#2960: VAT Act s.6; SSCL Act No. 25 of 2022; Customs Tariff Guide
+    preamble pp. 11–12): CID and PAL on CIF, parallel import SSCL and import VAT on
+    ``1.10 * CIF + CID + PAL`` (zero duties under the bonded scheme; capex VAT zero
+    when ``relief.vat_capex_relieved``, or on flat CIF when ``vat_on_duties`` is False,
+    plus domestic share when ``vat_on_full_capex``).
     """
     cfg = lender_yaml()
     base = float(cfg["capex"]["usd_total"])
@@ -70,16 +72,17 @@ def lender_levy_inclusive_capex_usd() -> float:
     relief = taxes.get("relief") or {}
     import_base = base * float(taxes["import_share_pct"])
     if relief.get("bonded_scheme"):
-        duties = 0.0
+        cid = pal = sscl = 0.0
     else:
-        duties = import_base * (
-            float(taxes["cid_pct"])
-            + float(taxes["pal_pct"])
-            + float(taxes["sscl_import_pct"])
-        )
+        cid = import_base * float(taxes["cid_pct"])
+        pal = import_base * float(taxes["pal_pct"])
+    statutory_base = 1.10 * import_base + cid + pal
+    if not relief.get("bonded_scheme"):
+        sscl = statutory_base * float(taxes["sscl_import_pct"])
+    duties = cid + pal + sscl
     vat = 0.0
     if not relief.get("vat_capex_relieved"):
-        vat_base = import_base + duties if taxes.get("vat_on_duties") else import_base
+        vat_base = statutory_base if taxes.get("vat_on_duties", True) else import_base
         if taxes.get("vat_on_full_capex"):
             vat_base += base - import_base
         vat = vat_base * float(taxes["vat_capex_pct"])

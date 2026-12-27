@@ -14,28 +14,39 @@ direct-tax ``tax:`` block is deliberately not touched):
       sscl_import_pct: 0.025       # SSCL on imports (Act 24/2025 exemption restriction)
       vat_capex_pct: 0.18          # unrecoverable input VAT (exempt supply => no credit)
       vat_on_full_capex: false     # true => VAT also on the domestic capex share
-      vat_on_duties: true          # import-VAT base includes CIF + duties (SL cascade)
+      vat_on_duties: true          # import-VAT base uses statutory 1.10*CIF + CID + PAL
       vat_opex_pct: 0.18           # unrecoverable input VAT on O&M (opex uplift, expensed)
       relief:                      # per-line toggles: the relief instruments differ
         bonded_scheme: false       # true => CID/PAL/SSCL(import) = 0 (BOI s.17 + bonded)
         vat_capex_relieved: false  # true => capex VAT = 0 (SDP / specified project)
         vat_opex_relieved: false   # operating-phase VAT usually survives project relief
 
-Cascade (duties on CIF flat; VAT on the duties-inclusive base):
+Statutory cascade (Sri Lanka Customs Tariff 2026 preamble pp. 11–12; VAT Act s.6;
+Act 14/2026; SSCL Act No. 25 of 2022; governed ``import_value_uplift = 11/10`` from
+``config/lk_statutory/terms.yaml``):
 
 .. code-block:: text
 
-    import_base = import_share_pct * capex_base_usd
-    duties      = import_base * (cid + pal + sscl_import)      [0 if relief.bonded_scheme]
-    vat_base    = (import_base + duties if vat_on_duties else import_base)
-                  + (capex_base - import_base if vat_on_full_capex else 0)
-    vat_capex   = vat_base * vat_capex_pct                     [0 if relief.vat_capex_relieved]
-    uplift_usd  = duties + vat_capex
+    import_base    = import_share_pct * capex_base_usd
+    cid            = import_base * cid_pct                       [0 if relief.bonded_scheme]
+    pal            = import_base * pal_pct                       [0 if relief.bonded_scheme]
+    statutory_base = 1.10 * import_base + cid + pal
+    sscl_import    = statutory_base * sscl_import_pct            [0 if relief.bonded_scheme]
+    duties         = cid + pal + sscl_import
+    vat_base       = (statutory_base if vat_on_duties else import_base)
+                     + (capex_base - import_base if vat_on_full_capex else 0)
+    vat_capex      = vat_base * vat_capex_pct                    [0 if relief.vat_capex_relieved]
+    uplift_usd     = duties + vat_capex
 
-Approximation note (documented, deliberately not over-modelled): the exact SL
-Customs computation carries second-order cascades (SSCL's CIF+10% import markup,
-VAT-on-SSCL ordering) worth ~0.1% of CIF; this module applies each ad-valorem
-rate flat on CIF and VAT on the duties-inclusive base.
+Statutory valuation note (#2960): under VAT Act s.6 and the SSCL Act No. 25 of 2022
+import valuation rule (Sri Lanka Customs Tariff Guide preamble pp. 11–12), both import
+SSCL and import VAT apply in parallel to ``1.10 * CIF + CID + PAL`` (the statutory 10%
+CIF uplift plus payable customs duties/PAL; SSCL is not included inside the VAT base).
+The 1.10 valuation multiple is read config-first from ``config/lk_statutory/terms.yaml``
+(``terms.import_value_uplift``) via :func:`finance.lk_statutory_ledger.default_terms`,
+ensuring exact arithmetic parity with :func:`finance.lk_statutory_ledger.import_ledger`.
+Setting ``vat_on_duties: false`` opts out of the statutory customs valuation base and
+evaluates import VAT on flat ``import_base`` only.
 
 Opex-VAT mixed-supply simplification (documented): ``vat_opex_pct`` applies to
 the ENTIRE O&M line, including components that are not standard-rated VAT
@@ -64,10 +75,13 @@ two can never disagree (the #733a pattern).
 
 from __future__ import annotations
 
+import math
+import numbers
 from dataclasses import dataclass
 from typing import Any, Dict, Mapping, Optional
 
 from finance.cashflow_v14_tax import require_sri_lanka_jurisdiction
+from finance.lk_statutory_ledger import default_terms
 
 __all__ = [
     "IndirectTaxes",
@@ -90,6 +104,11 @@ _ALLOWED_KEYS = frozenset(("import_share_pct", "relief", *_RATE_KEYS, *_BOOL_KEY
 _CAPEX_RATE_KEYS = ("cid_pct", "pal_pct", "sscl_import_pct", "vat_capex_pct")
 
 
+def _statutory_cif_uplift() -> float:
+    """Return the governed statutory CIF valuation multiple (11/10) from terms.yaml."""
+    return float(default_terms().import_value_uplift)
+
+
 @dataclass(frozen=True)
 class IndirectTaxes:
     """Parsed, validated ``taxes_indirect:`` block (immutable value object)."""
@@ -108,10 +127,15 @@ class IndirectTaxes:
 
     @property
     def duty_rate(self) -> float:
-        """Combined CID+PAL+SSCL rate on the import base (0.0 under bonded relief)."""
+        """Effective combined CID+PAL+SSCL rate per unit of CIF import base (0.0 under bonded relief)."""
         if self.bonded_scheme:
             return 0.0
-        return self.cid_pct + self.pal_pct + self.sscl_import_pct
+        if self.cid_pct == 0.0 and self.pal_pct == 0.0 and self.sscl_import_pct == 0.0:
+            return 0.0
+        base_duties = self.cid_pct + self.pal_pct
+        return (
+            base_duties + (_statutory_cif_uplift() + base_duties) * self.sscl_import_pct
+        )
 
     @property
     def capex_vat_rate(self) -> float:
@@ -154,17 +178,25 @@ def has_taxes_indirect(config: Optional[Mapping[str, Any]]) -> bool:
     return _find_block(config) is not None
 
 
+def _is_bool_like(value: Any) -> bool:
+    """Return True for Python bool or NumPy bool_ scalars."""
+    return isinstance(value, bool) or (
+        type(value).__name__ in ("bool", "bool_")
+        and type(value).__module__.startswith("numpy")
+    )
+
+
 def _require_rate(block: Mapping[str, Any], key: str) -> float:
     """Parse an optional rate key as a strict decimal in [0, 1); absent -> 0.0."""
     raw = block.get(key)
     if raw is None:
         return 0.0
-    if isinstance(raw, bool) or not isinstance(raw, (int, float)):
+    if _is_bool_like(raw) or not isinstance(raw, numbers.Real):
         raise ValueError(
             f"taxes_indirect.{key} must be a numeric decimal rate (got {raw!r})"
         )
     rate = float(raw)
-    if not 0.0 <= rate < 1.0:
+    if not math.isfinite(rate) or not 0.0 <= rate < 1.0:
         raise ValueError(
             f"taxes_indirect.{key} must be a decimal in [0, 1) — e.g. 18% -> 0.18 "
             f"(got {rate!r}; a value like 18 is a percent typed where a decimal "
@@ -177,7 +209,7 @@ def _require_bool(block: Mapping[str, Any], key: str, default: bool, ctx: str) -
     raw = block.get(key)
     if raw is None:
         return default
-    if not isinstance(raw, bool):
+    if type(raw) is not bool:
         raise ValueError(f"{ctx}.{key} must be a boolean true/false (got {raw!r})")
     return raw
 
@@ -254,13 +286,13 @@ def resolve_indirect_taxes(
             )
         share = 0.0
     else:
-        if isinstance(share_raw, bool) or not isinstance(share_raw, (int, float)):
+        if _is_bool_like(share_raw) or not isinstance(share_raw, numbers.Real):
             raise ValueError(
                 "taxes_indirect.import_share_pct must be a numeric decimal "
                 f"(got {share_raw!r})"
             )
         share = float(share_raw)
-        if not 0.0 <= share <= 1.0:
+        if not math.isfinite(share) or not 0.0 <= share <= 1.0:
             raise ValueError(
                 "taxes_indirect.import_share_pct must be a decimal in [0, 1] "
                 f"(got {share!r})"
@@ -286,21 +318,30 @@ def capex_uplift_lines_usd(
 ) -> Dict[str, float]:
     """Per-line capex uplift breakdown in USD (disclosure surface).
 
+    Applies the Sri Lanka statutory import valuation rule (VAT Act s.6; Act 14/2026;
+    SSCL Act No. 25 of 2022; Customs Tariff 2026 preamble pp. 11–12): both import SSCL
+    and import VAT (when ``vat_on_duties`` is True) evaluate in parallel on
+    ``import_value_uplift * import_base + cid + pal`` where ``import_value_uplift`` is
+    sourced config-first from ``config/lk_statutory/terms.yaml`` (``11/10`` = ``1.10``).
+
     Keys: ``cid_usd`` / ``pal_usd`` / ``sscl_import_usd`` (0.0 each under bonded
     relief), ``vat_capex_usd`` (0.0 when relieved), and ``total_usd``. Pure
     function of the PRE-LEVY capex base and the parsed block.
     """
+    uplift_multiple = _statutory_cif_uplift()
     import_base = indirect.import_share_pct * float(base_usd)
     if indirect.bonded_scheme:
         cid = pal = sscl = 0.0
     else:
         cid = import_base * indirect.cid_pct
         pal = import_base * indirect.pal_pct
-        sscl = import_base * indirect.sscl_import_pct
+    statutory_import_tax_base = uplift_multiple * import_base + cid + pal
+    if not indirect.bonded_scheme:
+        sscl = statutory_import_tax_base * indirect.sscl_import_pct
     duties = cid + pal + sscl
 
     if indirect.capex_vat_rate > 0.0:
-        vat_base = import_base + duties if indirect.vat_on_duties else import_base
+        vat_base = statutory_import_tax_base if indirect.vat_on_duties else import_base
         if indirect.vat_on_full_capex:
             vat_base += float(base_usd) - import_base
         vat = vat_base * indirect.capex_vat_rate

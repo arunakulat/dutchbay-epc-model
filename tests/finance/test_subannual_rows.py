@@ -173,8 +173,8 @@ def test_reconciliation_drift_is_zero_or_one_ulp_never_more(
     assert more_than_one_ulp == 0, f"{more_than_one_ulp} figures drifted beyond 1 ULP"
     assert exact + off_by_one == total_checked
     assert (exact, off_by_one) == (
-        543,
-        17,
+        541,
+        19,
     ), f"reconciliation drift distribution moved: exact={exact} off_by_one={off_by_one}"
 
 

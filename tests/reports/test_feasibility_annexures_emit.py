@@ -142,11 +142,13 @@ def test_results_are_written_in_full_and_match_independent_figures(
         "funded_credit",
     ]
 
-    # The funded credit's equity cashflows change sign more than once, so its IRR is null.
+    # Under #2960's statutory 10% CIF uplift, the lender case's refinanced balloon ($11.06M)
+    # calls equity in year 17 (-$601.9k), so the equity cashflows change sign more than once
+    # and report null equity_irr with undefined_irr_reason across all three structures.
     headline = bundle.results[selected.index("trade_finance_assessment")].key_figures
-    assert headline["funded_credit"]["equity_irr"] is None
-    assert "no single IRR" in headline["funded_credit"]["undefined_irr_reason"]
-    assert "undefined_irr_reason" not in headline["confirmed_lc"]
+    for structure_name in ("confirmed_lc", "back_to_back_lc", "funded_credit"):
+        assert headline[structure_name]["equity_irr"] is None
+        assert "no single IRR" in headline[structure_name]["undefined_irr_reason"]
 
     # Simple interest on a 10m draw at 8% from day 180 to day 910, all paid after COD.
     payments = results["trade_finance_postcod"]["replay"]["payments"]

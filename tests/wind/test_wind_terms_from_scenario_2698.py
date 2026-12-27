@@ -284,8 +284,8 @@ def test_a_term_that_is_not_a_plain_figure_is_refused(
 @pytest.mark.parametrize(
     ("variant", "losses", "irr", "npv_musd"),
     [
-        # Was -1.912% and -101.52 with the shared losses; now the scenario's own.
-        ("lendercase", None, -0.022856, -103.798),
+        # Was -1.912% and -101.52 with the shared losses; now the scenario's own (#2960 10% CIF uplift).
+        ("lendercase", None, -0.023115, -104.205),
         # The former shared losses, stated in the request, give the former result.
         ("basecase", FORMER_GENERIC, -0.004523, -86.265),
     ],

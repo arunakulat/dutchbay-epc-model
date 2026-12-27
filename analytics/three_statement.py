@@ -183,6 +183,9 @@ class CashFlowRow:
     reserve_balance: float = 0.0
     locked_cash_balance: float = 0.0
     retained_cash_balance: float = 0.0
+    terminal_value_usd: float = 0.0
+    terminal_value_net_of_tax_usd: float = 0.0
+    terminal_value_wht_usd: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -439,6 +442,10 @@ def build_three_statement(
             wht_on_dividends = _f(er, "wht_on_dividends_usd")
             arrears_settled = _f(er, "senior_fee_arrears_settled_usd")
             terminal_value = _f(er, "terminal_value_usd")
+            terminal_value_wht = _f(er, "terminal_value_wht_usd", 0.0)
+            terminal_value_net = _f(
+                er, "terminal_value_net_of_tax_usd", terminal_value - terminal_value_wht
+            )
             eq_dist = _f(er, "equity_distribution_usd")
             # #1400 slice 2b: cash a major-maintenance reserve holds is reserve cash too,
             # and the maintenance it pays is an investing outflow.
@@ -558,6 +565,9 @@ def build_three_statement(
             wf_reserve_balance = 0.0
             locked_cash_bal = 0.0
             retained_cash_bal = 0.0
+            terminal_value = 0.0
+            terminal_value_net = 0.0
+            terminal_value_wht = 0.0
             cfo = net_income + dep + cf_basis_adj  # interest & tax in net income
             # Full sweep of free cash to equity after ALL debt repaid (amortisation + balloon).
             distributions_out = _nan_preserving_max(0.0, cfo + cfi - total_debt_repaid)
@@ -588,6 +598,9 @@ def build_three_statement(
                 reserve_balance=wf_reserve_balance,
                 locked_cash_balance=locked_cash_bal,
                 retained_cash_balance=retained_cash_bal,
+                terminal_value_usd=terminal_value,
+                terminal_value_net_of_tax_usd=terminal_value_net,
+                terminal_value_wht_usd=terminal_value_wht,
             )
         )
 
@@ -654,6 +667,9 @@ def build_three_statement(
             wf_reserve_balance,
             locked_cash_bal,
             retained_cash_bal,
+            terminal_value,
+            terminal_value_net,
+            terminal_value_wht,
         )
         bs_row_finite = _all_finite(
             ppe_net,
@@ -849,11 +865,6 @@ def _resolve_equity_rows_and_schedule(
         debt_result=debt_result,
         distribution_config=dist_cfg,
     )
-    if dist_cfg.terminal_value_usd > 0.0 and schedule:
-        schedule[-1]["terminal_value_usd"] = dist_cfg.terminal_value_usd
-        schedule[-1]["equity_distribution_usd"] = (
-            float(schedule[-1]["equity_distribution_usd"]) + dist_cfg.terminal_value_usd
-        )
     return equity_rows, schedule
 
 
@@ -1352,6 +1363,9 @@ def verify_three_statement_waterfall_tieout(
             cf.reserve_balance,
             cf.locked_cash_balance,
             cf.retained_cash_balance,
+            cf.terminal_value_usd,
+            cf.terminal_value_net_of_tax_usd,
+            cf.terminal_value_wht_usd,
         ):
             raise ValueError(f"Year {year}: non-finite value in cash_flow row {cf!r}")
         if not _all_finite(

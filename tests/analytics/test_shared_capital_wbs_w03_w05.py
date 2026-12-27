@@ -75,21 +75,22 @@ def test_wbs_levies_class_and_canonical_sources():
     assert a["capex"]["usd_total"] == 60000000
     assert ca["capex"]["breakdown"]["shared_bess_battery_usd"] == 400000
     assert ca["capex"]["breakdown"]["shared_bess_civils_usd"] == 40000
-    # A: 400k imported plant, duties 70k, VAT 84.6k; domestic civils untaxed.
+    # A: 400k imported plant: CID 40k, PAL 20k, statutory base = 1.10*400k + 60k = 500k,
+    # parallel SSCL 12.5k, VAT 90k (total levies 162.5k); domestic civils untaxed.
     A = r["entities"]["A"]
     B = r["entities"]["B"]
     assert A["components"][0]["levies_usd"] == pytest.approx(
         {
             "cid_usd": 40000,
             "pal_usd": 20000,
-            "sscl_import_usd": 10000,
-            "vat_capex_usd": 84600,
-            "total_usd": 154600,
+            "sscl_import_usd": 12500,
+            "vat_capex_usd": 90000,
+            "total_usd": 162500,
         }
     )
-    assert A["gross_delta_usd"] == 594600
+    assert A["gross_delta_usd"] == 602500
     assert B["gross_delta_usd"] == 660000
-    assert A["plant_delta_lkr"] == 554600 * 300
+    assert A["plant_delta_lkr"] == 562500 * 300
     assert A["civil_delta_lkr"] == 40000 * 300
     assert ca["taxes_indirect"]["import_share_pct"] == pytest.approx(
         36400000 / 60440000
@@ -97,7 +98,7 @@ def test_wbs_levies_class_and_canonical_sources():
     assert r["allocation_lkr_minor"]["total"] == "33000000000"
     funding = {"A": canonical_funding_delta(a, ca), "B": canonical_funding_delta(b, cb)}
     attr = reconcile_component_funding(r, funding)
-    for e, expected in (("A", 594600), ("B", 660000)):
+    for e, expected in (("A", 602500), ("B", 660000)):
         assert funding[e]["uses_delta_usd"]["capex_usd"] == pytest.approx(expected)
         assert sum(funding[e]["uses_delta_usd"].values()) == pytest.approx(
             sum(funding[e]["sources_delta_usd"].values())
@@ -106,7 +107,7 @@ def test_wbs_levies_class_and_canonical_sources():
             for k, v in funding[e][basis].items():
                 assert sum(F(row[basis][k]) for row in attr["entities"][e]) == F(str(v))
     assert funding["A"]["depreciation_delta_lkr"] == pytest.approx(
-        [554600 * 300 / 5 + 40000 * 300 / 20] * 5 + [40000 * 300 / 20] * 15
+        [562500 * 300 / 5 + 40000 * 300 / 20] * 5 + [40000 * 300 / 20] * 15
     )
     assert funding["B"]["depreciation_delta_lkr"] == pytest.approx(
         [600000 * 300 / 5 + 60000 * 300 / 20] * 5 + [60000 * 300 / 20] * 15
@@ -138,7 +139,7 @@ def test_wbs_hostile_inputs_and_vat_basis():
     b["taxes_indirect"]["vat_on_full_capex"] = True
     _, _, r = allocate_capital(p, b, b)
     assert r["entities"]["A"]["components"][1]["levies_usd"]["vat_capex_usd"] == 7200
-    assert r["entities"]["A"]["gross_delta_usd"] == 601800
+    assert r["entities"]["A"]["gross_delta_usd"] == 609700
 
 
 def test_explicit_tax_basis_and_partial_import_no_double_levy():
@@ -155,11 +156,11 @@ def test_explicit_tax_basis_and_partial_import_no_double_levy():
     )
     ca, cb, r = allocate_capital(p, a, a)
     assert ca["tax"]["depreciable_capex_lkr"] == 12132000000
-    assert r["entities"]["A"]["gross_delta_usd"] == 517300
+    assert r["entities"]["A"]["gross_delta_usd"] == 521250
     f = {"A": canonical_funding_delta(a, ca), "B": canonical_funding_delta(a, cb)}
     reconcile_component_funding(r, f)
-    assert f["A"]["import_levies_in_capex_delta_usd"] == pytest.approx(77300)
-    assert f["A"]["uses_delta_usd"]["capex_usd"] == pytest.approx(517300)
+    assert f["A"]["import_levies_in_capex_delta_usd"] == pytest.approx(81250)
+    assert f["A"]["uses_delta_usd"]["capex_usd"] == pytest.approx(521250)
     assert "import_levies_usd" not in f["A"]["uses_delta_usd"]
 
 

@@ -439,7 +439,7 @@ def test_b06_04_writers_reject_symlink_targets_and_write_regular_files(
         scenario_name="lendercase",
         run_mode="full_deterministic",
         config_sha256="a" * 64,
-        engine_version="15.39.6",
+        engine_version="15.39.7",
         generated_at=GENERATED_AT,
         formula_boundary_note="Formulas audit only.",
     )

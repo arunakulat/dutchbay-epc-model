@@ -155,9 +155,10 @@ def test_the_committed_cases_carry_the_flag(
     assert _summary(flagged_run)["equity_irr_ranks_reliably"] is False
     assert _summary(flagged_run)["equity_cashflow_sign_changes"] == FLAGGED_SIGN_CHANGES
     assert _summary(base_run)["equity_irr_ranks_reliably"] is True
-    # #1892 (#1845): the lender case's equity cash flows now change sign once.
-    assert _summary(lender_run)["equity_irr_ranks_reliably"] is True
-    assert _summary(lender_run)["equity_cashflow_sign_changes"] == 1
+    # #2960: statutory 10% CIF uplift lifts the refinanced balloon to $11.06M, triggering
+    # a year-17 sponsor cash call (-$601.9k) and 3 equity cashflow sign changes.
+    assert _summary(lender_run)["equity_irr_ranks_reliably"] is False
+    assert _summary(lender_run)["equity_cashflow_sign_changes"] == 3
     meta = flagged_run["scenario_result"]["equity_performance"]["metadata"]
     assert meta["equity_irr_ranks_reliably"] is False
     assert meta["equity_cashflow_sign_changes"] == FLAGGED_SIGN_CHANGES

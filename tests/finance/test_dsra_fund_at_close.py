@@ -183,9 +183,9 @@ def test_api_surfaces_funding_block() -> None:
     resp = run_pipeline(RunPipelineRequest(config_path=LENDER))
     assert resp.funding.balanced is True
     assert resp.funding.fund_at_close is False
-    # #738: the S&U capex line is the LEVY-INCLUSIVE gross (base 159.6M + the
-    # PRUDENT $8.2593M duties), with the levy share disclosed as an of-which line.
-    # #1577 (14 turbines): base 151.4072M + 7.70814M duties (was 159.6M + 8.2593M).
-    assert resp.funding.capex_usd == pytest.approx(159_115_340.552, rel=1e-4)
-    assert resp.funding.import_levies_usd == pytest.approx(7_708_140.552, rel=1e-4)
+    # #738 / #1577 / #2960: the S&U capex line is the LEVY-INCLUSIVE gross (base
+    # 151.4072M + statutory 8.093548M duties under 1.10*CIF + PAL valuation), with
+    # the levy share disclosed as an of-which line.
+    assert resp.funding.capex_usd == pytest.approx(159_500_747.58, rel=1e-4)
+    assert resp.funding.import_levies_usd == pytest.approx(8_093_547.58, rel=1e-4)
     assert resp.funding.equity_usd is not None and resp.funding.equity_usd > 0

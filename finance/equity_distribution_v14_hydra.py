@@ -147,12 +147,14 @@ class EquityDistributionConfig(BaseModel):
     wht_gross_up: bool = Field(default=False)
     wht_on_interest_rate: float = Field(default=0.0, ge=0.0, le=1.0)
 
-    # Dividend/distribution withholding tax (#81). When enabled, positive distributions to
-    # the sponsor (including the terminal close-out release) are paid NET of this rate — the
-    # sponsor receives distribution * (1 - rate); the withheld amount leaves the SPV to the
-    # tax authority (it is NOT retained). It bites equity cash only — project IRR/DSCR are
-    # upstream of the equity waterfall — mirroring the SL 15% statutory dividend WHT. Rate is
-    # tax.wht_on_dividends gated by tax.wht_on_dividends_enabled; default-off -> byte-identical.
+    # Dividend/distribution withholding tax (#81, #2960). When enabled, positive distributions
+    # to the sponsor (including the terminal close-out release and gross terminal_value_usd) are
+    # paid NET of this rate — the sponsor receives distribution * (1 - rate); the withheld amount
+    # leaves the SPV to the tax authority (it is NOT retained). terminal_value_usd is recorded
+    # gross and paired immediately with terminal_value_net_of_tax_usd on the next output field.
+    # It bites equity cash only — project IRR/DSCR are upstream of the equity waterfall —
+    # mirroring the SL 15% statutory dividend WHT. Rate is tax.wht_on_dividends gated by
+    # tax.wht_on_dividends_enabled; default-off -> byte-identical.
     wht_on_dividends_enabled: bool = Field(default=False)
     wht_on_dividends_rate: float = Field(default=0.0, ge=0.0, le=1.0)
     terminal_value_usd: float = Field(default=0.0, ge=0.0)
@@ -1549,6 +1551,9 @@ def build_equity_distribution_schedule(
                 "retained_cash_usd": retained_cash,
                 "equity_distribution_usd": equity_distribution,
                 "terminal_release_usd": 0.0,
+                "terminal_value_usd": 0.0,
+                "terminal_value_net_of_tax_usd": 0.0,
+                "terminal_value_wht_usd": 0.0,
                 "debt_outstanding_usd": debt_outstanding,
             }
         )
@@ -1610,6 +1615,23 @@ def build_equity_distribution_schedule(
                 _as_float(last.get("wht_on_dividends_usd"), 0.0) or 0.0
             ) + terminal_wht
             last["reserve_balance_usd"] = 0.0
+
+    # #2960 (Owner ruling 2026-12-27): terminal_value_usd is a gross distribution subject to
+    # div_wht_rate when dividend WHT is enabled, with terminal_value_net_of_tax_usd emitted
+    # explicitly on the immediately following output field.
+    if distribution_config.terminal_value_usd > 0.0 and schedule:
+        last = schedule[-1]
+        tv_gross = float(distribution_config.terminal_value_usd)
+        tv_wht = tv_gross * div_wht_rate
+        tv_net = tv_gross - tv_wht
+        prior_dist = _as_float(last.get("equity_distribution_usd"), 0.0) or 0.0
+        last["terminal_value_usd"] = tv_gross
+        last["terminal_value_net_of_tax_usd"] = tv_net
+        last["terminal_value_wht_usd"] = tv_wht
+        last["wht_on_dividends_usd"] = (
+            _as_float(last.get("wht_on_dividends_usd"), 0.0) or 0.0
+        ) + tv_wht
+        last["equity_distribution_usd"] = prior_dist + tv_net
 
     return schedule
 
@@ -1730,12 +1752,6 @@ def calculate_equity_distribution_from_pipeline(
     distribution_values = [
         float(row["equity_distribution_usd"]) for row in annual_distributions
     ]
-    if distribution_config.terminal_value_usd > 0.0 and distribution_values:
-        distribution_values[-1] += distribution_config.terminal_value_usd
-        annual_distributions[-1][
-            "terminal_value_usd"
-        ] = distribution_config.terminal_value_usd
-        annual_distributions[-1]["equity_distribution_usd"] = distribution_values[-1]
 
     # Match the PROJECT IRR/NPV convention (finance.irr / analytics.core.metrics): capex AND
     # equity are committed at FINANCIAL CLOSE (construction start), and operating cash is
@@ -1862,6 +1878,20 @@ def calculate_equity_distribution_from_pipeline(
             "equity_investment_usd": float(equity_investment),
             "equity_investment_source": investment_source,
             "total_equity_distributed_usd": total_distributed,
+            "total_wht_on_dividends_usd": float(
+                sum(row["wht_on_dividends_usd"] for row in annual_distributions)
+            ),
+            "terminal_value_usd": float(
+                sum(row["terminal_value_usd"] for row in annual_distributions)
+            ),
+            "terminal_value_net_of_tax_usd": float(
+                sum(
+                    row["terminal_value_net_of_tax_usd"] for row in annual_distributions
+                )
+            ),
+            "terminal_value_wht_usd": float(
+                sum(row["terminal_value_wht_usd"] for row in annual_distributions)
+            ),
             "equity_irr": equity_irr,
             "equity_irr_pct": equity_irr * 100.0 if equity_irr is not None else None,
             "equity_npv": equity_npv,

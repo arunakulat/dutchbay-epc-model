@@ -50,6 +50,7 @@ EXPECTED_PAYLOAD_SHA256 = {
     "profile/generation_profile.csv": "cefa4b9e37f85e5f7774a14727bf35a43c9c3bd8b3219bd730a35aff4f36ab76",
 }
 EXPECTED_PRODUCTION_MANIFEST_SHA256 = (
+    # Re-pinned for 15.39.7 (#2960 REM-05 statutory 10% CIF uplift & terminal-value dividend WHT, DOC-02: only VERSION moved).
     # Re-pinned for #2964 (REM-09 macOS /var & /Volumes symlink-ancestor guard in
     # synthetic_feeder_placeholder.py: feeder and profile artefacts byte-identical).
     # Re-pinned for 15.39.6 (#2876 BESS-3 monthly reconciliation & quarterly CFADS, DOC-02: only VERSION moved).
@@ -120,7 +121,7 @@ EXPECTED_PRODUCTION_MANIFEST_SHA256 = (
     # and profile are byte-identical - so this moved only because the manifest
     # records which sources produced them, which is the guard working, not
     # drifting. Verified deterministic across repeated runs (MRM-01).
-    "6f56defdfa0f89eea13fc25c8d5d3df91eae815c5a2e577b18527b069a37657c"
+    "fb1403a75b8ef578211fd94112a960a502f0fc90a418e55449353198a8049c5a"
 )
 
 MASTER_REDIRECT_MUTATIONS = [
