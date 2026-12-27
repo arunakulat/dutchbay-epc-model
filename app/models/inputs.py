@@ -23,7 +23,14 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationInfo,
+    field_validator,
+    model_validator,
+)
 
 from analytics.scenario_loader import load_scenario_config
 from app.api.config import load_serving_security_limits
@@ -198,7 +205,22 @@ class WindFarmInputs(BaseModel):
     debt_ratio: Optional[float] = Field(None, ge=0, le=1)
     target_dscr: Optional[float] = Field(None, gt=0)
 
-    @field_validator("num_turbines", "hub_height_m", mode="before")
+    @field_validator(
+        "capacity_mw",
+        "capacity_factor",
+        "project_life_years",
+        "cod_year",
+        "num_turbines",
+        "hub_height_m",
+        "ppa_price_lkr_per_kwh",
+        "ppa_term_years",
+        "capex_total_usd",
+        "opex_annual_usd",
+        "fx_start_lkr_per_usd",
+        "debt_ratio",
+        "target_dscr",
+        mode="before",
+    )
     @classmethod
     def _reject_boolean_physical_scalars(cls, value: Any) -> Any:
         if isinstance(value, bool) or (
@@ -206,6 +228,24 @@ class WindFarmInputs(BaseModel):
             and type(value).__module__.startswith("numpy")
         ):
             raise ValueError("boolean value is not a valid physical quantity")
+        return value
+
+    @field_validator(
+        "capacity_mw",
+        "capacity_factor",
+        "ppa_price_lkr_per_kwh",
+        "capex_total_usd",
+        "opex_annual_usd",
+        "fx_start_lkr_per_usd",
+        "debt_ratio",
+        "target_dscr",
+    )
+    @classmethod
+    def _require_finite_float_fields(
+        cls, value: Optional[float], info: ValidationInfo
+    ) -> Optional[float]:
+        if value is not None and not math.isfinite(value):
+            raise ValueError(f"{info.field_name} must be finite")
         return value
 
     @field_validator("num_turbines")

@@ -100,6 +100,11 @@ class StewardEndpointEvidenceSubmission:
         check_no_hold_withdrawal(
             self.hold_notice, f"steward_endpoint_evidence.{self.category}"
         )
+        if (
+            type(self.authenticated) is not bool
+            or type(self.owner_approved) is not bool
+        ):
+            raise ValueError("authenticated and owner_approved must be strict booleans")
 
 
 @dataclass(frozen=True, slots=True)
@@ -155,6 +160,17 @@ def evaluate_steward_endpoint_qualification(
         ValueError: On duplicate submission categories, failed recovery
             invariants when enabled, or HOLD withdrawal attempts.
     """
+    if (
+        type(enabled) is not bool
+        or type(stale_running_quarantined) is not bool
+        or type(ambiguous_blocks_overtaking) is not bool
+        or type(busy_exit_code) is not int
+    ):
+        raise ValueError(
+            "enabled, stale_running_quarantined, and ambiguous_blocks_overtaking "
+            "must be strict booleans, and busy_exit_code must be a strict int."
+        )
+
     recovery_ok = (
         stale_running_quarantined
         and ambiguous_blocks_overtaking
@@ -204,7 +220,7 @@ def evaluate_steward_endpoint_qualification(
                 )
             )
             continue
-        if not item.authenticated:
+        if type(item.authenticated) is not bool or not item.authenticated:
             missing.append(category)
             questions.append(
                 StewardEndpointOwnerQuestion(
@@ -215,7 +231,7 @@ def evaluate_steward_endpoint_qualification(
                 )
             )
             continue
-        if not item.owner_approved:
+        if type(item.owner_approved) is not bool or not item.owner_approved:
             missing.append(category)
             questions.append(
                 StewardEndpointOwnerQuestion(

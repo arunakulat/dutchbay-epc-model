@@ -58,6 +58,10 @@ from analytics.executive_workbook import EXECUTIVE_WORKBOOK_F5_CAVEAT
 from analytics.mc.engine import _stable_config_hash, run_monte_carlo_analysis
 from analytics.mc.report_population import cohort_content_id, require_matching_cohort
 from analytics.random_seeds import scenario_seed
+from analytics.reproducible_workbook import (
+    write_exclusive_regular_file_bytes,
+    write_regular_file_text,
+)
 from analytics.run_identity import RUN_IDENTITY_FIELDS, run_identity
 from analytics.run_manifest import config_sha256
 from analytics.scenario_loader import load_scenario_config
@@ -261,11 +265,10 @@ def _publish_receipt_pair(
     created: list[Path] = []
     try:
         for path, payload in ((html_path, html), (receipt_path, receipt)):
-            with path.open("xb") as stream:
-                created.append(path)
-                stream.write(payload)
-                stream.flush()
-                os.fsync(stream.fileno())
+            write_exclusive_regular_file_bytes(
+                path, payload, label="capital_risk_receipt"
+            )
+            created.append(path)
         if html_path.read_bytes() != html or receipt_path.read_bytes() != receipt:
             raise ValueError("capital-risk receipt publication bytes changed")
     except BaseException:
@@ -485,8 +488,7 @@ def emit_capital_risk_report_from_pipeline(
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
     if artifact_receipt_path is None:
-        out_path.write_text(html, encoding="utf-8")
-        return out_path
+        return write_regular_file_text(out_path, html, label="capital_risk_html")
 
     assert (
         identity is not None

@@ -15,15 +15,19 @@ No IRR or cashflow logic lives here; all modelling stays in analytics/finance.
 
 from __future__ import annotations
 
+import logging
 from typing import Any, Dict, List, Optional
 
 from fastapi import FastAPI, HTTPException
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 
 from analytics.contracts_v14 import ParameterRangeConfig
 from analytics.core.sensitivity_runner import run_sensitivity_analysis
+from analytics.schema_guard import ConfigValidationError
 from api.path_safety import UnsafePathError, confined_path
 from api.pipeline_api import router as pipeline_router
+
+logger = logging.getLogger(__name__)
 
 app = FastAPI(title="DutchBay v14 API", version="1.1.0")
 
@@ -90,17 +94,33 @@ def run_tornado(payload: SensitivityInput) -> List[SensitivityTornadoRow]:
         ) from exc
 
     # Normalise raw dicts into strongly-typed ParameterRangeConfig objects.
-    params: List[ParameterRangeConfig] = [
-        ParameterRangeConfig(**p) for p in payload.parameters
-    ]
+    try:
+        params: List[ParameterRangeConfig] = [
+            ParameterRangeConfig(**p) for p in payload.parameters
+        ]
+    except (ValidationError, TypeError, ValueError) as exc:
+        raise HTTPException(
+            status_code=422, detail=f"Invalid sensitivity parameter: {exc}"
+        ) from exc
 
     # Canonical engine: takes the config path, target metric, and explicit
     # parameter ranges, and returns a SensitivitySuite with tornado_results.
-    suite = run_sensitivity_analysis(
-        str(safe_path),
-        metric=payload.metric,
-        parameters=params,
-    )
+    try:
+        suite = run_sensitivity_analysis(
+            str(safe_path),
+            metric=payload.metric,
+            parameters=params,
+        )
+    except (ConfigValidationError, ValueError) as exc:
+        raise HTTPException(
+            status_code=422, detail=f"Sensitivity analysis failed: {exc}"
+        ) from exc
+    except OSError as exc:
+        logger.exception("run-tornado: sensitivity analysis failed")
+        raise HTTPException(
+            status_code=422,
+            detail=f"{type(exc).__name__}: sensitivity analysis failed; see the server logs.",
+        ) from exc
 
     rows: List[SensitivityTornadoRow] = []
     for tornado in suite.tornado_results:

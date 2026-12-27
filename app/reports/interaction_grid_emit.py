@@ -49,6 +49,7 @@ from pathlib import Path
 from typing import Any, Mapping, Optional
 
 from analytics.contracts_v14 import ParameterRangeConfig, TwoFactorInteractionGrid
+from analytics.reproducible_workbook import write_regular_file_text
 from analytics.scenario_loader import load_scenario_config
 from analytics.sensitivity.engine import (
     _DEFAULT_SENSITIVITY_RUN_CONFIG,
@@ -230,6 +231,4 @@ def emit_interaction_grid_report_from_pipeline(
     html = render_report_html(context)
 
     out_path = Path(output_html_path)
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    out_path.write_text(html, encoding="utf-8")
-    return out_path
+    return write_regular_file_text(out_path, html, label="interaction_grid_html")

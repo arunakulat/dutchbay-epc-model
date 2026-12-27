@@ -23,8 +23,9 @@ import hashlib
 import json
 import logging
 import os
+import threading
 from pathlib import Path
-from typing import Any, Dict, Iterator, List, Mapping, Optional
+from typing import Any, Dict, Iterator, List, Mapping, Optional, cast
 
 from app.jobs.models import TERMINAL_STATES, JobRecord
 from app.jobs.store import JobQuotaExceededError, JobStore
@@ -134,6 +135,7 @@ class AuditingJobStore:
     def __init__(self, inner: JobStore, ledger: JobAuditLedger) -> None:
         self._inner = inner
         self._ledger = ledger
+        self._lock = threading.RLock()
 
     @property
     def inner(self) -> JobStore:
@@ -165,18 +167,25 @@ class AuditingJobStore:
         return self._inner.get(job_id)
 
     def update(self, job_id: str, **changes: Any) -> JobRecord:
-        before = self._inner.get(job_id)
-        updated = self._inner.update(job_id, **changes)
-        was_terminal = before is not None and before.state in TERMINAL_STATES
-        if updated.state in TERMINAL_STATES and not was_terminal:
-            try:
-                self._ledger.append(updated)
-            except OSError:
-                logger.exception(
-                    "job audit ledger append failed for %s (job result unaffected)",
-                    job_id,
+        with self._lock:
+            atomic_updater = getattr(self._inner, "update_and_report_transition", None)
+            if callable(atomic_updater):
+                was_terminal, updated = cast(
+                    tuple[bool, JobRecord], atomic_updater(job_id, **changes)
                 )
-        return updated
+            else:
+                before = self._inner.get(job_id)
+                updated = self._inner.update(job_id, **changes)
+                was_terminal = before is not None and before.state in TERMINAL_STATES
+            if updated.state in TERMINAL_STATES and not was_terminal:
+                try:
+                    self._ledger.append(updated)
+                except OSError:
+                    logger.exception(
+                        "job audit ledger append failed for %s (job result unaffected)",
+                        job_id,
+                    )
+            return updated
 
 
 def with_audit_ledger(store: JobStore, path: Optional[str]) -> JobStore:

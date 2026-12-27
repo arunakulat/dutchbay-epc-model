@@ -48,10 +48,10 @@
     {% if cs.dispatch %}
     {% set d = cs.dispatch %}
     <h3>Storage dispatch</h3>
-    <p>{{ d.hours }} hours dispatched: {{ "{:,.1f}".format(d.charged_mwh) }} MWh charged,
-      {{ "{:,.1f}".format(d.discharged_mwh) }} MWh discharged, {{ "{:,.1f}".format(d.exported_mwh) }} MWh
-      exported, {{ "{:,.1f}".format(d.curtailed_mwh) }} MWh curtailed,
-      {{ "{:,.1f}".format(d.losses_mwh) }} MWh of losses and {{ "{:,.1f}".format(d.unmet_mwh) }} MWh
+    <p>{{ d.hours }} hours dispatched: {{ fmt_decimal(d.charged_mwh, 1) }} MWh charged,
+      {{ fmt_decimal(d.discharged_mwh, 1) }} MWh discharged, {{ fmt_decimal(d.exported_mwh, 1) }} MWh
+      exported, {{ fmt_decimal(d.curtailed_mwh, 1) }} MWh curtailed,
+      {{ fmt_decimal(d.losses_mwh, 1) }} MWh of losses and {{ fmt_decimal(d.unmet_mwh, 1) }} MWh
       of unmet instructions. A physical ledger; it sets no revenue.</p>
     {% endif %}
     {% if cs.lcos %}
@@ -74,10 +74,10 @@
       <tbody>
         {% for r in cs.lcos %}
         <tr><td>{{ r.technology }}</td>
-          <td class="num">{{ "undefined" if r.lcos_usd_per_mwh is none else "{:,.2f}".format(r.lcos_usd_per_mwh) }}</td>
+          <td class="num">{{ fmt_decimal(r.lcos_usd_per_mwh, 2, undefined_on_missing=True) }}</td>
           <td class="num">{{ fmt_usd(r.pv_costs_usd) }}</td>
-          <td class="num">{{ "{:,.0f}".format(r.pv_discharged_mwh) }}</td>
-          <td class="num">{{ "{:,.0f}".format(r.cycles_per_year) }}</td>
+          <td class="num">{{ fmt_decimal(r.pv_discharged_mwh, 0) }}</td>
+          <td class="num">{{ fmt_decimal(r.cycles_per_year, 0) }}</td>
           <td class="num">{{ fmt_ratio_pct(r.depth_of_discharge) }}</td>
           <td class="num">{{ fmt_ratio_pct(r.round_trip_efficiency) }}</td></tr>
         {% endfor %}
@@ -125,7 +125,7 @@
       {% for line in cs.parts_not_run %}<li>{{ line }}</li>{% endfor %}
     </ul>
     {% endif %}
-    {% if ctx.f5_notice %}
-    <p class="muted f5-caption"><strong>Non-reliance:</strong> {{ ctx.f5_notice }}</p>
+    {% if ctx.f5_notice is not none %}
+    <p class="muted f5-caption"><strong>Non-reliance:</strong> {{ ctx.f5_notice.strip() or F5_NON_RELIANCE_NOTICE }}</p>
     {% endif %}
   </section>

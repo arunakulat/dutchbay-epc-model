@@ -31,7 +31,8 @@ CI-verified; ``RedisJobStore`` is unit-tested against a fake client.
 from __future__ import annotations
 
 import asyncio
-from typing import Any, Dict
+import logging
+from typing import Any, Dict, TypeVar
 
 import redis as sync_redis
 from arq.connections import RedisSettings
@@ -39,22 +40,47 @@ from arq.connections import RedisSettings
 from app.jobs.analysis_runner import run_analysis_job
 from app.jobs.audit_ledger import with_audit_ledger
 from app.jobs.config import JOBS_AUDIT_LOG_PATH, JOBS_QUEUE, JOBS_REDIS_URL
-from app.jobs.models import AnalysisJobRequest, WindJobRequest
+from app.jobs.models import AnalysisJobRequest, JobState, WindJobRequest
 from app.jobs.redis_store import RedisJobStore
 from app.jobs.runner import run_wind_job
 from app.jobs.store import JobStore
+
+logger = logging.getLogger(__name__)
+_RequestT = TypeVar("_RequestT", WindJobRequest, AnalysisJobRequest)
 
 #: Named queue + Redis URL are single-sourced in app.jobs.config (CCCDIR — the API
 #: enqueue path and this worker MUST agree on the queue + DSN).
 REDIS_URL = JOBS_REDIS_URL
 
 
+def _validate_worker_payload(
+    model_cls: type[_RequestT],
+    payload: Dict[str, Any],
+    job_id: str,
+    store: JobStore,
+) -> _RequestT:
+    """Validate an arq payload and mark the job FAILED if validation errors occur."""
+    try:
+        return model_cls.model_validate(payload)
+    except Exception as exc:
+        logger.exception("Worker payload validation failed for job %s", job_id)
+        try:
+            store.update(
+                job_id,
+                state=JobState.FAILED,
+                error=f"Worker validation failed: {type(exc).__name__}",
+            )
+        except Exception:  # pragma: no cover - defensive failure transition
+            logger.exception("Failed to transition invalid job %s to FAILED", job_id)
+        raise
+
+
 async def run_wind_assessment_task(
     ctx: Dict[str, Any], job_id: str, payload: Dict[str, Any]
 ) -> str:
     """arq task: reconstruct the request and run the (blocking) job in a thread."""
-    request = WindJobRequest.model_validate(payload)
     store: JobStore = ctx["job_store"]
+    request = _validate_worker_payload(WindJobRequest, payload, job_id, store)
     await asyncio.to_thread(run_wind_job, job_id, request, store)
     return job_id
 
@@ -68,8 +94,8 @@ async def run_analysis_task(
     Runs the SAME ``run_analysis_job`` orchestration the in-process backend uses, so the
     redis path is behaviour-identical — only the scheduling differs.
     """
-    request = AnalysisJobRequest.model_validate(payload)
     store: JobStore = ctx["job_store"]
+    request = _validate_worker_payload(AnalysisJobRequest, payload, job_id, store)
     await asyncio.to_thread(run_analysis_job, job_id, request, store)
     return job_id
 

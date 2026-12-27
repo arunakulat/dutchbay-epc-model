@@ -133,12 +133,6 @@ app.include_router(
 app.include_router(
     jobs_router, prefix=API_V1_PREFIX
 )  # async live-ERA5 job path (Sprint 2 PR E)
-app.include_router(
-    pipeline_router,
-    prefix=f"{API_V1_PREFIX}/sensitivity",
-    tags=["sensitivity"],
-    dependencies=[Depends(get_current_subject)],
-)
 
 # Serve the HTMX wizard's static assets (CSS + vendored htmx.min.js) under /static. The
 # directory is resolved from this file's location (``app/api/main.py`` → ``app/web/static``)
@@ -347,20 +341,30 @@ async def _run_with_timeout(
     """
     effective_timeout = SYNC_ROUTE_TIMEOUT_SECONDS if timeout is None else timeout
     sem = _get_compute_semaphore()
-    if sem is not None and sem.locked():
-        # Every slot taken (including timed-out computes still running) — shed, don't queue.
-        raise HTTPException(
-            status_code=503,
-            detail="Server is at compute capacity; please retry shortly.",
-        )
+    if sem is not None:
+        if sem.locked():
+            # Every slot taken (including timed-out computes still running) — shed, don't queue.
+            raise HTTPException(
+                status_code=503,
+                detail="Server is at compute capacity; please retry shortly.",
+            )
+        # Synchronously claim a slot before yielding/scheduling so same-tick concurrent
+        # bursts cannot pass sem.locked() together and queue behind the semaphore.
+        await sem.acquire()
 
     async def _guarded() -> _T:
-        if sem is None:
+        try:
             return await run_in_threadpool(func, *args)
-        async with sem:
-            return await run_in_threadpool(func, *args)
+        finally:
+            if sem is not None:
+                sem.release()
 
-    task: "asyncio.Task[_T]" = asyncio.ensure_future(_guarded())
+    try:
+        task: "asyncio.Task[_T]" = asyncio.ensure_future(_guarded())
+    except BaseException:
+        if sem is not None:
+            sem.release()
+        raise
     task.add_done_callback(_discard_task_result)
     try:
         return await asyncio.wait_for(asyncio.shield(task), timeout=effective_timeout)

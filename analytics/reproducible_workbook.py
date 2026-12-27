@@ -46,12 +46,16 @@ tests are unaffected).
 
 from __future__ import annotations
 
+import errno
 import io
+import os
 import re
+import secrets
+import stat
 import zipfile
 from datetime import datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, Union
+from typing import TYPE_CHECKING, Any, Union
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from openpyxl.workbook.workbook import Workbook
@@ -62,6 +66,10 @@ __all__ = [
     "REPRODUCIBLE_EPOCH",
     "freeze_workbook_reproducible",
     "normalize_xlsx_reproducible",
+    "save_openpyxl_workbook_regular",
+    "write_exclusive_regular_file_bytes",
+    "write_regular_file_bytes",
+    "write_regular_file_text",
 ]
 
 #: The single fixed timestamp stamped into every reproducible workbook. An
@@ -150,3 +158,183 @@ def normalize_xlsx_reproducible(path: PathLike) -> Path:
 
     out_path.write_bytes(buf.getvalue())
     return out_path
+
+
+def write_regular_file_bytes(
+    path: Path, payload: bytes, *, label: str = "output"
+) -> Path:
+    """Atomically write bytes to a regular non-symlink path using ``O_NOFOLLOW``."""
+    if not isinstance(path, Path):
+        raise ValueError(f"{label} path must be a Path")
+    if path.is_symlink():
+        raise ValueError(f"refusing to write through symlink: {path}")
+    try:
+        existing = os.lstat(path)
+    except FileNotFoundError:
+        existing = None
+    except OSError as exc:
+        raise ValueError(f"cannot inspect {label} target: {path}") from exc
+    if existing is not None and not stat.S_ISREG(existing.st_mode):
+        raise ValueError(f"{label} target is not a regular file: {path}")
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = path.parent / f".{path.name}.{os.getpid()}.{secrets.token_hex(8)}.tmp"
+    flags = (
+        os.O_WRONLY
+        | os.O_CREAT
+        | os.O_EXCL
+        | getattr(os, "O_NOFOLLOW", 0)
+        | getattr(os, "O_NONBLOCK", 0)
+    )
+    fd: int | None = None
+    created = False
+    try:
+        fd = os.open(tmp_path, flags, 0o644)
+        created = True
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode):
+            raise ValueError(f"{label} temp target is not regular: {tmp_path}")
+        with os.fdopen(fd, "wb") as handle:
+            fd = -1
+            handle.write(payload)
+            handle.flush()
+            os.fsync(handle.fileno())
+        try:
+            target_info = os.lstat(path)
+        except FileNotFoundError:
+            target_info = None
+        if target_info is not None:
+            if stat.S_ISLNK(target_info.st_mode):
+                raise ValueError(f"refusing to write through symlink: {path}")
+            if not stat.S_ISREG(target_info.st_mode):
+                raise ValueError(f"{label} target is not a regular file: {path}")
+        os.replace(tmp_path, path)
+        created = False
+        return path
+    except OSError as exc:
+        raise ValueError(f"cannot write {label} file: {path}") from exc
+    finally:
+        if fd is not None and fd >= 0:
+            os.close(fd)
+        if created:
+            try:
+                tmp_path.unlink()
+            except OSError:
+                pass
+
+
+def write_regular_file_text(
+    path: Path, payload: str, *, encoding: str = "utf-8", label: str = "output"
+) -> Path:
+    """Atomically write UTF-8 text to a regular non-symlink path using ``O_NOFOLLOW``."""
+    return write_regular_file_bytes(path, payload.encode(encoding), label=label)
+
+
+def write_exclusive_regular_file_bytes(
+    path: Path, payload: bytes, *, label: str = "output"
+) -> Path:
+    """Exclusively create and write bytes to a non-existent non-symlink path."""
+    if not isinstance(path, Path):
+        raise ValueError(f"{label} path must be a Path")
+    if path.is_symlink():
+        raise ValueError(f"refusing to write through symlink: {path}")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    flags = (
+        os.O_WRONLY
+        | os.O_CREAT
+        | os.O_EXCL
+        | getattr(os, "O_NOFOLLOW", 0)
+        | getattr(os, "O_NONBLOCK", 0)
+    )
+    fd: int | None = None
+    created = False
+    try:
+        fd = os.open(path, flags, 0o644)
+        created = True
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode):
+            raise ValueError(f"{label} target is not a regular file: {path}")
+        with os.fdopen(fd, "wb") as handle:
+            fd = -1
+            handle.write(payload)
+            handle.flush()
+            os.fsync(handle.fileno())
+        created = False
+        return path
+    except FileExistsError:
+        raise
+    except OSError as exc:
+        if exc.errno == errno.ELOOP:
+            raise ValueError(f"refusing to write through symlink: {path}") from exc
+        raise
+    finally:
+        if fd is not None and fd >= 0:
+            os.close(fd)
+        if created:
+            try:
+                path.unlink()
+            except OSError:
+                pass
+
+
+def save_openpyxl_workbook_regular(
+    wb: Any, path: Path, *, normalize: bool = True, label: str = "workbook"
+) -> Path:
+    """Save an openpyxl Workbook atomically without following symlinks at ``path``."""
+    if not isinstance(path, Path):
+        raise ValueError(f"{label} path must be a Path")
+    if path.is_symlink():
+        raise ValueError(f"refusing to write through symlink: {path}")
+    try:
+        existing = os.lstat(path)
+    except FileNotFoundError:
+        existing = None
+    except OSError as exc:
+        raise ValueError(f"cannot inspect {label} target: {path}") from exc
+    if existing is not None and not stat.S_ISREG(existing.st_mode):
+        raise ValueError(f"{label} target is not a regular file: {path}")
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = path.parent / f".{path.name}.{os.getpid()}.{secrets.token_hex(8)}.tmp"
+    flags = (
+        os.O_WRONLY
+        | os.O_CREAT
+        | os.O_EXCL
+        | getattr(os, "O_NOFOLLOW", 0)
+        | getattr(os, "O_NONBLOCK", 0)
+    )
+    fd: int | None = None
+    created = False
+    try:
+        fd = os.open(tmp_path, flags, 0o644)
+        created = True
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode):
+            raise ValueError(f"{label} temp target is not regular: {tmp_path}")
+        os.close(fd)
+        fd = -1
+        wb.save(tmp_path)
+        if normalize:
+            normalize_xlsx_reproducible(tmp_path)
+        try:
+            target_info = os.lstat(path)
+        except FileNotFoundError:
+            target_info = None
+        if target_info is not None:
+            if stat.S_ISLNK(target_info.st_mode):
+                raise ValueError(f"refusing to write through symlink: {path}")
+            if not stat.S_ISREG(target_info.st_mode):
+                raise ValueError(f"{label} target is not a regular file: {path}")
+        os.replace(tmp_path, path)
+        created = False
+        return path
+    except OSError as exc:
+        raise ValueError(f"cannot write {label} file: {path}") from exc
+    finally:
+        if fd is not None and fd >= 0:
+            os.close(fd)
+        if created:
+            try:
+                tmp_path.unlink()
+            except OSError:
+                pass

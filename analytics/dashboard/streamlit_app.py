@@ -14,6 +14,7 @@ Run with:
 
 from __future__ import annotations
 
+import math
 import os
 from collections.abc import Mapping
 from pathlib import Path
@@ -131,8 +132,9 @@ def _render_tornado_tab(st: Any, pd: Any) -> None:
     from analytics.sensitivity.export import suite_to_records
 
     st.caption(
-        "One-way tornado over the canonical v14 finance engine. Same engine as the "
-        "FastAPI /run-tornado/ endpoint (analytics.core.sensitivity_runner)."
+        f"Active HOLDs: {', '.join(HOLD_UNION)} | One-way tornado over the canonical "
+        "v14 finance engine. Same engine as the FastAPI /run-tornado/ endpoint "
+        "(analytics.core.sensitivity_runner). Internal screening only — no lender reliance."
     )
     config_path = st.text_input(
         "Scenario config path", os.environ.get("DUTCHBAY_DASHBOARD_SCENARIO", "")
@@ -181,8 +183,16 @@ def _render_tornado_tab(st: Any, pd: Any) -> None:
                     )
                 else:
                     df = pd.DataFrame(rows).sort_values("impact_abs", ascending=False)
-                    base = float(df["base_value"].iloc[0])
-                    st.subheader(f"Tornado — {metric} (base = {base:.4g})")
+                    base_raw = df["base_value"].iloc[0]
+                    if (
+                        base_raw is None
+                        or pd.isna(base_raw)
+                        or not math.isfinite(float(base_raw))
+                    ):
+                        base_display = "undefined"
+                    else:
+                        base_display = f"{float(base_raw):.4g}"
+                    st.subheader(f"Tornado — {metric} (base = {base_display})")
                     st.dataframe(
                         df[
                             [
@@ -249,6 +259,11 @@ def main() -> None:
         page_title="DutchBay v14 — Sensitivity & Contract Viewer", layout="wide"
     )
     st.title("DutchBay v14 — Sensitivity Explorer & Contract Projection Viewer")
+    st.warning(F5_NON_RELIANCE_NOTICE)
+    st.caption(
+        f"Active HOLDs: {', '.join(HOLD_UNION)} | Internal engineering screening only — "
+        "no lender reliance, covenant authority, or release authorization."
+    )
     tornado_tab, projection_tab = st.tabs(
         ["Tornado Sensitivity Explorer", "Contract Projection Viewer"]
     )

@@ -62,7 +62,9 @@ def test_required_static_headers_present_hsts_is_not_static() -> None:
 
 
 def test_docs_gate_targets_exactly_the_three_recon_paths() -> None:
-    assert _PRODUCTION_DISABLED_PATHS == frozenset({"/docs", "/redoc", "/openapi.json"})
+    assert _PRODUCTION_DISABLED_PATHS == frozenset(
+        {"/docs", "/docs/oauth2-redirect", "/redoc", "/openapi.json"}
+    )
 
 
 # --------------------------------------------------------------------------- #

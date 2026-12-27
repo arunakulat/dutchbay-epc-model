@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import math
 import os
 import shutil
 import tempfile
@@ -340,29 +341,51 @@ def _verify_pdf_warning(pdf: bytes, warning: str) -> tuple[int, int]:
     return len(texts), sum(warning in text for text in texts)
 
 
-def _format_pct(value: float) -> str:
+def _is_finite_number(value: float | None) -> bool:
+    return value is not None and math.isfinite(float(value))
+
+
+def _format_pct(value: float | None) -> str:
+    if not _is_finite_number(value):
+        return "—"
+    assert value is not None
     return f"{value * 100:,.4f}%"
 
 
-def _format_pp(value: float) -> str:
+def _format_pp(value: float | None) -> str:
+    if not _is_finite_number(value):
+        return "—"
+    assert value is not None
     return f"{value * 100:+,.4f} pp"
 
 
-def _format_money(value: float) -> str:
+def _format_money(value: float | None) -> str:
+    if not _is_finite_number(value):
+        return "—"
+    assert value is not None
     sign = "-" if value < 0 else ""
     return f"{sign}${abs(value):,.0f}"
 
 
-def _format_money_delta(value: float) -> str:
+def _format_money_delta(value: float | None) -> str:
+    if not _is_finite_number(value):
+        return "—"
+    assert value is not None
     sign = "+" if value > 0 else "-" if value < 0 else ""
     return f"{sign}${abs(value):,.0f}"
 
 
-def _format_mwh(value: float) -> str:
+def _format_mwh(value: float | None) -> str:
+    if not _is_finite_number(value):
+        return "—"
+    assert value is not None
     return f"{value:,.3f} MWh"
 
 
-def _format_mwh_delta(value: float) -> str:
+def _format_mwh_delta(value: float | None) -> str:
+    if not _is_finite_number(value):
+        return "—"
+    assert value is not None
     return f"{value:+,.3f} MWh"
 
 

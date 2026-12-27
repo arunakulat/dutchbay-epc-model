@@ -12,9 +12,12 @@ loudly rather than silently shipping to clients.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import Any, Dict, Mapping, Optional
 
 from pydantic import BaseModel, Field
+
+from analytics.run_identity import F5_NON_RELIANCE_NOTICE, HOLD_UNION
 
 #: Public API contract version (SemVer). Surfaced on ``GET /health`` and on every
 #: :class:`CaseResult`. Bump on any change to the client-facing response shape.
@@ -80,7 +83,31 @@ from pydantic import BaseModel, Field
 #: have is refused, and so is an edit that would not change its result; a wind job lists
 #: such edits in ``wind_assessment.provenance``. No response field changes. As for 2.0, the URL
 #: surface stays ``/v1`` because no client consumes it yet.
-API_CONTRACT_VERSION = "4.0"
+#: 4.1 (#2959): MINOR, additive. ``CaseResult`` and ``RunPipelineResponse`` gain the
+#: canonical governance fields ``hold_union``, ``report_go``, and ``non_reliance_notice``.
+#: No existing field is removed or retyped.
+API_CONTRACT_VERSION = "4.1"
+
+
+def extract_hold_governance_fields(
+    result: Mapping[str, Any],
+) -> tuple[tuple[str, ...], bool, str]:
+    """Extract fail-closed HOLD governance fields from a pipeline result mapping."""
+    raw_holds = result.get("hold_union")
+    if isinstance(raw_holds, Sequence) and not isinstance(raw_holds, (str, bytes)):
+        cleaned = tuple(str(h) for h in raw_holds if isinstance(h, str) and h.strip())
+        hold_union = cleaned if cleaned else HOLD_UNION
+    else:
+        hold_union = HOLD_UNION
+    raw_go = result.get("report_go")
+    report_go = raw_go if type(raw_go) is bool else False
+    raw_notice = result.get("non_reliance_notice")
+    notice = (
+        raw_notice
+        if isinstance(raw_notice, str) and raw_notice.strip()
+        else F5_NON_RELIANCE_NOTICE
+    )
+    return hold_union, report_go, notice
 
 
 class WindAssessment(BaseModel):
@@ -153,6 +180,18 @@ class CaseResult(BaseModel):
         "+ site + data period + wind stats) — present on async wind-job results, absent "
         "on plain finance cases (#993).",
     )
+    hold_union: tuple[str, ...] = Field(
+        default=HOLD_UNION,
+        description="Active governance HOLD identifiers preserved on this output.",
+    )
+    report_go: bool = Field(
+        default=False,
+        description="Whether release/report reliance is authorized (False while HOLDs are active).",
+    )
+    non_reliance_notice: str = Field(
+        default=F5_NON_RELIANCE_NOTICE,
+        description="Canonical active-HOLD non-reliance disclosure.",
+    )
 
     @classmethod
     def from_pipeline_result(
@@ -184,12 +223,18 @@ class CaseResult(BaseModel):
             if v is None or (isinstance(v, (int, float)) and not isinstance(v, bool)):
                 kpis[key] = None if v is None else float(v)
         manifest = result.get("run_manifest")
+        hold_union, report_go, non_reliance_notice = extract_hold_governance_fields(
+            result
+        )
         return cls(
             status=str(result.get("status", "unknown")),
             scenario_variant=scenario_variant,
             kpis=kpis,
             run_manifest=dict(manifest) if isinstance(manifest, Mapping) else None,
             wind_assessment=wind_assessment,
+            hold_union=hold_union,
+            report_go=report_go,
+            non_reliance_notice=non_reliance_notice,
         )
 
 

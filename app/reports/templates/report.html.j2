@@ -77,6 +77,7 @@
     }
     .pass { background: #e3f4e8; color: #1d7a3e; }
     .fail { background: #fdeaea; color: #b23b3b; }
+    .badge.muted { background: #eef3f7; color: #34556b; }
     .sev-low { background: #e3f4e8; color: #1d7a3e; }
     .sev-medium { background: #fff4e0; color: #9a6700; }
     .sev-high { background: #fdeaea; color: #b23b3b; }
@@ -179,8 +180,8 @@
     <table>
       <thead><tr><th>Headline metric</th><th style="text-align:right;">Value</th></tr></thead>
       <tbody>
-        <tr><td>Project IRR</td><td class="num">{{ fmt_ratio_pct(ctx.finance.kpis.project_irr) }}</td></tr>
-        <tr><td>Equity IRR</td><td class="num">{{ fmt_ratio_pct(ctx.finance.kpis.equity_irr) }}</td></tr>
+        <tr><td>Project IRR</td><td class="num">{{ fmt_ratio_pct_or_undefined(ctx.finance.kpis.project_irr) }}</td></tr>
+        <tr><td>Equity IRR</td><td class="num">{{ fmt_ratio_pct_or_undefined(ctx.finance.kpis.equity_irr) }}</td></tr>
         {% if ctx.equity_irr_caveat %}
         {# #1688: the #1456 ranking caveat, with equity NPV beside equity IRR. #}
         <tr><td>Equity NPV</td><td class="num">{{ fmt_usd(ctx.finance.kpis.equity_npv_usd) }}</td></tr>
@@ -523,8 +524,8 @@
       {% for line in cs.searches_not_run %}<li>{{ line }}</li>{% endfor %}
     </ul>
     {% endif %}
-    {% if ctx.f5_notice %}
-    <p class="muted f5-caption"><strong>Non-reliance:</strong> {{ ctx.f5_notice }}</p>
+    {% if ctx.f5_notice is not none %}
+    <p class="muted f5-caption"><strong>Non-reliance:</strong> {{ ctx.f5_notice.strip() or F5_NON_RELIANCE_NOTICE }}</p>
     {% endif %}
   </section>
   {% endif %}
@@ -581,9 +582,9 @@
       whose shock the model refused, so it has no bar; the other drivers are unaffected.
       {% for r in ctx.tornado.not_computed_rows %}{{ r.label }}: not computed: {{ r.not_computed }}.{% if not loop.last %} {% endif %}{% endfor %}</p>
     {% endif %}
-    {% if ctx.f5_notice %}
+    {% if ctx.f5_notice is not none %}
     {# #1818: the F-5 non-reliance line beside the sensitivities. #}
-    <p class="muted f5-caption"><strong>Non-reliance:</strong> {{ ctx.f5_notice }}</p>
+    <p class="muted f5-caption"><strong>Non-reliance:</strong> {{ ctx.f5_notice.strip() or F5_NON_RELIANCE_NOTICE }}</p>
     {% endif %}
   </section>
   {% elif ctx.tornado_not_computed %}
@@ -593,8 +594,8 @@
     <p class="tornado-not-computed"><strong>Not computed.</strong> {{ ctx.tornado_not_computed }}.
       This report therefore shows no one-at-a-time sensitivity; that is not a finding that
       the drivers have no effect.</p>
-    {% if ctx.f5_notice %}
-    <p class="muted f5-caption"><strong>Non-reliance:</strong> {{ ctx.f5_notice }}</p>
+    {% if ctx.f5_notice is not none %}
+    <p class="muted f5-caption"><strong>Non-reliance:</strong> {{ ctx.f5_notice.strip() or F5_NON_RELIANCE_NOTICE }}</p>
     {% endif %}
   </section>
   {% endif %}
@@ -665,8 +666,8 @@
       {% for line in aep.reconciliation %}<li>{{ line }}</li>{% endfor %}
     </ul>
     {% endif %}
-    {% if ctx.f5_notice %}
-    <p class="muted f5-caption"><strong>Non-reliance:</strong> {{ ctx.f5_notice }}</p>
+    {% if ctx.f5_notice is not none %}
+    <p class="muted f5-caption"><strong>Non-reliance:</strong> {{ ctx.f5_notice.strip() or F5_NON_RELIANCE_NOTICE }}</p>
     {% endif %}
   </section>
   {% endif %}
@@ -894,8 +895,8 @@
       <tbody>
         {% for r in ls.pareto.rows %}
         <tr{% if r.committed %} class="named"{% endif %}>
-          {% for a in ls.pareto.axes %}<td class="num">{{ "%g" | format(r.settings.get(a)) }}</td>{% endfor %}
-          {% for k in ls.pareto.objective_keys %}<td class="num">{% if "npv" in k or "usd" in k %}{{ fmt_usd(r.objectives.get(k)) }}{% elif "dscr" in k or "llcr" in k %}{{ fmt_x(r.objectives.get(k)) }}{% else %}{{ "%.4g" | format(r.objectives.get(k)) }}{% endif %}</td>{% endfor %}
+          {% for a in ls.pareto.axes %}<td class="num">{{ fmt_scalar(r.settings.get(a)) }}</td>{% endfor %}
+          {% for k in ls.pareto.objective_keys %}<td class="num">{% if "npv" in k or "usd" in k %}{{ fmt_usd_or_undefined(r.objectives.get(k)) }}{% elif "dscr" in k or "llcr" in k or "plcr" in k or "moic" in k or "multiple" in k %}{{ fmt_x_or_undefined(r.objectives.get(k)) }}{% elif "irr" in k or "pct" in k or "rate" in k or "gearing" in k %}{{ fmt_ratio_pct_or_undefined(r.objectives.get(k)) }}{% else %}{{ fmt_scalar(r.objectives.get(k)) }}{% endif %}</td>{% endfor %}
           <td>{% if r.frontier %}yes{% else %}&ndash;{% endif %}{% if r.committed %} (committed){% endif %}</td>
         </tr>
         {% endfor %}
@@ -945,8 +946,8 @@
       {% for line in ls.parts_not_run %}<li>{{ line }}</li>{% endfor %}
     </ul>
     {% endif %}
-    {% if ctx.f5_notice %}
-    <p class="muted f5-caption"><strong>Non-reliance:</strong> {{ ctx.f5_notice }}</p>
+    {% if ctx.f5_notice is not none %}
+    <p class="muted f5-caption"><strong>Non-reliance:</strong> {{ ctx.f5_notice.strip() or F5_NON_RELIANCE_NOTICE }}</p>
     {% endif %}
   </section>
   {% endif %}
@@ -1237,7 +1238,8 @@
           <td>&le; {{ "%.0f"|format(ctx.covenants.max_balloon_pct * 100) }}% ceiling
             ({{ "scenario covenant" if ctx.covenants.max_balloon_pct_source == "scenario" else "report default" }})</td>
           <td>
-            {% if ctx.verdict.balloon_within_limit %}<span class="badge pass">Within</span>
+            {% if ctx.verdict.balloon_within_limit is none %}<span class="badge muted">Not evaluated</span>
+            {% elif ctx.verdict.balloon_within_limit %}<span class="badge pass">Within</span>
             {% else %}<span class="badge fail">Exceeds</span>{% endif %}
           </td>
         </tr>
@@ -1943,7 +1945,11 @@
        sits in the template itself so it is never escaped as text. #}
     {% set yr_parts = [] %}
     {% if yr.gate_applied %}
+    {% if yr.status in ("reconciled", "verified", "passed", "ok") %}
     {% set _ = yr_parts.append("The fail-loud reconciliation gate ran on this configuration and passed.") %}
+    {% else %}
+    {% set _ = yr_parts.append("The fail-loud reconciliation gate ran on this configuration and did not pass (status: " ~ (yr.status | replace("_", " ")) ~ ").") %}
+    {% endif %}
     {% else %}
     {% set _ = yr_parts.append("The fail-loud reconciliation gate did not run on this configuration (for example an inline configuration or a screening run), so a deviation outside tolerance is reported here rather than refused.") %}
     {% endif %}

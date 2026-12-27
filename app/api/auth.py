@@ -280,10 +280,10 @@ def decode_token(
     current = int(time.time()) if now is None else now
     try:
         header_seg, payload_seg, sig_seg = token.split(".")
-    except ValueError as exc:
+        signing_input = f"{header_seg}.{payload_seg}".encode("ascii")
+    except (ValueError, UnicodeEncodeError) as exc:
         raise AuthError("malformed token") from exc
 
-    signing_input = f"{header_seg}.{payload_seg}".encode("ascii")
     expected_sig = hmac.new(
         secret.encode("utf-8"), signing_input, hashlib.sha256
     ).digest()

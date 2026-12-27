@@ -97,6 +97,7 @@ flowchart LR
     analytics --> solar_resource
     analytics --> wind_resource
     api --> analytics
+    api --> app
     api --> finance
     app --> analytics
     app --> api
