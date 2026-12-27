@@ -4,9 +4,11 @@
 # `taxes_indirect:` and `statutory:` blocks, held once with their source and effective
 # window. Schema: analytics/jurisdiction_packs/schema.py.
 #
-# NOTHING READS THIS FILE YET. The engine still takes every value from the scenario.
-# A later slice of #1841 moves the engine onto the pack, and must keep every output
-# byte-identical when it does.
+# Direct-tax parameters (subject: tax, excluding indirect VAT) are resolved live from
+# this pack by finance/cashflow_v14_tax.py (TaxConfig.from_yaml) when
+# project.jurisdiction binds LK (#1841). Indirect levies and revenue SSCL still come
+# from the scenario until later slices of #1841 move them onto the pack with
+# byte-identical outputs.
 #
 # What this pack is not:
 #  - Not a legal opinion. Each value is as the repository recorded it, with the

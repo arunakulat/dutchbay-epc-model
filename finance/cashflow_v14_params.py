@@ -101,6 +101,75 @@ def _resolve_fx_start(raw: Dict[str, Any]) -> float:
     return default_fx_lkr_per_usd()
 
 
+TARIFF_LKR_PER_KWH_PATHS: tuple[tuple[str, ...] | str, ...] = (
+    ("tariff", "lkr_per_kwh"),
+    ("tariff", "lkr_kwh"),
+    ("tariff", "tariff_lkr_per_kwh"),
+    ("revenue", "tariff_lkr_per_kwh"),
+    ("revenue", "tariff_lkr_kwh"),
+    "tariff_lkr_per_kwh",
+    "tariff_lkr",
+    "tariff",
+)
+
+TARIFF_USD_PER_MWH_PATHS: tuple[tuple[str, ...] | str, ...] = (
+    ("tariff", "usd_per_mwh"),
+    ("tariff", "tariff_usd_per_mwh"),
+    ("revenue", "tariff_usd_per_mwh"),
+    "tariff_usd_per_mwh",
+)
+
+TARIFF_USD_PER_KWH_PATHS: tuple[tuple[str, ...] | str, ...] = (
+    ("tariff", "usd_per_kwh"),
+    ("tariff", "tariff_usd_per_kwh"),
+    ("revenue", "tariff_usd_per_kwh"),
+    "tariff_usd_per_kwh",
+)
+
+#: Ordered schema-validation paths placing 2-segment keys ahead of bare top-level ``tariff``
+#: so ``{"tariff": {"usd_per_mwh": ...}}`` resolves the numeric leaf before the parent mapping.
+TARIFF_SCHEMA_PATHS: tuple[tuple[str, ...], ...] = (
+    ("tariff", "lkr_per_kwh"),
+    ("tariff", "lkr_kwh"),
+    ("tariff", "tariff_lkr_per_kwh"),
+    ("revenue", "tariff_lkr_per_kwh"),
+    ("revenue", "tariff_lkr_kwh"),
+    ("tariff", "usd_per_mwh"),
+    ("tariff", "tariff_usd_per_mwh"),
+    ("revenue", "tariff_usd_per_mwh"),
+    ("tariff", "usd_per_kwh"),
+    ("tariff", "tariff_usd_per_kwh"),
+    ("revenue", "tariff_usd_per_kwh"),
+    ("tariff_lkr_per_kwh",),
+    ("tariff_lkr",),
+    ("tariff_usd_per_mwh",),
+    ("tariff_usd_per_kwh",),
+    ("tariff",),
+)
+
+OPEX_USD_PER_YEAR_PATHS: tuple[tuple[str, ...] | str, ...] = (
+    ("opex", "usd_per_year"),
+    ("opex", "usd_annual"),
+    ("opex", "annual_opex_usd"),
+    ("costs", "opex_usd_per_year"),
+    ("costs", "opex_annual_usd"),
+    "opex_usd_per_year",
+)
+
+
+def _resolve_scalar_tariff_candidate(
+    raw: Dict[str, Any],
+    candidates: tuple[tuple[str, ...] | str, ...],
+) -> float | None:
+    raw_val = _resolve_first(raw, *candidates)
+    if raw_val is None or isinstance(raw_val, Mapping):
+        return None
+    converted = _as_float_or_none(raw_val)
+    if converted is None:
+        raise ValueError(f"Invalid non-finite or boolean tariff value: {raw_val!r}")
+    return converted
+
+
 def _resolve_tariff_lkr_per_kwh(raw: Dict[str, Any]) -> float | None:
     """Resolve tariff in canonical LKR/kWh units.
 
@@ -109,43 +178,15 @@ def _resolve_tariff_lkr_per_kwh(raw: Dict[str, Any]) -> float | None:
     those using the same legacy FX fallback as cashflow_v14_fx when no explicit
     FX block exists.
     """
-    tariff_lkr = _as_float_or_none(
-        _resolve_first(
-            raw,
-            ("tariff", "lkr_per_kwh"),
-            ("tariff", "lkr_kwh"),
-            ("tariff", "tariff_lkr_per_kwh"),
-            ("revenue", "tariff_lkr_per_kwh"),
-            ("revenue", "tariff_lkr_kwh"),
-            "tariff_lkr_per_kwh",
-            "tariff_lkr",
-            "tariff",
-        )
-    )
+    tariff_lkr = _resolve_scalar_tariff_candidate(raw, TARIFF_LKR_PER_KWH_PATHS)
     if tariff_lkr is not None:
         return tariff_lkr
 
-    tariff_usd_mwh = _as_float_or_none(
-        _resolve_first(
-            raw,
-            ("tariff", "usd_per_mwh"),
-            ("tariff", "tariff_usd_per_mwh"),
-            ("revenue", "tariff_usd_per_mwh"),
-            "tariff_usd_per_mwh",
-        )
-    )
+    tariff_usd_mwh = _resolve_scalar_tariff_candidate(raw, TARIFF_USD_PER_MWH_PATHS)
     if tariff_usd_mwh is not None:
         return tariff_usd_mwh * _resolve_fx_start(raw) / 1000.0
 
-    tariff_usd_kwh = _as_float_or_none(
-        _resolve_first(
-            raw,
-            ("tariff", "usd_per_kwh"),
-            ("tariff", "tariff_usd_per_kwh"),
-            ("revenue", "tariff_usd_per_kwh"),
-            "tariff_usd_per_kwh",
-        )
-    )
+    tariff_usd_kwh = _resolve_scalar_tariff_candidate(raw, TARIFF_USD_PER_KWH_PATHS)
     if tariff_usd_kwh is not None:
         return tariff_usd_kwh * _resolve_fx_start(raw)
 
@@ -941,17 +982,8 @@ def _build_cashflow_params(raw: Dict[str, Any]) -> CashflowParams:
 
     tariff_lkr_per_kwh = _resolve_tariff_lkr_per_kwh(raw)
 
-    opex_usd_per_year = _as_float_or_none(
-        _resolve_first(
-            raw,
-            ("opex", "usd_per_year"),
-            ("opex", "usd_annual"),
-            ("opex", "annual_opex_usd"),
-            ("costs", "opex_usd_per_year"),
-            ("costs", "opex_annual_usd"),
-            "opex_usd_per_year",
-        )
-    )
+    raw_opex_usd_per_year = _resolve_first(raw, *OPEX_USD_PER_YEAR_PATHS)
+    opex_usd_per_year = _as_float_or_none(raw_opex_usd_per_year)
 
     # Annual O&M escalation (USD-real inflation), e.g. opex.escalation_pct: 2.5 -> 0.025.
     # Optional; defaults to 0.0 (flat USD) so existing scenarios are unchanged. The LKR
@@ -1080,28 +1112,41 @@ def _build_cashflow_params(raw: Dict[str, Any]) -> CashflowParams:
         opex_pre_cod_years=_resolve_opex_pre_cod_years(raw),
     )
 
+    from analytics.core.strict_validation import is_finite_real, is_strict_int
+
     missing_or_invalid: List[str] = []
 
-    def _check_required(name: str, predicate: Any) -> None:
+    def _check_required(name: str, predicate: Any, *, present: bool = True) -> None:
         value = getattr(params, name)
-        if not predicate(value):
+        if not present or not predicate(value):
             missing_or_invalid.append(name)
 
-    _check_required("project_life_years", lambda v: isinstance(v, int) and v > 0)
-    _check_required("capacity_mw", lambda v: isinstance(v, (int, float)) and v > 0)
+    _check_required(
+        "project_life_years",
+        lambda v: is_strict_int(v) and v > 0,
+    )
+    _check_required(
+        "capacity_mw",
+        lambda v: is_finite_real(v) and v > 0,
+        present=capacity_mw is not None,
+    )
     # BESS-5 (#486): 0.0 is valid for a storage-only scenario (no generation CF; revenue
-    # is the BESS capacity charge). Negatives and >1 remain invalid.
+    # is the BESS capacity charge). Negatives and >1 remain invalid, and missing/invalid
+    # raw capacity_factor values (e.g. bool or NaN) fail closed rather than defaulting to 0.0.
     _check_required(
         "capacity_factor",
-        lambda v: isinstance(v, (int, float)) and 0.0 <= float(v) <= 1.0,
+        lambda v: is_finite_real(v) and 0.0 <= float(v) <= 1.0,
+        present=capacity_factor is not None,
     )
     _check_required(
         "tariff_lkr_per_kwh",
-        lambda v: isinstance(v, (int, float)) and v >= 0,
+        lambda v: is_finite_real(v) and v >= 0,
+        present=tariff_lkr_per_kwh is not None,
     )
     _check_required(
         "opex_usd_per_year",
-        lambda v: isinstance(v, (int, float)) and v >= 0,
+        lambda v: is_finite_real(v) and v >= 0,
+        present=opex_usd_per_year is not None,
     )
     if missing_or_invalid:
         raise ValueError(

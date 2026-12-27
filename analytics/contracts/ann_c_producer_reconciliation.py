@@ -34,6 +34,7 @@ from analytics.contracts.ann_c_escalation_preview import (
     EscalationSpec,
     preview_escalation,
 )
+from analytics.core.strict_validation import validate_dataclass_scalars
 
 BESS_PRODUCER_CONSUMER = "ann-c-shared-bess-allocation"
 
@@ -50,6 +51,9 @@ class ProducerPlan:
     held_ids: tuple[str, ...]
     escalation_spec: EscalationSpec
 
+    def __post_init__(self) -> None:
+        validate_dataclass_scalars(self)
+
 
 @dataclass(frozen=True)
 class ProducerReconciliation:
@@ -61,6 +65,9 @@ class ProducerReconciliation:
     held_ids: tuple[str, ...]
     coverage: CoverageReconciliation | None = None
     finance_eligible: bool = field(default=False, init=False)
+
+    def __post_init__(self) -> None:
+        validate_dataclass_scalars(self)
 
 
 def _ids(value: object) -> bool:

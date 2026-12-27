@@ -18,6 +18,7 @@ from analytics.contracts.ann_c_cost import (
     SyntheticApproval,
     validate_ann_c_register,
 )
+from analytics.core.strict_validation import validate_dataclass_scalars
 from wind_resource.hub_height_engineering import (
     ConstraintCheckRecord,
     CostCategory,
@@ -38,6 +39,9 @@ class HubHeightCostScope:
     asset_id: str
     component_id: str
 
+    def __post_init__(self) -> None:
+        validate_dataclass_scalars(self)
+
 
 @dataclass(frozen=True)
 class HubHeightBindingPlan:
@@ -54,6 +58,9 @@ class HubHeightBindingPlan:
     datum_id: str
     external_keys: tuple[str, ...]
 
+    def __post_init__(self) -> None:
+        validate_dataclass_scalars(self)
+
 
 @dataclass(frozen=True)
 class SyntheticHubHeightInput:
@@ -67,6 +74,9 @@ class SyntheticHubHeightInput:
     checks: tuple[ConstraintCheckRecord, ...]
     engineering_sources: Mapping[str, bytes]
 
+    def __post_init__(self) -> None:
+        validate_dataclass_scalars(self)
+
 
 @dataclass(frozen=True)
 class HubHeightBindingResult:
@@ -76,6 +86,9 @@ class HubHeightBindingResult:
     candidate_line_hashes: tuple[tuple[str, tuple[tuple[str, str], ...]], ...]
     report: HubHeightEngineeringScreeningReport
     finance_eligible: bool = field(default=False, init=False)
+
+    def __post_init__(self) -> None:
+        validate_dataclass_scalars(self)
 
 
 def synthetic_engineering_bytes(

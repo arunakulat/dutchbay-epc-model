@@ -38,6 +38,7 @@ from analytics.contracts.ann_c_physical_preview import (
     AnnCPhysicalYearPreview,
     preview_ann_c_physical_year,
 )
+from analytics.core.strict_validation import validate_dataclass_scalars
 from wind_resource.hub_height_engineering import AssetScope, CostCategory, NativeWbsLine
 
 METHOD = "synthetic_electrical_supply_quantities.v1"
@@ -53,6 +54,9 @@ class ElectricalSpec:
     voltage_kv: Decimal
     rating: Decimal
     rating_unit: str
+
+    def __post_init__(self) -> None:
+        validate_dataclass_scalars(self)
 
 
 @dataclass(frozen=True)
@@ -75,6 +79,9 @@ class EquipmentGroup:
     spec_id: str
     equipment_ids: tuple[str, ...]
 
+    def __post_init__(self) -> None:
+        validate_dataclass_scalars(self)
+
 
 @dataclass(frozen=True)
 class ElectricalSchedule:
@@ -87,6 +94,9 @@ class ElectricalSchedule:
     routes: tuple[CableRoute, ...]
     equipment: tuple[EquipmentGroup, ...]
 
+    def __post_init__(self) -> None:
+        validate_dataclass_scalars(self)
+
 
 @dataclass(frozen=True)
 class ElectricalRate:
@@ -97,6 +107,9 @@ class ElectricalRate:
     currency: str
     rate: Decimal
 
+    def __post_init__(self) -> None:
+        validate_dataclass_scalars(self)
+
 
 @dataclass(frozen=True)
 class ElectricalRates:
@@ -106,6 +119,9 @@ class ElectricalRates:
     vintage: date
     basis_id: str
     lkr_per_usd: Decimal
+
+    def __post_init__(self) -> None:
+        validate_dataclass_scalars(self)
 
 
 @dataclass(frozen=True)
@@ -123,6 +139,9 @@ class ElectricalPlan:
     expected_equipment_ids: tuple[str, ...]
     event_date: date
 
+    def __post_init__(self) -> None:
+        validate_dataclass_scalars(self)
+
 
 @dataclass(frozen=True)
 class ElectricalInputs:
@@ -133,6 +152,9 @@ class ElectricalInputs:
     rates: ElectricalRates
     source_bytes: Mapping[str, bytes]
 
+    def __post_init__(self) -> None:
+        validate_dataclass_scalars(self)
+
 
 @dataclass(frozen=True)
 class PreparedElectrical:
@@ -141,6 +163,9 @@ class PreparedElectrical:
     register: AnnCCostRegister
     source_bytes: Mapping[str, bytes]
     quantities: tuple[tuple[str, QuantityUnit, Decimal], ...]
+
+    def __post_init__(self) -> None:
+        validate_dataclass_scalars(self)
 
 
 @dataclass(frozen=True)
@@ -151,6 +176,9 @@ class ElectricalRequest:
     approvals: Mapping[str, SyntheticApproval]
     coverage: CoveragePlan
 
+    def __post_init__(self) -> None:
+        validate_dataclass_scalars(self)
+
 
 @dataclass(frozen=True)
 class ElectricalReceipt:
@@ -160,6 +188,9 @@ class ElectricalReceipt:
     physical: AnnCPhysicalYearPreview
     coverage: CoverageReconciliation
     finance_eligible: bool = field(default=False, init=False)
+
+    def __post_init__(self) -> None:
+        validate_dataclass_scalars(self)
 
 
 def fixture_payload(record: ElectricalSchedule | ElectricalRates) -> bytes:

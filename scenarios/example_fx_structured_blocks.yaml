@@ -112,7 +112,7 @@ debt:
   tenor_years: 15
   grace_period_years: 2
 
----
+# ---
 # Example: Multi-Regime Scenario (Optional)
 # ==========================================
 # Uncomment to enable multi-regime analysis
@@ -148,7 +148,7 @@ debt:
 #       volatility: 0.20   # Higher volatility
 #       regime: "stressed"
 
----
+# ---
 # Example: Sensitivity Analysis (Optional)
 # =========================================
 # Uncomment to enable FX sensitivity/tornado analysis
@@ -163,7 +163,7 @@ debt:
 #     annual_depr: 0.03
 #     volatility: 0.10
 
----
+# ---
 # Example: Monte Carlo Configuration (Optional)
 # ==============================================
 # Uncomment to enable 100k Monte Carlo simulations

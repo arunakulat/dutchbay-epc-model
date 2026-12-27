@@ -67,7 +67,8 @@ def evaluate_with_casper_tail_risk_and_payload(
         Tail-risk confidence level (e.g. 0.9 for 90% CVaR-style views).
 
     validation_mode:
-        Validation mode for the v14 pipeline ("strict", "relaxed", etc.).
+        Validation mode for the v14 pipeline ("strict" or "off"; default "strict",
+        with weaker internal runs marked on output per #2680).
 
     validation_modules:
         Optional list of validation modules (["cashflow", "debt"], ...).

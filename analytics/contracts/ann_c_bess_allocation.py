@@ -20,6 +20,7 @@ from analytics.contracts.ann_c_cost import (
     line_sha256,
     validate_ann_c_register,
 )
+from analytics.core.strict_validation import validate_dataclass_scalars
 from analytics.grid.capabilities.shared_bess_ledger import (
     Allocation,
     ExternalEvent,
@@ -47,6 +48,9 @@ class AnnCBessAllocationRow:
     coverage_ids: tuple[str, ...]
     allocation: Allocation
 
+    def __post_init__(self) -> None:
+        validate_dataclass_scalars(self)
+
 
 @dataclass(frozen=True)
 class AnnCBessAllocationPreview:
@@ -58,6 +62,9 @@ class AnnCBessAllocationPreview:
     rows: tuple[AnnCBessAllocationRow, ...]
     excluded_line_ids: tuple[str, ...]
     finance_eligible: bool = field(default=False, init=False)
+
+    def __post_init__(self) -> None:
+        validate_dataclass_scalars(self)
 
 
 def _label(value: object) -> bool:

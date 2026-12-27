@@ -34,6 +34,7 @@ from analytics.contracts.ann_c_coverage import (
     CoverageReconciliation,
     reconcile_ann_c_coverage,
 )
+from analytics.core.strict_validation import validate_dataclass_scalars
 from analytics.portfolio.tech_wbs import preview_synthetic_native_wbs
 from wind_resource.hub_height_engineering import (
     AssetScope,
@@ -54,6 +55,9 @@ class TowerSection:
     count: int
     mass_each_t: Decimal
 
+    def __post_init__(self) -> None:
+        validate_dataclass_scalars(self)
+
 
 @dataclass(frozen=True)
 class TowerDesign:
@@ -65,6 +69,9 @@ class TowerDesign:
     layout_id: str
     hub_height_m: Decimal
     sections: tuple[TowerSection, ...]
+
+    def __post_init__(self) -> None:
+        validate_dataclass_scalars(self)
 
 
 @dataclass(frozen=True)
@@ -85,6 +92,9 @@ class FixtureFx:
     lkr_per_usd: Decimal
     vintage: date
 
+    def __post_init__(self) -> None:
+        validate_dataclass_scalars(self)
+
 
 @dataclass(frozen=True)
 class TowerBoqPlan:
@@ -101,6 +111,9 @@ class TowerBoqPlan:
     event_date: date
     owner_id: str
 
+    def __post_init__(self) -> None:
+        validate_dataclass_scalars(self)
+
 
 @dataclass(frozen=True)
 class TowerBoqInputs:
@@ -111,6 +124,9 @@ class TowerBoqInputs:
     rate: TowerRate
     fx: FixtureFx
     source_bytes: Mapping[str, bytes]
+
+    def __post_init__(self) -> None:
+        validate_dataclass_scalars(self)
 
 
 @dataclass(frozen=True)
@@ -123,6 +139,9 @@ class PreparedTowerBoq:
     mass_t: Decimal
     method: str = METHOD
 
+    def __post_init__(self) -> None:
+        validate_dataclass_scalars(self)
+
 
 @dataclass(frozen=True)
 class TowerBoqRequest:
@@ -131,6 +150,9 @@ class TowerBoqRequest:
     inputs: TowerBoqInputs
     approval: SyntheticApproval
     coverage: CoveragePlan
+
+    def __post_init__(self) -> None:
+        validate_dataclass_scalars(self)
 
 
 @dataclass(frozen=True)
@@ -144,6 +166,9 @@ class TowerBoqReceipt:
     pre_levy_capex_usd: float
     annual_opex_usd: float
     finance_eligible: bool = field(default=False, init=False)
+
+    def __post_init__(self) -> None:
+        validate_dataclass_scalars(self)
 
 
 def fixture_payload(record: TowerDesign | TowerRate | FixtureFx) -> bytes:

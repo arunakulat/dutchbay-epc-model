@@ -1,15 +1,17 @@
 from __future__ import annotations
 
+import math
 from typing import Any, Dict, Optional, Sequence, Union
 
 
 def as_float(
     value: Any, default: Optional[float] = None, *, key: Optional[str] = None
 ) -> Optional[float]:
-    """Convert a value to float; ``None`` yields ``default``, malformed fails loud.
+    """Convert a value to finite float; ``None`` yields ``default``, malformed fails loud.
 
-    A *present-but-non-coercible* value (e.g. ``"12,5"`` or a mapping) raises
-    ``ValueError`` instead of silently returning ``default`` (#585 fail-loud):
+    A *present-but-non-coercible* value (e.g. ``"12,5"``, a mapping, a boolean, or
+    IEEE-754 ``NaN``/``Inf``) raises ``ValueError`` instead of silently returning
+    ``default`` (#585, #2956 fail-loud):
     every caller sits on a precedence chain where a silent fallback can move a
     tax/capex base with no trace. Use :func:`as_float_or_none` where probe /
     fall-through semantics are intended (heuristic tree-walks, candidate scans).
@@ -21,16 +23,27 @@ def as_float(
             named in the error so the operator does not have to infer which
             candidate of a precedence chain held the malformed value (#683).
     """
+    from analytics.core.strict_validation import is_boolean_scalar
+
     if value is None:
         return default
+    where = f" (config key {key!r})" if key else ""
+    if is_boolean_scalar(value):
+        raise ValueError(
+            f"as_float: boolean {value!r} is not a valid numeric value{where}"
+        )
     try:
-        return float(value)
+        numeric = float(value)
     except (TypeError, ValueError) as exc:
-        where = f" (config key {key!r})" if key else ""
         raise ValueError(
             f"as_float: cannot convert {value!r} to float{where}; supply a numeric "
             "value or omit the key (an absent/None value yields the default)"
         ) from exc
+    if not math.isfinite(numeric):
+        raise ValueError(
+            f"as_float: non-finite float {value!r} is invalid{where}; supply a finite number"
+        )
+    return numeric
 
 
 def as_int(
@@ -100,13 +113,16 @@ def get_nested(
 
 
 def as_float_or_none(value: Any) -> Optional[float]:
-    """Return float(value) or None if conversion fails."""
-    try:
-        if value is None:
-            return None
-        return float(value)
-    except (TypeError, ValueError):
+    """Return finite float(value) or None if conversion fails, value is bool, or non-finite."""
+    from analytics.core.strict_validation import is_boolean_scalar
+
+    if value is None or is_boolean_scalar(value):
         return None
+    try:
+        numeric = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return numeric if math.isfinite(numeric) else None
 
 
 def pct_to_decimal(raw: Optional[float]) -> Optional[float]:
@@ -163,6 +179,7 @@ CAPACITY_MW_PATHS: tuple[Any, ...] = (
     ("project", "capacity_mw"),
     ("project", "capacity"),
     ("parameters", "capacity_mw"),
+    ("parameters", "capacity"),
     "capacity_mw",
 )
 
@@ -176,6 +193,15 @@ CAPACITY_FACTOR_PATHS: tuple[Any, ...] = (
     "capacity_factor_pct",
     "capacity_factor",
 )
+
+
+def as_path_tuples(
+    candidates: Sequence[Union[str, Sequence[str]]],
+) -> tuple[tuple[str, ...], ...]:
+    """Normalize resolver candidate paths (bare strings or key sequences) into path tuples."""
+    return tuple(
+        (cand,) if isinstance(cand, str) else tuple(cand) for cand in candidates
+    )
 
 
 # =============================================================================

@@ -79,6 +79,7 @@ class StrictFrozenModel(BaseModel):
         frozen=True,
         strict=True,
         validate_default=True,
+        allow_inf_nan=False,
     )
 
 

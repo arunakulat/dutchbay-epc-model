@@ -5,8 +5,9 @@ The resolver takes a project's jurisdiction bindings (the ``ProjectCase``
 the valuation dates of its periods and any project overrides, and returns, for each
 bound subject and each date, the pack values in force on that date.
 
-It is pure. It imports no engine module, and nothing in the engine calls it yet: a later
-slice of #1841 wires it in.
+It is pure and imports no engine module. ``finance.cashflow_v14_tax.TaxConfig.from_yaml``
+calls it via ``resolve_direct_tax_from_pack`` for direct-tax resolution when
+``project.jurisdiction`` is declared (#1841).
 
 Rules:
 
@@ -65,6 +66,7 @@ from analytics.jurisdiction_packs.schema import (
     ParameterStatus,
     ParameterUnit,
     ScalarValue,
+    _is_finite_pack_number,
     load_registered_pack,
 )
 
@@ -567,6 +569,12 @@ def _check_override_value(override: ProjectOverride, parameter: PackParameter) -
             RefusalReason.INVALID_OVERRIDE,
             f"override of {override.parameter_id}: value {override.value!r} does not "
             f"fit unit '{parameter.unit.value}'",
+        )
+    if not is_flag and not _is_finite_pack_number(override.value):
+        raise JurisdictionRefusal(
+            RefusalReason.INVALID_OVERRIDE,
+            f"override of {override.parameter_id}: numeric value must be finite, "
+            f"got {override.value!r}",
         )
     if (
         parameter.unit is ParameterUnit.FRACTION

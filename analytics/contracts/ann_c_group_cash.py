@@ -6,6 +6,8 @@ from fractions import Fraction
 from math import isclose, isfinite
 from typing import Any, Mapping
 
+from analytics.core.strict_validation import validate_dataclass_scalars
+
 
 @dataclass(frozen=True)
 class GroupCashScope:
@@ -17,6 +19,9 @@ class GroupCashScope:
     common_project_rate: float
     common_equity_rate: float
     vat_recovery_fx: tuple[tuple[str, Fraction], ...] = ()
+
+    def __post_init__(self) -> None:
+        validate_dataclass_scalars(self)
 
 
 def group_cash_projection(

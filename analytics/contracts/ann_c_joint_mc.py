@@ -32,6 +32,7 @@ from analytics.contracts.ann_c_multi_mc import (
 )
 from analytics.contracts.ann_c_spv_preview import TransferLeg
 from analytics.contracts.ann_c_tower_mc import _fixture
+from analytics.core.strict_validation import validate_dataclass_scalars
 from analytics.run_manifest import config_sha256
 
 JOINT_DRIVER = "ann_c_joint_mc_fixture"
@@ -45,6 +46,9 @@ class SyntheticJointMcPlan:
     bounds: tuple[tuple[float, float], ...]
     accounting_stress: Any = None
     accounting_feedback: bool = False
+
+    def __post_init__(self) -> None:
+        validate_dataclass_scalars(self)
 
 
 def _digest(plan: SyntheticJointMcPlan) -> str:

@@ -14,7 +14,8 @@ Every committed scenario that has a ``project`` section must declare its jurisdi
 ``tests/jurisdiction_packs/test_scenario_jurisdiction_binding.py`` checks each file and
 resolves its bindings through the pack.
 
-Pure. It imports no engine module, and the engine does not call it yet.
+Pure: it imports no engine module, and ``finance.cashflow_v14_tax`` calls it to bind
+``project.jurisdiction`` during direct-tax resolution (#1841).
 """
 
 from __future__ import annotations

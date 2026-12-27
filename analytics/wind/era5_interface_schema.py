@@ -29,6 +29,7 @@ from __future__ import annotations
 from typing import Any
 
 from analytics.config_schema import RequiredFieldSpec, register_required_fields
+from analytics.core.strict_validation import is_finite_real
 
 #: Logical module name used with ``validate_config_for_v14(..., ["era5"])``.
 ERA5_INTERFACE_MODULE = "era5"
@@ -42,7 +43,7 @@ _HUB_HEIGHT_MAX_M = 300.0
 
 
 def _is_number(value: Any) -> bool:
-    return isinstance(value, (int, float)) and not isinstance(value, bool)
+    return is_finite_real(value)
 
 
 def _is_latitude(value: Any) -> bool:

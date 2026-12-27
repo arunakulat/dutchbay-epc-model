@@ -92,20 +92,20 @@ def test_mc_perturbs_native_amount_and_records_each_trial(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Native Monte Carlo samples the source amount rather than a stale USD alias."""
-    import analytics.pipeline_v14_enhanced as pipeline
+    import analytics.evaluation_v14 as evaluation_v14
     from analytics.cost.mc_capex import run_capex_mc
 
     _, native = cases()
     before = copy.deepcopy(native)
     manifests: list[dict[str, Any]] = []
-    real_run = pipeline.run_v14_pipeline
+    real_eval = evaluation_v14.evaluate_with_overrides
 
     def capture(*args: Any, **kwargs: Any) -> Any:
-        result = real_run(*args, **kwargs)
+        result = real_eval(*args, **kwargs)
         manifests.append(result["run_manifest"]["native_capex"])
         return result
 
-    monkeypatch.setattr(pipeline, "run_v14_pipeline", capture)
+    monkeypatch.setattr(evaluation_v14, "evaluate_with_overrides", capture)
     result = run_capex_mc(native, n_samples=3, sigma_pct=15, seed=12)
     assert len(manifests) == 3
     assert len({x["input"]["amount"] for x in manifests}) == 3

@@ -57,6 +57,11 @@ version: 1
 protected_scenario_stems:
   - dutchbay_blue_whale_integrated_wind_bess_2026
 
+# Legacy `*_pct`-suffixed scenario paths whose stored values are 0–1 decimal fractions
+# (e.g. 0.05 = 5%, NOT 5.0 percentage points). Consumed by
+# `analytics.run_intake_field_semantics` (`value_in_plain_units` and
+# `validate_decimal_fraction_pct_value`) so intake forms and disclosures enforce the
+# [0.0, 1.0] decimal-fraction boundary without 100x scale ambiguity (#2956).
 decimal_fraction_pct_paths:
   - project.curtailment_pct
   - ppa.revenue_guarantee.guarantee_pct

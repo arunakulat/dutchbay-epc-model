@@ -21,9 +21,11 @@ The pack-level fields follow ``docs/FEASIBILITY_REPORT_CONTRACT.md`` section 3.1
 ``assured``: assurance needs a scope-specific independent review record, which v1 has no
 type for.
 
-The schema is strict. Unknown keys, coerced types, a parameter without a source,
-overlapping effective windows and duplicate parameters are refused with an error that
-names the field. Nothing in the engine reads a pack yet.
+The schema is strict. Unknown keys, coerced types, non-finite numbers, a parameter
+without a source, overlapping effective windows and duplicate parameters are refused
+with an error that names the field. Direct-tax parameters are read live by
+``finance.cashflow_v14_tax.TaxConfig.from_yaml`` when ``project.jurisdiction`` is set
+(#1841).
 """
 
 from __future__ import annotations
@@ -58,6 +60,17 @@ JURISDICTION_PACK_SCHEMA_ID: Literal["dutchbay.jurisdiction_pack.v1"] = (
 PACKS_ROOT: Path = Path(__file__).resolve().parents[2] / "conf" / "jurisdiction_packs"
 
 ScalarValue = Union[StrictBool, StrictInt, StrictFloat]
+
+
+def _is_finite_pack_number(value: object) -> bool:
+    """Return ``True`` iff ``value`` is a finite non-boolean numeric scalar."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return False
+    try:
+        numeric = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return False
+    return numeric == numeric and numeric != float("inf") and numeric != float("-inf")
 
 
 class ParameterUnit(str, Enum):
@@ -161,6 +174,11 @@ class PackParameter(StrictFrozenModel):
             raise ValueError(
                 f"parameter {self.parameter_id}: unit 'flag' needs a true/false value and "
                 f"a true/false value needs unit 'flag'"
+            )
+        if not is_flag and not _is_finite_pack_number(self.value):
+            raise ValueError(
+                f"parameter {self.parameter_id}: numeric value must be finite, "
+                f"got {self.value!r}"
             )
         if self.unit is ParameterUnit.FRACTION and not 0.0 <= float(self.value) <= 1.0:
             raise ValueError(

@@ -4,6 +4,7 @@ import logging
 from typing import Any, Dict, Mapping, MutableMapping, Optional, Sequence, Tuple
 
 from analytics.config_schema import RequiredFieldSpec, register_required_fields
+from analytics.core.strict_validation import is_finite_real
 from finance.cost_input_currency import (
     capex_currency_is_supported,
     opex_currency_is_supported,
@@ -493,6 +494,7 @@ def _register_epc_schema() -> None:
             required=True,
             severity="error",
             description="Base EPC / capex total in USD",
+            validator=lambda v: is_finite_real(v) and float(v) > 0.0,
         ),
         RequiredFieldSpec(
             module="cashflow",
@@ -503,6 +505,7 @@ def _register_epc_schema() -> None:
             required=False,
             severity="warning",
             description="Freight as a percentage of base EPC (0–1 or 0–100).",
+            validator=lambda v: is_finite_real(v) and 0.0 <= float(v) <= 100.0,
         ),
         RequiredFieldSpec(
             module="cashflow",
@@ -513,6 +516,7 @@ def _register_epc_schema() -> None:
             required=False,
             severity="warning",
             description="Contingency as a percentage of base EPC (0–1 or 0–100).",
+            validator=lambda v: is_finite_real(v) and 0.0 <= float(v) <= 100.0,
         ),
     ]
 

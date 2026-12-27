@@ -55,6 +55,7 @@ from analytics.contracts.ann_c_spv_preview import (
     preview_spv_allocation,
 )
 from analytics.contracts.ann_c_vat_bridge import VatBridgeTerms, execute_vat_bridge
+from analytics.core.strict_validation import validate_dataclass_scalars
 from analytics.run_manifest import config_sha256
 
 
@@ -66,6 +67,9 @@ class RegisterSubject:
     source_bytes: Mapping[str, bytes]
     approvals: Mapping[str, SyntheticApproval]
 
+    def __post_init__(self) -> None:
+        validate_dataclass_scalars(self)
+
 
 @dataclass(frozen=True)
 class JointTransmission:
@@ -76,6 +80,9 @@ class JointTransmission:
     terms: Any
     years: tuple[Any, ...]
 
+    def __post_init__(self) -> None:
+        validate_dataclass_scalars(self)
+
 
 @dataclass(frozen=True)
 class JointFunding:
@@ -83,6 +90,9 @@ class JointFunding:
 
     subject: RegisterSubject
     scope: FundingScope
+
+    def __post_init__(self) -> None:
+        validate_dataclass_scalars(self)
 
 
 @dataclass(frozen=True)
@@ -95,6 +105,9 @@ class JointSpv:
     bindings: tuple[InvoiceBinding, ...]
     legs: tuple[TransferLeg, ...]
     transfer_source_bytes: Mapping[str, bytes]
+
+    def __post_init__(self) -> None:
+        validate_dataclass_scalars(self)
 
 
 @dataclass(frozen=True)
@@ -118,6 +131,9 @@ class SyntheticAnnJointRequest:
     group_cash_scope: GroupCashScope | None = None
     broad_risk_scope: BroadRiskScope | None = None
     admitted_registers: tuple[Any, ...] = ()
+
+    def __post_init__(self) -> None:
+        validate_dataclass_scalars(self)
 
 
 def _cents(value: Decimal) -> Decimal:

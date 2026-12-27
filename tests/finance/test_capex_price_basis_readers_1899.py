@@ -170,8 +170,8 @@ def test_each_classification_matches_the_source(module: str, disposition: str) -
 
 def _raw(path: Path) -> Dict[str, Any]:
     data = yaml.safe_load(path.read_text(encoding="utf-8"))
-    assert "price_basis" in data["capex"]
-    return data
+    assert isinstance(data, dict) and "price_basis" in data["capex"]
+    return dict(data)
 
 
 def _debt(cfg: Dict[str, Any]) -> Any:
@@ -323,12 +323,13 @@ def test_the_capex_monte_carlo_reports_the_financed_capex(
 ) -> None:
     """Trials perturb the stated capex; the pipeline escalates each; capex is reported
     on the financed basis."""
+    import analytics.evaluation_v14 as evaluation_v14
     import analytics.pipeline_v14_enhanced as pipeline
     from analytics.cost.mc_capex import run_capex_mc
 
     seen: list[float] = []
 
-    def fake(*, config: Dict[str, Any]) -> Dict[str, Any]:
+    def fake(*, config: Dict[str, Any], **_kw: Any) -> Dict[str, Any]:
         assert "price_basis" in config["capex"]  # the pipeline applies it
         seen.append(float(config["capex"]["usd_total"]))
         return {
@@ -341,6 +342,7 @@ def test_the_capex_monte_carlo_reports_the_financed_capex(
         }
 
     monkeypatch.setattr(pipeline, "run_v14_pipeline", fake)
+    monkeypatch.setattr(evaluation_v14, "run_v14_pipeline", fake)
     from analytics.evaluation_v14 import evaluated_scenario_config
 
     raw = _raw(WIND)

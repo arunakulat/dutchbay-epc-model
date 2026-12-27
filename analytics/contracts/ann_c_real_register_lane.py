@@ -16,6 +16,7 @@ from typing import Any, Mapping, Sequence
 
 import yaml
 
+from analytics.core.strict_validation import validate_dataclass_scalars
 from analytics.run_manifest import config_sha256
 
 LANE_CONFIG_PATH = (
@@ -49,6 +50,9 @@ class RealRegisterLaneConfig:
             "config_sha256": self.config_sha256,
             "documentation": _DOC,
         }
+
+    def __post_init__(self) -> None:
+        validate_dataclass_scalars(self)
 
 
 def _parse_stages(raw: Any) -> tuple[str, ...]:

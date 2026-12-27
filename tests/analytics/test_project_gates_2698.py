@@ -37,6 +37,7 @@ OWN_FILES = {
     "bad_missing_tax",
     "dscr_sensitivity_example",
     "edge_extreme_stress",
+    "example_fx_structured_blocks",
     "kalpitiya_lendercase_160m_fitted",
 }
 

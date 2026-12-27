@@ -125,10 +125,10 @@ def test_report_verdict_says_undefined_and_never_break_even() -> None:
 def test_capex_mc_refuses_an_undefined_equity_irr(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    import analytics.pipeline_v14_enhanced as pipeline
+    import analytics.evaluation_v14 as evaluation_v14
     from analytics.cost import mc_capex
 
-    def _fake_run(config: Any) -> Dict[str, Any]:
+    def _fake_eval(*_args: Any, **_kwargs: Any) -> Dict[str, Any]:
         return {
             "kpis": {
                 "project_irr": 0.01,
@@ -138,7 +138,7 @@ def test_capex_mc_refuses_an_undefined_equity_irr(
             }
         }
 
-    monkeypatch.setattr(pipeline, "run_v14_pipeline", _fake_run)
+    monkeypatch.setattr(evaluation_v14, "evaluate_with_overrides", _fake_eval)
     with pytest.raises(ValueError, match="equity IRR is undefined"):
         mc_capex.run_capex_mc(
             {"capex": {"usd_total": 100.0}}, n_samples=3, sigma_pct=10.0

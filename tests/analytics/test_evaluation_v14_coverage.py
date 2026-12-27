@@ -292,7 +292,9 @@ def test_evaluate_with_overrides_full_result_passthrough(
     )
 
     assert out == full
-    assert out["debt_result"]["min_dscr"] == 1.45
+    debt_res = out["debt_result"]
+    assert isinstance(debt_res, Mapping)
+    assert debt_res["min_dscr"] == 1.45
 
 
 def test_evaluate_with_overrides_raw_config_kpis_only(
@@ -480,14 +482,14 @@ def test_casper_mc_config_without_iterations_uses_default(
     assert seen["seed"] == 13  # from scenario monte_carlo.seed block
 
 
-def test_casper_malformed_mc_iterations_fall_back_and_the_governed_seed_is_used(
+def test_casper_malformed_mc_iterations_refused_and_governed_seed_is_used(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Non-numeric ``iterations`` fall back to 1000. A seed that nobody declares is the
-    governed one from ``config/mc/seeds.yaml`` (#2697)."""
+    """Non-integer ``iterations`` fail closed (#2956 FIND-B01-03). A seed that nobody
+    declares on a valid MC config is the governed one from ``config/mc/seeds.yaml`` (#2697).
+    """
     cfg = _write_toy_configs(tmp_path)
     mc_cfg = tmp_path / "mc.yaml"
-    # int("not-a-number") raises ValueError inside the extraction try-block.
     mc_cfg.write_text(
         "monte_carlo:\n  iterations: not-a-number\n",
         encoding="utf-8",
@@ -507,13 +509,21 @@ def test_casper_malformed_mc_iterations_fall_back_and_the_governed_seed_is_used(
     monkeypatch.setattr(evaluation_v14, "run_v14_pipeline", fake_run_v14_pipeline)
     monkeypatch.setattr(evaluation_v14, "run_monte_carlo_analysis", _capture_mc)
 
+    with pytest.raises(ValueError, match="monte_carlo.iterations must be an integer"):
+        evaluation_v14.evaluate_with_casper_tail_risk(
+            config_path=str(cfg),
+            monte_carlo_config_path=str(mc_cfg),
+            confidence=0.9,
+        )
+
+    mc_cfg.write_text("monte_carlo:\n  iterations: 5\n", encoding="utf-8")
     result = evaluation_v14.evaluate_with_casper_tail_risk(
         config_path=str(cfg),
         monte_carlo_config_path=str(mc_cfg),
         confidence=0.9,
     )
     assert result.monte_carlo is not None
-    assert seen["n_trials"] == 1000  # iterations extraction fell back to default
+    assert seen["n_trials"] == 5
     assert seen["seed"] == SEEDS["scenario_evaluation"]
 
 

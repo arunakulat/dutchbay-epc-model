@@ -284,7 +284,37 @@ class WaccComponents(ContractMixin):
     prudential_spread_bps: int = 0
 
     def __post_init__(self) -> None:
-        rest = 1 - self.target_debt_to_value
+        from analytics.core.strict_validation import (
+            require_finite_real,
+            require_strict_int,
+        )
+
+        for field_name in (
+            "wacc_nominal",
+            "wacc_prudential",
+            "risk_free_rate",
+            "market_risk_premium",
+            "asset_beta",
+            "target_debt_to_equity",
+            "target_debt_to_value",
+            "cost_of_debt_pretax",
+            "cost_of_debt_aftertax",
+            "equity_beta_levered",
+            "cost_of_equity",
+            "tax_rate",
+        ):
+            require_finite_real(
+                getattr(self, field_name), f"WaccComponents.{field_name}"
+            )
+        for opt_field in ("wacc_real", "target_equity_to_value", "inflation_rate"):
+            opt_val = getattr(self, opt_field)
+            if opt_val is not None:
+                require_finite_real(opt_val, f"WaccComponents.{opt_field}")
+        require_strict_int(
+            self.prudential_spread_bps, "WaccComponents.prudential_spread_bps"
+        )
+
+        rest = 1.0 - float(self.target_debt_to_value)
         if self.target_equity_to_value is None:
             object.__setattr__(self, "target_equity_to_value", rest)
         elif not math.isclose(self.target_equity_to_value, rest, abs_tol=1e-6):
@@ -300,6 +330,13 @@ class WaccResult(ContractMixin):
     prudential_rate: float
     prudential_npv: float | None = None
     meta: dict[str, Any] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        from analytics.core.strict_validation import require_finite_real
+
+        require_finite_real(self.prudential_rate, "WaccResult.prudential_rate")
+        if self.prudential_npv is not None:
+            require_finite_real(self.prudential_npv, "WaccResult.prudential_npv")
 
 
 @dataclass(frozen=True)

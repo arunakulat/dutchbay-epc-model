@@ -35,6 +35,7 @@ from analytics.contracts.ann_c_physical_preview import (
     AnnCPhysicalYearPreview,
     preview_ann_c_physical_year,
 )
+from analytics.core.strict_validation import validate_dataclass_scalars
 from wind_resource.hub_height_engineering import AssetScope, CostCategory, NativeWbsLine
 
 METHOD = "synthetic_development_cost.v1"
@@ -91,6 +92,9 @@ class DevelopmentScope:
     kind: DevelopmentKind
     coverage_ids: tuple[str, ...]
 
+    def __post_init__(self) -> None:
+        validate_dataclass_scalars(self)
+
 
 @dataclass(frozen=True)
 class DevelopmentCost:
@@ -115,6 +119,9 @@ class DevelopmentSchedule:
     fx_lkr_per_usd: Decimal
     entries: tuple[DevelopmentCost, ...]
 
+    def __post_init__(self) -> None:
+        validate_dataclass_scalars(self)
+
 
 @dataclass(frozen=True)
 class DevelopmentPlan:
@@ -125,6 +132,9 @@ class DevelopmentPlan:
     schedule_sha256: str
     expected_scope: tuple[DevelopmentScope, ...]
 
+    def __post_init__(self) -> None:
+        validate_dataclass_scalars(self)
+
 
 @dataclass(frozen=True)
 class DevelopmentInputs:
@@ -133,6 +143,9 @@ class DevelopmentInputs:
     plan: DevelopmentPlan
     schedule: DevelopmentSchedule
     source_bytes: Mapping[str, bytes]
+
+    def __post_init__(self) -> None:
+        validate_dataclass_scalars(self)
 
 
 @dataclass(frozen=True)
@@ -143,6 +156,9 @@ class DevelopmentPrepared:
     source_bytes: Mapping[str, bytes]
     source_sha256: str
 
+    def __post_init__(self) -> None:
+        validate_dataclass_scalars(self)
+
 
 @dataclass(frozen=True)
 class DevelopmentRequest:
@@ -151,6 +167,9 @@ class DevelopmentRequest:
     inputs: DevelopmentInputs
     approvals: Mapping[str, SyntheticApproval]
     coverage: CoveragePlan
+
+    def __post_init__(self) -> None:
+        validate_dataclass_scalars(self)
 
 
 @dataclass(frozen=True)
@@ -161,6 +180,9 @@ class DevelopmentReceipt:
     physical: AnnCPhysicalYearPreview
     coverage: CoverageReconciliation
     finance_eligible: bool = field(default=False, init=False)
+
+    def __post_init__(self) -> None:
+        validate_dataclass_scalars(self)
 
 
 def fixture_payload(record: DevelopmentSchedule | DevelopmentPlan) -> bytes:

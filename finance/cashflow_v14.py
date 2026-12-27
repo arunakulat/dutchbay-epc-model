@@ -2019,6 +2019,14 @@ def _register_cashflow_schema() -> None:
     """
     # Imported inside the registration so the engine keeps no module-level dependency
     # on the period-grid modules, which import nothing from the engine in return.
+    from analytics.core.strict_validation import is_finite_real
+    from finance.cashflow_v14_params import OPEX_USD_PER_YEAR_PATHS, TARIFF_SCHEMA_PATHS
+    from finance.cashflow_v14_tax import CORPORATE_TAX_RATE_PATHS
+    from finance.cashflow_v14_utils import (
+        CAPACITY_FACTOR_PATHS,
+        CAPACITY_MW_PATHS,
+        as_path_tuples,
+    )
     from finance.event_calendar_v14 import EVENT_CALENDAR_KEY
     from finance.period_grid_v14 import CASHFLOW_RESOLUTION_KEY
     from finance.subannual_rows_v14 import WITHIN_YEAR_PROFILE_KEY
@@ -2038,30 +2046,16 @@ def _register_cashflow_schema() -> None:
         RequiredFieldSpec(
             module="cashflow",
             name="capacity_mw",
-            paths=(
-                ("project", "capacity_mw"),
-                ("project", "capacity"),
-                ("parameters", "capacity_mw"),
-                ("parameters", "capacity"),
-            ),
+            paths=as_path_tuples(CAPACITY_MW_PATHS),
             required=True,
             severity="error",
             description="Net installed capacity in MW.",
-            validator=lambda v: isinstance(v, (int, float))
-            and v is not None
-            and float(v) > 0.0,
+            validator=lambda v: is_finite_real(v) and float(v) > 0.0,
         ),
         RequiredFieldSpec(
             module="cashflow",
             name="capacity_factor",
-            paths=(
-                ("project", "capacity_factor_pct"),
-                ("project", "capacity_factor"),
-                ("parameters", "capacity_factor_pct"),
-                ("parameters", "capacity_factor"),
-                ("capacity_factor_pct",),
-                ("capacity_factor",),
-            ),
+            paths=as_path_tuples(CAPACITY_FACTOR_PATHS),
             required=True,
             severity="error",
             description="Net capacity factor (percent or decimal); 0 for a "
@@ -2069,68 +2063,34 @@ def _register_cashflow_schema() -> None:
             # BESS-5 (#486): allow 0.0 — a standalone-BESS scenario has no generation
             # capacity factor (its revenue is the capacity charge), so a literal 0 is
             # valid rather than the former 0.0001 placeholder. Still reject negatives.
-            validator=lambda v: isinstance(v, (int, float))
-            and v is not None
-            and 0.0 <= float(v) <= 100.0,
+            validator=lambda v: is_finite_real(v) and 0.0 <= float(v) <= 100.0,
         ),
         RequiredFieldSpec(
             module="cashflow",
             name="tariff_lkr_per_kwh",
-            paths=(
-                ("tariff", "lkr_per_kwh"),
-                ("tariff", "lkr_kwh"),
-                ("tariff", "tariff_lkr_per_kwh"),
-                ("revenue", "tariff_lkr_per_kwh"),
-                ("parameters", "tariff_lkr_per_kwh"),
-                ("parameters", "tariff_lkr"),
-                ("tariff_lkr_per_kwh",),
-                ("tariff_lkr",),
-                ("tariff",),
-            ),
+            paths=TARIFF_SCHEMA_PATHS,
             required=True,
             severity="error",
-            description="Front-of-meter tariff in LKR per kWh.",
-            validator=lambda v: isinstance(v, (int, float))
-            and v is not None
-            and float(v) >= 0.0,
+            description="Front-of-meter tariff in LKR per kWh (or USD/MWh, USD/kWh).",
+            validator=lambda v: is_finite_real(v) and float(v) >= 0.0,
         ),
         RequiredFieldSpec(
             module="cashflow",
             name="opex_usd_per_year",
-            paths=(
-                ("opex", "usd_per_year"),
-                ("opex", "usd_annual"),
-                ("opex", "annual_opex_usd"),
-                ("costs", "opex_usd_per_year"),
-                ("parameters", "opex_usd_per_year"),
-                ("opex_usd_per_year",),
-            ),
+            paths=as_path_tuples(OPEX_USD_PER_YEAR_PATHS),
             required=True,
             severity="error",
             description="Steady-state operating expenditure in USD per year.",
-            validator=lambda v: isinstance(v, (int, float))
-            and v is not None
-            and float(v) >= 0.0,
+            validator=lambda v: is_finite_real(v) and float(v) >= 0.0,
         ),
         RequiredFieldSpec(
             module="cashflow",
             name="corporate_tax_rate",
-            paths=(
-                ("tax", "corporate_tax_rate_pct"),
-                ("tax", "corporate_tax_rate"),
-                ("project", "corporate_tax_rate_pct"),
-                ("project", "corporate_tax_rate"),
-                ("parameters", "corporate_tax_rate_pct"),
-                ("parameters", "corporate_tax_rate"),
-                ("corporate_tax_rate_pct",),
-                ("corporate_tax_rate",),
-            ),
+            paths=CORPORATE_TAX_RATE_PATHS,
             required=True,
             severity="error",
             description="Headline corporate income tax rate for the project company.",
-            validator=lambda v: isinstance(v, (int, float))
-            and v is not None
-            and 0.0 <= float(v) <= 100.0,
+            validator=lambda v: is_finite_real(v) and 0.0 <= float(v) <= 100.0,
         ),
         RequiredFieldSpec(
             module="cashflow",
@@ -2142,9 +2102,7 @@ def _register_cashflow_schema() -> None:
                 "FX base rate in LKR per USD (fx.start_lkr_per_usd). "
                 "Ensures structured FX config instead of scalar fallbacks."
             ),
-            validator=lambda v: isinstance(v, (int, float))
-            and v is not None
-            and float(v) > 0.0,
+            validator=lambda v: is_finite_real(v) and float(v) > 0.0,
         ),
         # F-03 (#1394): the two A3 period fields. Declared here so the v14 field-spec
         # surface LISTS them -- `build_schema_dataframe` and anyone reading the schema

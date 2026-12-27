@@ -20,6 +20,7 @@ from analytics.contracts_v14 import (
     SensitivitySuite,
     TechnologyBreakdown,
 )
+from analytics.core.strict_validation import is_boolean_scalar, is_finite_real
 from analytics.equity_irr_caveat import equity_irr_caveat_from_summary
 
 # Shared, dependency-light covenant-floor resolver (#639): the same 4-path config
@@ -27,6 +28,7 @@ from analytics.equity_irr_caveat import equity_irr_caveat_from_summary
 # analytics.mc.covenant (stdlib-only; analytics.mc.__init__ is lazy) precisely so
 # this contracts-facing module can reuse it WITHOUT importing the heavy MC engine.
 from analytics.mc.covenant import stated_min_dscr_covenant
+from analytics.run_identity import HOLD_UNION
 
 logger = logging.getLogger(__name__)
 
@@ -100,6 +102,7 @@ def build_casper_payload(
             str(k): float(v)
             for k, v in raw_kpis.items()
             if isinstance(v, (int, float)) and not isinstance(v, bool)
+            if not is_boolean_scalar(v) and math.isfinite(float(v))
         }
 
     # Normalise metadata into a mutable dict so we can safely read/augment it.
@@ -143,6 +146,20 @@ def _scenario_summary_to_dict(
     if isinstance(s, str):
         return {"scenario_name": s}
 
+    raw_holds = getattr(s, "hold_union", HOLD_UNION)
+    holds_tuple = tuple(raw_holds) if raw_holds is not None else HOLD_UNION
+    if holds_tuple != HOLD_UNION:
+        raise ValueError(
+            f"ScenarioResult.hold_union must equal active HOLD_UNION {HOLD_UNION!r}; "
+            f"got {raw_holds!r}"
+        )
+    raw_report_go = getattr(s, "report_go", False)
+    if raw_report_go is not False:
+        raise ValueError(
+            f"ScenarioResult.report_go must remain False under active HOLDs {HOLD_UNION!r}; "
+            f"got {raw_report_go!r}"
+        )
+
     data: dict[str, Any] = {
         "scenario_name": s.scenario_name,
         "config_path": s.config_path,
@@ -152,6 +169,8 @@ def _scenario_summary_to_dict(
         "wacc_is_real": getattr(s, "wacc_is_real", None),
         "min_dscr": s.min_dscr,
         "max_debt_usd": s.max_debt_usd,
+        "hold_union": list(holds_tuple),
+        "report_go": False,
     }
 
     # WACC summary (if available)
@@ -559,6 +578,25 @@ def _tail_risk_from_metadata(metadata: Mapping[str, Any]) -> dict[str, Any] | No
     return out or None
 
 
+def _sanitize_json_tree(value: Any) -> Any:
+    """Recursively normalize NumPy scalars and non-finite floats for strict JSON (allow_nan=False)."""
+    if value is None or isinstance(value, str):
+        return value
+    if is_boolean_scalar(value):
+        return bool(value)
+    if isinstance(value, int):
+        return int(value)
+    if isinstance(value, float):
+        return float(value) if math.isfinite(value) else None
+    if type(value).__module__.startswith("numpy") and hasattr(value, "item"):
+        return _sanitize_json_tree(value.item())
+    if isinstance(value, Mapping):
+        return {str(k): _sanitize_json_tree(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_sanitize_json_tree(v) for v in value]
+    return value
+
+
 def _casper_to_dict(casper: CasperResult) -> dict[str, Any]:
     """
     Flatten CasperResult into the canonical CASPER payload shape.
@@ -567,11 +605,14 @@ def _casper_to_dict(casper: CasperResult) -> dict[str, Any]:
     outside world. Any future changes should be treated as contract
     changes and guarded by tests + docs.
     """
-    metadata = dict(casper.metadata)
-    return {
+    metadata = _sanitize_json_tree(dict(casper.metadata))
+    sanitized_baseline_kpis: dict[str, float] = {
+        str(k): float(v) for k, v in casper.baseline_kpis.items() if is_finite_real(v)
+    }
+    raw_payload: dict[str, Any] = {
         "contract_version": CASPER_CONTRACT_VERSION,
         "scenario": _scenario_summary_to_dict(casper.scenario, casper.monte_carlo),
-        "baseline_kpis": dict(casper.baseline_kpis),
+        "baseline_kpis": sanitized_baseline_kpis,
         # Singular key to match the CASPER v1 contract docs
         "sensitivity": _sensitivity_to_dict(casper.sensitivities),
         "monte_carlo": _monte_carlo_to_dict(casper.monte_carlo),
@@ -593,6 +634,9 @@ def _casper_to_dict(casper: CasperResult) -> dict[str, Any]:
         "tail_risk": _tail_risk_from_metadata(metadata),
         "metadata": metadata,
     }
+    sanitized_payload: dict[str, Any] = _sanitize_json_tree(raw_payload)
+    sanitized_payload["baseline_kpis"] = sanitized_baseline_kpis
+    return sanitized_payload
 
 
 __all__ = [

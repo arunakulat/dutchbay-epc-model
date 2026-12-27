@@ -20,6 +20,7 @@ from analytics.contracts.ann_c_cost import (
     line_sha256,
     validate_ann_c_register,
 )
+from analytics.core.strict_validation import validate_dataclass_scalars
 
 
 @dataclass(frozen=True)
@@ -28,6 +29,9 @@ class IdcPeriod:
 
     year: int
     line_ids: tuple[str, ...]
+
+    def __post_init__(self) -> None:
+        validate_dataclass_scalars(self)
 
 
 @dataclass(frozen=True)
@@ -39,6 +43,9 @@ class FundingScope:
     nonfee_capex_ids: tuple[str, ...]
     fee_ids: tuple[str, ...]
     idc_periods: tuple[IdcPeriod, ...]
+
+    def __post_init__(self) -> None:
+        validate_dataclass_scalars(self)
 
 
 @dataclass(frozen=True)
@@ -59,6 +66,9 @@ class FundingPreview:
     equity_cents: int
     uses_cents: int
     finance_eligible: bool = field(default=False, init=False)
+
+    def __post_init__(self) -> None:
+        validate_dataclass_scalars(self)
 
 
 def _label(value: object) -> bool:

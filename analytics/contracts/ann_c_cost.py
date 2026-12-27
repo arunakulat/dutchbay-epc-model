@@ -16,6 +16,7 @@ from enum import Enum
 from fractions import Fraction
 from typing import Mapping
 
+from analytics.core.strict_validation import validate_dataclass_scalars
 from wind_resource.hub_height_engineering import (
     AssetScope,
     CostCategory,
@@ -107,6 +108,9 @@ class EvidenceRef:
     source_date: date | None
     locator: str | None
 
+    def __post_init__(self) -> None:
+        validate_dataclass_scalars(self)
+
 
 @dataclass(frozen=True)
 class CoverageKey:
@@ -115,6 +119,9 @@ class CoverageKey:
     physical_asset_id: str
     event_year: int
     coverage_id: str
+
+    def __post_init__(self) -> None:
+        validate_dataclass_scalars(self)
 
 
 @dataclass(frozen=True)
@@ -160,6 +167,9 @@ class SyntheticApproval:
     source_sha256: str
     purpose: str = SYNTHETIC_ONLY
 
+    def __post_init__(self) -> None:
+        validate_dataclass_scalars(self)
+
 
 @dataclass(frozen=True)
 class AnnCCostRegister:
@@ -168,6 +178,9 @@ class AnnCCostRegister:
     schema_version: str
     expected_coverage: tuple[CoverageKey, ...]
     lines: tuple[AnnCCostLine, ...]
+
+    def __post_init__(self) -> None:
+        validate_dataclass_scalars(self)
 
 
 @dataclass(frozen=True)
@@ -181,6 +194,9 @@ class SyntheticNativeProjection:
     line_sha256: str
     native_wbs: NativeWbsLine
 
+    def __post_init__(self) -> None:
+        validate_dataclass_scalars(self)
+
 
 @dataclass(frozen=True)
 class AnnCValidation:
@@ -191,6 +207,9 @@ class AnnCValidation:
     synthetic_count: int
     synthetic_native_wbs: tuple[SyntheticNativeProjection, ...]
     finance_eligible: bool = field(default=False, init=False)
+
+    def __post_init__(self) -> None:
+        validate_dataclass_scalars(self)
 
 
 def _text(value: object, name: str) -> None:
