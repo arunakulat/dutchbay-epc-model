@@ -225,22 +225,6 @@
     }
    }
   },
-  "conf/jurisdiction_packs/lk/1.0.0.yaml": {
-   "removed_by": "#2698 item 21: national rules that cite one scenario",
-   "ties": {
-    "site-path": {
-     "scenarios/dutchbay_lendercase_2025Q4.yaml": 13
-    }
-   }
-  },
-  "conf/jurisdiction_packs/lk/1.1.0.yaml": {
-   "removed_by": "#2698 item 21: national rules that cite one scenario",
-   "ties": {
-    "site-path": {
-     "scenarios/dutchbay_lendercase_2025Q4.yaml": 13
-    }
-   }
-  },
   "conf/met_mast_617725_transfer.yaml": {
    "removed_by": "#2698 fix 3 and item 12",
    "ties": {
@@ -440,14 +424,6 @@
     }
    }
   },
-  "examples/monte_carlo_lender_pack_example.py": {
-   "removed_by": "#2698 item 21",
-   "ties": {
-    "site-path": {
-     "scenarios/dutchbay_lendercase_2025Q4.yaml": 3
-    }
-   }
-  },
   "feasibility_reproduce/cache/era5_arco_result.json": {
    "removed_by": "#2698 item 19",
    "ties": {
@@ -643,19 +619,6 @@
     }
    }
   },
-  "monte_carlo/dutchbay_all_scenarios_mc_2025Q4.yaml": {
-   "removed_by": "#2698 item 21",
-   "ties": {
-    "scenario-name": {
-     "dutchbay_lendercase_2025Q4": 1,
-     "dutchbay_optimistic_2025Q4": 1,
-     "dutchbay_pessimistic_2025Q4": 1
-    },
-    "site-file": {
-     "dutchbay_all_scenarios_mc_2025Q4.yaml": 1
-    }
-   }
-  },
   "monte_carlo/dutchbay_lendercase_2025Q4.yaml": {
    "removed_by": "#2698 item 21",
    "ties": {
@@ -664,39 +627,6 @@
     },
     "site-file": {
      "dutchbay_lendercase_2025Q4.yaml": 1
-    }
-   }
-  },
-  "monte_carlo/dutchbay_lendercase_mc_2025Q4.yaml": {
-   "removed_by": "#2698 item 21",
-   "ties": {
-    "scenario-name": {
-     "dutchbay_lendercase_2025Q4": 1
-    },
-    "site-file": {
-     "dutchbay_lendercase_mc_2025Q4.yaml": 1
-    }
-   }
-  },
-  "monte_carlo/dutchbay_optimistic_mc_2025Q4.yaml": {
-   "removed_by": "#2698 item 21",
-   "ties": {
-    "scenario-name": {
-     "dutchbay_optimistic_2025Q4": 1
-    },
-    "site-file": {
-     "dutchbay_optimistic_mc_2025Q4.yaml": 1
-    }
-   }
-  },
-  "monte_carlo/dutchbay_pessimistic_mc_2025Q4.yaml": {
-   "removed_by": "#2698 item 21",
-   "ties": {
-    "scenario-name": {
-     "dutchbay_pessimistic_2025Q4": 1
-    },
-    "site-file": {
-     "dutchbay_pessimistic_mc_2025Q4.yaml": 1
     }
    }
   },
@@ -745,17 +675,6 @@
    "ties": {
     "site-file": {
      "dutchbay_thread_migration_package.txt": 1
-    }
-   }
-  },
-  "scripts/github/create_sprint10_issues.sh": {
-   "removed_by": "#2698 item 21",
-   "ties": {
-    "site-name": {
-     "dutch bay": 3
-    },
-    "site-path": {
-     "dutchbay_lendercase_2025Q4.yaml": 1
     }
    }
   },

@@ -502,22 +502,16 @@ def test_b04a_08_pareto_rejects_nan_and_validates_grid_and_which() -> None:
 
 
 # ---------------------------------------------------------------------------
-# FIND-B04A-09: all 6 monte_carlo/*.yaml files conform to MonteCarloEngine
+# FIND-B04A-09: all monte_carlo/*.yaml files conform to MonteCarloEngine
 # ---------------------------------------------------------------------------
-@pytest.mark.parametrize(
-    "yaml_name",
-    [
-        "default.yaml",
-        "dutchbay_lendercase_2025Q4.yaml",
-        "dutchbay_lendercase_mc_2025Q4.yaml",
-        "dutchbay_optimistic_mc_2025Q4.yaml",
-        "dutchbay_pessimistic_mc_2025Q4.yaml",
-        "dutchbay_all_scenarios_mc_2025Q4.yaml",
-    ],
-)
+_MC_YAML_NAMES = sorted(p.name for p in (REPO_ROOT / "monte_carlo").glob("*.yaml"))
+
+
+@pytest.mark.parametrize("yaml_name", _MC_YAML_NAMES)
 def test_b04a_09_all_monte_carlo_yamls_load_into_canonical_engine(
     yaml_name: str,
 ) -> None:
+    assert "default.yaml" in _MC_YAML_NAMES
     raw = yaml.safe_load((REPO_ROOT / "monte_carlo" / yaml_name).read_text("utf-8"))
     engine = MonteCarloEngine(raw)
     assert len(engine._param_names) >= 2
