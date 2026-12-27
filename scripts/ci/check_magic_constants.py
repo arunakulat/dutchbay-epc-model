@@ -61,6 +61,7 @@ import ast
 import io
 import json
 import math
+import os
 import re
 import subprocess
 import sys
@@ -455,17 +456,17 @@ def _is_excluded_source_parts(parts: tuple[str, ...]) -> bool:
 def iter_sources(root: Path = ROOT) -> Iterator[Path]:
     if (root / ".git").exists():
         listed = subprocess.run(
-            ["git", "ls-files", "-z"],
+            ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
             cwd=root,
             capture_output=True,
             check=False,
         )
         if listed.returncode == 0:
-            candidates: list[Path] = []
+            candidates: set[Path] = set()
             for raw in listed.stdout.split(b"\0"):
                 if not raw:
                     continue
-                rel = raw.decode("utf-8")
+                rel = os.fsdecode(raw)
                 if not rel.endswith(".py"):
                     continue
                 parts = Path(rel).parts
@@ -474,7 +475,7 @@ def iter_sources(root: Path = ROOT) -> Iterator[Path]:
                 ) and not _is_excluded_source_parts(parts):
                     path = root / rel
                     if not path.is_symlink() and path.is_file():
-                        candidates.append(path)
+                        candidates.add(path)
             yield from sorted(candidates)
             return
 
