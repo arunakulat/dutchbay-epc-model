@@ -343,11 +343,14 @@ def _resolve_wake_loss(
     """
     losses = resource.get("losses", {}) or {}
     wake_cfg = resource.get("wake", {}) or {}
-    live = (
-        bool(wake_cfg.get("model_live", False))
-        if isinstance(wake_cfg, Mapping)
-        else False
+    raw_live = (
+        wake_cfg.get("model_live", False) if isinstance(wake_cfg, Mapping) else False
     )
+    if not isinstance(raw_live, bool):
+        raise ValueError(
+            f"resource.wake.model_live must be a boolean; got {raw_live!r}"
+        )
+    live = raw_live
 
     if not live:
         frozen = losses.get("wake_loss_pct")
@@ -451,7 +454,12 @@ def _resolve_live_wind_rose_freq(
         all-NaN series) rather than degrading to an omnidirectional rose, which would be
         LESS faithful than the frozen offline value.
     """
-    use_derived = bool(wake_cfg.get("use_derived_rose", False))
+    raw_use_derived = wake_cfg.get("use_derived_rose", False)
+    if not isinstance(raw_use_derived, bool):
+        raise ValueError(
+            f"resource.wake.use_derived_rose must be a boolean; got {raw_use_derived!r}"
+        )
+    use_derived = raw_use_derived
 
     if not use_derived:
         # DEFAULT-OFF: explicit config frequency, consumed unchanged (byte-identical).
@@ -483,7 +491,18 @@ def _resolve_live_wind_rose_freq(
         )
 
     raw_sectors = wake_cfg.get("wind_rose_sectors")
-    n_sectors = default_wind_rose_sectors() if raw_sectors is None else int(raw_sectors)
+    if raw_sectors is None:
+        n_sectors = default_wind_rose_sectors()
+    elif (
+        isinstance(raw_sectors, bool)
+        or not isinstance(raw_sectors, int)
+        or raw_sectors < 1
+    ):
+        raise ValueError(
+            f"resource.wake.wind_rose_sectors must be an integer >= 1; got {raw_sectors!r}"
+        )
+    else:
+        n_sectors = raw_sectors
     rose = build_wind_rose(
         [float(v) for v in directions],
         n_sectors=n_sectors,
@@ -547,25 +566,55 @@ def _resolve_wind_rose(resource: Mapping[str, Any]) -> Optional[Dict[str, Any]]:
     directions = rose_cfg.get("direction_deg")
     if directions is not None:
         raw_sectors = rose_cfg.get("n_sectors")
-        n_sectors = (
-            default_wind_rose_sectors() if raw_sectors is None else int(raw_sectors)
-        )
+        if raw_sectors is None:
+            n_sectors = default_wind_rose_sectors()
+        elif (
+            isinstance(raw_sectors, bool)
+            or not isinstance(raw_sectors, int)
+            or raw_sectors < 1
+        ):
+            raise ValueError(
+                f"resource.wind_rose.n_sectors must be an integer >= 1; got {raw_sectors!r}"
+            )
+        else:
+            n_sectors = raw_sectors
         return build_wind_rose([float(v) for v in directions], n_sectors=n_sectors)
 
     sector_deg = rose_cfg.get("sector_deg")
     frequency = rose_cfg.get("frequency")
     if sector_deg is not None and frequency is not None:
-        sectors = [float(v) for v in sector_deg]
-        freqs = [float(v) for v in frequency]
-        if len(sectors) != len(freqs):
+        sectors: list[float] = []
+        for v in sector_deg:
+            if (
+                isinstance(v, bool)
+                or not isinstance(v, (int, float))
+                or not isfinite(float(v))
+            ):
+                raise ValueError(
+                    f"resource.wind_rose.sector_deg entries must be finite numbers; got {v!r}"
+                )
+            sectors.append(float(v))
+        freqs: list[float] = []
+        for v in frequency:
+            if (
+                isinstance(v, bool)
+                or not isinstance(v, (int, float))
+                or not isfinite(float(v))
+                or float(v) < 0.0
+            ):
+                raise ValueError(
+                    f"resource.wind_rose.frequency entries must be finite >= 0; got {v!r}"
+                )
+            freqs.append(float(v))
+        if len(sectors) != len(freqs) or len(sectors) == 0:
             raise ValueError(
-                "resource.wind_rose.sector_deg and frequency must be the same length "
+                "resource.wind_rose.sector_deg and frequency must be non-empty and the same length "
                 f"(got {len(sectors)} and {len(freqs)})."
             )
-        total = sum(freqs)
-        if total <= 0.0:
+        total = fsum(freqs)
+        if not isfinite(total) or total <= 0.0:
             raise ValueError(
-                "resource.wind_rose.frequency must sum to a positive value."
+                "resource.wind_rose.frequency must sum to a positive finite value."
             )
         return {
             "n_sectors": len(sectors),

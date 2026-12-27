@@ -35,6 +35,7 @@ That mean is the effective flat soiling percent.
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from typing import Any, Mapping, Optional
 
@@ -55,6 +56,21 @@ _CONFIG_KEYS: frozenset[str] = frozenset(
 )
 
 
+def _require_finite_non_bool(value: Any, name: str) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(f"{name} must be a finite numeric value; got {value!r}")
+    out = float(value)
+    if not math.isfinite(out):
+        raise ValueError(f"{name} must be finite; got {value!r}")
+    return out
+
+
+def _require_strict_positive_int(value: Any, name: str) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+        raise ValueError(f"{name} must be an integer >= 1; got {value!r}")
+    return int(value)
+
+
 @dataclass(frozen=True)
 class SoilingProfile:
     """A time-varying soiling accumulation + wash-cadence profile.
@@ -73,25 +89,29 @@ class SoilingProfile:
     saturation_cap_pct: Optional[float] = None
 
     def __post_init__(self) -> None:
-        if self.accumulation_rate_pct_per_day < 0.0:
+        rate = _require_finite_non_bool(
+            self.accumulation_rate_pct_per_day, "accumulation_rate_pct_per_day"
+        )
+        if rate < 0.0:
             raise ValueError(
                 "accumulation_rate_pct_per_day must be >= 0; got "
                 f"{self.accumulation_rate_pct_per_day}"
             )
-        if self.wash_interval_days < 1:
+        _require_strict_positive_int(self.wash_interval_days, "wash_interval_days")
+        floor = _require_finite_non_bool(self.clean_floor_pct, "clean_floor_pct")
+        if floor < 0.0 or floor >= 100.0:
             raise ValueError(
-                f"wash_interval_days must be >= 1; got {self.wash_interval_days}"
-            )
-        if self.clean_floor_pct < 0.0:
-            raise ValueError(
-                f"clean_floor_pct must be >= 0; got {self.clean_floor_pct}"
+                f"clean_floor_pct must lie in [0, 100); got {self.clean_floor_pct}"
             )
         if self.saturation_cap_pct is not None:
-            if self.saturation_cap_pct < 0.0:
+            cap = _require_finite_non_bool(
+                self.saturation_cap_pct, "saturation_cap_pct"
+            )
+            if cap < 0.0 or cap >= 100.0:
                 raise ValueError(
-                    f"saturation_cap_pct must be >= 0; got {self.saturation_cap_pct}"
+                    f"saturation_cap_pct must lie in [0, 100); got {self.saturation_cap_pct}"
                 )
-            if self.saturation_cap_pct < self.clean_floor_pct:
+            if cap < floor:
                 raise ValueError(
                     "saturation_cap_pct must be >= clean_floor_pct; got "
                     f"{self.saturation_cap_pct} < {self.clean_floor_pct}"
@@ -112,7 +132,12 @@ class SoilingProfile:
             if self.saturation_cap_pct is not None:
                 loss = min(loss, self.saturation_cap_pct)
             total += loss
-        return total / float(self.wash_interval_days)
+        mean_loss = total / float(self.wash_interval_days)
+        if mean_loss >= 100.0:
+            raise ValueError(
+                f"effective soiling loss must be < 100%; got {mean_loss:.4f}%"
+            )
+        return mean_loss
 
 
 def compute_soiling_profile_effective_pct(profile: SoilingProfile) -> float:
@@ -163,12 +188,20 @@ def soiling_profile_from_config(
                 f"resource.solar.soiling_profile is missing required field: {required!r}"
             )
     kwargs: dict[str, Any] = {
-        "accumulation_rate_pct_per_day": float(block["accumulation_rate_pct_per_day"]),
-        "wash_interval_days": int(block["wash_interval_days"]),
+        "accumulation_rate_pct_per_day": _require_finite_non_bool(
+            block["accumulation_rate_pct_per_day"], "accumulation_rate_pct_per_day"
+        ),
+        "wash_interval_days": _require_strict_positive_int(
+            block["wash_interval_days"], "wash_interval_days"
+        ),
     }
     if "clean_floor_pct" in block:
-        kwargs["clean_floor_pct"] = float(block["clean_floor_pct"])
+        kwargs["clean_floor_pct"] = _require_finite_non_bool(
+            block["clean_floor_pct"], "clean_floor_pct"
+        )
     if "saturation_cap_pct" in block:
         cap = block["saturation_cap_pct"]
-        kwargs["saturation_cap_pct"] = None if cap is None else float(cap)
+        kwargs["saturation_cap_pct"] = (
+            None if cap is None else _require_finite_non_bool(cap, "saturation_cap_pct")
+        )
     return SoilingProfile(**kwargs)

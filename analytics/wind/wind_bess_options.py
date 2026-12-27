@@ -29,6 +29,8 @@ from analytics.storage_headline import strip_headline_option
 from analytics.wind.commercial_bess_lp import (
     CommercialBessLpResult,
     CommercialBessLpSpec,
+    _require_finite_scalar,
+    _to_1d_array,
     solve_commercial_bess_lp,
 )
 
@@ -226,13 +228,16 @@ def bess_component(
     """
     if len(priority) != 2 or len(other) != 2:
         raise ValueError("tariff components must be (non-escalable, escalable) pairs")
-    if not 0.0 < pucsl_rte <= 1.0:
-        raise ValueError(f"PUCSL round-trip efficiency {pucsl_rte} is outside (0, 1]")
-    if min(*priority, *other) < 0:
-        raise ValueError("tariff components must be non-negative")
+    rte = _require_finite_scalar(
+        pucsl_rte, "pucsl_rte", min_value=0.0, max_value=1.0, strict_min=True
+    )
+    p0 = _require_finite_scalar(priority[0], "priority[0]", min_value=0.0)
+    p1 = _require_finite_scalar(priority[1], "priority[1]", min_value=0.0)
+    o0 = _require_finite_scalar(other[0], "other[0]", min_value=0.0)
+    o1 = _require_finite_scalar(other[1], "other[1]", min_value=0.0)
     return (
-        float(priority[0]) - float(other[0]) / pucsl_rte,
-        float(priority[1]) - float(other[1]) / pucsl_rte,
+        p0 - o0 / rte,
+        p1 - o1 / rte,
     )
 
 
@@ -427,16 +432,52 @@ def dispatch(
     revenue never draws below: the energy held for black start or down-ramp firming. It is
     charged first, like any other energy, and never released in this dispatch.
     """
-    p = np.asarray(power_mw, dtype=np.float64)
-    e = np.asarray(energy_mwh, dtype=np.float64)
-    if p.ndim != 1 or p.shape != e.shape or (p < 0).any() or (e < 0).any():
-        raise ValueError("power and energy must be equal-length non-negative arrays")
-    rte = np.broadcast_to(np.asarray(round_trip_efficiency, dtype=np.float64), p.shape)
-    if (rte <= 0.0).any() or (rte > 1.0).any():
-        raise ValueError("round-trip efficiency must be in (0, 1]")
-    floor = np.broadcast_to(np.asarray(reserve_mwh, dtype=np.float64), p.shape)
-    if (floor < 0.0).any() or (floor > e).any():
+    wind_arr = _to_1d_array(
+        wind_mw, "wind_mw", expected_len=len(stamps_utc), non_negative=True
+    )
+    p = _to_1d_array(power_mw, "power_mw", non_negative=True)
+    e = _to_1d_array(energy_mwh, "energy_mwh", expected_len=p.size, non_negative=True)
+    if isinstance(round_trip_efficiency, (int, float, np.number, bool)) or (
+        isinstance(round_trip_efficiency, np.ndarray)
+        and round_trip_efficiency.ndim == 0
+    ):
+        rte_val = _require_finite_scalar(
+            (
+                round_trip_efficiency.item()
+                if isinstance(round_trip_efficiency, np.ndarray)
+                else round_trip_efficiency
+            ),
+            "round_trip_efficiency",
+            min_value=0.0,
+            max_value=1.0,
+            strict_min=True,
+        )
+        rte = np.broadcast_to(np.asarray(rte_val, dtype=np.float64), p.shape)
+    else:
+        rte = _to_1d_array(
+            round_trip_efficiency, "round_trip_efficiency", expected_len=p.size
+        )
+        if (rte <= 0.0).any() or (rte > 1.0).any():
+            raise ValueError("round-trip efficiency must be in (0, 1]")
+    if isinstance(reserve_mwh, (int, float, np.number, bool)) or (
+        isinstance(reserve_mwh, np.ndarray) and reserve_mwh.ndim == 0
+    ):
+        floor_val = _require_finite_scalar(
+            reserve_mwh.item() if isinstance(reserve_mwh, np.ndarray) else reserve_mwh,
+            "reserve_mwh",
+            min_value=0.0,
+        )
+        floor = np.broadcast_to(np.asarray(floor_val, dtype=np.float64), p.shape)
+    else:
+        floor = _to_1d_array(
+            reserve_mwh, "reserve_mwh", expected_len=p.size, non_negative=True
+        )
+    if (floor > e).any():
         raise ValueError("the reserve must be in [0, energy]")
+    if export_cap_mw is not None:
+        cap = _require_finite_scalar(export_cap_mw, "export_cap_mw", min_value=0.0)
+    else:
+        cap = math.inf
     hours = np.array([int(s[8:10]) for s in stamps_utc])
     years = np.array([int(s[:4]) for s in stamps_utc])
     window = np.isin(hours, np.asarray(window_utc_hours))
@@ -444,9 +485,8 @@ def dispatch(
     d = {y: np.zeros_like(p) for y in uniq}
     c = {y: np.zeros_like(p) for y in uniq}
     soc = np.zeros_like(p)
-    cap = math.inf if export_cap_mw is None else float(export_cap_mw)
-    for i in range(len(wind_mw)):
-        w = float(wind_mw[i])
+    for i in range(len(wind_arr)):
+        w = float(wind_arr[i])
         if window[i]:
             out = np.minimum(
                 np.minimum(p, max(cap - w, 0.0)), np.maximum(soc - floor, 0.0)

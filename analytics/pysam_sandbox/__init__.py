@@ -27,13 +27,26 @@ from __future__ import annotations
 import importlib.util
 from typing import List
 
-# Check PySAM availability using importlib (ruff-compliant)
-PYSAM_AVAILABLE = importlib.util.find_spec("PySAM.Windpower") is not None
+from analytics.run_identity import F5_NON_RELIANCE_NOTICE, HOLD_UNION
+
+
+def _check_pysam_available() -> bool:
+    """Safely probe optional NREL-PySAM availability without raising on import."""
+    try:
+        if importlib.util.find_spec("PySAM") is None:
+            return False
+        return importlib.util.find_spec("PySAM.Windpower") is not None
+    except ModuleNotFoundError:
+        return False
+
+
+# Check PySAM availability using importlib (ruff-compliant, CASPER import-safe)
+PYSAM_AVAILABLE: bool = _check_pysam_available()
 
 
 def _not_installed(*args: object, **kwargs: object) -> None:
-    """Raise error if PySAM not installed."""
-    raise RuntimeError(
+    """Raise actionable ImportError if PySAM is not installed."""
+    raise ImportError(
         "PySAM not installed. Install with: pip install NREL-PySAM==5.1.0"
     )
 
@@ -48,6 +61,12 @@ class PySAMRunner:
     type safety and ruff compliance.
     """
 
+    bankable: bool = False
+    lender_reliance_granted: bool = False
+    screening_only: bool = True
+    hold_union: tuple[str, ...] = HOLD_UNION
+    non_reliance_notice: str = F5_NON_RELIANCE_NOTICE
+
     def __init__(self, resource_file: str, capacity_mw: float) -> None:
         """Initialize PySAM runner.
 
@@ -60,7 +79,7 @@ class PySAMRunner:
 
         Raises
         ------
-        RuntimeError
+        ImportError
             If PySAM not installed
         """
         if not PYSAM_AVAILABLE:
@@ -70,6 +89,11 @@ class PySAMRunner:
         from analytics.pysam_sandbox.pysam_runner import PySAMRunner as _RealRunner
 
         self._runner = _RealRunner(resource_file, capacity_mw)
+        self.bankable = False
+        self.lender_reliance_granted = False
+        self.screening_only = True
+        self.hold_union = HOLD_UNION
+        self.non_reliance_notice = F5_NON_RELIANCE_NOTICE
 
     def get_annual_profile(
         self, degradation_rate: float, project_life_years: int
@@ -90,8 +114,10 @@ class PySAMRunner:
 
         Raises
         ------
+        ImportError
+            If PySAM not installed
         RuntimeError
-            If PySAM not installed or execution fails
+            If PySAM execution fails
         """
         if not PYSAM_AVAILABLE:
             _not_installed()
@@ -100,4 +126,9 @@ class PySAMRunner:
         return self._runner.get_annual_profile(degradation_rate, project_life_years)
 
 
-__all__ = ["PySAMRunner", "PYSAM_AVAILABLE"]
+__all__ = [
+    "F5_NON_RELIANCE_NOTICE",
+    "HOLD_UNION",
+    "PYSAM_AVAILABLE",
+    "PySAMRunner",
+]

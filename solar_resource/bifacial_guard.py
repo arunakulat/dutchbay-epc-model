@@ -30,6 +30,7 @@ the illustrative report for a disclosed side-by-side instead.
 
 from __future__ import annotations
 
+import math
 from typing import Any, Mapping, Optional
 
 __all__ = [
@@ -72,15 +73,26 @@ def _is_neutral(key: str, value: Any) -> bool:
     """A bifacial marker is neutral (no uplift) when it is a unit multiplier / zero / falsey.
 
     ``bifacial_gain`` neutral at 1.0; ``bifacial_gain_pct`` neutral at 0.0; ``bifacial`` neutral
-    when falsey. A non-numeric value for a numeric key is treated as non-neutral (fail loud).
+    when falsey. A non-numeric, boolean, or non-finite value for a numeric key is treated as
+    non-neutral (fail loud).
     """
     if key == "bifacial":
+        if value is None:
+            return True
+        if isinstance(value, bool):
+            return not value
+        if isinstance(value, str):
+            return value.strip().lower() in {"", "0", "false", "no", "off"}
         return not bool(value)
     if value is None:
         return True
+    if isinstance(value, bool):
+        return False
     try:
         num = float(value)
     except (TypeError, ValueError):
+        return False
+    if not math.isfinite(num):
         return False
     if key == "bifacial_gain":
         return num == 1.0

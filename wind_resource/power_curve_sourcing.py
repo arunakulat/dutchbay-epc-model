@@ -630,6 +630,15 @@ def from_wasp_wtg(
     if not tables:
         raise ValueError(f"No <PerformanceTable> in WAsP file {path}")
 
+    if (
+        _is_bool_like(air_density_kgm3)
+        or not math.isfinite(float(air_density_kgm3))
+        or float(air_density_kgm3) <= 0.0
+    ):
+        raise ValueError(
+            f"air_density_kgm3 must be finite and > 0; got {air_density_kgm3!r}"
+        )
+
     def _density(table: Any) -> float:
         try:
             return float(table.get("AirDensity"))
@@ -638,10 +647,25 @@ def from_wasp_wtg(
 
     table = min(tables, key=lambda t: abs(_density(t) - air_density_kgm3))
     points = table.findall(".//DataPoint")
-    ws = [float(_ws) for p in points if (_ws := p.get("WindSpeed")) is not None]
-    power = [
-        float(_po) / 1000.0 for p in points if (_po := p.get("PowerOutput")) is not None
-    ]
+    ws: list[float] = []
+    power: list[float] = []
+    for p in points:
+        raw_ws = p.get("WindSpeed")
+        raw_po = p.get("PowerOutput")
+        if raw_ws is None and raw_po is None:
+            continue
+        if raw_ws is None or raw_po is None:
+            raise ValueError(
+                f"Malformed <DataPoint> in WAsP file {path}: missing WindSpeed or PowerOutput"
+            )
+        ws_val = float(raw_ws)
+        po_val = float(raw_po) / 1000.0
+        if not (math.isfinite(ws_val) and math.isfinite(po_val)):
+            raise ValueError(
+                f"Malformed <DataPoint> in WAsP file {path}: non-finite WindSpeed or PowerOutput"
+            )
+        ws.append(ws_val)
+        power.append(po_val)
     rated = max(power) if power else 0.0
     strat = table.find(".//StartStopStrategy")
     cut_in = (

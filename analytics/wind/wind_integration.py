@@ -10,6 +10,8 @@ The standalone AEP Monte Carlo driver and its wrappers were retired under #1615.
 from __future__ import annotations
 
 import logging
+import math
+import numbers
 from typing import Any, Dict, Optional
 
 logger = logging.getLogger(__name__)
@@ -97,6 +99,20 @@ def load_aep_for_project(
 # ═════════════════════════════════════════════════════════════════════════════
 
 
+def _require_finite_real(value: Any, name: str) -> float:
+    """Validate that ``value`` is a finite real scalar (rejecting bool/np.bool_)."""
+    if (
+        isinstance(value, bool)
+        or type(value).__name__ == "bool_"
+        or not isinstance(value, numbers.Real)
+    ):
+        raise ValueError(f"{name} must be a finite real number, got {value!r}")
+    out = float(value)
+    if not math.isfinite(out):
+        raise ValueError(f"{name} must be finite, got {value!r}")
+    return out
+
+
 def derive_capacity_factor_from_aep(
     net_aep_gwh: float,
     capacity_mw: float,
@@ -125,17 +141,19 @@ def derive_capacity_factor_from_aep(
         >>> round(cf, 3)
         0.36
     """
-    if capacity_mw <= 0:
+    capacity_val = _require_finite_real(capacity_mw, "capacity_mw")
+    if capacity_val <= 0.0:
         raise ValueError(f"capacity_mw must be positive, got {capacity_mw}")
 
-    if net_aep_gwh < 0:
+    net_aep_val = _require_finite_real(net_aep_gwh, "net_aep_gwh")
+    if net_aep_val < 0.0:
         raise ValueError(f"net_aep_gwh cannot be negative, got {net_aep_gwh}")
 
     # Annual energy at 100% CF (GWh/year)
-    max_annual_energy_gwh = capacity_mw * 8.760  # 8760 hours = 8.76 MWh/MW
+    max_annual_energy_gwh = capacity_val * 8.760  # 8760 hours = 8.76 MWh/MW
 
     # Capacity factor (average over project life)
-    cf = net_aep_gwh / max_annual_energy_gwh
+    cf = net_aep_val / max_annual_energy_gwh
 
     # Validation: CF should be in [0, 1]
     if cf < 0 or cf > 1:

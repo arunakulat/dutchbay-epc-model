@@ -834,8 +834,12 @@ def optimize_layout(
     """
     tf = _load_topfarm_api()
 
-    bx = np.asarray(baseline_x_m, dtype=float)
-    by = np.asarray(baseline_y_m, dtype=float)
+    bx_raw = np.asarray(baseline_x_m)
+    by_raw = np.asarray(baseline_y_m)
+    if bx_raw.dtype == np.bool_ or by_raw.dtype == np.bool_:
+        raise ValueError("baseline_x_m and baseline_y_m must be numeric, not boolean")
+    bx = np.asarray(bx_raw, dtype=float)
+    by = np.asarray(by_raw, dtype=float)
     if bx.shape != by.shape or bx.ndim != 1:
         raise ValueError(
             "baseline_x_m and baseline_y_m must be 1-D arrays of equal length"
@@ -847,11 +851,30 @@ def optimize_layout(
             "baseline_x_m and baseline_y_m must contain only finite values"
         )
 
-    n = int(n_turbines) if n_turbines is not None else int(bx.size)
+    if n_turbines is not None:
+        if isinstance(n_turbines, bool) or not isinstance(
+            n_turbines, (int, np.integer)
+        ):
+            raise ValueError(
+                f"n_turbines must be a positive integer; got {n_turbines!r}"
+            )
+        n = int(n_turbines)
+    else:
+        n = int(bx.size)
     if n <= 0:
         raise ValueError("n_turbines must be a positive integer")
 
     _validate_turbine_spec(turbine)
+
+    for label, val in (
+        ("weibull_a", weibull_a),
+        ("weibull_k", weibull_k),
+        ("min_spacing_diameters", min_spacing_diameters),
+        ("turbulence_intensity", turbulence_intensity),
+        ("constraint_tolerance_m", constraint_tolerance_m),
+    ):
+        if isinstance(val, bool) or not isinstance(val, (int, float, np.number)):
+            raise ValueError(f"{label} must be a finite real number; got {val!r}")
 
     if not np.isfinite(float(weibull_a)) or float(weibull_a) <= 0.0:
         raise ValueError(f"weibull_a must be finite and > 0; got {weibull_a!r}")
@@ -870,10 +893,22 @@ def optimize_layout(
         raise ValueError(
             f"turbulence_intensity must lie in [0.0, 1.0); got {turbulence_intensity!r}"
         )
-    if int(max_iterations) < 1:
-        raise ValueError(f"max_iterations must be >= 1; got {max_iterations!r}")
-    if int(default_sectors) < 1:
-        raise ValueError(f"default_sectors must be >= 1; got {default_sectors!r}")
+    if (
+        isinstance(max_iterations, bool)
+        or not isinstance(max_iterations, (int, np.integer))
+        or int(max_iterations) < 1
+    ):
+        raise ValueError(
+            f"max_iterations must be an integer >= 1; got {max_iterations!r}"
+        )
+    if (
+        isinstance(default_sectors, bool)
+        or not isinstance(default_sectors, (int, np.integer))
+        or int(default_sectors) < 1
+    ):
+        raise ValueError(
+            f"default_sectors must be an integer >= 1; got {default_sectors!r}"
+        )
     if (
         not np.isfinite(float(constraint_tolerance_m))
         or float(constraint_tolerance_m) < 0.0
@@ -883,7 +918,14 @@ def optimize_layout(
         )
 
     if wind_rose_freq is not None:
-        freq_arr = np.asarray(wind_rose_freq, dtype=float)
+        freq_raw = np.asarray(wind_rose_freq)
+        if freq_raw.dtype == np.bool_ or (
+            freq_raw.dtype == object and any(isinstance(v, bool) for v in freq_raw.flat)
+        ):
+            raise ValueError(
+                "wind_rose_freq must contain numeric weights, not booleans"
+            )
+        freq_arr = np.asarray(freq_raw, dtype=float)
         if freq_arr.ndim != 1 or freq_arr.size == 0:
             raise ValueError("wind_rose_freq must be a non-empty 1-D sequence")
         if (

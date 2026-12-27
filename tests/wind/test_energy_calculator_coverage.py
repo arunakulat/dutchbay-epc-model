@@ -270,8 +270,8 @@ def test_monthly_energy_profile_shape_and_values() -> None:
     assert sorted(monthly["month"].tolist()) == list(range(1, 13))
     # At a constant 12 m/s (rated plateau) every month is ~100% CF.
     assert monthly["cf_percent"].min() == pytest.approx(100.0, abs=1e-6)
-    # energy = avg_power(1000kW) * 730h * 10 turbines / 1000 = 7300 MWh.
-    assert monthly["energy_mwh"].iloc[0] == pytest.approx(1000.0 * 730 * 10 / 1000)
+    # Row 0 is January (744 h): energy = avg_power(1000kW) * 744h * 10 turbines / 1000 = 7440 MWh.
+    assert monthly["energy_mwh"].iloc[0] == pytest.approx(1000.0 * 744 * 10 / 1000)
 
 
 def test_monthly_energy_on_rangeindex_orchestrator_shape() -> None:
@@ -291,8 +291,8 @@ def test_monthly_energy_on_rangeindex_orchestrator_shape() -> None:
     # Not collapsed into a single bucket — all 12 months present.
     assert sorted(monthly["month"].tolist()) == list(range(1, 13))
     assert len(monthly) == 12
-    # Row 0 is January (~744 h) and the profile is not one giant month-1 sum.
-    assert monthly["energy_mwh"].iloc[0] == pytest.approx(1000.0 * 730 * 10 / 1000)
+    # Row 0 is January (744 h) and the profile is not one giant month-1 sum.
+    assert monthly["energy_mwh"].iloc[0] == pytest.approx(1000.0 * 744 * 10 / 1000)
 
 
 # ---------------------------------------------------------------------------

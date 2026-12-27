@@ -35,6 +35,8 @@ from __future__ import annotations
 import csv
 import json
 import logging
+import math
+import re
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional
@@ -154,14 +156,30 @@ class WindPipeline:
         # #618 plumbing: exceedance-uncertainty mapping + air-density correction,
         # passed straight through to EnergyCalculator. All default to identity.
         self.uncertainty: Dict[str, Any] = dict(uncertainty or {})
-        self.air_density_site_kgm3 = (
-            float(air_density_site_kgm3) if air_density_site_kgm3 is not None else None
-        )
-        self.air_density_ref_kgm3 = (
-            float(air_density_ref_kgm3)
-            if air_density_ref_kgm3 is not None
-            else IEC_REFERENCE_AIR_DENSITY_KGM3
-        )
+        if air_density_site_kgm3 is not None:
+            if (
+                _is_bool_like(air_density_site_kgm3)
+                or not math.isfinite(float(air_density_site_kgm3))
+                or float(air_density_site_kgm3) <= 0.0
+            ):
+                raise ValueError(
+                    f"air_density_site_kgm3 must be finite and > 0; got {air_density_site_kgm3!r}"
+                )
+            self.air_density_site_kgm3: Optional[float] = float(air_density_site_kgm3)
+        else:
+            self.air_density_site_kgm3 = None
+        if air_density_ref_kgm3 is not None:
+            if (
+                _is_bool_like(air_density_ref_kgm3)
+                or not math.isfinite(float(air_density_ref_kgm3))
+                or float(air_density_ref_kgm3) <= 0.0
+            ):
+                raise ValueError(
+                    f"air_density_ref_kgm3 must be finite and > 0; got {air_density_ref_kgm3!r}"
+                )
+            self.air_density_ref_kgm3 = float(air_density_ref_kgm3)
+        else:
+            self.air_density_ref_kgm3 = IEC_REFERENCE_AIR_DENSITY_KGM3
 
         # Create directories
         self.cache_dir.mkdir(parents=True, exist_ok=True)
@@ -554,9 +572,9 @@ class WindPipeline:
             )
 
         # Save to JSON
+        slug = self._location_slug()
         output_file = (
-            self.output_dir
-            / f"{self.location['name'].lower()}_assessment_{start_date}_to_{end_date}.json"
+            self.output_dir / f"{slug}_assessment_{start_date}_to_{end_date}.json"
         )
         with open(output_file, "w") as f:
             json.dump(results, f, indent=2)
@@ -615,6 +633,11 @@ class WindPipeline:
             },
         }
 
+    def _location_slug(self) -> str:
+        raw = str(self.location["name"]).strip().lower()
+        slug = re.sub(r"[^a-z0-9_-]+", "_", raw).strip("_")
+        return slug or "site"
+
     def export_for_cashflow_model(self, scenario: str = "P75") -> Dict[str, Any]:
         """Export key metrics for integration with cashflow model.
 
@@ -643,9 +666,8 @@ class WindPipeline:
             )
 
         # Check if assessment file exists
-        assessment_files = list(
-            self.output_dir.glob(f"{self.location['name'].lower()}_assessment_*.json")
-        )
+        slug = self._location_slug()
+        assessment_files = list(self.output_dir.glob(f"{slug}_assessment_*.json"))
 
         if not assessment_files:
             raise RuntimeError(

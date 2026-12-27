@@ -43,7 +43,7 @@ import json
 import logging
 from dataclasses import asdict, dataclass, fields, replace
 from functools import lru_cache
-from math import fsum, isclose, isfinite
+from math import exp, fsum, isclose, isfinite
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
@@ -85,9 +85,9 @@ def density_velocity_factor(
     Returns:
         The multiplicative wind-speed correction factor.
     """
-    if rho_site_kgm3 <= 0 or rho_ref_kgm3 <= 0:
-        raise ValueError("air densities must be positive")
-    return float((rho_site_kgm3 / rho_ref_kgm3) ** (1.0 / 3.0))
+    rho_site = positive_figure(rho_site_kgm3, "rho_site_kgm3")
+    rho_ref = positive_figure(rho_ref_kgm3, "rho_ref_kgm3")
+    return float((rho_site / rho_ref) ** (1.0 / 3.0))
 
 
 # ---------------------------------------------------------------------------
@@ -144,30 +144,67 @@ def gross_aep_weibull(
     ``tests/analytics/test_gross_aep_integrator_parity.py``, which pins the tolerance rather
     than leaving the agreement as a docstring assertion.
     """
-    ws = np.asarray(wind_speed_ms, dtype=float)
-    pw = np.asarray(power_kw, dtype=float)
+    a_f = positive_figure(weibull_a, "weibull_a")
+    k_f = positive_figure(weibull_k, "weibull_k")
+    rated_kw = positive_figure(rated_power_kw, "rated_power_kw")
+    if isinstance(n_turbines, bool) or not isinstance(n_turbines, (int, np.integer)):
+        raise ValueError(f"n_turbines must be an integer >= 1; got {n_turbines!r}")
+    n_turb = int(n_turbines)
+    if n_turb < 1:
+        raise ValueError(f"n_turbines must be >= 1; got {n_turb}")
+    cut_in_f = _finite_non_negative_figure(cut_in_ms, "cut_in_ms")
+    cut_out_f = _finite_non_negative_figure(cut_out_ms, "cut_out_ms")
+    if cut_out_f < cut_in_f:
+        raise ValueError(f"cut_out_ms ({cut_out_f}) must be >= cut_in_ms ({cut_in_f})")
+
+    ws_raw = np.asarray(wind_speed_ms)
+    pw_raw = np.asarray(power_kw)
+    if ws_raw.dtype == np.bool_ or pw_raw.dtype == np.bool_:
+        raise ValueError("wind_speed_ms and power_kw must be numeric, not boolean")
+    ws = np.asarray(ws_raw, dtype=float)
+    pw = np.asarray(pw_raw, dtype=float)
+    if ws.ndim != 1 or pw.ndim != 1 or ws.shape != pw.shape or ws.size < 1:
+        raise ValueError(
+            "wind_speed_ms and power_kw must be non-empty 1-D arrays of equal length"
+        )
+    if not (np.all(np.isfinite(ws)) and np.all(np.isfinite(pw))):
+        raise ValueError("wind_speed_ms and power_kw must contain only finite values")
+
     factor = (
         density_velocity_factor(rho_site_kgm3, rho_ref_kgm3)
         if rho_site_kgm3 is not None
         else 1.0
     )
 
-    v = np.linspace(0.01, 30.0, 3000)
-    pdf = _weibull_pdf(v, weibull_a, weibull_k)
-    pdf /= np.trapezoid(pdf, v)  # renormalize on the truncated grid
+    v_top = max(30.0, cut_out_f + 0.05)  # arch01: extend quadrature past cut-out
+    v = np.linspace(0.01, v_top, 3000)
+    pdf = _weibull_pdf(v, a_f, k_f)
+    trap = float(np.trapezoid(pdf, v))
+    if not isfinite(trap) or trap <= 0.0:
+        return GrossAEPResult(
+            capacity_factor=0.0,
+            aep_mwh_per_turbine=0.0,
+            aep_gwh_farm=0.0,
+            n_turbines=n_turb,
+            density_factor=factor,
+        )
+    target_mass = max(
+        0.0, exp(-((float(v[0]) / a_f) ** k_f)) - exp(-((float(v[-1]) / a_f) ** k_f))
+    )
+    pdf = pdf * (target_mass / trap)
 
     # Density correction: look up the reference curve at the shifted speed.
     p_of_v = np.interp(v * factor, ws, pw, left=0.0, right=pw[-1])
-    p_of_v = np.where((v < cut_in_ms) | (v > cut_out_ms), 0.0, p_of_v)
+    p_of_v = np.where((v < cut_in_f) | (v > cut_out_f), 0.0, p_of_v)
 
     mean_power_kw = float(np.trapezoid(p_of_v * pdf, v))
-    cf = mean_power_kw / float(rated_power_kw)
+    cf = mean_power_kw / rated_kw
     aep_mwh = mean_power_kw / 1000.0 * HOURS_PER_YEAR
     return GrossAEPResult(
         capacity_factor=cf,
         aep_mwh_per_turbine=aep_mwh,
-        aep_gwh_farm=aep_mwh * n_turbines / 1000.0,
-        n_turbines=n_turbines,
+        aep_gwh_farm=aep_mwh * n_turb / 1000.0,
+        n_turbines=n_turb,
         density_factor=factor,
     )
 
@@ -222,13 +259,25 @@ def _read_wind_figures(
     )
 
 
+def _finite_non_negative_figure(value: Any, where: str) -> float:
+    """``value`` as a float, refused when it is not a finite number >= 0."""
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, (int, float, np.number))
+        or not isfinite(float(value))
+        or float(value) < 0.0
+    ):
+        raise ValueError(f"{where} must be a finite number >= 0, got {value!r}")
+    return float(value)
+
+
 def positive_figure(value: Any, where: str) -> float:
     """``value`` as a float, refused when it is not a finite number above zero."""
     if (
         isinstance(value, bool)
-        or not isinstance(value, (int, float))
-        or not isfinite(value)
-        or value <= 0
+        or not isinstance(value, (int, float, np.number))
+        or not isfinite(float(value))
+        or float(value) <= 0.0
     ):
         raise ValueError(f"{where} must be a finite number above 0, got {value!r}")
     return float(value)
@@ -617,6 +666,10 @@ class UncertaintyBudget:
     wake_model_pct: float
     interannual_variability_pct: float
 
+    def __post_init__(self) -> None:
+        for f in fields(self):
+            _finite_non_negative_figure(getattr(self, f.name), f.name)
+
     @classmethod
     def shared_defaults(cls) -> "UncertaintyBudget":
         """The shared figures of ``config/defaults.yaml``, which belong to no project."""
@@ -633,7 +686,9 @@ class UncertaintyBudget:
         ``(1-rho)*RSS^2 + rho*(sum sigma)^2``, so rho=0 -> RSS and rho=1 -> linear sum
         (fully correlated). Default 0.0 preserves the IEC RSS baseline.
         """
-        rho = min(max(float(correlation), 0.0), 1.0)
+        rho = _finite_non_negative_figure(correlation, "correlation")
+        if rho > 1.0:
+            raise ValueError(f"correlation must lie in [0, 1], got {correlation!r}")
         sigmas = (
             self.wind_measurement_pct,
             self.long_term_pct,
@@ -648,7 +703,10 @@ class UncertaintyBudget:
 
     def combined_sigma_pct(self, life_years: float, correlation: float = 0.0) -> float:
         """Total sigma for an averaging window of ``life_years`` years."""
-        iav = self.interannual_variability_pct / np.sqrt(max(life_years, 1.0))
+        years = positive_figure(life_years, "life_years")
+        if years < 1.0:
+            raise ValueError(f"life_years must be >= 1, got {life_years!r}")
+        iav = self.interannual_variability_pct / np.sqrt(years)
         return float(np.sqrt(self.systematic_sigma_pct(correlation) ** 2 + iav**2))
 
 
@@ -704,7 +762,11 @@ def budget_from_mapping(uncertainty: Mapping[str, Any]) -> UncertaintyBudget:
             + ", ".join(sorted(_CALLER_POLICY_KEYS))
             + "."
         )
-    own = {k: float(uncertainty[k]) for k in _SIGMA_KEYS if k in uncertainty}
+    own = {
+        k: _finite_non_negative_figure(uncertainty[k], f"resource.uncertainty.{k}")
+        for k in _SIGMA_KEYS
+        if k in uncertainty
+    }
     return replace(UncertaintyBudget.shared_defaults(), **own)
 
 
@@ -729,15 +791,16 @@ def interannual_variability_drift(
     NEVER mutates the budget or the committed P90; adopting ``computed_cov_pct`` is a deliberate
     config edit. Mirrors :func:`wind_resource.weibull_fit.weibull_drift`.
     """
-    computed = float(computed_cov_pct)
-    assumed = float(assumed_pct)
+    computed = _finite_non_negative_figure(computed_cov_pct, "computed_cov_pct")
+    assumed = _finite_non_negative_figure(assumed_pct, "assumed_pct")
+    tol = _finite_non_negative_figure(tolerance_pct, "tolerance_pct")
     drift_pp = computed - assumed
     return {
         "computed_iav_pct": round(computed, 4),
         "assumed_iav_pct": round(assumed, 4),
         "drift_pp": round(drift_pp, 4),
-        "within_tolerance": abs(drift_pp) <= float(tolerance_pct),
-        "tolerance_pp": float(tolerance_pct),
+        "within_tolerance": abs(drift_pp) <= tol,
+        "tolerance_pp": tol,
         # assumed >= computed -> the bankable P90 is conservative on interannual risk.
         "assumed_is_conservative": assumed >= computed,
     }
@@ -789,15 +852,31 @@ def exceedance_levels(
     ~0-7% across studies; default 0.0 = no haircut). ``correlation`` (rho in [0,1]) is
     passed to the systematic-sigma combination (0.0 = IEC RSS baseline).
     """
-    p50_gwh = p50_gwh * (1.0 - float(p50_haircut_pct) / 100.0)
-    sig1 = budget.combined_sigma_pct(1.0, correlation)
-    sigl = budget.combined_sigma_pct(life_years, correlation)
+    p50_base = _finite_non_negative_figure(p50_gwh, "p50_gwh")
+    if (
+        isinstance(life_years, bool)
+        or not isinstance(life_years, int)
+        or life_years < 1
+    ):
+        raise ValueError(f"life_years must be an integer >= 1, got {life_years!r}")
+    haircut = _finite_non_negative_figure(p50_haircut_pct, "p50_haircut_pct")
+    if haircut >= 100.0:
+        raise ValueError(
+            f"p50_haircut_pct must lie in [0, 100), got {p50_haircut_pct!r}"
+        )
+    rho = _finite_non_negative_figure(correlation, "correlation")
+    if rho > 1.0:
+        raise ValueError(f"correlation must lie in [0, 1], got {correlation!r}")
+
+    p50_adj = p50_base * (1.0 - haircut / 100.0)
+    sig1 = budget.combined_sigma_pct(1.0, rho)
+    sigl = budget.combined_sigma_pct(life_years, rho)
 
     def pxx(sigma_pct: float, z: float) -> float:
-        return p50_gwh * (1.0 - z * sigma_pct / 100.0)
+        return p50_adj * (1.0 - z * sigma_pct / 100.0)
 
     return ExceedanceResult(
-        p50_gwh=p50_gwh,
+        p50_gwh=p50_adj,
         p75_gwh=pxx(sig1, _EXCEEDANCE_Z[75]),
         p90_1yr_gwh=pxx(sig1, _EXCEEDANCE_Z[90]),
         p90_life_gwh=pxx(sigl, _EXCEEDANCE_Z[90]),

@@ -292,7 +292,7 @@ def test_monthly_profile_uses_same_density_correction() -> None:
     gross = calc.calculate_gross_aep()
     monthly = calc.calculate_monthly_energy()
     # Constant wind speed -> monthly avg power == annual avg power (both corrected):
-    # energy = avg_power * 730 h * n_turbines / 1000.
+    # energy = avg_power * 744 h (Jan) * n_turbines / 1000.
     assert monthly["energy_mwh"].iloc[0] == pytest.approx(
-        gross["average_power_kw"] * 730 * 10 / 1000
+        gross["average_power_kw"] * 744 * 10 / 1000
     )

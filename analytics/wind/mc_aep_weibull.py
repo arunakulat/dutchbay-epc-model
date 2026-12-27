@@ -25,6 +25,7 @@ Context:
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from math import gamma
 from pathlib import Path
@@ -52,6 +53,15 @@ class WeibullFit:
     n_obs: int
 
 
+def _require_finite_non_bool(value: Any, name: str) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float, np.number)):
+        raise ValueError(f"{name} must be a finite numeric value; got {value!r}")
+    out = float(value)
+    if not math.isfinite(out):
+        raise ValueError(f"{name} must be finite; got {value!r}")
+    return out
+
+
 def fit_weibull_from_series(ws: Any) -> WeibullFit:
     """Fit a Weibull to a wind-speed series by the Justus method of moments.
 
@@ -62,10 +72,21 @@ def fit_weibull_from_series(ws: Any) -> WeibullFit:
         A :class:`WeibullFit` (scale ``a``, shape ``k``, mean, sample count).
 
     Raises:
-        ValueError: If there are fewer than 10 valid samples or the mean is ≤ 0.
+        ValueError: If speeds contain non-finite/negative/boolean values, fewer than
+            10 samples, zero variance, or non-positive mean.
     """
-    arr = np.asarray(ws, dtype=float)
-    arr = arr[np.isfinite(arr) & (arr >= 0.0)]
+    raw = np.asarray(ws)
+    if raw.dtype == np.bool_ or (
+        raw.dtype == object and any(isinstance(v, bool) for v in raw.flat)
+    ):
+        raise ValueError("Wind speed series must not contain boolean values")
+    arr = np.asarray(raw, dtype=float)
+    if arr.ndim != 1:
+        raise ValueError(f"Wind speed series must be 1-D, got {arr.ndim}-D")
+    if not np.all(np.isfinite(arr)):
+        raise ValueError("Wind speed series contains non-finite values (NaN/Inf)")
+    if np.any(arr < 0.0):
+        raise ValueError("Wind speed series contains negative wind speeds")
     if arr.size < 10:
         raise ValueError(
             f"Need >=10 valid wind-speed samples to fit Weibull, got {arr.size}"
@@ -74,6 +95,8 @@ def fit_weibull_from_series(ws: Any) -> WeibullFit:
     std = float(arr.std())
     if mean <= 0.0:
         raise ValueError("Mean wind speed must be positive to fit a Weibull")
+    if std <= 0.0:
+        raise ValueError("Wind speed series has zero variance; cannot fit Weibull")
     k = float((std / mean) ** -1.086)  # Justus (1978) approximation
     a = mean / gamma(1.0 + 1.0 / k)
     return WeibullFit(a=a, k=k, mean_ws=mean, n_obs=int(arr.size))
@@ -113,15 +136,41 @@ def run_mc_aep(
         Dict with ``percentiles`` (p50/p75/p90/p99, exceedance), ``mean``,
         ``std``, ``cv``, ``n_samples`` and the ``weibull_fit``.
     """
+    fit_a = _require_finite_non_bool(fit.a, "fit.a")
+    fit_k = _require_finite_non_bool(fit.k, "fit.k")
+    if fit_a <= 0.0 or fit_k <= 0.0:
+        raise ValueError(f"fit.a and fit.k must be > 0; got a={fit_a}, k={fit_k}")
+    if (
+        isinstance(n_turbines, bool)
+        or not isinstance(n_turbines, int)
+        or n_turbines < 1
+    ):
+        raise ValueError(f"n_turbines must be an integer >= 1; got {n_turbines!r}")
+    cap_mw = _require_finite_non_bool(capacity_mw, "capacity_mw")
+    if cap_mw <= 0.0:
+        raise ValueError(f"capacity_mw must be > 0; got {capacity_mw!r}")
+    unc_pct = _require_finite_non_bool(
+        weibull_uncertainty_pct, "weibull_uncertainty_pct"
+    )
+    if unc_pct < 0.0:
+        raise ValueError(
+            f"weibull_uncertainty_pct must be >= 0; got {weibull_uncertainty_pct!r}"
+        )
+    if isinstance(n_samples, bool) or not isinstance(n_samples, int) or n_samples < 1:
+        raise ValueError(f"n_samples must be an integer >= 1; got {n_samples!r}")
+    rho = _require_finite_non_bool(air_density_kgm3, "air_density_kgm3")
+    if rho <= 0.0:
+        raise ValueError(f"air_density_kgm3 must be > 0; got {air_density_kgm3!r}")
+
     # MC-5 (#473): modern isolated Generator (PCG64). rng.normal(...) below is unchanged.
     rng = np.random.default_rng(seed)
-    curve = parse_power_curve(curve_key, air_density_kgm3=air_density_kgm3)
+    curve = parse_power_curve(curve_key, air_density_kgm3=rho)
     curve_ws = curve["wind_speed_ms"].to_numpy()
     curve_power = curve["power_kw"].to_numpy()
 
-    sigma = weibull_uncertainty_pct / 100.0
-    a_samples = np.clip(rng.normal(fit.a, fit.a * sigma, n_samples), 1.0, 20.0)
-    k_samples = np.clip(rng.normal(fit.k, fit.k * sigma, n_samples), 1.2, 4.0)
+    sigma = unc_pct / 100.0
+    a_samples = np.clip(rng.normal(fit_a, fit_a * sigma, n_samples), 1.0, 20.0)
+    k_samples = np.clip(rng.normal(fit_k, fit_k * sigma, n_samples), 1.2, 4.0)
 
     aeps = np.empty(n_samples, dtype=float)
     for i in range(n_samples):

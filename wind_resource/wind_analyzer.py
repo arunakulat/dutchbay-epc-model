@@ -25,6 +25,7 @@ Version: tracks the repo ``VERSION`` file via ``analytics.run_manifest.engine_ve
 from __future__ import annotations
 
 import logging
+import math
 from pathlib import Path
 from typing import Any, Dict, Optional, cast
 
@@ -248,7 +249,16 @@ class WindAnalyzer:
         # Identify extremes
         windiest_month = max(monthly, key=lambda m: monthly[m])
         calmest_month = min(monthly, key=lambda m: monthly[m])
-        monthly_range_ratio = monthly[windiest_month] / monthly[calmest_month]
+        calmest_ws = float(monthly[calmest_month])
+        windiest_ws = float(monthly[windiest_month])
+        if (
+            not (math.isfinite(calmest_ws) and math.isfinite(windiest_ws))
+            or calmest_ws <= 0.0
+        ):
+            raise ValueError(
+                f"calmest month mean wind speed must be finite and > 0; got {calmest_ws!r}"
+            )
+        monthly_range_ratio = windiest_ws / calmest_ws
 
         results = {
             "monthly": monthly,
@@ -306,11 +316,21 @@ class WindAnalyzer:
         df = self.df.copy()
         df["year"] = cast("pd.DatetimeIndex", df.index).year
 
-        annual_means = df.groupby("year")[self.ws_column].mean()
+        annual_means = df.groupby("year")[self.ws_column].mean().dropna()
+        if annual_means.empty:
+            raise ValueError("Cannot compute inter-annual variability on empty series")
 
-        mean_annual = annual_means.mean()
-        std_annual = annual_means.std()
-        cov_annual = (std_annual / mean_annual) * 100
+        mean_annual = float(annual_means.mean())
+        if not math.isfinite(mean_annual) or mean_annual <= 0.0:
+            raise ValueError(
+                f"mean annual wind speed must be finite and > 0; got {mean_annual!r}"
+            )
+        if len(annual_means) < 2:
+            std_annual = 0.0
+            cov_annual = 0.0
+        else:
+            std_annual = float(annual_means.std())
+            cov_annual = (std_annual / mean_annual) * 100.0
 
         min_year = annual_means.idxmin()
         max_year = annual_means.idxmax()

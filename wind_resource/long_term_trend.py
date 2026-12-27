@@ -18,6 +18,7 @@ numpy/scipy; ERA5 retrieval + AEP are reused from ``wind_resource.era5_retrieval
 from __future__ import annotations
 
 import logging
+import math
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -78,6 +79,11 @@ def _decade_means(annual: pd.Series) -> Dict[str, float]:
 
 
 def _classify(mk_p: float, ols_r2: float) -> Tuple[str, str]:
+    if not (math.isfinite(mk_p) and math.isfinite(ols_r2)):
+        raise ValueError(
+            "trend classification requires finite statistics; "
+            f"got mk_p={mk_p!r}, ols_r2={ols_r2!r}"
+        )
     if mk_p >= MK_ALPHA:
         return (
             "decadal_variability",
@@ -105,19 +111,60 @@ def compute_trend(annual: pd.Series) -> TrendResult:
     """Mann-Kendall + Theil-Sen (Sen's slope) + OLS trend on the annual-mean series."""
     yrs = np.asarray(annual.index.values, dtype="float64")
     vals = np.asarray(annual.values, dtype="float64")
+    if yrs.size < 2 or vals.size < 2 or yrs.size != vals.size:
+        raise ValueError(
+            f"annual wind series requires at least 2 observations; got {vals.size}"
+        )
+    if not (np.all(np.isfinite(yrs)) and np.all(np.isfinite(vals))):
+        raise ValueError(
+            "annual wind series must contain only finite values (no NaN/Inf)"
+        )
+    mean_ws = float(vals.mean())
+    if mean_ws <= 0.0:
+        raise ValueError(f"annual wind mean must be > 0; got {mean_ws!r}")
+    if float(vals.std()) == 0.0:
+        return TrendResult(
+            start_year=int(yrs.min()),
+            end_year=int(yrs.max()),
+            n_years=int(len(yrs)),
+            mean_ws_ms=round(mean_ws, 3),
+            cov_pct=0.0,
+            mk_tau=0.0,
+            mk_pvalue=1.0,
+            significant=False,
+            sen_slope_per_decade=0.0,
+            sen_ci_low_per_decade=0.0,
+            sen_ci_high_per_decade=0.0,
+            ols_slope_per_decade=0.0,
+            ols_r2=0.0,
+            decade_means=_decade_means(annual),
+            classification="decadal_variability",
+            classification_note=(
+                "Constant annual wind speed (zero interannual variance): no trend is "
+                "computable; treated as no monotonic trend. Use a long-term mean as "
+                "the central P50."
+            ),
+        )
     _kt = _st.kendalltau(yrs, vals)
     tau = float(_kt.statistic)
     p_mk = float(_kt.pvalue)
     sen = _st.theilslopes(vals, yrs)
     ols = _st.linregress(yrs, vals)
     r2 = float(ols.rvalue**2)
+    if not all(
+        math.isfinite(x) for x in (tau, p_mk, r2, float(sen[0]), float(ols.slope))
+    ):
+        raise ValueError(
+            "non-finite trend statistics computed from annual wind series: "
+            f"tau={tau!r}, p={p_mk!r}, r2={r2!r}"
+        )
     classification, note = _classify(float(p_mk), r2)
     return TrendResult(
         start_year=int(yrs.min()),
         end_year=int(yrs.max()),
         n_years=int(len(yrs)),
-        mean_ws_ms=round(float(vals.mean()), 3),
-        cov_pct=round(float(vals.std() / vals.mean() * 100.0), 2),
+        mean_ws_ms=round(mean_ws, 3),
+        cov_pct=round(float(vals.std() / mean_ws * 100.0), 2),
         mk_tau=round(float(tau), 3),
         mk_pvalue=round(float(p_mk), 4),
         significant=bool(p_mk < MK_ALPHA),

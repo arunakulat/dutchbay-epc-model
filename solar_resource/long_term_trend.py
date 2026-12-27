@@ -31,6 +31,7 @@ EnergyCalculator per period because that path is already cdsapi-only, not financ
 from __future__ import annotations
 
 import logging
+import math
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -113,6 +114,15 @@ def _classify(
     mk_p: float, ols_r2: float, sen_slope_per_decade: float
 ) -> Tuple[str, str]:
     """Classify the GHI trend; the sign names dimming vs brightening in the note."""
+    if not (
+        math.isfinite(mk_p)
+        and math.isfinite(ols_r2)
+        and math.isfinite(sen_slope_per_decade)
+    ):
+        raise ValueError(
+            "trend classification requires finite statistics; "
+            f"got mk_p={mk_p!r}, ols_r2={ols_r2!r}, sen_slope={sen_slope_per_decade!r}"
+        )
     direction = "brightening" if sen_slope_per_decade >= 0 else "dimming"
     if mk_p >= MK_ALPHA:
         return (
@@ -141,6 +151,17 @@ def compute_solar_trend(annual: pd.Series) -> SolarTrendResult:
     """Mann-Kendall + Theil-Sen (Sen's slope) + OLS trend on the annual-mean GHI series."""
     yrs = np.asarray(annual.index.values, dtype="float64")
     vals = np.asarray(annual.values, dtype="float64")
+    if yrs.size < 2 or vals.size < 2 or yrs.size != vals.size:
+        raise ValueError(
+            f"annual GHI series requires at least 2 observations; got {vals.size}"
+        )
+    if not (np.all(np.isfinite(yrs)) and np.all(np.isfinite(vals))):
+        raise ValueError(
+            "annual GHI series must contain only finite values (no NaN/Inf)"
+        )
+    mean_ghi = float(vals.mean())
+    if mean_ghi <= 0.0:
+        raise ValueError(f"annual GHI mean must be > 0; got {mean_ghi!r}")
     # Zero-variance guard (LOW #727-review fix, mirrors the wind side's latent risk): a
     # perfectly constant GHI series makes kendalltau / linregress return NaN tau/p/r2,
     # which a strict JSON encoder (json.dumps(allow_nan=False)) or decoder would reject
@@ -151,7 +172,7 @@ def compute_solar_trend(annual: pd.Series) -> SolarTrendResult:
             start_year=int(yrs.min()),
             end_year=int(yrs.max()),
             n_years=int(len(yrs)),
-            mean_ghi_kwh_m2=round(float(vals.mean()), 1),
+            mean_ghi_kwh_m2=round(mean_ghi, 1),
             cov_pct=0.0,
             mk_tau=0.0,
             mk_pvalue=1.0,
@@ -176,13 +197,20 @@ def compute_solar_trend(annual: pd.Series) -> SolarTrendResult:
     ols = _st.linregress(yrs, vals)
     r2 = float(ols.rvalue**2)
     sen_slope_dec = round(float(sen[0] * 10.0), 2)
+    if not all(
+        math.isfinite(x) for x in (tau, p_mk, r2, sen_slope_dec, float(ols.slope))
+    ):
+        raise ValueError(
+            "non-finite trend statistics computed from annual GHI series: "
+            f"tau={tau!r}, p={p_mk!r}, r2={r2!r}"
+        )
     classification, note = _classify(float(p_mk), r2, sen_slope_dec)
     return SolarTrendResult(
         start_year=int(yrs.min()),
         end_year=int(yrs.max()),
         n_years=int(len(yrs)),
-        mean_ghi_kwh_m2=round(float(vals.mean()), 1),
-        cov_pct=round(float(vals.std() / vals.mean() * 100.0), 2),
+        mean_ghi_kwh_m2=round(mean_ghi, 1),
+        cov_pct=round(float(vals.std() / mean_ghi * 100.0), 2),
         mk_tau=round(float(tau), 3),
         mk_pvalue=round(float(p_mk), 4),
         significant=bool(p_mk < MK_ALPHA),

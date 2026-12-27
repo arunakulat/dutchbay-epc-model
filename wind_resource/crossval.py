@@ -39,6 +39,7 @@ from __future__ import annotations
 
 import copy
 import logging
+import math
 from typing import Any, Dict, Mapping, Optional, Sequence
 
 import pandas as pd
@@ -147,16 +148,16 @@ def crossval_settings(config: Mapping[str, Any]) -> Optional[Dict[str, Any]]:
         )
 
     tol_raw = crossval.get("drift_tolerance_pct", _DEFAULT_DRIFT_TOLERANCE_PCT)
-    try:
-        tol = float(tol_raw)
-    except (TypeError, ValueError) as exc:
+    if isinstance(tol_raw, bool) or not isinstance(tol_raw, (int, float)):
         raise ValueError(
             "resource.crossval.drift_tolerance_pct must be a number; got "
             f"{tol_raw!r}"
-        ) from exc
-    if not tol > 0.0:
+        )
+    tol = float(tol_raw)
+    if not math.isfinite(tol) or tol <= 0.0:
         raise ValueError(
-            "resource.crossval.drift_tolerance_pct must be > 0; got " f"{tol_raw!r}"
+            "resource.crossval.drift_tolerance_pct must be finite and > 0; got "
+            f"{tol_raw!r}"
         )
 
     return {
@@ -224,19 +225,37 @@ def build_crossval_assessment(
         )
 
     wind_resource = _require(scenario, "wind_resource")
-    a_declared = float(_require(wind_resource, "weibull_a"))
-    k_declared = float(_require(wind_resource, "weibull_k"))
+    a_raw = _require(wind_resource, "weibull_a")
+    k_raw = _require(wind_resource, "weibull_k")
+    for label, raw_val in (("weibull_a", a_raw), ("weibull_k", k_raw)):
+        if (
+            isinstance(raw_val, bool)
+            or not isinstance(raw_val, (int, float))
+            or not math.isfinite(float(raw_val))
+            or float(raw_val) <= 0.0
+        ):
+            raise ValueError(
+                f"wind_resource.{label} must be finite and > 0; got {raw_val!r}"
+            )
+    a_declared = float(a_raw)
+    k_declared = float(k_raw)
     wind_block = _require(_require(scenario, "resource"), "wind")
 
-    tol = (
-        float(drift_tolerance_pct)
+    tol_raw = (
+        drift_tolerance_pct
         if drift_tolerance_pct is not None
-        else float(
-            _require(scenario, "resource")
-            .get("crossval", {})
-            .get("drift_tolerance_pct", _DEFAULT_DRIFT_TOLERANCE_PCT)
-        )
+        else _require(scenario, "resource")
+        .get("crossval", {})
+        .get("drift_tolerance_pct", _DEFAULT_DRIFT_TOLERANCE_PCT)
     )
+    if (
+        isinstance(tol_raw, bool)
+        or not isinstance(tol_raw, (int, float))
+        or not math.isfinite(float(tol_raw))
+        or float(tol_raw) <= 0.0
+    ):
+        raise ValueError(f"drift_tolerance_pct must be finite and > 0; got {tol_raw!r}")
+    tol = float(tol_raw)
 
     fit = fit_weibull_on_series(reference_series, ws_column)
     drift = weibull_drift(fit.weibull_a, fit.weibull_k, a_declared, k_declared, tol)

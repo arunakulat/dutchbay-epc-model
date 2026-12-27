@@ -23,6 +23,7 @@ Context:
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Tuple
@@ -158,6 +159,15 @@ def _net_aep_gwh(
     return apply_losses(gross, losses).net_aep_gwh
 
 
+def _require_finite_non_bool(value: Any, name: str) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float, np.number)):
+        raise ValueError(f"{name} must be a finite numeric value; got {value!r}")
+    out = float(value)
+    if not math.isfinite(out):
+        raise ValueError(f"{name} must be finite; got {value!r}")
+    return out
+
+
 def _scaled_losses(losses: Mapping[str, Any], rel: float) -> Dict[str, Any]:
     """Scale the loss stack by a relative fraction (``+rel`` = heavier losses).
 
@@ -174,17 +184,22 @@ def _scaled_losses(losses: Mapping[str, Any], rel: float) -> Dict[str, Any]:
     ``_retention_from_pct`` requires. Byte-identical to the previous 4-reduction +
     availability behaviour for the canonical DutchBay stack.
     """
+    rel_f = _require_finite_non_bool(rel, "rel")
     taxonomy = default_loss_taxonomy()
     out: Dict[str, Any] = dict(losses)
     for key, value in losses.items():
         if value is None:
             continue
         kind = taxonomy.get(key)
-        if kind == "reduction":
-            out[key] = min(100.0, max(0.0, float(value) * (1.0 + rel)))
-        elif kind == "uptime":
-            downtime = (100.0 - float(value)) * (1.0 + rel)
-            out[key] = min(100.0, max(0.0, 100.0 - downtime))
+        if kind in ("reduction", "uptime"):
+            val_f = _require_finite_non_bool(value, f"losses[{key!r}]")
+            if not 0.0 <= val_f <= 100.0:
+                raise ValueError(f"losses[{key!r}] must lie in [0, 100]; got {value!r}")
+            if kind == "reduction":
+                out[key] = min(100.0, max(0.0, val_f * (1.0 + rel_f)))
+            else:
+                downtime = (100.0 - val_f) * (1.0 + rel_f)
+                out[key] = min(100.0, max(0.0, 100.0 - downtime))
     return out
 
 
@@ -212,9 +227,22 @@ def run_aep_tornado(
     level and yields the canonical density-corrected AEP — matching the bankable
     engine, without disturbing the shared :func:`gross_aep_farm_gwh`.
     """
+    df_factor = _require_finite_non_bool(density_factor, "density_factor")
+    if df_factor <= 0.0:
+        raise ValueError(f"density_factor must be > 0; got {density_factor!r}")
+    if alt_density_factor is not None:
+        alt_df = _require_finite_non_bool(alt_density_factor, "alt_density_factor")
+        if alt_df <= 0.0:
+            raise ValueError(
+                f"alt_density_factor must be > 0; got {alt_density_factor!r}"
+            )
+    else:
+        alt_df = None
     base_ws, base_power = _load_curve(curve_key)
-    base_ws = base_ws / density_factor
+    base_ws = base_ws / df_factor
     base = _net_aep_gwh(weibull_a, weibull_k, base_ws, base_power, n_turbines, losses)
+    if not math.isfinite(base) or base <= 0.0:
+        raise ValueError(f"base_aep_gwh must be finite and > 0; got {base!r}")
 
     rows: List[Dict[str, Any]] = []
 
@@ -305,9 +333,7 @@ def run_aep_tornado(
     # when the scenario names a comparable alternative (no baked default machine).
     if cfg.alt_curve_key is not None:
         alt_ws, alt_power = _load_curve(cfg.alt_curve_key)
-        alt_ws = alt_ws / (
-            density_factor if alt_density_factor is None else alt_density_factor
-        )
+        alt_ws = alt_ws / (df_factor if alt_df is None else alt_df)
         alt_aep = _net_aep_gwh(
             weibull_a, weibull_k, alt_ws, alt_power, n_turbines, losses
         )
