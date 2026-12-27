@@ -1,16 +1,51 @@
 #!/usr/bin/env bash
 # =============================================================================
-# DutchBay 150 MW wind — FULL-STACK feasibility, offline reproduce.
+# Full-stack feasibility, offline reproduce kit for any committed scenario.
 # Uses ONLY the repo .venv. No network (ERA5/GIS results are shipped in cache/).
 # Every step is also documented, command-by-command, in HOWTO.md.
+#
+# Usage:
+#   bash feasibility_reproduce/run_all.sh --scenario <path/to/scenario.yaml>
+#   DUTCHBAY_SCENARIO=<path/to/scenario.yaml> bash feasibility_reproduce/run_all.sh
 # =============================================================================
 set -euo pipefail
 KIT="$(cd "$(dirname "$0")" && pwd)"
 REPO="$(cd "$KIT/.." && pwd)"
 PY="${DUTCHBAY_VENV:-$REPO/.venv}/bin/python"
-CFG="scenarios/dutchbay_lendercase_2025Q4.yaml"
+CFG="${DUTCHBAY_SCENARIO:-}"
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --scenario|-s)
+      [ "$#" -ge 2 ] || { echo "FATAL: $1 requires a scenario YAML path" >&2; exit 2; }
+      CFG="$2"
+      shift 2
+      ;;
+    --scenario=*)
+      CFG="${1#--scenario=}"
+      shift
+      ;;
+    -h|--help)
+      echo "Usage: bash feasibility_reproduce/run_all.sh --scenario <scenario.yaml>"
+      exit 0
+      ;;
+    *)
+      if [ -z "$CFG" ]; then
+        CFG="$1"
+        shift
+      else
+        echo "FATAL: unexpected argument '$1'" >&2
+        exit 2
+      fi
+      ;;
+  esac
+done
+if [ -z "$CFG" ]; then
+  echo "FATAL: set --scenario <scenario.yaml> or DUTCHBAY_SCENARIO=<scenario.yaml>" >&2
+  exit 2
+fi
 OUT="$KIT/_run_out"; mkdir -p "$OUT"
 cd "$REPO"
+[ -f "$CFG" ] || { echo "FATAL: scenario file not found: $CFG" >&2; exit 2; }
 step(){ printf "\n\033[1;34m== %s ==\033[0m\n" "$1"; }
 [ -x "$PY" ] || { echo "FATAL: venv missing at $PY (see HOWTO.md §0)"; exit 1; }
 
@@ -46,10 +81,13 @@ PYEOF
 step "2. Wind provenance (fresh AEP + tornado + micro-siting; cached ERA5)"
 "$PY" "$KIT/lib/wind_provenance.py"
 
-step "3. Scenario suite (8)"
-for s in basecase equitycase optimistic pessimistic capex_sinohydro_lean capex_eia_prudent hybrid_windsolar solar_only; do
-  "$PY" run_full_pipeline_v14.py config="scenarios/dutchbay_${s}_2025Q4.yaml" validation_mode=strict \
-      write_artifacts=true run_scoped=true export_dir="$OUT/suite/$s" >/dev/null 2>&1 && echo "  ok  $s" || echo "  ERR $s"
+step "3. Scenario suite"
+SCENARIO_SUITE="${SCENARIO_SUITE:-$CFG}"
+for scenario_cfg in $SCENARIO_SUITE; do
+  suite_tag="$(basename "$scenario_cfg" .yaml)"
+  "$PY" run_full_pipeline_v14.py config="$scenario_cfg" validation_mode=strict \
+      write_artifacts=true run_scoped=true export_dir="$OUT/suite/$suite_tag" >/dev/null 2>&1 \
+      && echo "  ok  $suite_tag" || echo "  ERR $suite_tag"
 done
 
 step "4. Monte-Carlo (2500 trials ≈ 100k, converged)"
@@ -62,9 +100,17 @@ step "6. Capital-structure optimizer (both modes)"
 "$PY" analytics/cli/cli_capital_structure_optimize_hydra.py config="$CFG" mode=debt_mix \
     objective_key=equity_irr direction=max output_dir="$OUT/optimizer" >/dev/null 2>&1 && echo "  ok  debt_mix"
 # base_capex_usd is REQUIRED for this mode (capex.usd_total less the contingency line);
-# the CLI raises ValueError without it. Errors are surfaced, not swallowed.
+# derived dynamically from the target scenario unless BASE_CAPEX_USD is supplied.
+BASE_CAPEX_USD="${BASE_CAPEX_USD:-$("$PY" -c '
+import sys, yaml
+doc = yaml.safe_load(open(sys.argv[1], encoding="utf-8")) or {}
+capex = doc.get("capex") or {}
+total = float(capex.get("usd_total", 0.0))
+cont = float(capex.get("contingency_usd", 0.0))
+print(int(round(total - cont)) if total else 0)
+' "$CFG")}"
 "$PY" analytics/cli/cli_capital_structure_optimize_hydra.py config="$CFG" mode=capex_contingency \
-    objective_key=equity_irr direction=max base_capex_usd=157206000 \
+    objective_key=equity_irr direction=max base_capex_usd="$BASE_CAPEX_USD" \
     output_dir="$OUT/optimizer" >/dev/null && echo "  ok  capex_contingency" || echo "  ERR capex_contingency"
 
 step "7. Grid screen (KPI-neutral; grid.study_enabled=true)"
@@ -81,8 +127,9 @@ fi
 step "8. Report emitters (capital-risk, exec-workbook, tech-comparison, interaction-grid)"
 "$PY" run_full_pipeline_v14.py config="$CFG" emit_capital_risk_report=true capital_risk_report.n_trials=2000 \
     emit_executive_workbook=true write_artifacts=true run_scoped=true export_dir="$OUT/emitters/core" >/dev/null 2>&1 && echo "  ok  capital-risk + workbook"
+TECH_COMPARISON_SCENARIOS="${TECH_COMPARISON_SCENARIOS:-[{label:Primary,config:${CFG}}]}"
 "$PY" run_full_pipeline_v14.py config="$CFG" +emit_tech_comparison=true \
-    '+tech_comparison.scenarios=[{label:Wind,config:scenarios/dutchbay_lendercase_2025Q4.yaml},{label:HybridWindSolar,config:scenarios/dutchbay_hybrid_windsolar_2025Q4.yaml},{label:SolarOnly,config:scenarios/dutchbay_solar_only_2025Q4.yaml}]' \
+    "+tech_comparison.scenarios=${TECH_COMPARISON_SCENARIOS}" \
     write_artifacts=true run_scoped=true export_dir="$OUT/emitters/tech" >/dev/null 2>&1 && echo "  ok  tech-comparison"
 "$PY" run_full_pipeline_v14.py config="$KIT/cache/scenario_with_interaction_grid.yaml" +emit_interaction_grid=true \
     write_artifacts=true run_scoped=true export_dir="$OUT/emitters/interaction" >/dev/null 2>&1 && echo "  ok  interaction-grid"
