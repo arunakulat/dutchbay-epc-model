@@ -1,1 +1,0 @@
-- Offer landed standby-LC DSRA (`letter_of_credit` and `Financing_Terms.dsra.lc_fee_pct`) in the scenario input form catalog (#2295 slice 5c).

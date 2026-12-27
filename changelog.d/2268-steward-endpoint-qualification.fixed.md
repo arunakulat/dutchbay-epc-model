@@ -1,1 +1,0 @@
-Fail closed on unqualified Role C recipients; bind synthetic wake qualification to exact CLI identity, sequence-range deduplication, external custody, verified acknowledgement and ambiguous-replay refusal.

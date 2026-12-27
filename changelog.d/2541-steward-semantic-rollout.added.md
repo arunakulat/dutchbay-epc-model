@@ -1,1 +1,0 @@
-- STEWARD recovery configuration accepts optional `semantic_history` and `semantic_registry` keys. With them, the generated collector LaunchAgent runs the #2606 semantic projection, and launch parity accepts the 17-argument collector command.

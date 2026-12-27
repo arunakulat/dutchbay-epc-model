@@ -1,1 +1,0 @@
-Align MC tail diagnostics with ranked-worst IRR populations; use exact equal-tail binomial rank inversion under a continuous-IID reference, expose raw lower and upper tails and mean coverage, disclose conditional breach intervals separately from empirical all-trial bounds, and reject invalid confidence inputs.

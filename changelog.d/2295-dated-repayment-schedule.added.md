@@ -1,1 +1,0 @@
-- Add default-off ``Financing_Terms.dated_schedule.<LKR|USD|DFI>`` scenario YAML input backed by ``finance.debt.committed_schedule.NativeFinancingSchedule`` (#2295 T8).

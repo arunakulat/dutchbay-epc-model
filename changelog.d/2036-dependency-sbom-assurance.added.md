@@ -1,1 +1,0 @@
-- Added read-only dependency minimisation audit, lock verification, and deterministic CycloneDX 1.5 SBOM generation in `app/ops/dependency_sbom.py` preserving scientific and KPI numerical core pins (#2036).

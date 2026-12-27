@@ -1,1 +1,0 @@
-- Add an explicit default-off synthetic ANN-C A01 evidence annex at the canonical DBPL print edge. Revalidate raw source and approval bindings, distinguish held amounts and native ledgers, and keep separate source notes and all non-reliance gates. No effective input, producer completeness or release implied.

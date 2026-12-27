@@ -1,1 +1,0 @@
-- Add default-off, fail-closed P03 42-claim / 74-retained-object evidence verification and runtime Q&A guard (``analytics/p03_claim_object_guard.py``) (#1162).

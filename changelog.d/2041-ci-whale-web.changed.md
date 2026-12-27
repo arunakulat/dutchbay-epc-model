@@ -1,1 +1,0 @@
-Isolate deferred web presentation, dashboard, deployment and selected transport infrastructure in a reversible web-publication preview lane. Retain offline DBPL rendering, finance, security and shared contracts. The mandatory full gate remains unchanged until comparative qualification.

@@ -1,1 +1,0 @@
-- Added the Phase-0 institutional tightening foundation (`docs/IMPROVEMENT_ROADMAP.md`, `finance/timeline_v14.py`, `finance/errors.py`, and `tests/finance/test_timeline_and_errors.py`) as a clean, purely additive successor to `#2345` with zero changes to existing finance engines or lender-case numerics.
