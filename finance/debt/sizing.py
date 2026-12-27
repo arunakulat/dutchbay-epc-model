@@ -308,10 +308,16 @@ def resolve_debt_sizing_terms(config: Mapping[str, Any]) -> Dict[str, float]:
         section = config
     gearing_key, gearing = _first_declared(section, _GEARING_KEYS[prefix])
     debt_ratio = _required_number(gearing, f"{prefix}{gearing_key}")
-    if gearing_key != "debt_ratio" and debt_ratio > 1.0:
-        # A percentage alias, scaled as the extractor scales it, so the resolved
-        # gearing is the one the engine uses.
-        debt_ratio /= 100.0
+    if gearing_key != "debt_ratio":
+        if debt_ratio == 1.0:
+            raise ValueError(
+                f"{prefix}{gearing_key}=1.0 is ambiguous at the decimal/percent cliff; "
+                f"use {prefix}debt_ratio: 0.01 (1%) or 1.0 (100%)."
+            )
+        if debt_ratio > 1.0:
+            # A percentage alias, scaled as the extractor scales it, so the resolved
+            # gearing is the one the engine uses.
+            debt_ratio /= 100.0
     tenor_key, tenor = _first_declared(section, _TENOR_KEYS[prefix])
     terms: Dict[str, float] = {
         "debt_ratio": debt_ratio,

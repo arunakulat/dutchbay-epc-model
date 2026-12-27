@@ -57,10 +57,16 @@ def validate_storage_capex_declared(config: Dict[str, Any]) -> None:
             and isinstance(revenue, dict)
             and revenue.get("model") != "held"
         ):
-            try:
-                capex_usd: Optional[float] = float(block.get("capex_usd"))  # type: ignore[arg-type]
-            except (TypeError, ValueError):
-                capex_usd = None
+            raw_capex = block.get("capex_usd")
+            if (
+                raw_capex is None
+                or _is_bool_scalar(raw_capex)
+                or not isinstance(raw_capex, numbers.Real)
+            ):
+                capex_usd: Optional[float] = None
+            else:
+                val = float(raw_capex)
+                capex_usd = val if math.isfinite(val) else None
             if capex_usd is None or capex_usd <= 0.0:
                 raise ValueError(
                     f"generation.technologies['{name}'] is a revenue-producing type:bess "
@@ -208,13 +214,23 @@ def resolve_tech_generation_specs(
         # per-tech degradation_pct here is also a percent (e.g. 0.6 -> 0.6%/yr).
         # The project fallback comes from params["degradation"], which is ALREADY
         # the divided decimal, so it is used as-is (no second /100).
-        deg_raw = block.get("degradation_pct", block.get("degradation"))
+        if "degradation" in block and block.get("degradation") is not None:
+            raise ValueError(
+                f"generation.technologies['{name}'] declares ambiguous 'degradation'; "
+                "use explicit 'degradation_pct' in percentage points (e.g. 0.5 for 0.5%/yr)."
+            )
+        deg_raw = block.get("degradation_pct")
         if deg_raw is not None:
+            if _is_bool_scalar(deg_raw) or not isinstance(deg_raw, numbers.Real):
+                raise ValueError(
+                    f"generation.technologies['{name}'].degradation_pct={deg_raw!r} "
+                    "must be a finite percentage in [0, 100]."
+                )
             deg_value = float(deg_raw)
-            if deg_value < 0:
+            if not math.isfinite(deg_value) or deg_value < 0.0 or deg_value > 100.0:
                 raise ValueError(
                     f"generation.technologies['{name}'].degradation_pct={deg_value} "
-                    "is invalid (must be >= 0, percent)."
+                    "is invalid (must be finite in [0, 100], percent)."
                 )
             degradation = deg_value / 100.0
         else:
@@ -360,7 +376,7 @@ def _calculate_opex_lkr(
     ad-valorem, order-independent. The row's ``opex_usd`` stays the PRE-VAT
     escalated USD figure; ``opex_lkr`` is VAT-inclusive.
     """
-    fx_val = _require_fx_scalar(fx_rate, context="fx_rate", require_positive=False)
+    fx_val = _require_fx_scalar(fx_rate, context="fx_rate", require_positive=True)
     return opex_usd_per_year * (1.0 + vat_pct) * fx_val
 
 
@@ -403,7 +419,7 @@ def opex_for_year(
     # not from COD. 0 when no price date is declared (byte-identical).
     steps = year_index + int(params.get("opex_pre_cod_years", 0) or 0)
     if share is None:
-        fx_val = _require_fx_scalar(fx_rate, context="fx_rate", require_positive=False)
+        fx_val = _require_fx_scalar(fx_rate, context="fx_rate", require_positive=True)
         escalation = float(params.get("opex_escalation_pct", 0.0))
         opex_usd_year = total * (1.0 + escalation) ** steps
         return opex_usd_year, _calculate_opex_lkr(opex_usd_year, fx_val, vat)

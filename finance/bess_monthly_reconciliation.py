@@ -35,6 +35,7 @@ from analytics.run_identity import HOLD_UNION
 from .bess_revenue import (
     _capacity_charge_annual_lkr,
     _night_peak_annual_lkr,
+    availability_ld_deduction_fraction,
     bess_augmentation_capex_lkr_for_year,
     bess_revenue_lkr_for_year,
     bess_rte_for_year,
@@ -795,8 +796,12 @@ def reconcile_bess_year_monthly(
 
         tot_rev = cap_monthly[idx] + np_monthly[idx]
         if avail_pct is not None and avail_pct[idx] < guarantee_pct:
-            shortfall_frac = (guarantee_pct - avail_pct[idx]) / guarantee_pct
-            ld_lkr = min(tot_rev, max(_ZERO, tot_rev * shortfall_frac * ld_mult))
+            ld_frac = availability_ld_deduction_fraction(
+                avail_pct[idx],
+                guarantee_pct=guarantee_pct,
+                penalty_multiplier=ld_mult,
+            )
+            ld_lkr = tot_rev * ld_frac
         else:
             ld_lkr = _ZERO
         net_cfads = (

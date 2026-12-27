@@ -581,12 +581,20 @@ def test_spot_must_equal_the_conversion_rate_exactly_on_resolved(
 
 @pytest.mark.parametrize("up", [True, False], ids=["above", "below"])
 def test_authored_spot_override_derives_lkr_conversion_rate(up: bool) -> None:
-    """On an authored config, LKR native CAPEX derives conversion from fx.start_lkr_per_usd
-    (DOM-1645-03) and records the effective spot in native_input_applied."""
-    cfg = config()
+    """Direct authored spot != rate refuses (FIND-B02C-04); gateway FX override stamps provenance (DOM-1645-03)."""
+    from finance.native_cost_inputs import with_native_capex_fx_override_provenance
+
+    base = config()
     spot = _one_ulp(317.25, up)
-    cfg["fx"]["start_lkr_per_usd"] = spot
-    resolved = normalize_native_capex(cfg)
+    mismatched = copy.deepcopy(base)
+    mismatched["fx"]["start_lkr_per_usd"] = spot
+    with pytest.raises(ValueError, match="disagrees with fx.start_lkr_per_usd"):
+        normalize_native_capex(mismatched)
+
+    overridden = with_native_capex_fx_override_provenance(
+        base, mismatched, {"fx": {"start_lkr_per_usd": spot}}
+    )
+    resolved = normalize_native_capex(overridden)
     expected_usd = 6_345_000.0 / spot
     assert resolved["capex"]["usd_total"] == expected_usd
     assert (
@@ -597,6 +605,10 @@ def test_authored_spot_override_derives_lkr_conversion_rate(up: bool) -> None:
             "rate_lkr_per_usd"
         ]
         == spot
+    )
+    assert (
+        "fx.start_lkr_per_usd override="
+        in resolved["capex"]["native_input_applied"]["input"]["conversion"]["source"]
     )
     assert normalize_native_capex(resolved) == resolved
 
@@ -759,6 +771,7 @@ def test_shared_cost_contract_cross_checks_actual_native_ingress(
     cfg["capex"]["input"]["currency"] = currency
     cfg["capex"]["input"]["amount"] = 1000.123456789
     cfg["fx"]["start_lkr_per_usd"] = 319.37
+    cfg["capex"]["input"]["conversion"]["rate_lkr_per_usd"] = 319.37
     calls: list[dict[str, object]] = []
     actual = verifier.verify_currency_cost_contract
 

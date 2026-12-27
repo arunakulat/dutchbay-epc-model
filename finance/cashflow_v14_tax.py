@@ -143,12 +143,40 @@ def _require_key(section: Mapping[str, Any], key: str, ctx: str) -> Any:
 
 def _opt_float(value: Any) -> Optional[float]:
     """Cast to float, or None when the key was absent."""
-    return float(value) if value is not None else None
+    if value is None:
+        return None
+    from analytics.core.strict_validation import is_finite_real
+
+    if not is_finite_real(value):
+        raise ValueError(f"Expected finite numeric tax value, got {value!r}")
+    return float(value)
 
 
-def _opt_int(value: Any) -> Optional[int]:
-    """Cast to int, or None when the key was absent."""
-    return int(value) if value is not None else None
+def _require_whole_int(value: Any, *, field: str) -> int:
+    """Require a non-boolean integer or exact whole-number float."""
+    from analytics.core.strict_validation import is_boolean_scalar, is_finite_real
+
+    if is_boolean_scalar(value):
+        raise ValueError(f"{field} must be a whole integer, got boolean {value!r}")
+    if isinstance(value, int):
+        return int(value)
+    if is_finite_real(value) and float(value).is_integer():
+        return int(float(value))
+    raise ValueError(f"{field} must be a whole integer, got {value!r}")
+
+
+def _opt_int(value: Any, *, field: str = "tax integer field") -> Optional[int]:
+    """Cast to whole int, or None when the key was absent."""
+    if value is None:
+        return None
+    return _require_whole_int(value, field=field)
+
+
+def _require_strict_bool_field(value: Any, *, field: str) -> bool:
+    """Require an explicit Python bool on tax boolean flags."""
+    if not isinstance(value, bool):
+        raise ValueError(f"{field} must be a strict boolean, got {value!r}")
+    return value
 
 
 CORPORATE_TAX_RATE_PATHS: tuple[tuple[str, str], ...] = (
@@ -863,59 +891,85 @@ class TaxConfig:
             plant_depreciation_years = (
                 resolved.plant_depreciation_years
                 if resolved.plant_depreciation_years is not None
-                else _opt_int(_lookup_case_insensitive(tax, "plant_depreciation_years"))
+                else _opt_int(
+                    _lookup_case_insensitive(tax, "plant_depreciation_years"),
+                    field="tax.plant_depreciation_years",
+                )
             )
             civil_depreciation_years = (
                 resolved.civil_depreciation_years
                 if resolved.civil_depreciation_years is not None
-                else _opt_int(_lookup_case_insensitive(tax, "civil_depreciation_years"))
+                else _opt_int(
+                    _lookup_case_insensitive(tax, "civil_depreciation_years"),
+                    field="tax.civil_depreciation_years",
+                )
             )
             rate_by_year = resolved.corporate_tax_rate_by_year
             wht_by_year = resolved.wht_on_interest_by_year
         else:
             tax = _require_section(cfg, "tax")
             corporate_tax_rate = _get_tax_rate_with_compat(tax)
-            loss_carryforward_years = int(
-                _require_key(tax, "loss_carryforward_years", "tax")
+            loss_carryforward_years = _require_whole_int(
+                _require_key(tax, "loss_carryforward_years", "tax"),
+                field="tax.loss_carryforward_years",
             )
-            wht_on_interest_to_nonresidents = float(
-                _require_key(tax, "wht_on_interest_to_nonresidents", "tax")
-            )
+            raw_wht = _require_key(tax, "wht_on_interest_to_nonresidents", "tax")
+            wht_opt = _opt_float(raw_wht)
+            assert wht_opt is not None
+            wht_on_interest_to_nonresidents = wht_opt
             plant_depreciation_years = _opt_int(
-                _lookup_case_insensitive(tax, "plant_depreciation_years")
+                _lookup_case_insensitive(tax, "plant_depreciation_years"),
+                field="tax.plant_depreciation_years",
             )
             civil_depreciation_years = _opt_int(
-                _lookup_case_insensitive(tax, "civil_depreciation_years")
+                _lookup_case_insensitive(tax, "civil_depreciation_years"),
+                field="tax.civil_depreciation_years",
             )
             rate_by_year = None
             wht_by_year = None
 
+        raw_interest_ded = _lookup_case_insensitive(tax, "interest_deductibility")
         obj = cls(
             corporate_tax_rate=corporate_tax_rate,
             depreciation_method=str(_require_key(tax, "depreciation_method", "tax")),
-            depreciation_start_year=int(
-                _require_key(tax, "depreciation_start_year", "tax")
+            depreciation_start_year=_require_whole_int(
+                _require_key(tax, "depreciation_start_year", "tax"),
+                field="tax.depreciation_start_year",
             ),
-            depreciation_years=int(_require_key(tax, "depreciation_years", "tax")),
-            enhanced_allowance_applies=bool(
-                _require_key(tax, "enhanced_allowance_applies", "tax")
+            depreciation_years=_require_whole_int(
+                _require_key(tax, "depreciation_years", "tax"),
+                field="tax.depreciation_years",
+            ),
+            enhanced_allowance_applies=_require_strict_bool_field(
+                _require_key(tax, "enhanced_allowance_applies", "tax"),
+                field="tax.enhanced_allowance_applies",
             ),
             enhanced_capital_allowance_multiple=_get_enhanced_allowance_with_compat(
                 tax
             ),
             loss_carryforward_years=loss_carryforward_years,
-            tax_holiday_start_year=int(
-                _require_key(tax, "tax_holiday_start_year", "tax")
+            tax_holiday_start_year=_require_whole_int(
+                _require_key(tax, "tax_holiday_start_year", "tax"),
+                field="tax.tax_holiday_start_year",
             ),
-            tax_holiday_years=int(_require_key(tax, "tax_holiday_years", "tax")),
+            tax_holiday_years=_require_whole_int(
+                _require_key(tax, "tax_holiday_years", "tax"),
+                field="tax.tax_holiday_years",
+            ),
             wht_on_interest_to_nonresidents=wht_on_interest_to_nonresidents,
-            wht_on_interest_enabled=bool(
-                _require_key(tax, "wht_on_interest_enabled", "tax")
+            wht_on_interest_enabled=_require_strict_bool_field(
+                _require_key(tax, "wht_on_interest_enabled", "tax"),
+                field="tax.wht_on_interest_enabled",
             ),
-            wht_gross_up=bool(_require_key(tax, "wht_gross_up", "tax")),
-            interest_deductibility=bool(
-                _lookup_case_insensitive(tax, "interest_deductibility")
-                if _lookup_case_insensitive(tax, "interest_deductibility") is not None
+            wht_gross_up=_require_strict_bool_field(
+                _require_key(tax, "wht_gross_up", "tax"),
+                field="tax.wht_gross_up",
+            ),
+            interest_deductibility=(
+                _require_strict_bool_field(
+                    raw_interest_ded, field="tax.interest_deductibility"
+                )
+                if raw_interest_ded is not None
                 else True
             ),
             # Optional post-2025-regime fields — absent → legacy single-class mode.
@@ -948,9 +1002,13 @@ class TaxConfig:
             raise ValueError("tax.loss_carryforward_years must be >= 0")
         if not (0.0 <= self.wht_on_interest_to_nonresidents <= 1.0):
             raise ValueError("tax.wht_on_interest_to_nonresidents must be in [0,1]")
+        if self.depreciation_method == "accelerated":
+            raise ValueError(
+                "tax.depreciation_method 'accelerated' is not implemented; "
+                "supported methods are 'straight_line' and 'none'"
+            )
         if self.depreciation_method not in (
             "straight_line",
-            "accelerated",
             "none",
         ):
             raise ValueError(
@@ -1021,9 +1079,13 @@ class TaxProfile:
                     raise ValueError(
                         f"withholding_tax_rate_by_year[{yr}] must be in [0,1], got {rate}"
                     )
+        if self.depreciation_method == "accelerated":
+            raise ValueError(
+                "depreciation_method 'accelerated' is not implemented; "
+                "supported methods are 'straight_line' and 'none'"
+            )
         if self.depreciation_method not in (
             "straight_line",
-            "accelerated",
             "none",
         ):
             raise ValueError(f"Unknown depreciation_method: {self.depreciation_method}")
@@ -1314,6 +1376,7 @@ def build_tax_series(
     interest_series: Sequence[float],
     depreciation_schedule: DepreciationSchedule,
     tax_profile: TaxProfile,
+    interest_paid_series: Optional[Sequence[float]] = None,
 ) -> List[TaxResult]:
     if not (
         len(years)
@@ -1322,6 +1385,10 @@ def build_tax_series(
         == len(depreciation_schedule.annual_amounts)
     ):
         raise ValueError("Mismatched lengths in tax series inputs")
+    if interest_paid_series is not None and len(interest_paid_series) != len(years):
+        raise ValueError(
+            "Mismatched lengths in tax series inputs (interest_paid_series)"
+        )
 
     results: List[TaxResult] = []
     carried_vintages: LossVintages = ()
@@ -1333,6 +1400,9 @@ def build_tax_series(
             depreciation=depreciation_schedule.annual_amounts[idx],
             tax_profile=tax_profile,
             prior_loss_vintages=carried_vintages,
+            interest_paid=(
+                None if interest_paid_series is None else interest_paid_series[idx]
+            ),
         )
         results.append(tax_result)
         carried_vintages = tax_result.carried_forward_vintages

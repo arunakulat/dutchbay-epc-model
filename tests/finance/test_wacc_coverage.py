@@ -54,9 +54,11 @@ def test_parse_prudential_spread_bps_variants() -> None:
         wacc_v14._parse_prudential_spread_bps(None)
     # Zero is a stated spread.
     assert wacc_v14._parse_prudential_spread_bps(0) == 0
-    # Numeric passthrough.
+    # Numeric passthrough (exact whole integer bps; fractional floats rejected).
     assert wacc_v14._parse_prudential_spread_bps(125) == 125
-    assert wacc_v14._parse_prudential_spread_bps(75.9) == 75
+    assert wacc_v14._parse_prudential_spread_bps(75.0) == 75
+    with pytest.raises(ValueError, match="Invalid prudential_spread_bps"):
+        wacc_v14._parse_prudential_spread_bps(75.9)
     # "bps" suffix.
     assert wacc_v14._parse_prudential_spread_bps("100bps") == 100
     # "bp" suffix (line 194-195).

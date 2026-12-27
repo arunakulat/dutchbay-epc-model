@@ -214,10 +214,12 @@ def test_capex_section_string_value_is_parsed() -> None:
 
 
 def test_capex_section_bad_string_falls_through_to_raise() -> None:
-    # Non-numeric string in every recognized key -> all aliases continue -> raise.
-    params = {"capex": {"usd_total": "not-a-number"}}
+    # Non-numeric string in a declared CAPEX key fails loud (FIND-B02B-09),
+    # while an empty capex section still raises 'no recognized CAPEX key'.
+    with pytest.raises(ValueError, match="finite positive number"):
+        _extract_capex_usd({"capex": {"usd_total": "not-a-number"}})
     with pytest.raises(ValueError, match="no recognized CAPEX key"):
-        _extract_capex_usd(params)
+        _extract_capex_usd({"capex": {}})
 
 
 def test_capex_top_level_alias_int() -> None:
@@ -229,10 +231,11 @@ def test_capex_top_level_alias_string() -> None:
 
 
 def test_capex_top_level_alias_bad_string_then_toy() -> None:
-    # Bad string top-level alias hits the float() except-continue, then the toy
-    # fallback resolves it to 100.0 (both the except-path AND the fallback).
-    params = {"capex_usd_total": "junk", "allow_toy_fallback": True}
-    assert _extract_capex_usd(params) == pytest.approx(100.0)
+    # Bad string top-level alias fails loud (FIND-B02B-09); absent CAPEX with
+    # allow_toy_fallback=True still exercises the 100.0 toy fallback.
+    with pytest.raises(ValueError, match="finite positive number"):
+        _extract_capex_usd({"capex_usd_total": "junk", "allow_toy_fallback": True})
+    assert _extract_capex_usd({"allow_toy_fallback": True}) == pytest.approx(100.0)
 
 
 # ─────────────────────────────────────────────────────────────────────────────

@@ -173,9 +173,14 @@ def normalize_native_capex(config: Mapping[str, Any]) -> dict[str, Any]:
         )
     _unique(fx, "fx")
     spot = _number(fx.get("start_lkr_per_usd"), "fx.start_lkr_per_usd")
-    if applied is not None and spot != rate:
+    if spot != rate:
+        if applied is not None:
+            raise ValueError(
+                "native CAPEX provenance is stale; start from the authored config"
+            )
         raise ValueError(
-            "native CAPEX provenance is stale; start from the authored config"
+            f"capex.input.conversion.rate_lkr_per_usd ({rate}) disagrees with "
+            f"fx.start_lkr_per_usd ({spot}); financial-close conversion rate must match"
         )
     aliases = {
         "usd_total",
@@ -334,9 +339,94 @@ def normalize_native_capex(config: Mapping[str, Any]) -> dict[str, Any]:
     out_cap.pop("input")
     out_cap["usd_total"] = usd
     saved_block = copy.deepcopy(dict(block))
-    saved_block["conversion"]["rate_lkr_per_usd"] = spot
     out_cap["native_input_applied"] = {
         "input": saved_block,
         "usd_at_price_date": usd,
     }
+    return out
+
+
+def with_native_capex_fx_override_provenance(
+    base: Mapping[str, Any],
+    merged: dict[str, Any],
+    overrides: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Propagate an explicit ``fx.start_lkr_per_usd`` evaluation override to a coherent authored ``capex.input``.
+
+    Direct authored scenarios must declare ``capex.input.conversion.rate_lkr_per_usd == fx.start_lkr_per_usd``
+    (FIND-B02C-04). When an evaluation or Monte Carlo override gateway perturbs ``fx.start_lkr_per_usd`` on a
+    coherent authored native-CAPEX scenario (DOM-1645-03), this updates the trial copy's conversion rate and
+    appends explicit override provenance to ``conversion.source`` without silently falsifying the original
+    quote's source label.
+    """
+    if not overrides or not isinstance(overrides, Mapping):
+        return merged
+    fx_ov = overrides.get("fx")
+    if not isinstance(fx_ov, Mapping) or "start_lkr_per_usd" not in fx_ov:
+        return merged
+    cap_ov = overrides.get("capex")
+    if isinstance(cap_ov, Mapping):
+        inp_ov = cap_ov.get("input")
+        if isinstance(inp_ov, Mapping):
+            conv_ov = inp_ov.get("conversion")
+            if isinstance(conv_ov, Mapping) and "rate_lkr_per_usd" in conv_ov:
+                return merged
+
+    base_cap = base.get("capex")
+    if (
+        not isinstance(base_cap, Mapping)
+        or "input" not in base_cap
+        or "native_input_applied" in base_cap
+    ):
+        return merged
+    base_inp = base_cap.get("input")
+    if not isinstance(base_inp, Mapping):
+        return merged
+    base_conv = base_inp.get("conversion")
+    base_fx = base.get("fx")
+    if not isinstance(base_conv, Mapping) or not isinstance(base_fx, Mapping):
+        return merged
+    try:
+        base_rate = _number(
+            base_conv.get("rate_lkr_per_usd"),
+            "capex.input.conversion.rate_lkr_per_usd",
+        )
+        base_spot = _number(base_fx.get("start_lkr_per_usd"), "fx.start_lkr_per_usd")
+    except ValueError:
+        return merged
+    if base_spot != base_rate:
+        return merged
+
+    merged_fx = merged.get("fx")
+    merged_cap = merged.get("capex")
+    if not isinstance(merged_fx, Mapping) or not isinstance(merged_cap, Mapping):
+        return merged
+    merged_inp = merged_cap.get("input")
+    if not isinstance(merged_inp, Mapping):
+        return merged
+    merged_conv = merged_inp.get("conversion")
+    if not isinstance(merged_conv, Mapping):
+        return merged
+    try:
+        new_spot = _number(merged_fx.get("start_lkr_per_usd"), "fx.start_lkr_per_usd")
+    except ValueError:
+        return merged
+    if new_spot == base_rate:
+        return merged
+
+    orig_source = merged_conv.get("source")
+    if not isinstance(orig_source, str) or not orig_source.strip():
+        return merged
+
+    out = dict(merged)
+    out_cap = dict(merged_cap)
+    out_inp = dict(merged_inp)
+    out_conv = dict(merged_conv)
+    out_conv["rate_lkr_per_usd"] = new_spot
+    out_conv["source"] = (
+        f"{orig_source.strip()} [fx.start_lkr_per_usd override={new_spot}]"
+    )
+    out_inp["conversion"] = out_conv
+    out_cap["input"] = out_inp
+    out["capex"] = out_cap
     return out

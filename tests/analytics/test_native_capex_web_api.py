@@ -116,6 +116,21 @@ def test_web_api_fx_override_on_authored_native_derives_conversion_and_matches_u
     assert STALE_REFUSAL in refused.json()["detail"]
     assert "see the server logs" not in refused.json()["detail"]
 
+    # Authored config whose conversion rate already disagrees with fx.start fails closed
+    # (422) both directly and when an fx.start_lkr_per_usd override is applied (FIND-B02C-04).
+    incoherent = copy.deepcopy(native)
+    incoherent["capex"]["input"]["conversion"]["rate_lkr_per_usd"] = (
+        float(incoherent["fx"]["start_lkr_per_usd"]) - 1.0
+    )
+    for body in (
+        {"config": incoherent},
+        {"config": incoherent, "overrides": fx_override},
+    ):
+        mismatch = client.post("/run-pipeline", json=body)
+        assert mismatch.status_code == 422
+        assert "disagrees with fx.start_lkr_per_usd" in mismatch.json()["detail"]
+        assert "see the server logs" not in mismatch.json()["detail"]
+
 
 def test_web_api_config_path_run_gets_the_same_check(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch

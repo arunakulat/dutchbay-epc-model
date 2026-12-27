@@ -32,6 +32,8 @@ from typing import Any, Dict, List, Literal, Optional
 # CRITICAL: Import Pydantic at module level to avoid E402 (module-level import not at top)
 from pydantic import BaseModel, ConfigDict
 
+from analytics.core.strict_validation import is_boolean_scalar, is_finite_real
+
 # ═════════════════════════════════════════════════════════════════════════════
 # FXVolumetry – Debt and Revenue Exposure by Currency and Time
 # ═════════════════════════════════════════════════════════════════════════════
@@ -68,6 +70,33 @@ class FXVolumetry:
     revenue_usd: float = 0.0
     interest_lkr: float = 0.0
     principal_lkr: float = 0.0
+    interest_usd: float = 0.0
+
+    def __post_init__(self) -> None:
+        """Validate non-boolean finite scalar fields on FXVolumetry."""
+        if (
+            is_boolean_scalar(self.period)
+            or not isinstance(self.period, int)
+            or self.period < 0
+        ):
+            raise ValueError(
+                f"FXVolumetry: period must be a non-negative int, got {self.period!r}"
+            )
+        for fname in (
+            "total_debt_lkr",
+            "total_debt_usd",
+            "total_debt_cny",
+            "revenue_lkr",
+            "revenue_usd",
+            "interest_lkr",
+            "interest_usd",
+            "principal_lkr",
+        ):
+            val = getattr(self, fname)
+            if not is_finite_real(val):
+                raise ValueError(
+                    f"FXVolumetry: {fname} must be a finite numeric value, got {val!r}"
+                )
 
     @property
     def total_usd_exposure_equivalent(self) -> float:
@@ -135,11 +164,18 @@ class FXCurveOutput:
                         f"FXCurveOutput: {curve_name} must have same length as years. "
                         f"Got len({curve_name})={len(curve_data)}, len(years)={len(self.years)}"
                     )
+                for idx, rate in enumerate(curve_data):
+                    if not is_finite_real(rate) or float(rate) <= 0.0:
+                        raise ValueError(
+                            f"FXCurveOutput: {curve_name}[{idx}]={rate!r} must be > 0 and finite"
+                        )
 
-        # Validate all rates are positive
+        # Validate all primary rates are finite and positive
         for idx, rate in enumerate(self.lkr_usd):
-            if rate <= 0:
-                raise ValueError(f"FXCurveOutput: lkr_usd[{idx}]={rate} must be > 0")
+            if not is_finite_real(rate) or float(rate) <= 0.0:
+                raise ValueError(
+                    f"FXCurveOutput: lkr_usd[{idx}]={rate!r} must be > 0 and finite"
+                )
 
     def get_rate(self, year: int, pair: str = "lkr_usd") -> float:
         """Retrieve FX rate for a given year and currency pair.
@@ -233,6 +269,25 @@ class FXRiskProfile:
 
     def __post_init__(self) -> None:
         """CESSPIT Validation: Ensure risk profile coherence."""
+        for fname in (
+            "var_95_usd_million",
+            "cvar_95_usd_million",
+            "debt_lkr_pct",
+            "debt_usd_pct",
+            "debt_cny_pct",
+            "debt_concentration_hhi",
+            "revenues_lkr_pct",
+        ):
+            val = getattr(self, fname)
+            if not is_finite_real(val) or float(val) < 0.0:
+                raise ValueError(
+                    f"FXRiskProfile: {fname} must be a finite non-negative number, got {val!r}"
+                )
+        if float(self.revenues_lkr_pct) > 100.0:
+            raise ValueError(
+                f"FXRiskProfile: revenues_lkr_pct must be in [0, 100], got {self.revenues_lkr_pct!r}"
+            )
+
         # Check debt percentages sum to ~100%
         debt_sum = self.debt_lkr_pct + self.debt_usd_pct + self.debt_cny_pct
         if not (95.0 <= debt_sum <= 105.0):
@@ -241,7 +296,7 @@ class FXRiskProfile:
                 f"Got {debt_sum}% (LKR={self.debt_lkr_pct}, USD={self.debt_usd_pct}, CNY={self.debt_cny_pct})"
             )
 
-        # Check VaR < CVaR
+        # Check VaR <= CVaR
         if self.var_95_usd_million > self.cvar_95_usd_million:
             raise ValueError(
                 f"FXRiskProfile: VaR ({self.var_95_usd_million}) must be <= CVaR ({self.cvar_95_usd_million})"
@@ -343,14 +398,18 @@ class FXStructuredBlock:
     def __post_init__(self) -> None:
         """CESSPIT Validation: Ensure FX block coherence."""
         # Validate percentages
-        if not (0.0 <= self.fx_match_ratio <= 100.0):
+        if not is_finite_real(self.fx_match_ratio) or not (
+            0.0 <= self.fx_match_ratio <= 100.0
+        ):
             raise ValueError(
-                f"FXStructuredBlock: fx_match_ratio must be in [0, 100]. Got {self.fx_match_ratio}"
+                f"FXStructuredBlock: fx_match_ratio must be in [0, 100] and finite. Got {self.fx_match_ratio!r}"
             )
 
-        if not (0.0 <= self.hedging_coverage_pct <= 100.0):
+        if not is_finite_real(self.hedging_coverage_pct) or not (
+            0.0 <= self.hedging_coverage_pct <= 100.0
+        ):
             raise ValueError(
-                f"FXStructuredBlock: hedging_coverage_pct must be in [0, 100]. Got {self.hedging_coverage_pct}"
+                f"FXStructuredBlock: hedging_coverage_pct must be in [0, 100] and finite. Got {self.hedging_coverage_pct!r}"
             )
 
         # Validate base and reporting currencies
@@ -411,6 +470,7 @@ class FXStructuredBlock:
                     "revenue_lkr": round(v.revenue_lkr, 2),
                     "revenue_usd": round(v.revenue_usd, 2),
                     "interest_lkr": round(v.interest_lkr, 2),
+                    "interest_usd": round(v.interest_usd, 2),
                     "principal_lkr": round(v.principal_lkr, 2),
                 }
                 for v in self.volumetry

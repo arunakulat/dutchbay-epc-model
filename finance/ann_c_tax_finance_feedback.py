@@ -16,6 +16,7 @@ from finance.ann_c_accounting_stress_books import (
     consolidated_stress_books,
     verify_stress_replay,
 )
+from finance.ann_c_accounting_terms import accounting_terms
 from finance.ann_c_statement_schedules import statement_schedules
 from finance.group_financial_statements import replay_statement_ledger
 from finance.irr import npv
@@ -157,12 +158,17 @@ def tax_finance_feedback(
         or src_group.get("synthetic_only") is not True
     ):
         raise ValueError("feedback annual source mismatch")
+    acct = accounting_terms()
+    op_life = acct.wind_life_years
+    group_horizon = len(acct.fixture_years) + op_life
+    holiday_len = acct.bess_life_years
+    taxable_tail = op_life - holiday_len
     annual = joint["plant_annual_rows"]
     terms = stress["terms"]
     tax_rate = F(base["statutory_tax_rate"])
     if (
-        len(annual) != 20
-        or len(src_group["rows"]) != 23
+        len(annual) != op_life
+        or len(src_group["rows"]) != group_horizon
         or F(terms["tax_rate"]) != tax_rate
     ):
         raise ValueError("bounded fiscal and valuation timeline required")
@@ -171,7 +177,7 @@ def tax_finance_feedback(
     # note EIR when accrued; no tax relief in holiday; no loss carryforwards or
     # unverified refunds.
     rates = [F(0) if r["tax_holiday_applied"] else tax_rate for r in annual]
-    if rates != [F(0)] * 10 + [tax_rate] * 10:
+    if rates != [F(0)] * holiday_len + [tax_rate] * taxable_tail:
         raise ValueError("unsupported tax holiday timeline")
     debt = _load_verified_debt(joint)
     usd_sched = debt["debt_schedules"]["USD"]
@@ -194,7 +200,7 @@ def tax_finance_feedback(
     # For the liability attributable to lease principal after the holiday use
     # the amortised carrying amount at its boundary. At earlier dates future
     # interest has not been accrued and is not part of the tax temporary difference.
-    lease_at_boundary = sr[9]["lease_closing_cents"]
+    lease_at_boundary = sr[holiday_len - 1]["lease_closing_cents"]
     for idx, (orig, extra, source_y, raw) in enumerate(
         zip(
             scenario["ledger_inputs"][2:],
@@ -240,7 +246,7 @@ def tax_finance_feedback(
 
         # Assets have nil tax base; expected recovery over remaining useful life
         # includes tax holiday. No future unrecognized remeasurement assumed.
-        left = 19 - idx
+        left = (op_life - 1) - idx
         taxable_left = sum(r > 0 for r in rates[idx + 1 :])
         taxable_asset = (
             F(extra["restoration_asset_cents"] + extra["rou_closing_cents"])
@@ -498,13 +504,14 @@ def tax_finance_feedback(
         years.append(result)
         ledgers.append(ledger)
         closing = result["closing_books"]
+    holiday_end_yy = (acct.bess_end_year - 1) % 100
     books = {
         **scenario,
         "schema": "dutchbay.ann_c.tax_stress_books.v1",
         "years": years,
         "ledger_inputs": ledgers,
         "incremental_tax_rows": tax_rows,
-        "tax_policy": f"Hypothetical holiday 2032–41 and {_pct(tax_rate)} (scenario tax.corporate_tax_rate) thereafter; lease and restoration deducted when paid, note EIR deductible when accrued. Nil asset and restoration-liability tax bases; lease liability tax base excludes only future deductible principal, note amortised-cost tax base; probable taxable profit assumed, separately presented DTA/DTL, no losses/refunds. Deferred-tax asset recovery and tax-base/legal assumptions require actual evidence.",
+        "tax_policy": f"Hypothetical holiday {acct.plant_available_year}–{holiday_end_yy:02d} and {_pct(tax_rate)} (scenario tax.corporate_tax_rate) thereafter; lease and restoration deducted when paid, note EIR deductible when accrued. Nil asset and restoration-liability tax bases; lease liability tax base excludes only future deductible principal, note amortised-cost tax base; probable taxable profit assumed, separately presented DTA/DTL, no losses/refunds. Deferred-tax asset recovery and tax-base/legal assumptions require actual evidence.",
     }
     books["statement_schedules"] = statement_schedules(books)
     # Reprice the *same* canonical valuation-period vectors with explicitly
@@ -553,11 +560,12 @@ def tax_finance_feedback(
     base_vat_plant = next(
         bk for bk in base["ledger_inputs"][1]["books"] if bk["entity_id"] == "PlantCo"
     )
+    vat_int_journal_id = f"{acct.transmission_available_year}-PlantCo-vatinterest"
     vat_int_jr = next(
         (
             jr
             for jr in base_vat_plant["journals"]
-            if jr["journal_id"] == "2031-PlantCo-vatinterest"
+            if jr["journal_id"] == vat_int_journal_id
         ),
         None,
     )
@@ -699,16 +707,18 @@ def tax_finance_feedback(
         for bk in base["ledger_inputs"][0]["books"]
         if bk["entity_id"] == "TransmissionCo"
     )
+    tx_cost_journal_id = f"{acct.build_year}-TransmissionCo-cost"
+    tx_draw_journal_id = f"{acct.build_year}-TransmissionCo-draw"
     tx_cost_cents = max(
         p["cents"]
         for jr in tx_2030["journals"]
-        if jr["journal_id"] == "2030-TransmissionCo-cost"
+        if jr["journal_id"] == tx_cost_journal_id
         for p in jr["postings"]
     )
     tx_draw_cents = max(
         p["cents"]
         for jr in tx_2030["journals"]
-        if jr["journal_id"] == "2030-TransmissionCo-draw"
+        if jr["journal_id"] == tx_draw_journal_id
         for p in jr["postings"]
     )
     if (

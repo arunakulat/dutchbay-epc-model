@@ -168,6 +168,17 @@ class FXRate:
     provider: str
     source_url: str
 
+    def __post_init__(self) -> None:
+        if (
+            isinstance(self.lkr_per_usd, bool)
+            or not isinstance(self.lkr_per_usd, (int, float))
+            or not math.isfinite(float(self.lkr_per_usd))
+            or float(self.lkr_per_usd) <= 0.0
+        ):
+            raise ValueError(
+                f"FXRate.lkr_per_usd must be a finite positive rate; got {self.lkr_per_usd!r}"
+            )
+
     def as_dict(self) -> dict[str, Any]:
         return {
             "lkr_per_usd": round(self.lkr_per_usd, 6),
@@ -241,6 +252,17 @@ class FXRequestConfig:
             raise ValueError(
                 f"fx.source.mode must be one of {_VALID_MODES}; got {self.reference_mode!r}"
             )
+        if self.pinned_rate is not None and (
+            isinstance(self.pinned_rate, bool)
+            or not isinstance(self.pinned_rate, (int, float))
+            or not math.isfinite(float(self.pinned_rate))
+            or float(self.pinned_rate) <= 0.0
+        ):
+            raise ValueError(
+                f"fx.source.pinned_rate must be a finite positive rate; got {self.pinned_rate!r}"
+            )
+        _drift_tolerance(self.drift_tolerance_pct, "fx.source.drift_tolerance_pct")
+        _timeout_s(self.timeout_s, "fx.source.timeout_s")
         if self.reference_mode == "fixed" and (
             self.pinned_rate is None or self.pinned_as_of is None
         ):
@@ -274,13 +296,24 @@ class FXRequestConfig:
         pinned_as_of = source.get("pinned_as_of")
 
         if mode == "fixed" and pinned_rate is not None:
+            if isinstance(pinned_rate, bool):
+                raise ValueError("fx.source.pinned_rate cannot be boolean")
             start = fx_cfg.get("start_lkr_per_usd")
-            if start is not None and abs(float(start) - float(pinned_rate)) > 1e-6:
-                raise ValueError(
-                    "fx.start_lkr_per_usd "
-                    f"({start}) must equal fx.source.pinned_rate ({pinned_rate}) "
-                    "when mode is 'fixed' — single source of truth"
-                )
+            if start is not None:
+                if isinstance(start, bool) or not math.isfinite(float(start)):
+                    raise ValueError(
+                        f"fx.start_lkr_per_usd must be finite; got {start!r}"
+                    )
+                if not math.isfinite(float(pinned_rate)) or float(pinned_rate) <= 0.0:
+                    raise ValueError(
+                        f"fx.source.pinned_rate must be finite and > 0; got {pinned_rate!r}"
+                    )
+                if abs(float(start) - float(pinned_rate)) > 1e-6:
+                    raise ValueError(
+                        "fx.start_lkr_per_usd "
+                        f"({start}) must equal fx.source.pinned_rate ({pinned_rate}) "
+                        "when mode is 'fixed' — single source of truth"
+                    )
 
         tolerance = source.get("drift_tolerance_pct")
         timeout_raw = source.get("timeout_s")
@@ -291,7 +324,13 @@ class FXRequestConfig:
             provider=str(source.get("provider", DEFAULT_PROVIDER)),
             endpoint=str(source.get("endpoint", DEFAULT_ENDPOINT)),
             reference_url=str(source.get("reference_url", CBSL_REFERENCE_URL)),
-            pinned_rate=None if pinned_rate is None else float(pinned_rate),
+            pinned_rate=(
+                None
+                if pinned_rate is None
+                else (
+                    pinned_rate if isinstance(pinned_rate, bool) else float(pinned_rate)
+                )
+            ),
             pinned_as_of=None if pinned_as_of is None else str(pinned_as_of),
             drift_tolerance_pct=(
                 default_drift_tolerance_pct()
@@ -352,8 +391,19 @@ def fetch_live_fx(cfg: FXRequestConfig) -> FXRate:
             f"Provider {cfg.provider} returned no {cfg.quote_currency} rate "
             f"(keys: {sorted(rates)[:5]}...)"
         )
+    raw_quote = rates[cfg.quote_currency]
+    if isinstance(raw_quote, bool):
+        raise ValueError(
+            f"Provider {cfg.provider} returned invalid boolean {cfg.quote_currency} rate"
+        )
+    quote_rate = float(raw_quote)
+    if not math.isfinite(quote_rate) or quote_rate <= 0.0:
+        raise ValueError(
+            f"Provider {cfg.provider} returned non-finite or non-positive "
+            f"{cfg.quote_currency} rate: {raw_quote!r}"
+        )
     return FXRate(
-        lkr_per_usd=float(rates[cfg.quote_currency]),
+        lkr_per_usd=quote_rate,
         as_of_utc=str(payload.get("time_last_update_utc", "")),
         provider=str(payload.get("provider", cfg.provider)),
         source_url=cfg.endpoint,

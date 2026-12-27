@@ -200,13 +200,13 @@ def calculate_equity_performance(
     if summary.total_invested <= 0.0:
         return None
 
-    annual_dists: List[float] = [cf for cf in summary.cashflows if cf > 0.0]
+    post_t0_flows: List[float] = [float(cf) for cf in summary.cashflows[1:]]
     equity_irr = calculate_equity_irr(summary.cashflows)
     equity_npv = calculate_equity_npv(summary.cashflows, discount_rate=discount_rate)
-    annual_coc = calculate_cash_on_cash(annual_dists, summary.total_invested)
+    annual_coc = calculate_cash_on_cash(post_t0_flows, summary.total_invested)
     average_coc = float(sum(annual_coc) / len(annual_coc)) if annual_coc else 0.0
     payback_period_years = calculate_payback_period(
-        annual_dists,
+        post_t0_flows,
         summary.total_invested,
     )
     moic = calculate_moic(

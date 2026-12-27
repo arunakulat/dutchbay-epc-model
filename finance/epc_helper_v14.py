@@ -138,41 +138,33 @@ def _resolve_fx_rate(
 
 def _pct_or_zero(value: Any) -> float:
     """
-    Normalise percentage-style values to a proper fraction.
+    Normalise percentage-style values to a proper fraction in ``[0.0, 1.0]``.
 
-    Accepts either:
-      * a fraction (0.1 for 10%), or
-      * a whole percent (10 for 10%).
-
-    Returns:
-        float in [0.0, 1.0]. None and invalid values become 0.0.
-
-    Examples:
-        >>> _pct_or_zero(0.05)
-        0.05
-        >>> _pct_or_zero(5)
-        0.05
-        >>> _pct_or_zero(None)
-        0.0
-        >>> _pct_or_zero(-10)
-        0.0
+    Accepts either a decimal fraction in ``[0.0, 1.0)`` or percentage points in
+    ``(1.0, 100.0]``. ``None`` resolves to ``0.0``. Rejects booleans, non-finite or
+    unparseable values, out-of-range inputs (``< 0`` or ``> 100``), and the ambiguous
+    ``1.0`` cliff (use ``0.01`` for 1% or ``100.0`` for 100%).
     """
-    raw = as_float(value, default=0.0)
-    if raw is None:
+    if value is None:
         return 0.0
+    if isinstance(value, bool) or type(value).__name__ in ("bool", "bool_"):
+        raise ValueError(f"EPC percentage field cannot be boolean ({value!r})")
+    raw = as_float(value, default=None)
+    if raw is None or not is_finite_real(raw):
+        raise ValueError(f"EPC percentage field must be a finite number, got {value!r}")
 
     v = float(raw)
-
-    # Heuristic: treat values > 1 as percentages (10 -> 0.10)
+    if v < 0.0 or v > 100.0:
+        raise ValueError(
+            f"EPC percentage field out of range [0.0, 100.0]: got {value!r}"
+        )
+    if v == 1.0:
+        raise ValueError(
+            "Ambiguous EPC percentage 1.0 at the decimal/percent cliff "
+            "(use 0.01 for 1% or 100.0 for 100%)."
+        )
     if v > 1.0:
-        v = v / 100.0
-    if v < 0.0:
-        v = 0.0
-
-    # Clamp in case of weird inputs
-    if v > 1.0:
-        v = 1.0
-
+        return v / 100.0
     return v
 
 

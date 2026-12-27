@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import copy
 import logging
+import math
 from dataclasses import dataclass
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Union
 
@@ -215,7 +216,17 @@ def run_capex_mc(
                 "cannot place it in a percentile."
             )
         npv.append(float(kpis["project_npv"]))
-        dscr.append(float(kpis["min_dscr"]))
+        raw_dscr = kpis.get("min_dscr")
+        if (
+            raw_dscr is None
+            or isinstance(raw_dscr, bool)
+            or not math.isfinite(float(raw_dscr))
+        ):
+            raise ValueError(
+                f"min_dscr is unavailable or non-finite ({raw_dscr!r}) at capex factor "
+                f"{float(factor):.6f}; the capex Monte Carlo cannot place it in a percentile."
+            )
+        dscr.append(float(raw_dscr))
 
     def pcts(arr: List[float]) -> Dict[str, float]:
         return {f"p{p}": float(np.percentile(arr, p)) for p in percentiles}

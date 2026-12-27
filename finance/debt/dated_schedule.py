@@ -407,6 +407,7 @@ def apply_dated_schedule_lkr(
         )
         svc_lkr = intr_lkr + prin_lkr
         fx = fx_rates[period] if period < len(fx_rates) else None
+        period_opening_lkr = balance_lkr
         if fx is None or fx <= 0.0:
             if svc_lkr > 0.0:
                 raise ValueError(
@@ -430,9 +431,7 @@ def apply_dated_schedule_lkr(
             balance_lkr = balance_lkr_next
             previous_closing_usd = close_u
 
-        balance_lkr_opening.append(
-            balance_lkr + prin_lkr if fx and fx > 0.0 else balance_lkr
-        )
+        balance_lkr_opening.append(period_opening_lkr)
         opening_usd.append(open_u)
         closing_usd.append(close_u)
         usd_schedule.append((intr_u, prin_u, svc_u))

@@ -182,7 +182,29 @@ def plan_debt(
     refi_terms = resolve_refinance_terms(config)  # None unless treatment == refinance
 
     if treatment == "amortize":
+        pre_amort_debt = _as_float(core.get("debt_total"), 0.0)
         config, core = _resize_for_amortization(config, rows, core)
+        post_amort_debt = _as_float(core.get("debt_total"), 0.0)
+        if (
+            isinstance(dual_dscr_detail, Mapping)
+            and post_amort_debt < pre_amort_debt - 1e-9
+        ):
+            from finance.debt.terms import _extract_financing_terms
+
+            resized_ratio = _as_float(
+                _extract_financing_terms(config).get("debt_ratio"),
+                dual_dscr_detail.get("solved_gearing", 0.0),
+            )
+            dual_dscr_detail = {
+                **dict(dual_dscr_detail),
+                "pre_amortization_solved_gearing": dual_dscr_detail.get(
+                    "solved_gearing"
+                ),
+                "solved_gearing": resized_ratio,
+                "debt_sized": post_amort_debt,
+                "amortization_resized": True,
+                "binding_constraint": "AMORTIZATION_HORIZON",
+            }
 
     structural_balloon = _as_float(core.get("balloon_remaining"), 0.0)
     lkr_currency = (core.get("tranche_currency") or {}).get("LKR") or {}

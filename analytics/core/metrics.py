@@ -96,7 +96,11 @@ def _summary_stats(values: Iterable[float]) -> Dict[str, float]:
     cleaned = [
         float(v)
         for v in values
-        if v is not None and isinstance(v, (int, float)) and math.isfinite(v)
+        if v is not None
+        and not isinstance(v, bool)
+        and type(v).__name__ not in ("bool", "bool_")
+        and isinstance(v, (int, float))
+        and math.isfinite(v)
     ]
     if not cleaned:
         return {
@@ -163,7 +167,7 @@ def _clean_dscr_series(raw: Optional[Sequence[Any]]) -> Sequence[float]:
         return []
     out: list[float] = []
     for v in raw:
-        if v is None:
+        if v is None or isinstance(v, bool) or type(v).__name__ in ("bool", "bool_"):
             continue
         try:
             x = float(v)
@@ -462,8 +466,14 @@ def calculate_scenario_kpis(
         if math.isfinite(candidate):
             engine_min = candidate
     # 0.0 sentinel when the series is empty (pre-existing _summary_stats contract).
+    # Do not let the empty-series sentinel override an authoritative engine_min.
     period_min = float(dscr_stats["min"])
-    headline_min = min(engine_min, period_min) if engine_min is not None else period_min
+    if clean_dscr:
+        headline_min = (
+            min(engine_min, period_min) if engine_min is not None else period_min
+        )
+    else:
+        headline_min = engine_min if engine_min is not None else period_min
 
     result.update(
         dscr_series=clean_dscr,
@@ -521,8 +531,18 @@ def calculate_scenario_kpis(
             construction_years = 0
     if construction_years == 0 and config is not None:
         cfg_cy = _lookup_case_insensitive(config, "construction_years")
+        if cfg_cy is None:
+            fin_terms = _section_case_insensitive(config, "Financing_Terms")
+            if fin_terms is not None:
+                cfg_cy = _lookup_case_insensitive(fin_terms, "construction_periods")
+                if cfg_cy is None:
+                    cfg_cy = _lookup_case_insensitive(fin_terms, "construction_years")
         try:
-            construction_years = max(0, int(cfg_cy)) if cfg_cy is not None else 0
+            construction_years = (
+                max(0, int(cfg_cy))
+                if cfg_cy is not None and not isinstance(cfg_cy, bool)
+                else 0
+            )
         except (TypeError, ValueError):
             construction_years = 0
 
@@ -546,13 +566,23 @@ def calculate_scenario_kpis(
     # It is now surfaced as a distinct key (additive; the base project_npv is unchanged).
     if prudential_rate is not None and cfads and capex_total > 0.0:
         try:
-            result["project_npv_prudential"] = project_npv_from_cfads(
-                float(prudential_rate),
-                cfads,
-                capex_total,
-                construction_years=construction_years,
+            pr_val = (
+                None
+                if isinstance(prudential_rate, bool)
+                else _coerce_optional_finite_float(prudential_rate)
             )
-            result["prudential_rate_used"] = float(prudential_rate)
+            if pr_val is not None:
+                computed_prud_npv = _coerce_optional_finite_float(
+                    project_npv_from_cfads(
+                        pr_val,
+                        cfads,
+                        capex_total,
+                        construction_years=construction_years,
+                    )
+                )
+                if computed_prud_npv is not None:
+                    result["project_npv_prudential"] = computed_prud_npv
+                    result["prudential_rate_used"] = pr_val
         except Exception as exc:  # pragma: no cover - defensive
             logger.warning("Prudential NPV calculation failed: %s", exc)
 

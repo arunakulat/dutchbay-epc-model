@@ -111,28 +111,31 @@ def test_pct_none_is_zero() -> None:
     assert _pct_or_zero(None) == 0.0
 
 
-def test_pct_unparseable_is_zero() -> None:
-    """A non-numeric string coalesces to 0.0 via as_float's default."""
-    assert _pct_or_zero("abc") == 0.0
+def test_pct_unparseable_raises() -> None:
+    """A non-numeric string fails loud instead of silently zeroing."""
+    with pytest.raises(ValueError, match="finite number"):
+        _pct_or_zero("abc")
 
 
-def test_pct_negative_clamped_to_zero() -> None:
-    """A negative percent is clamped up to 0.0."""
-    assert _pct_or_zero(-10) == 0.0
-    assert _pct_or_zero(-0.2) == 0.0
+def test_pct_negative_raises() -> None:
+    """A negative percent fails loud instead of clamping to 0.0."""
+    with pytest.raises(ValueError, match="out of range"):
+        _pct_or_zero(-10)
+    with pytest.raises(ValueError, match="out of range"):
+        _pct_or_zero(-0.2)
 
 
-def test_pct_over_hundred_clamped_to_one() -> None:
-    """A value that normalises above 1.0 is clamped down to 1.0.
-
-    150 -> /100 -> 1.5 -> clamp -> 1.0 exercises the final clamp branch.
-    """
-    assert _pct_or_zero(150) == 1.0
+def test_pct_over_hundred_raises() -> None:
+    """A value > 100% fails loud instead of clamping to 1.0."""
+    with pytest.raises(ValueError, match="out of range"):
+        _pct_or_zero(150)
 
 
-def test_pct_exactly_one_passthrough() -> None:
-    """Boundary: exactly 1.0 (== 100%) is not divided (heuristic uses > 1.0)."""
-    assert _pct_or_zero(1.0) == 1.0
+def test_pct_exactly_one_cliff_raises_hundred_is_one() -> None:
+    """Boundary: ambiguous 1.0 cliff raises; explicit 100.0 resolves to 1.0."""
+    with pytest.raises(ValueError, match="cliff"):
+        _pct_or_zero(1.0)
+    assert _pct_or_zero(100.0) == 1.0
 
 
 # ---------------------------------------------------------------------------

@@ -221,13 +221,34 @@ class TailRiskAnalyzer:
             Risk analysis configuration (CESSPIT compliant).
         """
         self.config = config
-        self.var_percentile = int((1 - config.confidence_level) * 100)
+        self.var_percentile = int(round((1.0 - config.confidence_level) * 100.0))
 
         logger.info(
             "TailRiskAnalyzer initialized: confidence=%s, target_return=%s",
             config.confidence_level,
             config.target_return,
         )
+
+    @staticmethod
+    def _validate_returns_array(returns: np.ndarray, *, context: str) -> np.ndarray:
+        raw = np.asarray(returns)
+        if raw.dtype.kind == "b":
+            raise ValueError(f"{context}: boolean arrays are not valid numeric returns")
+        if raw.dtype.kind == "O" and any(
+            isinstance(x, (bool, np.bool_)) for x in raw.flat
+        ):
+            raise ValueError(
+                f"{context}: boolean elements are not valid numeric returns"
+            )
+        try:
+            arr = raw.astype(float, copy=False).ravel()
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"{context}: returns must be real numeric values") from exc
+        if arr.size == 0:
+            raise ValueError(f"{context}: returns array must be non-empty")
+        if not np.all(np.isfinite(arr)):
+            raise ValueError(f"{context}: returns array contains NaN or Inf")
+        return arr
 
     def calculate_var_cvar(
         self, returns: np.ndarray, return_type: str = "equity_irr"
@@ -266,17 +287,18 @@ class TailRiskAnalyzer:
         VaRCVaRResult
             Pydantic V2 contract with VaR/CVaR metrics.
         """
-        sorted_returns = np.sort(returns)
-        # max(1, ...) so the CVaR tail always averages at least one point. A small sample
-        # rounds the index to 0, making sorted_returns[:0].mean() NaN (audit R1). For
-        # samples large enough that the index is already >= 1 this is a no-op, so VaR/CVaR
-        # on the canonical risk path are byte-identical.
-        var_index = max(1, int((1 - self.config.confidence_level) * len(returns)))
+        arr = self._validate_returns_array(returns, context="calculate_var_cvar")
+        sorted_returns = np.sort(arr)
+        n = len(sorted_returns)
+        # Clamp tail count to [1, n] and take sorted_returns[var_index - 1] (the exact
+        # k-th order statistic bounding the worst k outcomes in sorted_returns[:var_index]).
+        raw_tail = int(round((1.0 - self.config.confidence_level) * n, 12) // 1)
+        var_index = min(n, max(1, raw_tail))
 
-        var = float(sorted_returns[var_index])
+        var = float(sorted_returns[var_index - 1])
         cvar = float(sorted_returns[:var_index].mean())
 
-        confidence_pct = int(self.config.confidence_level * 100)
+        confidence_pct = int(round(self.config.confidence_level * 100.0))
 
         return VaRCVaRResult(
             var=var,
@@ -309,12 +331,13 @@ class TailRiskAnalyzer:
         PercentileAnalysis
             Pydantic V2 contract with standard percentiles.
         """
+        arr = self._validate_returns_array(returns, context="percentile_analysis")
         return PercentileAnalysis(
-            p10=float(np.percentile(returns, 10)),
-            p25=float(np.percentile(returns, 25)),
-            p50=float(np.percentile(returns, 50)),
-            p75=float(np.percentile(returns, 75)),
-            p90=float(np.percentile(returns, 90)),
+            p10=float(np.percentile(arr, 10)),
+            p25=float(np.percentile(arr, 25)),
+            p50=float(np.percentile(arr, 50)),
+            p75=float(np.percentile(arr, 75)),
+            p90=float(np.percentile(arr, 90)),
         )
 
     def downside_risk(self, returns: np.ndarray) -> DownsideRisk:
@@ -336,14 +359,13 @@ class TailRiskAnalyzer:
         DownsideRisk
             Pydantic V2 contract with downside metrics.
         """
+        arr = self._validate_returns_array(returns, context="downside_risk")
         target = self.config.target_return
-        downside_returns = returns[returns < target]
+        downside_returns = arr[arr < target]
+        shortfalls = np.minimum(arr - target, 0.0)
+        downside_std = float(np.sqrt(np.mean(shortfalls**2)))
 
-        downside_std = (
-            float(downside_returns.std()) if len(downside_returns) > 0 else 0.0
-        )
-
-        mean_return = float(returns.mean())
+        mean_return = float(arr.mean())
 
         # Sortino Ratio: avoid division by zero
         if downside_std > 0:
@@ -355,7 +377,7 @@ class TailRiskAnalyzer:
             downside_deviation=downside_std,
             sortino_ratio=sortino,
             returns_below_target=len(downside_returns),
-            probability_below_target=float(len(downside_returns) / len(returns)),
+            probability_below_target=float(len(downside_returns) / len(arr)),
             target_return=target,
         )
 

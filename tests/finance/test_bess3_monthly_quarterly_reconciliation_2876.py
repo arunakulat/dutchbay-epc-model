@@ -247,7 +247,9 @@ def test_seasonal_monsoon_weights_shift_quarters_while_conserving_annual_sum() -
 def test_monthly_availability_ld_targets_only_shortfall_month() -> None:
     specs = _spec_from_cfg(_capacity_charge_cfg(availability_factor=1.0))
     avails = [100.0] * 12
-    avails[4] = 92.0  # May shortfall vs 97.0% guarantee -> (97 - 92)/97 of May revenue
+    avails[4] = (
+        92.0  # May shortfall vs 97.0% guarantee -> 2.0 * (97 - 92)/100 = 10% of May revenue
+    )
     pack = reconcile_bess_year_monthly(
         specs,
         0,
@@ -255,7 +257,9 @@ def test_monthly_availability_ld_targets_only_shortfall_month() -> None:
         monthly_availability_pct=avails,
         availability_guarantee_pct=97.0,
     )
-    expected_may_ld = pack.commercial[4].total_bess_revenue_lkr * (5.0 / 97.0)
+    expected_may_ld = pack.commercial[4].total_bess_revenue_lkr * (
+        2.0 * (97.0 - 92.0) / 100.0
+    )
     assert pack.commercial[4].availability_ld_lkr == pytest.approx(
         expected_may_ld, rel=1e-12
     )

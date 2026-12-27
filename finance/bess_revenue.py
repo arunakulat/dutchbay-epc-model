@@ -895,6 +895,25 @@ def _resolve_augmentation_events(value: Any, *, tech: str) -> List[Dict[str, Any
     return events
 
 
+def availability_ld_deduction_fraction(
+    actual_pct: float,
+    *,
+    guarantee_pct: float = _LD_AVAILABILITY_GUARANTEE * 100.0,
+    penalty_multiplier: float = _LD_DERATE_PER_POINT,
+) -> float:
+    """Return the availability liquidated-damages revenue deduction fraction in ``[0, 1]``.
+
+    Shared source of truth across :mod:`finance.bess_revenue` and
+    :mod:`finance.bess_monthly_reconciliation`: each percentage-point shortfall below
+    ``guarantee_pct`` deducts ``penalty_multiplier`` percentage points of revenue,
+    clamped to ``[0.0, 1.0]``.
+    """
+    if actual_pct >= guarantee_pct:
+        return 0.0
+    shortfall_points = (guarantee_pct - actual_pct) / 100.0
+    return min(1.0, max(0.0, penalty_multiplier * shortfall_points))
+
+
 def _ld_availability_derate(pct: Any, *, tech: str) -> float:
     """The CEB tender's liquidated-damages availability derate for a monthly availability %.
 
@@ -911,12 +930,10 @@ def _ld_availability_derate(pct: Any, *, tech: str) -> float:
             f"generation.technologies['{tech}'].revenue.monthly_availability_pct={pct!r} "
             "must be a percentage in [0, 100] (e.g. 94.0 for a 94% availability month)."
         )
-    return min(
-        1.0,
-        max(
-            0.0,
-            1.0 - _LD_DERATE_PER_POINT * (_LD_AVAILABILITY_GUARANTEE - ma_pct / 100.0),
-        ),
+    return 1.0 - availability_ld_deduction_fraction(
+        ma_pct,
+        guarantee_pct=_LD_AVAILABILITY_GUARANTEE * 100.0,
+        penalty_multiplier=_LD_DERATE_PER_POINT,
     )
 
 
@@ -1037,6 +1054,12 @@ def resolve_bess_specs(
         # liquidated-damages formula via revenue.monthly_availability_pct instead of the
         # static factor. Absent (the committed case) -> the static factor -> byte-identical.
         monthly_avail = revenue.get("monthly_availability_pct")
+        if monthly_avail is not None and revenue.get("availability_factor") is not None:
+            raise ValueError(
+                f"generation.technologies['{name}'].revenue cannot combine "
+                "'monthly_availability_pct' with static 'availability_factor'; "
+                "declare one availability basis only."
+            )
         if monthly_avail is not None:
             availability = _ld_availability_derate(monthly_avail, tech=str(name))
         else:
@@ -1156,6 +1179,8 @@ def resolve_bess_specs(
         }
         if soh_curve is not None:
             spec["soh_curve"] = soh_curve
+            spec["tabular_curve_bol_soh"] = float(soh_curve[0])
+            spec["tabular_curve_normalized_to_bol"] = float(soh_curve[0]) != 1.0
         if profile_path_str is not None:
             spec["profile_path"] = profile_path_str
         if rte_curve is not None:
@@ -1346,6 +1371,9 @@ def mdsc_soh_for_year(spec: Dict[str, Any], year_index: int) -> float:
       linearly, matching the BLAST separable decomposition used by SAM.
     * **tabular_curve** (opt-in) — ``soh = base_soh * (curve[idx] / curve[0])`` where
       ``idx = min(max(0, n), len(curve) - 1)``, clamping past the last tabulated entry.
+      Because BOL usable energy is already carried on ``energy_mwh`` / ``bol_usable_ratio``,
+      dividing by ``curve[0]`` prevents double-derating BOL capacity; ``curve[0]`` must lie
+      in ``(0, 1]`` and no subsequent point may exceed ``curve[0]``.
 
     With an ``augmentation_schedule`` the curve RESTORES to ``restore_to_soh`` at each event
     year and re-fades from there (the most recent event at or before ``year_index`` sets
@@ -1370,15 +1398,20 @@ def mdsc_soh_for_year(spec: Dict[str, Any], year_index: int) -> float:
                 "tabular_curve SoH model requires a non-empty 'soh_curve' sequence."
             )
         c0 = _as_float(curve[0])
-        if c0 is None or c0 <= 0.0:
+        if c0 is None or not 0.0 < c0 <= 1.0:
             raise ValueError(
-                "tabular_curve 'soh_curve[0]' must be a finite number > 0."
+                "tabular_curve 'soh_curve[0]' must be a finite number in (0, 1]."
             )
         idx = min(max(0, years_since_origin), len(curve) - 1)
         ci = _as_float(curve[idx])
         if ci is None or not 0.0 < ci <= 1.0:
             raise ValueError(
                 f"tabular_curve 'soh_curve[{idx}]' must be a finite number in (0, 1]."
+            )
+        if ci > c0 + 1e-12:
+            raise ValueError(
+                f"tabular_curve 'soh_curve[{idx}]' ({ci}) cannot exceed BOL anchor "
+                f"'soh_curve[0]' ({c0})."
             )
         soh = base_soh * (ci / c0)
     elif fade <= 0.0:

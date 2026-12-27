@@ -29,10 +29,6 @@ from finance.irr import npv as _npv
 __version__ = "2.0.0"
 __author__ = "DutchBay Analytics Team"
 
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
-)
 logger = logging.getLogger("dutchbay.analytics.core.returns")
 
 # ═════════════════════════════════════════════════════════════════════════════
@@ -106,9 +102,19 @@ class ReturnsConfig(BaseModel):
             project_dr = float(config["returns"]["project_discount_rate"])
             equity_dr = float(config["returns"]["equity_discount_rate"])
 
-            # Optional rates
-            finance_rate = config.get("returns", {}).get("finance_rate")
-            reinvest_rate = config.get("returns", {}).get("reinvest_rate")
+            # Optional rates and start years
+            returns_section = config.get("returns", {})
+            finance_rate = returns_section.get("finance_rate")
+            reinvest_rate = returns_section.get("reinvest_rate")
+            timing_kwargs: Dict[str, Any] = {}
+            if returns_section.get("operation_start_year") is not None:
+                timing_kwargs["operation_start_year"] = returns_section[
+                    "operation_start_year"
+                ]
+            if returns_section.get("equity_start_year") is not None:
+                timing_kwargs["equity_start_year"] = returns_section[
+                    "equity_start_year"
+                ]
 
             return cls(
                 capex_usd=capex_usd,
@@ -118,6 +124,7 @@ class ReturnsConfig(BaseModel):
                 equity_discount_rate=equity_dr,
                 finance_rate=finance_rate,
                 reinvest_rate=reinvest_rate,
+                **timing_kwargs,
             )
         except KeyError as e:
             raise ValueError(
@@ -142,7 +149,7 @@ class ProjectReturns(BaseModel):
     )
     project_npv: float = Field(description="Project NPV in LKR")
     project_mirr: Optional[float] = Field(default=None, description="Modified IRR")
-    profitability_index: float = Field(ge=0.0, description="PV(inflows) / CAPEX")
+    profitability_index: float = Field(description="PV(inflows) / CAPEX")
     payback_period: Optional[int] = Field(default=None, ge=0, description="Years")
 
     # Full cashflow series (for audit/debugging)
@@ -170,7 +177,7 @@ class EquityReturns(BaseModel):
     )
     equity_npv: float = Field(description="Equity NPV in LKR")
     equity_mirr: Optional[float] = Field(default=None, description="Modified IRR")
-    equity_pi: float = Field(ge=0.0, description="Equity Profitability Index")
+    equity_pi: float = Field(description="Equity Profitability Index")
     equity_payback_period: Optional[int] = Field(
         default=None, ge=0, description="Years to recover equity"
     )
@@ -207,7 +214,10 @@ class AllReturns(BaseModel):
     equity_ratio: float = Field(ge=0.0, le=1.0, description="Equity / Total")
 
     # IRR uplift (equity leverage benefit)
-    irr_uplift: float = Field(description="Equity IRR - Project IRR")
+    irr_uplift: Optional[float] = Field(
+        default=None,
+        description="Equity IRR - Project IRR (None if either IRR is undefined)",
+    )
 
 
 # ═════════════════════════════════════════════════════════════════════════════
@@ -340,6 +350,15 @@ def calculate_mirr(
     Optional[float]
         MIRR as decimal, or None if unable to calculate.
     """
+    from analytics.core.strict_validation import require_finite_real
+
+    fin_r = require_finite_real(finance_rate, "finance_rate")
+    reinv_r = require_finite_real(reinvest_rate, "reinvest_rate")
+    if fin_r <= -1.0:
+        raise ValueError(f"finance_rate must be > -1.0; got {finance_rate!r}")
+    if reinv_r <= -1.0:
+        raise ValueError(f"reinvest_rate must be > -1.0; got {reinvest_rate!r}")
+
     if not cashflows or len(cashflows) < 2:
         return None
 
@@ -347,12 +366,12 @@ def calculate_mirr(
 
     # PV of negative cashflows discounted at finance_rate
     pv_negative = sum(
-        cf / ((1 + finance_rate) ** i) for i, cf in enumerate(cashflows) if cf < 0
+        cf / ((1.0 + fin_r) ** i) for i, cf in enumerate(cashflows) if cf < 0
     )
 
     # FV of positive cashflows compounded at reinvest_rate
     fv_positive = sum(
-        cf * ((1 + reinvest_rate) ** (n_periods - i - 1))
+        cf * ((1.0 + reinv_r) ** (n_periods - i - 1))
         for i, cf in enumerate(cashflows)
         if cf > 0
     )
@@ -402,12 +421,23 @@ def calculate_project_returns(
     # Convert CAPEX to LKR
     capex_lkr = config.capex_usd * config.capex_fx_rate
 
-    # Full cashflow series: [-CAPEX at t=0, CFADS1, CFADS2, ...]
-    full_cashflows: List[float] = [-capex_lkr] + list(cfads_series)
+    # Pre-operation lag years between t=0 CAPEX outlay and first operating year
+    op_pad = max(0, int(config.operation_start_year) - 1)
+    full_cashflows: List[float] = (
+        [-capex_lkr] + [0.0] * op_pad + [float(cf) for cf in cfads_series]
+    )
 
-    # Use config rates, fallback to discount rate if not specified
-    finance_rate = config.finance_rate or config.project_discount_rate
-    reinvest_rate = config.reinvest_rate or config.project_discount_rate
+    # Use config rates, fallback to discount rate only when None (preserve explicit 0.0)
+    finance_rate = (
+        config.finance_rate
+        if config.finance_rate is not None
+        else config.project_discount_rate
+    )
+    reinvest_rate = (
+        config.reinvest_rate
+        if config.reinvest_rate is not None
+        else config.project_discount_rate
+    )
 
     # Core metrics. NPV discounts the SAME signed vector as the IRR — [-capex] + cfads —
     # so the initial outlay is netted (a "Net" PV must subtract the investment). Previously
@@ -423,13 +453,13 @@ def calculate_project_returns(
     # therefore equals (project_npv + capex)/capex and is unchanged by the NPV fix.
     pi = (project_npv + capex_lkr) / capex_lkr if capex_lkr > 0 else 0.0
 
-    # Payback period: years until cumulative CFADS >= CAPEX
+    # Payback period: years from t=0 until cumulative CFADS >= CAPEX
     payback_period: Optional[int] = None
     cumulative = 0.0
     for i, cf in enumerate(cfads_series):
         cumulative += cf
         if cumulative >= capex_lkr:
-            payback_period = i + 1
+            payback_period = op_pad + i + 1
             break
 
     return ProjectReturns(
@@ -497,12 +527,23 @@ def calculate_equity_returns(
         cfads - ds for cfads, ds in zip(cfads_series, debt_service_series, strict=True)
     ]
 
-    # Full equity cashflows: [-equity_investment at t=0, ECF1, ECF2, ...]
-    full_equity_cashflows: List[float] = [-equity_investment_lkr] + equity_cashflows
+    # Pre-equity lag years between t=0 equity outlay and first equity cashflow year
+    eq_pad = max(0, int(config.equity_start_year) - 1)
+    full_equity_cashflows: List[float] = (
+        [-equity_investment_lkr] + [0.0] * eq_pad + equity_cashflows
+    )
 
-    # Use config rates
-    finance_rate = config.finance_rate or config.equity_discount_rate
-    reinvest_rate = config.reinvest_rate or config.equity_discount_rate
+    # Use config rates, fallback only when None (preserve explicit 0.0)
+    finance_rate = (
+        config.finance_rate
+        if config.finance_rate is not None
+        else config.equity_discount_rate
+    )
+    reinvest_rate = (
+        config.reinvest_rate
+        if config.reinvest_rate is not None
+        else config.equity_discount_rate
+    )
 
     # Core metrics. NPV discounts the SAME signed vector as the IRR — [-equity] + ECF — so
     # the equity outlay is netted (see calculate_project_returns). Previously it discounted
@@ -527,7 +568,7 @@ def calculate_equity_returns(
     for i, cf in enumerate(equity_cashflows):
         cumulative += cf
         if cumulative >= equity_investment_lkr:
-            payback_period = i + 1
+            payback_period = eq_pad + i + 1
             break
 
     return EquityReturns(
@@ -594,10 +635,13 @@ def summarize_all_returns(
     debt_investment = total_investment * config.debt_ratio
     equity_investment = total_investment * (1.0 - config.debt_ratio)
 
-    # IRR uplift (leverage benefit)
-    project_irr_val = project_returns.project_irr or 0.0
-    equity_irr_val = equity_returns.equity_irr or 0.0
-    irr_uplift = equity_irr_val - project_irr_val
+    # IRR uplift (leverage benefit): None when either IRR is undefined
+    irr_uplift: Optional[float] = (
+        equity_returns.equity_irr - project_returns.project_irr
+        if equity_returns.equity_irr is not None
+        and project_returns.project_irr is not None
+        else None
+    )
 
     return AllReturns(
         project_returns=project_returns,

@@ -16,6 +16,21 @@ from finance.import_levies import compute_capex_uplift_usd, resolve_indirect_tax
 logger = logging.getLogger("finance.debt_v14")
 
 
+def _require_positive_capex_scalar(value: Any, path: str) -> float:
+    """Require a finite, positive, non-boolean numeric CAPEX amount."""
+    if isinstance(value, bool):
+        raise ValueError(f"{path} must be a finite positive number, got bool {value!r}")
+    try:
+        numeric = float(value)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError(
+            f"{path} must be a finite positive number, got {value!r}"
+        ) from exc
+    if not math.isfinite(numeric) or numeric <= 0.0:
+        raise ValueError(f"{path} must be a finite positive number, got {value!r}")
+    return numeric
+
+
 def _extract_capex_base_usd(params: Dict[str, Any]) -> float:
     """Extract the PRE-LEVY CAPEX base from config (v14, legacy and compact schemas).
 
@@ -136,23 +151,13 @@ def _extract_capex_base_usd(params: Dict[str, Any]) -> float:
             continue
         for key in keys:
             value = _lookup_case_insensitive(section, key)
-            if isinstance(value, (int, float)):
-                return float(value)
             if value is not None:
-                try:
-                    return float(value)
-                except (TypeError, ValueError):
-                    continue
+                return _require_positive_capex_scalar(value, f"{section_name}.{key}")
 
     for key in ("capex_usd_total", "capex_total_usd", "total_capex_usd"):
         value = _lookup_case_insensitive(params, key)
-        if isinstance(value, (int, float)):
-            return float(value)
         if value is not None:
-            try:
-                return float(value)
-            except (TypeError, ValueError):
-                continue
+            return _require_positive_capex_scalar(value, key)
 
     if _allow_toy_capex_fallback(params):
         logger.warning(
