@@ -8,7 +8,8 @@ extras, and limitations** the code itself discloses.
 
 - **Scope.** Originally compiled at version 15.3.0 (repository `main` at commit `3012641`,
   2026-07-11); updated 2026-12-27 (`VERSION` 15.39.7, `#2966`) for active `api/` and
-  `hydro_resource/` roles and coverage-map alignment (`docs/MODULE_COVERAGE_MAP.md`). Historical
+  `hydro_resource/` roles and coverage-map alignment (`docs/MODULE_COVERAGE_MAP.md`), with
+  key `v16.0.0` platform additions summarized below (`#3007`). Historical
   per-module prose from the initial 15.3.0 compilation remains marked where unedited.
 - **Audience.** Developers, model reviewers, and lender/DFI technical due-diligence readers.
 - **How to read.** Each section follows a fixed structure: path(s), purpose, design reasoning,
@@ -63,6 +64,7 @@ strictly before any evaluation (CESSPIT).
 - [Solar Resource Producer](#solar-resource-producer)
 - [Web service, async jobs & lender report](#web-service-async-jobs--lender-report)
 - [Operational, CI & Analysis Scripts](#operational-ci--analysis-scripts)
+- [Key v16.0.0 Platform Additions](#key-v1600-platform-additions)
 - [Academic and methodological grounding index](#academic-and-methodological-grounding-index)
 - [Limitations and bankability notes](#limitations-and-bankability-notes)
 - [Document provenance](#document-provenance)
@@ -726,6 +728,24 @@ Files read (repo-relative): `analytics/mc/{__init__,samplers,correlation,converg
 - **Network-touching, off by default:** `run_fx_calibration.py --validate`/`--refresh` and the wind runner's ERA5 download reach out to BIS/FRED/CDS; the deterministic path uses only the pinned vintage. `--refresh` is explicitly a deliberate dated re-pin, not an automatic update.
 - **Honesty boundaries the code itself states:** the multi-tech tornado warns that a naive one-way sweep is a "phantom/crash" and that `min_dscr` is structurally flat (dual-DSCR sculpting) so covenant stress must be read off `balloon_pct`; the global-SA docstring flags that Sobol misbehaves on skewed/covenant-pinned KPIs and points to PAWN and `docs/SENSITIVITY_DECISION_TREE.md`. The solar report's own narrative surfaces a negative-return finding (project IRR never reaches the cost of capital) rather than masking it.
 - **Governance levers in-code:** `provision_web_secrets.py` refuses to emit a blank credential (exit 2) and enforces the 32-char production JWT-secret floor; `compile_changelog.py --check` and the `scripts/ci/` guards return non-zero to fail CI; global-SA/tornado runners are opt-in and documented as additive and KPI-neutral (they do not move canonical outputs).
+
+---
+
+## Key v16.0.0 Platform Additions
+
+Key capabilities and governance modules introduced since the `v15.6.1` release (`#3007`):
+
+| Module / Surface | Role |
+| --- | --- |
+| `analytics/jurisdiction_packs/` | Scenario-bound jurisdiction-pack schema, resolver, and binding (`schema.py`, `resolver.py`, `scenario_binding.py`); resolves active Sri Lanka `conf/jurisdiction_packs/lk/1.0.0.yaml` for direct tax (`1.1.0.yaml` held `status: unsupported`). |
+| `finance/tax_regime_registry.py` | Exact-rational (`fractions.Fraction`) pluggable `TaxRegime` protocol and loader over `config/tax_regimes/` (active `lk_ird_2026.yaml` plus `gcc_reference_v1.yaml`, `latam_wht_reference_v1.yaml`, `uk_eu_atad_reference_v1.yaml`, `us_ira_ptc_itc_reference_v1.yaml`). |
+| `finance/pillar_two_globe.py` | Default-off OECD BEPS Pillar Two (15% GloBE / QDMTT) top-up tax overlay (`#2653`). |
+| `analytics/analysis_ranges.py` | Fail-closed loader for `defaults.analysis_ranges` in `config/defaults.yaml` with `analysis_ranges.*` scenario override support (`#2697`). |
+| `finance/debt/payment_support.py` | Payment-support and credit-enhancement evaluation helpers for debt structuring under `finance/debt/`. |
+| `analytics/emit_selection.py` | Authoritative `EMIT_FLAGS` and applicability planner governing `emit_all` post-run pipeline emitters (`#1756`). |
+| `app/reports/bankability_pack_emit.py` | Unified opt-in bankability pack emitter orchestrating seven 2026 bankability surfaces into a sealed receipt. |
+| `app/reports/feasibility_annexures_emit.py` | Opt-in emitter bundling up to 14 scenario-input feasibility annexures into a sealed deliverable directory. |
+| `app/jobs/audit_ledger.py` & `GET /v1/jobs/audit` | Opt-in append-only JSONL `JobAuditLedger` (`DUTCHBAY_JOBS_AUDIT_LOG`) exposed via owner-isolated `GET /v1/jobs/audit` and `GET /v1/jobs/audit/{id}` routes in `app/api/jobs_router.py` (mounted under `/v1`). |
 
 ---
 
