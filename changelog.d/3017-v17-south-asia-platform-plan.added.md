@@ -1,0 +1,1 @@
+- Added the Owner-approved `v16 -> v17` South Asia sprint and global platform positioning plan (`docs/roadmap/v17_south_asia_and_global_platform_plan.md`) with live Wave 1 tracking (`#3014`–`#3017`), zero Solargis dependency, Phase 5 post-Series A parking, and full preservation of active HOLDs and non-reliance posture. (#3017)
