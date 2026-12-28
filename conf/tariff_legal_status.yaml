@@ -218,6 +218,8 @@ scenarios:
     not_known: "The tariff is a benchmark of 5 US cents per kWh, turned into rupees once at the signing exchange rate. No instrument on file sets it."
   mullikulam_2x50mw_mannar:
     not_known: "The tariff is a bid of 3.96 US cents per kWh, turned into rupees at the scenario's exchange rate. No award or signed agreement at that price is on file."
+  nepal_mini_hydro_screening:
+    not_known: "Synthetic mini-hydro screening assumption carried in LKR-primary parity under Nepal (NP 1.0.0) jurisdiction pack binding pending an executed NEA PPA or regulatory tariff order; carries no regulatory approval, PPA award, or lending authority."
   ceb_solar_bess_nightpeak_10mw:
     not_known: "The scenario prices only the battery's evening export and sets the generation tariff to zero. The evening rate, stated in the scenario from PUCSL Annex 2 (August 2026), is for solar and battery together, and this register does not record it for a battery modelled alone."
   # Battery contracts paid for capacity.

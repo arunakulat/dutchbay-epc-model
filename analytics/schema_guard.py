@@ -1304,6 +1304,14 @@ def validate_config_for_v14(
     # 1l. Validate an optional SPV land-ownership / lease-back waterfall block (#2541).
     _validate_spv_commercial_structure(raw_config, errors)
 
+    # 1m. Validate an optional mini-hydro block (#3015). Present-only.
+    try:
+        from analytics.hydro_wiring import validate_hydro_block_for_schema_guard
+
+        validate_hydro_block_for_schema_guard(raw_config)
+    except Exception as exc:
+        errors.append(f"hydro block validation failed: {exc}")
+
     # 2. Ensure modules are imported so they can register field specs
     module_list = list(modules) if modules is not None else []
 

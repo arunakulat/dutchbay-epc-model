@@ -140,6 +140,7 @@ from analytics.feasibility_report_contract.vocabulary import (
     ValueType,
 )
 from analytics.fx.fx_contracts import FXCurveOutput, FXRiskProfile, FXStructuredBlock
+from analytics.hydro_wiring import HydroConfig
 from analytics.operational.aep import (
     OPERATIONAL_AEP_SCHEMA,
     OperationalAEPError,
@@ -4950,6 +4951,7 @@ __all__ = [
     "operational_aep_claim_sha256",
     "resource_assessment_claim_sha256",
     "CANONICAL_WIND_INTERFACE_FIELDS",
+    "HydroConfig",
     "SyntheticMCPMeasurementRecord",
     "require_canonical_wind_measurement",
 ]

@@ -377,13 +377,17 @@ def evaluated_scenario_config(config: Mapping[str, Any]) -> Dict[str, Any]:
     configuration the engine financed. Idempotent; a configuration without the block is
     returned as a copy.
     """
+    from analytics.hydro_wiring import apply_hydro_resource_option
     from analytics.storage_headline import apply_headline_storage_option
     from finance.native_cost_inputs import normalize_native_capex
 
     # #1823: the gateway also carries a declared headline battery, once, before the price
     # basis; a configuration that already carries it is returned unchanged.
+    # #3015: evaluate a declared hydro block natively through hydro_resource before price basis.
     return apply_capex_price_basis(
-        apply_headline_storage_option(normalize_native_capex(config))
+        apply_hydro_resource_option(
+            apply_headline_storage_option(normalize_native_capex(config))
+        )
     )
 
 
@@ -494,6 +498,7 @@ def merge_evaluation_overrides(
         ScenarioKindError: ``base_config`` is not an operating scenario (#2698). It is asked
             before the merge, so an override never looks like the scenario's own block.
     """
+    from analytics.hydro_wiring import with_hydro_cf_override_precedence
     from finance.native_cost_inputs import with_native_capex_fx_override_provenance
 
     require_operating_scenario(base_config)
@@ -502,7 +507,8 @@ def merge_evaluation_overrides(
     merged = deep_merge_config(base_config, expanded)
     merged = with_usd_opex_fx_reference(base_config, merged, expanded)
     merged = with_native_capex_fx_override_provenance(base_config, merged, expanded)
-    return with_tax_pack_override_provenance(merged, expanded)
+    merged = with_tax_pack_override_provenance(merged, expanded)
+    return with_hydro_cf_override_precedence(merged, expanded)
 
 
 def resolved_trial_config(
