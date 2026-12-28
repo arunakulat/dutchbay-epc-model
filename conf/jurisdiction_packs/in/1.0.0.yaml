@@ -1,0 +1,183 @@
+# India reference jurisdiction pack, version 1.0.0 (#3014, Wave SA-1).
+#
+# Statutory direct-tax and supply reference parameters for renewable energy projects in
+# India (concessional domestic corporate regime under Income-tax Act, 1961 s. 115BAA,
+# s. 32 / New Appendix I depreciation, s. 72 loss carry-forward, s. 194LC / s. 195
+# non-resident withholding, and IGST / Customs Tariff Act supply reference benchmarks).
+# Schema: analytics/jurisdiction_packs/schema.py.
+#
+# Direct-tax parameters (subject: tax) are resolved live from this pack by
+# finance/cashflow_v14_tax.py (TaxConfig.from_yaml) when project.jurisdiction binds IN
+# (#1841, #3014). Companion exact-rational TaxRegime pack:
+# config/tax_regimes/in_reference_v1.yaml.
+#
+# Screening-only reference record: bankable=false, release_authorized=false; active
+# repository HOLD_UNION (#1110, v15.6.1) remains in force. Not a legal or tax opinion.
+
+schema_id: dutchbay.jurisdiction_pack.v1
+pack_id: dutchbay.jurisdiction.in
+kind: jurisdiction
+version: 1.0.0
+jurisdiction_code: IN
+jurisdiction_name: India
+status: supported
+owner: DutchBay model product owner
+effective_date: 2026-12-28
+review_date: 2027-06-28
+functional_currency: INR
+fx_basis_note: "Statutory tax base and domestic power-purchase tariffs are denominated in Indian Rupees (INR); Reserve Bank of India (RBI) / FBIL USD/INR spot reference basis with project-specific FX trajectory declared in scenario fx blocks."
+bankable: false
+release_authorized: false
+
+limitations:
+  - "Screening-only statutory reference pack (status as_recorded, bankable=false, release_authorized=false); active repository HOLD_UNION (#1110, v15.6.1) remains in force with zero lender, tax-counsel, or Board reliance."
+  - "Models the concessional domestic company election under Income-tax Act, 1961 s. 115BAA (22% base + 10% surcharge + 4% Health and Education Cess = 25.168% effective CIT, MAT s. 115JB inapplicable, no s. 80-IA holiday). Companies not electing s. 115BAA face different base/MAT/surcharge schedules."
+  - "Under Income-tax Rules, 1962 New Appendix I, renewable energy devices qualify for 40% written-down-value (WDV) block depreciation (modeled natively in config/tax_regimes/in_reference_v1.yaml); the v14 straight-line cashflow parameter records a 5-year straight-line equivalent life (20%/yr) for screening."
+  - "Section 94B thin-capitalization interest limitation (30% of EBITDA for non-resident associated-enterprise debt, 8-year carry-forward) is modeled in config/tax_regimes/in_reference_v1.yaml and requires project-specific lender-affiliation review."
+  - "Section 194LC 5% non-resident interest WHT applies only to qualifying foreign-currency borrowings/long-term infrastructure bonds approved within statutory windows; non-qualifying foreign debt faces 20% + surcharge/cess or applicable DTAA rates under s. 195."
+  - "Composite solar/wind EPC GST treatment (70% goods / 30% services deemed split vs itemized supply under IGST Act 2017 Notification 1/2017-IT(Rate)) and Basic Customs Duty exemptions (ALMM / BCD tariff notifications) depend on contract structure and import HS codes."
+
+prohibited_substitutions:
+  - "Never apply this pack to a project outside India, or to a project whose jurisdiction is undeclared or ambiguous."
+  - "Never treat an as_recorded parameter in this pack as a legal opinion, tax ruling, or lender-grade reliance artifact."
+  - "Never apply Sri Lanka indirect import-levy cascades (PAL/SSCL) to an India project; finance/import_levies.py refuses non-LK jurisdictions."
+  - "Never assume DTAA treaty relief, s. 194LC qualification, or state electricity duty exemptions without project-specific tax and regulatory verification."
+
+parameters:
+  # --- Direct tax (Income-tax Act, 1961) ------------------------------------------
+  - parameter_id: in.cit.s115baa_effective_rate
+    subject: tax
+    scenario_key: tax.corporate_tax_rate
+    value: 0.25168
+    unit: fraction
+    conditions:
+      - "Domestic company irrevocably electing Income-tax Act, 1961 s. 115BAA: 22% base tax x 1.10 surcharge x 1.04 Health and Education Cess = 25.168% (3146/12500), forgoing specified Chapter VI-A deductions and additional depreciation."
+    effective_from: 2025-04-01
+    effective_from_basis: in_force_by
+    effective_to: 2055-04-01
+    recorded_at: 2026-12-28
+    status: as_recorded
+    sources:
+      - instrument: "Income-tax Act, 1961 (India), read with Finance Act, 2025 First Schedule"
+        clause: "Section 115BAA(1) (22% base CIT); Finance Act First Schedule Part I Paragraph E (10% mandatory surcharge under s. 115BAA and 4% Health and Education Cess)"
+        repository_record: "Wave SA-1 India statutory reference pack (#3014); config/tax_regimes/in_reference_v1.yaml"
+
+  - parameter_id: in.tax_loss.carryforward_years
+    subject: tax
+    scenario_key: tax.loss_carryforward_years
+    value: 8
+    unit: years
+    conditions:
+      - "Unabsorbed business losses (excluding unabsorbed depreciation under s. 32(2), which carries forward indefinitely) carried forward up to 8 assessment years subject to timely return filing under s. 139(1) and s. 79 shareholding continuity."
+    effective_from: 2025-04-01
+    effective_from_basis: in_force_by
+    effective_to: 2055-04-01
+    recorded_at: 2026-12-28
+    status: as_recorded
+    sources:
+      - instrument: "Income-tax Act, 1961 (India)"
+        clause: "Section 72(3) (8-assessment-year business loss carry-forward limit)"
+        repository_record: "Wave SA-1 India statutory reference pack (#3014); config/tax_regimes/in_reference_v1.yaml"
+
+  - parameter_id: in.depreciation.renewable_plant_years
+    subject: tax
+    scenario_key: tax.plant_depreciation_years
+    value: 5
+    unit: years
+    conditions:
+      - "Straight-line 5-year screening proxy in v14 cashflow for renewable energy devices (wind turbines, solar PV modules/inverters, BESS power conversion); statutory tax depreciation is 40% WDV block method under Income-tax Rules, 1962 New Appendix I (modeled exactly in config/tax_regimes/in_reference_v1.yaml)."
+    effective_from: 2025-04-01
+    effective_from_basis: in_force_by
+    effective_to: 2055-04-01
+    recorded_at: 2026-12-28
+    status: as_recorded
+    sources:
+      - instrument: "Income-tax Act, 1961 read with Income-tax Rules, 1962 (India)"
+        clause: "Section 32(1)(ii) and New Appendix I, Part A, Item III(8)(xiii) (40% WDV renewable energy devices)"
+        repository_record: "Wave SA-1 India statutory reference pack (#3014); config/tax_regimes/in_reference_v1.yaml"
+
+  - parameter_id: in.depreciation.buildings_civils_years
+    subject: tax
+    scenario_key: tax.civil_depreciation_years
+    value: 10
+    unit: years
+    conditions:
+      - "Non-residential / industrial buildings and civil structures (10% WDV statutory rate under New Appendix I Part A Item I(2), represented as 10-year straight-line equivalent in v14 cashflow)."
+    effective_from: 2025-04-01
+    effective_from_basis: in_force_by
+    effective_to: 2055-04-01
+    recorded_at: 2026-12-28
+    status: as_recorded
+    sources:
+      - instrument: "Income-tax Act, 1961 read with Income-tax Rules, 1962 (India)"
+        clause: "Section 32(1)(ii) and New Appendix I, Part A, Item I(2) (10% buildings other than residential)"
+        repository_record: "Wave SA-1 India statutory reference pack (#3014); config/tax_regimes/in_reference_v1.yaml"
+
+  - parameter_id: in.wht.interest_nonresident_s194lc_rate
+    subject: tax
+    scenario_key: tax.wht_on_interest_to_nonresidents
+    value: 0.05
+    unit: fraction
+    conditions:
+      - "Concessional 5% withholding rate on interest payable to non-residents on qualifying foreign-currency ECB loans / long-term infrastructure bonds under s. 194LC (excluding applicable surcharge/cess unless DTAA caps the all-in rate; non-qualifying foreign interest is 20% under s. 195 / s. 115A)."
+    effective_from: 2025-04-01
+    effective_from_basis: in_force_by
+    effective_to: 2055-04-01
+    recorded_at: 2026-12-28
+    status: as_recorded
+    sources:
+      - instrument: "Income-tax Act, 1961 (India)"
+        clause: "Section 194LC(1) read with Section 115A(1)(a)(iiab)"
+        repository_record: "Wave SA-1 India statutory reference pack (#3014); config/tax_regimes/in_reference_v1.yaml"
+
+  - parameter_id: in.wht.dividend_nonresident_rate
+    subject: tax
+    scenario_key: tax.wht_on_dividends
+    value: 0.20
+    unit: fraction
+    conditions:
+      - "Domestic statutory withholding rate of 20% (before surcharge/cess or bilateral DTAA treaty reduction, typically 5%-15%) on dividends paid to non-resident corporate shareholders."
+    effective_from: 2025-04-01
+    effective_from_basis: in_force_by
+    effective_to: 2055-04-01
+    recorded_at: 2026-12-28
+    status: as_recorded
+    sources:
+      - instrument: "Income-tax Act, 1961 (India)"
+        clause: "Section 195 and Section 115A(1)(a)(i) (20% dividend tax rate for foreign companies)"
+        repository_record: "Wave SA-1 India statutory reference pack (#3014); config/tax_regimes/in_reference_v1.yaml"
+
+  # --- Supply & indirect tax reference benchmarks ---------------------------------
+  - parameter_id: in.igst.renewable_devices_rate
+    subject: supply
+    scenario_key: supply.igst_renewable_devices_pct
+    value: 0.12
+    unit: fraction
+    conditions:
+      - "Concessional 12% IGST/GST rate on specified renewable energy devices and parts (solar PV modules, wind-operated electricity generators) under Notification No. 1/2017-Integrated Tax (Rate), as amended; balance-of-plant services attract 18% GST."
+    effective_from: 2025-04-01
+    effective_from_basis: in_force_by
+    effective_to: 2055-04-01
+    recorded_at: 2026-12-28
+    status: as_recorded
+    sources:
+      - instrument: "Integrated Goods and Services Tax Act, 2017 / Notification No. 1/2017-Integrated Tax (Rate) (India)"
+        clause: "Schedule II, Serial No. 201A (specified renewable energy devices and parts at 12% IGST)"
+        repository_record: "Wave SA-1 India statutory reference pack (#3014)"
+
+  - parameter_id: in.customs.bcd_solar_module_rate
+    subject: supply
+    scenario_key: supply.bcd_solar_module_pct
+    value: 0.40
+    unit: fraction
+    conditions:
+      - "Headline Basic Customs Duty (BCD) of 40% on imported solar PV modules (HS 8541.43; 25% on solar cells HS 8541.42; project imports / wind components vary by HS tariff notification). Screening scenarios include duties/GST in all-in turnkey capex."
+    effective_from: 2025-04-01
+    effective_from_basis: in_force_by
+    effective_to: 2055-04-01
+    recorded_at: 2026-12-28
+    status: as_recorded
+    sources:
+      - instrument: "Customs Tariff Act, 1975 First Schedule & MNRE / CBIC Solar BCD Notifications (India)"
+        clause: "Chapter 85, Heading 8541.43 (40% Basic Customs Duty on solar PV modules)"
+        repository_record: "Wave SA-1 India statutory reference pack (#3014)"

@@ -1,0 +1,64 @@
+# India Corporate Tax reference pack (opt-in exact-rational reference pack, #3014).
+# Records statutory reference values under Income-tax Act, 1961 (India):
+#   - Section 115BAA concessional domestic corporate rate: 22% base x 1.10 surcharge
+#     x 1.04 Health & Education Cess = 25.168% ("3146/12500"), no CIT holiday
+#   - Section 32 / Income-tax Rules, 1962 New Appendix I Part A III(8)(xiii): 40% WDV
+#     ("2/5") declining-balance pool for renewable energy devices (wind / solar)
+#   - Section 72(3): 8-year business loss carry-forward
+#   - Section 94B: 30% EBITDA thin-capitalization interest deduction cap ("3/10")
+#     with 8-year disallowed-interest carry-forward
+#   - Sections 194LC / 195 / 115A: 5% qualifying foreign-loan interest WHT ("1/20"),
+#     20% non-resident dividend WHT ("1/5"), 20% cross-border FTS/service WHT ("1/5")
+# NOT a legal or tax opinion; grants NO bankability or release authority.
+schema_id: dutchbay.tax_regime_pack.v1
+regime_id: in_reference_v1
+engine_kind: parametric_corporate_tax
+jurisdiction_code: IN
+jurisdiction_name: India (Section 115BAA Concessional Domestic Corporate Reference)
+regime_version: "2026.1.0"
+effective_date: "2025-04-01"
+functional_currency: INR
+assessment_year_start_month: 4
+assurance_status: as_recorded_reference
+bankable: false
+wht_rates:
+  interest_wht_rate: "1/20"
+  dividend_wht_rate: "1/5"
+  service_wht_rate: "1/5"
+parametric_rules:
+  statutory_cit_rate: "3146/12500"
+  holiday_cit_rate: "3146/12500"
+  holiday_years: 0
+  ebitda_interest_cap_fraction: "3/10"
+  disallowed_interest_carryforward_years: 8
+  depreciation_method: declining_balance_pool
+  straight_line_life_years: null
+  writing_down_rate: "2/5"
+  depreciation_table_fractions: null
+  loss_carryforward_years: 8
+  loss_offset_annual_allowance: "0"
+  loss_offset_cap_fraction_above_allowance: "1"
+  wht_gross_up_enabled: false
+  indirect_non_recoverable_levy_rate_on_capex: "0"
+  credits_enabled: false
+  ptc_base_per_mwh: "0"
+  ptc_window_years: 0
+  ptc_inflation_index_enabled: false
+  itc_rate: "0"
+  itc_depreciable_basis_reduction_fraction: "0"
+  credit_monetization_mode: offset_only
+  transferability_price_per_credit_unit: "1"
+  credit_carryforward_years: null
+primary_source_refs:
+  - instrument: Income-tax Act, 1961 (India), read with Finance Act, 2025 and Income-tax Rules, 1962
+    clause: s. 115BAA (22% + 10% surcharge + 4% cess = 25.168%), s. 32 & New Appendix I III(8)(xiii) (40% WDV renewable devices), s. 72(3) (8-yr loss carryforward), s. 94B (30% EBITDA interest cap, 8-yr carryforward), s. 194LC (5% ECB interest WHT), s. 195/s. 115A (20% dividend & FTS WHT)
+    repository_record: public_statutory_reference_not_locally_archived
+    document_sha256: null
+limitations: >-
+  Screening-only India statutory reference pack (#3014); not a legal or tax opinion.
+  Active repository HOLD_UNION (#1110, v15.6.1) remains in force. Models domestic
+  companies electing s. 115BAA (MAT s. 115JB excluded, s. 80-IA holiday foregone);
+  half-year <180-day put-to-use depreciation rule, unabsorbed depreciation infinite
+  carry-forward distinction under s. 32(2), s. 94B INR 10M de-minimis interest threshold,
+  surcharge/cess on WHT, DTAA treaty caps, and IGST/BCD indirect taxes require
+  project-specific tax counsel review. Leaves bankable=false and release_authorized=false.

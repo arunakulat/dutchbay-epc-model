@@ -1,0 +1,63 @@
+# Bangladesh Corporate Tax reference pack (opt-in exact-rational reference pack, #3014).
+# Records statutory reference values under Income Tax Act, 2023 (Act No. XII of 2023)
+# and NBR S.R.O. No. 400-Law/Income Tax-54/2024:
+#   - 27.5% ("11/40") standard non-listed corporate income tax rate
+#   - 10-year 100% renewable power income tax holiday ("0" rate for years 1-10 when
+#     holiday_enabled=true; phased 50% yrs 11-13 and 25% yrs 14-15 noted in limitations)
+#   - Third Schedule 20% ("1/5") declining-balance general plant & machinery pool
+#   - Section 70: 6-year business loss carry-forward
+#   - Sections 117 & 119: 20% ("1/5") non-resident interest, dividend, and service WHT
+# NOT a legal or tax opinion; grants NO bankability or release authority.
+schema_id: dutchbay.tax_regime_pack.v1
+regime_id: bd_reference_v1
+engine_kind: parametric_corporate_tax
+jurisdiction_code: BD
+jurisdiction_name: Bangladesh (Income Tax Act 2023 & SRO 400 Renewable Power Reference)
+regime_version: "2026.1.0"
+effective_date: "2025-07-01"
+functional_currency: BDT
+assessment_year_start_month: 7
+assurance_status: as_recorded_reference
+bankable: false
+wht_rates:
+  interest_wht_rate: "1/5"
+  dividend_wht_rate: "1/5"
+  service_wht_rate: "1/5"
+parametric_rules:
+  statutory_cit_rate: "11/40"
+  holiday_cit_rate: "0"
+  holiday_years: 10
+  ebitda_interest_cap_fraction: null
+  disallowed_interest_carryforward_years: null
+  depreciation_method: declining_balance_pool
+  straight_line_life_years: null
+  writing_down_rate: "1/5"
+  depreciation_table_fractions: null
+  loss_carryforward_years: 6
+  loss_offset_annual_allowance: "0"
+  loss_offset_cap_fraction_above_allowance: "1"
+  wht_gross_up_enabled: false
+  indirect_non_recoverable_levy_rate_on_capex: "0"
+  credits_enabled: false
+  ptc_base_per_mwh: "0"
+  ptc_window_years: 0
+  ptc_inflation_index_enabled: false
+  itc_rate: "0"
+  itc_depreciable_basis_reduction_fraction: "0"
+  credit_monetization_mode: offset_only
+  transferability_price_per_credit_unit: "1"
+  credit_carryforward_years: null
+primary_source_refs:
+  - instrument: Income Tax Act, 2023 (Act No. XII of 2023, Bangladesh), Finance Act 2025, and NBR S.R.O. No. 400-Law/Income Tax-54/2024
+    clause: Corporate Tax Schedule (27.5% non-listed CIT), s. 76(1) & SRO 400/2024 (10-yr 100% renewable power exemption), s. 42 & Third Schedule (20% plant WDV), s. 70 (6-yr loss carryforward), ss. 117 & 119 (20% non-resident WHT)
+    repository_record: public_statutory_reference_not_locally_archived
+    document_sha256: null
+limitations: >-
+  Screening-only Bangladesh statutory reference pack (#3014); not a legal or tax opinion.
+  Active repository HOLD_UNION (#1110, v15.6.1) remains in force. Models the first 10
+  years of 100% CIT holiday under SRO 400-Law/Income Tax-54/2024 and transitions to
+  full 27.5% non-listed CIT from year 11 (conservative omission of the tapered 50%
+  exemption in years 11-13 and 25% in years 14-15, which single-step parametric holiday
+  rules do not step-taper). Minimum gross-receipts tax under s. 163, 25% conditional
+  cashless-compliance CIT rate, foreign-loan interest WHT exemptions, and DTAA treaties
+  require local counsel verification. Leaves bankable=false and release_authorized=false.

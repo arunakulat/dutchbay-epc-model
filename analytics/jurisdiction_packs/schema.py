@@ -42,6 +42,7 @@ from pydantic import Field, StrictBool, StrictFloat, StrictInt, model_validator
 
 from analytics.feasibility_report_contract.project_case import JurisdictionSubject
 from analytics.feasibility_report_contract.vocabulary import (
+    CurrencyCode,
     Identifier,
     JurisdictionCode,
     NonEmptyText,
@@ -224,6 +225,11 @@ class JurisdictionPack(StrictFrozenModel):
         owner: Who maintains the pack.
         effective_date: Date this pack version was issued.
         review_date: Date by which the pack must be reviewed.
+        functional_currency: Optional ISO 4217 currency code of the jurisdiction's
+            statutory tax base (for example ``INR``, ``BDT``, ``NPR``).
+        fx_basis_note: Optional currency and exchange-rate basis note.
+        bankable: Always ``False`` in v1 reference packs.
+        release_authorized: Always ``False`` in v1 reference packs.
         limitations: Known limitations a user must read.
         prohibited_substitutions: Things the pack must never be used to do.
         parameters: The parameters.
@@ -239,6 +245,10 @@ class JurisdictionPack(StrictFrozenModel):
     owner: NonEmptyText
     effective_date: date
     review_date: date
+    functional_currency: Optional[CurrencyCode] = None
+    fx_basis_note: Optional[NonEmptyText] = None
+    bankable: StrictBool = False
+    release_authorized: StrictBool = False
     limitations: tuple[NonEmptyText, ...] = Field(min_length=1)
     prohibited_substitutions: tuple[NonEmptyText, ...] = Field(min_length=1)
     parameters: tuple[PackParameter, ...] = Field(min_length=1)
@@ -249,6 +259,16 @@ class JurisdictionPack(StrictFrozenModel):
             raise ValueError(
                 f"pack {self.pack_id}: v1 cannot be 'assured'; assurance needs an "
                 f"independent review record (FEASIBILITY_REPORT_CONTRACT section 3)"
+            )
+        if self.bankable:
+            raise ValueError(
+                f"pack {self.pack_id}: bankable must remain False pending independent "
+                f"counsel and owner qualification"
+            )
+        if self.release_authorized:
+            raise ValueError(
+                f"pack {self.pack_id}: release_authorized must remain False pending "
+                f"owner release authorization"
             )
         if self.review_date <= self.effective_date:
             raise ValueError(

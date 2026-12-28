@@ -1,0 +1,183 @@
+# Nepal reference jurisdiction pack, version 1.0.0 (#3014, Wave SA-1).
+#
+# Statutory direct-tax and supply reference parameters for hydropower, solar, and wind
+# generation entities in Nepal under Income Tax Act, 2058 (2002) (s. 11(3)(dha)
+# renewable/hydropower tax holiday, Schedule 1 special-industry energy CIT rate,
+# Schedule 2 accelerated pool depreciation, s. 20(1)(kha) 12-year infrastructure loss
+# carry-forward, s. 88 / s. 92 withholding taxes) and Value Added Tax Act, 2052.
+# Schema: analytics/jurisdiction_packs/schema.py.
+#
+# Direct-tax parameters (subject: tax) are resolved live from this pack by
+# finance/cashflow_v14_tax.py (TaxConfig.from_yaml) when project.jurisdiction binds NP
+# (#1841, #3014). Companion exact-rational TaxRegime pack:
+# config/tax_regimes/np_reference_v1.yaml.
+#
+# Screening-only reference record: bankable=false, release_authorized=false; active
+# repository HOLD_UNION (#1110, v15.6.1) remains in force. Not a legal or tax opinion.
+
+schema_id: dutchbay.jurisdiction_pack.v1
+pack_id: dutchbay.jurisdiction.np
+kind: jurisdiction
+version: 1.0.0
+jurisdiction_code: NP
+jurisdiction_name: Nepal
+status: supported
+owner: DutchBay model product owner
+effective_date: 2026-12-28
+review_date: 2027-06-28
+functional_currency: NPR
+fx_basis_note: "Statutory tax accounting is denominated in Nepalese Rupees (NPR), pegged to INR at 1.60 NPR/INR under Nepal Rastra Bank (NRB) regime; NEA PPA currency split (NPR/USD) and FX trajectory are declared in scenario fx and tariff blocks."
+bankable: false
+release_authorized: false
+
+limitations:
+  - "Screening-only statutory reference pack (status as_recorded, bankable=false, release_authorized=false); active repository HOLD_UNION (#1110, v15.6.1) remains in force with zero lender, tax-counsel, or Board reliance."
+  - "Records the 20% corporate income tax rate applicable to special industries and hydropower/electricity generation, transmission, and distribution entities under Income Tax Act, 2058 Schedule 1 s. 2(1) & s. 2(3)(kha) (20% rebate on the 25% general corporate rate)."
+  - "Under Income Tax Act, 2058 Section 11(3)(dha) (as extended by annual Finance Acts), licensed hydropower, solar, wind, and bio-energy projects commencing commercial generation within the statutory COD window receive a 100% income tax exemption for the first 10 years from COD and a 50% rebate (10% effective CIT) for the next 5 years (years 11–15); the 10-year 100% holiday is modeled in config/tax_regimes/np_reference_v1.yaml and scenario tax.tax_holiday_years, while years 11–15 apply conservative 20% post-holiday CIT unless overridden."
+  - "Electricity Act, 2049 (1992) s. 11 hydropower royalty charges (capacity + energy royalty, typically 2% energy + NPR 100/kW yrs 1–15 and 10% energy + NPR 1,000/kW after yr 15) are license/concession royalties distinct from Income Tax Act corporate tax and must be modeled in project opex/statutory blocks where applicable."
+  - "Non-resident interest WHT is recorded at the 15% general rate under s. 88(1); qualifying foreign-bank project loans for hydropower/renewable energy may qualify for a reduced 5% concessional WHT or DTAA relief subject to IRD/NRB approval."
+
+prohibited_substitutions:
+  - "Never apply this pack to a project outside Nepal, or to a project whose jurisdiction is undeclared or ambiguous."
+  - "Never treat an as_recorded parameter in this pack as a legal opinion, IRD advance ruling, or lender-grade reliance artifact."
+  - "Never apply Sri Lanka indirect import-levy cascades (PAL/SSCL) to a Nepal project; finance/import_levies.py refuses non-LK jurisdictions."
+  - "Never substitute this direct-tax pack for Electricity Act, 2049 generation-license royalty schedules or DOED/IBN PDA fiscal stabilization clauses."
+
+parameters:
+  # --- Direct tax (Income Tax Act, 2058 / 2002) -----------------------------------
+  - parameter_id: np.cit.energy_special_industry_rate
+    subject: tax
+    scenario_key: tax.corporate_tax_rate
+    value: 0.20
+    unit: fraction
+    conditions:
+      - "20% (1/5) corporate income tax rate for entities engaged in power generation, transmission, or distribution / special industries (25% general corporate rate less 20% concession under Schedule 1). Licensed projects meeting Section 11(3)(dha) COD deadlines qualify for a 10-year 100% + 5-year 50% tax holiday."
+    effective_from: 2025-07-16
+    effective_from_basis: in_force_by
+    effective_to: 2055-07-16
+    recorded_at: 2026-12-28
+    status: as_recorded
+    sources:
+      - instrument: "Income Tax Act, 2058 (2002, Nepal), as amended by Finance Act 2082 (2025/26)"
+        clause: "Schedule 1, Section 2(1) and Section 2(3)(kha) (20% effective CIT for hydropower/energy entities); Section 11(3)(dha) (10-year 100% + 5-year 50% renewable/hydropower holiday)"
+        repository_record: "Wave SA-1 Nepal statutory reference pack (#3014); config/tax_regimes/np_reference_v1.yaml"
+
+  - parameter_id: np.tax_loss.infrastructure_carryforward_years
+    subject: tax
+    scenario_key: tax.loss_carryforward_years
+    value: 12
+    unit: years
+    conditions:
+      - "Extended 12-income-year tax-loss carry-forward window for public infrastructure BOOT and electricity generation, transmission, and distribution projects (vs 7 years for general businesses)."
+    effective_from: 2025-07-16
+    effective_from_basis: in_force_by
+    effective_to: 2055-07-16
+    recorded_at: 2026-12-28
+    status: as_recorded
+    sources:
+      - instrument: "Income Tax Act, 2058 (2002, Nepal)"
+        clause: "Section 20(1)(kha) (12-year loss carry-forward for electricity generation/transmission/public infrastructure entities)"
+        repository_record: "Wave SA-1 Nepal statutory reference pack (#3014); config/tax_regimes/np_reference_v1.yaml"
+
+  - parameter_id: np.depreciation.plant_machinery_accelerated_years
+    subject: tax
+    scenario_key: tax.plant_depreciation_years
+    value: 5
+    unit: years
+    conditions:
+      - "Schedule 2 Pool D plant and machinery 15% base declining-balance rate uplifted by 1/3rd special-industry / power-entity acceleration = 20% declining-balance (modeled as 20% WDV in config/tax_regimes/np_reference_v1.yaml and 5-year straight-line equivalent in v14 cashflow; BOOT project assets may alternatively amortize over remaining license term under Schedule 2 s. 3(3))."
+    effective_from: 2025-07-16
+    effective_from_basis: in_force_by
+    effective_to: 2055-07-16
+    recorded_at: 2026-12-28
+    status: as_recorded
+    sources:
+      - instrument: "Income Tax Act, 2058 (2002, Nepal)"
+        clause: "Section 19 and Schedule 2, Section 2(2) Pool D (15% base) read with Section 2(3) (1/3rd accelerated allowance -> 20% rate)"
+        repository_record: "Wave SA-1 Nepal statutory reference pack (#3014); config/tax_regimes/np_reference_v1.yaml"
+
+  - parameter_id: np.depreciation.buildings_civils_years
+    subject: tax
+    scenario_key: tax.civil_depreciation_years
+    value: 20
+    unit: years
+    conditions:
+      - "Schedule 2 Pool A buildings, dams, and civil structures 5% base rate (represented as 20-year straight-line equivalent in v14 cashflow; 6.67% with 1/3rd acceleration where applicable)."
+    effective_from: 2025-07-16
+    effective_from_basis: in_force_by
+    effective_to: 2055-07-16
+    recorded_at: 2026-12-28
+    status: as_recorded
+    sources:
+      - instrument: "Income Tax Act, 2058 (2002, Nepal)"
+        clause: "Section 19 and Schedule 2, Section 2(2) Pool A (5% buildings and permanent civil structures)"
+        repository_record: "Wave SA-1 Nepal statutory reference pack (#3014); config/tax_regimes/np_reference_v1.yaml"
+
+  - parameter_id: np.wht.interest_nonresident_rate
+    subject: tax
+    scenario_key: tax.wht_on_interest_to_nonresidents
+    value: 0.15
+    unit: fraction
+    conditions:
+      - "General 15% withholding tax on interest payments under s. 88(1) (note: qualifying foreign-financial-institution loans for hydropower/renewable generation may qualify for a reduced 5% WHT rate under s. 88(1) proviso or DTAA, recorded as a project override when evidenced)."
+    effective_from: 2025-07-16
+    effective_from_basis: in_force_by
+    effective_to: 2055-07-16
+    recorded_at: 2026-12-28
+    status: as_recorded
+    sources:
+      - instrument: "Income Tax Act, 2058 (2002, Nepal)"
+        clause: "Section 88(1) and Section 92 (15% standard withholding tax on interest)"
+        repository_record: "Wave SA-1 Nepal statutory reference pack (#3014); config/tax_regimes/np_reference_v1.yaml"
+
+  - parameter_id: np.wht.dividend_final_rate
+    subject: tax
+    scenario_key: tax.wht_on_dividends
+    value: 0.05
+    unit: fraction
+    conditions:
+      - "5% final withholding tax on dividends distributed by a resident company to resident or non-resident shareholders."
+    effective_from: 2025-07-16
+    effective_from_basis: in_force_by
+    effective_to: 2055-07-16
+    recorded_at: 2026-12-28
+    status: as_recorded
+    sources:
+      - instrument: "Income Tax Act, 2058 (2002, Nepal)"
+        clause: "Section 88(2)(ka) and Section 92(1)(ka) (5% final dividend withholding tax)"
+        repository_record: "Wave SA-1 Nepal statutory reference pack (#3014); config/tax_regimes/np_reference_v1.yaml"
+
+  # --- Supply & indirect tax reference benchmarks ---------------------------------
+  - parameter_id: np.customs.renewable_equipment_concessional_rate
+    subject: supply
+    scenario_key: supply.customs_hydropower_renewable_pct
+    value: 0.01
+    unit: fraction
+    conditions:
+      - "Concessional 1% customs duty on approved electromechanical / hydro-mechanical / solar generation equipment imported on DOED/AEPC recommendation under annual Finance Act customs tariff schedules."
+    effective_from: 2025-07-16
+    effective_from_basis: in_force_by
+    effective_to: 2055-07-16
+    recorded_at: 2026-12-28
+    status: as_recorded
+    sources:
+      - instrument: "Customs Act, 2064 & Finance Act 2082 (2025/26) Customs Tariff Schedule (Nepal)"
+        clause: "Concessional 1% customs duty on recommended hydropower and renewable generation machinery"
+        repository_record: "Wave SA-1 Nepal statutory reference pack (#3014)"
+
+  - parameter_id: np.vat.standard_rate
+    subject: supply
+    scenario_key: supply.vat_standard_pct
+    value: 0.13
+    unit: fraction
+    conditions:
+      - "Standard 13% Value Added Tax rate in Nepal (specific solar/hydropower equipment exemptions apply per VAT Act Schedule 1 and Finance Act notifications)."
+    effective_from: 2025-07-16
+    effective_from_basis: in_force_by
+    effective_to: 2055-07-16
+    recorded_at: 2026-12-28
+    status: as_recorded
+    sources:
+      - instrument: "Value Added Tax Act, 2052 (1996, Nepal)"
+        clause: "Section 7 (13% single standard VAT rate)"
+        repository_record: "Wave SA-1 Nepal statutory reference pack (#3014)"

@@ -1193,6 +1193,24 @@ def validate_parameters(config: Dict[str, Any]) -> List[str]:
         )
     )
     if tax_rate_raw is None:
+        from finance.cashflow_v14_tax import (
+            _refuse_explicit_null_tax_fields,
+            declared_project_jurisdiction,
+            resolve_direct_tax_from_pack,
+        )
+
+        tax_section = config.get("tax") or config.get("Tax")
+        if (
+            isinstance(tax_section, Mapping)
+            and declared_project_jurisdiction(config) is not None
+        ):
+            try:
+                _refuse_explicit_null_tax_fields(tax_section)
+                tax_rate_raw = resolve_direct_tax_from_pack(config).corporate_tax_rate
+            except (ValueError, TypeError, KeyError):
+                tax_rate_raw = None
+
+    if tax_rate_raw is None:
         errors.append("corporate_tax_rate: missing (required field)")
     else:
         tax_rate = _pct_or_raw(tax_rate_raw)

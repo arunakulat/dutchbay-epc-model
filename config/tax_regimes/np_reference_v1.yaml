@@ -1,0 +1,63 @@
+# Nepal Corporate Tax reference pack (opt-in exact-rational reference pack, #3014).
+# Records statutory reference values under Income Tax Act, 2058 (2002, Nepal):
+#   - Schedule 1 s. 2(1) & s. 2(3)(kha): 20% ("1/5") effective CIT rate for hydropower
+#     and renewable electricity generation/transmission entities (20% rebate off 25%)
+#   - Section 11(3)(dha): 10-year 100% CIT holiday ("0" rate for years 1-10 when
+#     holiday_enabled=true; 50% rebate in years 11-15 noted in limitations)
+#   - Section 19 & Schedule 2 Pool D (15% base + 1/3rd s. 2(3) acceleration = 20% WDV, "1/5")
+#   - Section 20(1)(kha): 12-year loss carry-forward for electricity/infrastructure projects
+#   - Sections 88 & 92: 15% ("3/20") general interest & service WHT, 5% ("1/20") dividend WHT
+# NOT a legal or tax opinion; grants NO bankability or release authority.
+schema_id: dutchbay.tax_regime_pack.v1
+regime_id: np_reference_v1
+engine_kind: parametric_corporate_tax
+jurisdiction_code: NP
+jurisdiction_name: Nepal (Income Tax Act 2058 Hydropower & Renewable Energy Reference)
+regime_version: "2026.1.0"
+effective_date: "2025-07-16"
+functional_currency: NPR
+assessment_year_start_month: 7
+assurance_status: as_recorded_reference
+bankable: false
+wht_rates:
+  interest_wht_rate: "3/20"
+  dividend_wht_rate: "1/20"
+  service_wht_rate: "3/20"
+parametric_rules:
+  statutory_cit_rate: "1/5"
+  holiday_cit_rate: "0"
+  holiday_years: 10
+  ebitda_interest_cap_fraction: null
+  disallowed_interest_carryforward_years: null
+  depreciation_method: declining_balance_pool
+  straight_line_life_years: null
+  writing_down_rate: "1/5"
+  depreciation_table_fractions: null
+  loss_carryforward_years: 12
+  loss_offset_annual_allowance: "0"
+  loss_offset_cap_fraction_above_allowance: "1"
+  wht_gross_up_enabled: false
+  indirect_non_recoverable_levy_rate_on_capex: "0"
+  credits_enabled: false
+  ptc_base_per_mwh: "0"
+  ptc_window_years: 0
+  ptc_inflation_index_enabled: false
+  itc_rate: "0"
+  itc_depreciable_basis_reduction_fraction: "0"
+  credit_monetization_mode: offset_only
+  transferability_price_per_credit_unit: "1"
+  credit_carryforward_years: null
+primary_source_refs:
+  - instrument: Income Tax Act, 2058 (2002, Nepal), as amended by Finance Act 2082 (2025/26)
+    clause: Schedule 1 s. 2(1) & s. 2(3)(kha) (20% energy/special-industry CIT), s. 11(3)(dha) (10-yr 100% + 5-yr 50% renewable/hydropower holiday), s. 19 & Schedule 2 Pool D s. 2(3) (20% accelerated WDV), s. 20(1)(kha) (12-yr infrastructure loss carryforward), ss. 88 & 92 (15% interest/service WHT, 5% dividend WHT)
+    repository_record: public_statutory_reference_not_locally_archived
+    document_sha256: null
+limitations: >-
+  Screening-only Nepal statutory reference pack (#3014); not a legal or tax opinion.
+  Active repository HOLD_UNION (#1110, v15.6.1) remains in force. Models the first 10
+  years of 100% CIT holiday under s. 11(3)(dha) and transitions to full 20% energy CIT
+  from year 11 (conservative omission of the 50% rebate / 10% CIT in years 11-15, which
+  single-step parametric holiday rules do not step-taper). Electricity Act 2049 s. 11
+  capacity/energy royalties, BOOT license-term straight-line amortization election under
+  Schedule 2 s. 3(3), 5% concessional foreign-bank interest WHT under s. 88(1), and PDA
+  stabilization clauses require local counsel review. Leaves bankable=false and release_authorized=false.
