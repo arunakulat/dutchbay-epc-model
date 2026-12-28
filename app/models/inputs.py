@@ -33,10 +33,15 @@ from pydantic import (
     model_validator,
 )
 
+from analytics.jurisdiction_packs.scenario_binding import (
+    load_scenario_binding_registry,
+)
+from analytics.jurisdiction_packs.schema import load_registered_pack
 from analytics.scenario_loader import load_scenario_config
 from app.api.config import load_serving_security_limits
 from constants import HOURS_PER_YEAR, MWH_TO_GWH
 from finance.cashflow_v14_params import with_project_life
+from finance.cashflow_v14_tax import SRI_LANKA_JURISDICTION_NAMES
 
 #: Repo root, resolved relative to this file (app/models/inputs.py → parents[2]).
 _REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -168,12 +173,119 @@ def load_south_asia_presets(repo_root: Optional[Path] = None) -> Dict[str, Any]:
     )
 
 
+def resolve_jurisdiction_pack_metadata(
+    jurisdiction: str,
+    *,
+    fallback_currency: str = "",
+    fallback_label: str = "",
+    fallback_disclosure: str = "",
+    repo_root: Optional[Path] = None,
+) -> Dict[str, Any]:
+    """Discover whether ``jurisdiction`` binds a committed statutory jurisdiction pack."""
+    unbound: Dict[str, Any] = {
+        "pack_bound": False,
+        "proxy_tax_regime_active": True,
+        "pack_status": "screening_preset",
+        "pack_id": None,
+        "pack_version": None,
+        "jurisdiction_code": jurisdiction,
+        "jurisdiction_name": fallback_label or jurisdiction,
+        "functional_currency": fallback_currency,
+        "bankable": False,
+        "release_authorized": False,
+        "statute_summary": None,
+        "direct_tax_corporate_rate": None,
+        "status_badge": f"Screening Proxy ({jurisdiction} — Statutory Pack Pending)",
+        "disclosure": fallback_disclosure,
+    }
+    try:
+        if repo_root is None:
+            registry = load_scenario_binding_registry()
+            packs_root: Optional[Path] = None
+        else:
+            bindings_path = repo_root / "conf" / "jurisdiction_scenario_bindings.yaml"
+            if not bindings_path.is_file():
+                return unbound
+            registry = load_scenario_binding_registry(bindings_path)
+            packs_root = repo_root / "conf" / "jurisdiction_packs"
+        entry = registry.entry_for(jurisdiction)
+        if entry is None:
+            return unbound
+        pack = load_registered_pack(
+            entry.jurisdiction_code, entry.pack_version, root=packs_root
+        )
+    except (FileNotFoundError, ValueError):
+        return unbound
+
+    if pack.pack_id != entry.pack_id or pack.status.value == "unsupported":
+        return unbound
+
+    cit_param = next(
+        (p for p in pack.parameters if p.scenario_key == "tax.corporate_tax_rate"),
+        None,
+    )
+    direct_cit: Optional[float] = (
+        float(cit_param.value)
+        if cit_param is not None and not isinstance(cit_param.value, bool)
+        else None
+    )
+    statute_summary: Optional[str] = None
+    if cit_param is not None and cit_param.sources:
+        src = cit_param.sources[0]
+        statute_summary = (
+            f"{src.instrument} ({src.clause})" if src.clause else str(src.instrument)
+        )
+    reliance_tag = "Bankable" if pack.bankable else "Non-Bankable"
+    functional_currency = pack.functional_currency or fallback_currency
+    return {
+        "pack_bound": True,
+        "proxy_tax_regime_active": False,
+        "pack_status": "live_jurisdiction_pack",
+        "pack_id": pack.pack_id,
+        "pack_version": pack.version,
+        "jurisdiction_code": pack.jurisdiction_code,
+        "jurisdiction_name": pack.jurisdiction_name,
+        "functional_currency": functional_currency,
+        "bankable": bool(pack.bankable),
+        "release_authorized": bool(pack.release_authorized),
+        "statute_summary": statute_summary,
+        "direct_tax_corporate_rate": direct_cit,
+        "status_badge": (
+            f"Statutory Screening Pack ({pack.jurisdiction_code} v{pack.version} "
+            f"— {functional_currency}, {reliance_tag})"
+        ),
+        "disclosure": (
+            f"Bound to committed {pack.jurisdiction_name} statutory pack "
+            f"({pack.pack_id} v{pack.version}, currency {functional_currency}; "
+            f"{statute_summary or 'statutory direct tax resolved live'}); "
+            f"bankable={str(pack.bankable).lower()}, "
+            f"release_authorized={str(pack.release_authorized).lower()} — active "
+            "HOLDs still prohibit lender reliance."
+        ),
+    }
+
+
 def south_asia_countries(repo_root: Optional[Path] = None) -> Dict[str, Dict[str, Any]]:
-    """Return configured South Asia jurisdictions keyed by ISO 3166-1 alpha-2 code."""
+    """Return South Asia jurisdictions enriched with live jurisdiction-pack bindings."""
     countries = load_south_asia_presets(repo_root).get("countries")
     if not isinstance(countries, dict) or not countries:
         raise ValueError("south_asia_presets.yaml must declare 'countries'")
-    return {str(k): dict(v) for k, v in countries.items()}
+    enriched: Dict[str, Dict[str, Any]] = {}
+    for code, raw in countries.items():
+        code_str = str(code)
+        item = dict(raw)
+        meta = resolve_jurisdiction_pack_metadata(
+            code_str,
+            fallback_currency=str(item.get("currency_code") or ""),
+            fallback_label=str(item.get("label") or code_str),
+            fallback_disclosure=str(item.get("disclosure") or ""),
+            repo_root=repo_root,
+        )
+        item.update(meta)
+        if meta["direct_tax_corporate_rate"] is not None:
+            item["default_corporate_tax_rate"] = meta["direct_tax_corporate_rate"]
+        enriched[code_str] = item
+    return enriched
 
 
 def technology_catalog(repo_root: Optional[Path] = None) -> Dict[str, Dict[str, Any]]:
@@ -225,9 +337,11 @@ def default_variant_for(
             )
         return explicit_tech_variant
 
-    pack_status = str(countries[jurisdiction].get("pack_status") or "")
     if technology == "wind":
-        if pack_status == "live_jurisdiction_pack" and "lendercase" in offered:
+        if (
+            countries[jurisdiction].get("functional_currency") == "LKR"
+            and "lendercase" in offered
+        ):
             return "lendercase"
         if "basecase" in offered:
             return "basecase"
@@ -902,8 +1016,8 @@ class ProjectInputs(BaseModel):
                 return non_solar_mw + float(self.solar_capacity_mw)
         return None
 
-    def screening_context(self, repo_root: Optional[Path] = None) -> Dict[str, str]:
-        """Return country/technology metadata and explicit screening-preset disclosure."""
+    def screening_context(self, repo_root: Optional[Path] = None) -> Dict[str, Any]:
+        """Return country/technology metadata and live jurisdiction-pack disclosure."""
         countries = south_asia_countries(repo_root)
         techs = technology_catalog(repo_root)
         country = countries[self.jurisdiction]
@@ -911,8 +1025,21 @@ class ProjectInputs(BaseModel):
         return {
             "jurisdiction": self.jurisdiction,
             "country_label": str(country["label"]),
-            "currency_code": str(country["currency_code"]),
+            "currency_code": str(
+                country["functional_currency"] or country["currency_code"]
+            ),
+            "functional_currency": str(
+                country["functional_currency"] or country["currency_code"]
+            ),
+            "pack_bound": bool(country["pack_bound"]),
+            "proxy_tax_regime_active": bool(country["proxy_tax_regime_active"]),
             "pack_status": str(country["pack_status"]),
+            "pack_id": country["pack_id"],
+            "pack_version": country["pack_version"],
+            "bankable": bool(country["bankable"]),
+            "release_authorized": bool(country["release_authorized"]),
+            "statute_summary": country["statute_summary"],
+            "status_badge": str(country["status_badge"]),
             "disclosure": str(country["disclosure"]),
             "technology": self.technology,
             "technology_label": str(tech["label"]),
@@ -924,12 +1051,19 @@ class ProjectInputs(BaseModel):
         root = repo_root if repo_root is not None else _REPO_ROOT
         return root / variant_scenario_paths(root)[self.scenario_variant]
 
-    def edited_fields(self) -> Dict[str, Any]:
+    def edited_fields(self, repo_root: Optional[Path] = None) -> Dict[str, Any]:
         """Return explicitly edited figures that must affect the calculation."""
-        held = scenario_form_values(self.scenario_variant)
-        scenario = _committed_scenario(self.base_scenario_path())
+        held = scenario_form_values(self.scenario_variant, repo_root=repo_root)
+        scenario = _committed_scenario(self.base_scenario_path(repo_root))
         for field, (block, key) in _OVERRIDE_FIELD_PATHS.items():
             held[field] = (scenario.get(block) or {}).get(key)
+        country = south_asia_countries(repo_root)[self.jurisdiction]
+        held_cit = (
+            country["direct_tax_corporate_rate"]
+            if country["pack_bound"]
+            and country.get("direct_tax_corporate_rate") is not None
+            else (scenario.get("tax") or {}).get("corporate_tax_rate")
+        )
         edits: Dict[str, Any] = {}
         for field in (*_FORM_FIELD_PATHS, *_OVERRIDE_FIELD_PATHS):
             if field in _TEXT_FIELDS or field not in self.model_fields_set:
@@ -961,6 +1095,7 @@ class ProjectInputs(BaseModel):
             ),
             "hydro_gross_head_m": None,
             "hydro_design_flow_m3s": None,
+            "corporate_tax_rate": held_cit,
         }
         if isinstance(bess_blk, dict):
             if bess_rev_model == "energy_tariff":
@@ -973,11 +1108,14 @@ class ProjectInputs(BaseModel):
                     edits[field] = own
         return edits
 
-    def to_overrides(self) -> Dict[str, Any]:
+    def to_overrides(self, repo_root: Optional[Path] = None) -> Dict[str, Any]:
         """Build canonical scenario overrides from validated multi-tech inputs."""
-        held = scenario_form_values(self.scenario_variant)
+        held = scenario_form_values(self.scenario_variant, repo_root=repo_root)
+        country = south_asia_countries(repo_root)[self.jurisdiction]
         project: Dict[str, Any] = {"name": self.site_name}
-        derived_mw = self._derive_capacity_mw()
+        if country["pack_bound"]:
+            project["jurisdiction"] = self.jurisdiction
+        derived_mw = self._derive_capacity_mw(repo_root=repo_root)
         effective_mw = (
             float(self.capacity_mw)
             if "capacity_mw" in self.model_fields_set and self.capacity_mw is not None
@@ -1048,15 +1186,44 @@ class ProjectInputs(BaseModel):
             overrides["turbine"] = turbine
         if financing:
             overrides["Financing_Terms"] = financing
+        if country["pack_bound"]:
+            overrides["jurisdiction_pack"] = {
+                "pack_id": country["pack_id"],
+                "version": country["pack_version"],
+                "jurisdiction_code": self.jurisdiction,
+                "functional_currency": country["functional_currency"],
+                "bankable": bool(country["bankable"]),
+                "release_authorized": bool(country["release_authorized"]),
+            }
         if self.corporate_tax_rate is not None:
-            overrides["tax"] = {"corporate_tax_rate": self.corporate_tax_rate}
+            if country["pack_bound"]:
+                overrides["tax"] = {
+                    "corporate_tax_rate": self.corporate_tax_rate,
+                    "pack_overrides": {
+                        "tax.corporate_tax_rate": {
+                            "value": self.corporate_tax_rate,
+                            "provenance": "ProjectInputs explicit corporate_tax_rate override (#3029)",
+                        }
+                    },
+                }
+            else:
+                overrides["tax"] = {"corporate_tax_rate": self.corporate_tax_rate}
         return overrides
 
     def to_scenario_config(self, repo_root: Optional[Path] = None) -> Dict[str, Any]:
         """Load the base scenario, apply overrides, and reconcile per-tech blocks."""
         base = dict(load_scenario_config(str(self.base_scenario_path(repo_root))))
-        overrides = self.to_overrides()
+        overrides = self.to_overrides(repo_root=repo_root)
         merged = _deep_merge(base, overrides)
+
+        # Clear Sri-Lanka-only indirect-import-levy cascades when a live non-LK pack
+        # binds the evaluation (finance/import_levies.py enforces require_sri_lanka_jurisdiction).
+        declared_jur = (
+            str((merged.get("project") or {}).get("jurisdiction") or "").strip().lower()
+        )
+        if declared_jur and declared_jur not in SRI_LANKA_JURISDICTION_NAMES:
+            for key in [k for k in merged if str(k).lower() == "taxes_indirect"]:
+                merged.pop(key, None)
 
         # Keep generation.technologies reconciled with project capacity/CF so
         # finance.cashflow_v14_production checks stay consistent across edits.

@@ -45,7 +45,7 @@
         <label class="field__label" for="preset_jurisdiction">Country / Jurisdiction</label>
         <select class="field__input" id="preset_jurisdiction" name="jurisdiction">
           {% for code, info in countries.items() %}
-          <option value="{{ code }}"{% if code == selected_country %} selected{% endif %}>{{ info.label }}{% if info.pack_status == 'live_jurisdiction_pack' %} — Live LK Pack{% else %} — Screening Preset{% endif %}</option>
+          <option value="{{ code }}"{% if code == selected_country %} selected{% endif %}>{{ info.label }} — {{ info.status_badge }}</option>
           {% endfor %}
         </select>
       </div>
@@ -102,7 +102,7 @@
           <label class="field__label" for="jurisdiction">Country / Jurisdiction</label>
           <select class="field__input" id="jurisdiction" name="jurisdiction">
             {% for code, info in countries.items() %}
-            <option value="{{ code }}"{% if code == selected_country %} selected{% endif %}>{{ info.label }}{% if info.pack_status == 'live_jurisdiction_pack' %} (Live LK Pack){% else %} (Screening Preset){% endif %}</option>
+            <option value="{{ code }}"{% if code == selected_country %} selected{% endif %}>{{ info.label }} — {{ info.status_badge }}</option>
             {% endfor %}
           </select>
           <p class="field__hint">{{ country_info.disclosure }}</p>
@@ -543,7 +543,13 @@
           step="any"
           inputmode="decimal"
         />
-        <p class="field__hint">Optional decimal rate (0–0.65) for screening sensitivity.</p>
+        <p class="field__hint">
+          {% if country_info.pack_bound %}
+          Active pack: {{ country_info.status_badge }}{% if country_info.statute_summary %} · {{ country_info.statute_summary }}{% endif %}. Leave blank to use the bound statutory CIT rate ({{ country_info.default_corporate_tax_rate }}), or supply a decimal rate (0–0.65) for sensitivity.
+          {% else %}
+          {{ country_info.status_badge }}. Optional decimal rate (0–0.65) for screening sensitivity.
+          {% endif %}
+        </p>
       </div>
 
       {% if lender_metadata and lender_metadata.fields %}

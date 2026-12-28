@@ -1,9 +1,10 @@
-# South Asia country & multi-technology web wizard presets (#3016).
+# South Asia country & multi-technology web wizard presets (#3016, #3029).
 #
 # Config-first metadata for ProjectInputs (/v1/cases* and /wizard).
-# Only Sri Lanka (LK) currently carries a live scenario-bound jurisdiction pack
-# (conf/jurisdiction_packs/lk/1.0.0.yaml); all other South Asian countries are
-# explicitly flagged as non-statutory screening presets mapped onto v14 contracts.
+# Live statutory jurisdiction pack binding status, functional currency, and
+# statute citations are resolved dynamically from conf/jurisdiction_scenario_bindings.yaml
+# and conf/jurisdiction_packs/<cc>/<version>.yaml. Any country without a committed
+# pack in that registry stays explicitly flagged as a non-statutory screening proxy.
 schema_id: dutchbay.web_south_asia_presets.v1
 
 bounds:
@@ -44,57 +45,56 @@ countries:
   LK:
     label: "Sri Lanka (LK)"
     currency_code: "LKR"
-    pack_status: "live_jurisdiction_pack"
+    pack_status: "screening_preset"
     disclosure: >-
-      Active scenario-bound Sri Lanka jurisdiction pack
-      (conf/jurisdiction_packs/lk/1.0.0.yaml) and statutory tax regime; active
-      HOLDs still prohibit lender reliance.
+      Screening proxy only (no committed statutory jurisdiction pack found in
+      conf/jurisdiction_scenario_bindings.yaml; active HOLDs prohibit lender reliance).
     default_corporate_tax_rate: 0.30
   IN:
     label: "India (IN)"
     currency_code: "INR"
     pack_status: "screening_preset"
     disclosure: >-
-      Screening preset only (non-statutory proxy mapped onto v14 contracts;
-      dedicated India jurisdiction pack queued for upcoming South Asia release).
-    default_corporate_tax_rate: 0.2517
+      Screening proxy only (no committed statutory jurisdiction pack found in
+      conf/jurisdiction_scenario_bindings.yaml; active HOLDs prohibit lender reliance).
+    default_corporate_tax_rate: 0.25168
   BD:
     label: "Bangladesh (BD)"
     currency_code: "BDT"
     pack_status: "screening_preset"
     disclosure: >-
-      Screening preset only (non-statutory proxy mapped onto v14 contracts;
-      dedicated Bangladesh jurisdiction pack queued for upcoming South Asia release).
+      Screening proxy only (no committed statutory jurisdiction pack found in
+      conf/jurisdiction_scenario_bindings.yaml; active HOLDs prohibit lender reliance).
     default_corporate_tax_rate: 0.275
   PK:
     label: "Pakistan (PK)"
     currency_code: "PKR"
     pack_status: "screening_preset"
     disclosure: >-
-      Screening preset only (non-statutory proxy mapped onto v14 contracts;
-      dedicated Pakistan jurisdiction pack queued for upcoming South Asia release).
+      Screening proxy only (no committed statutory jurisdiction pack yet; mapped
+      onto v14 contracts pending Wave SA-2 statutory pack).
     default_corporate_tax_rate: 0.29
   NP:
     label: "Nepal (NP)"
     currency_code: "NPR"
     pack_status: "screening_preset"
     disclosure: >-
-      Screening preset only (non-statutory proxy mapped onto v14 contracts;
-      dedicated Nepal jurisdiction pack queued for upcoming South Asia release).
-    default_corporate_tax_rate: 0.25
+      Screening proxy only (no committed statutory jurisdiction pack found in
+      conf/jurisdiction_scenario_bindings.yaml; active HOLDs prohibit lender reliance).
+    default_corporate_tax_rate: 0.20
   BT:
     label: "Bhutan (BT)"
     currency_code: "BTN"
     pack_status: "screening_preset"
     disclosure: >-
-      Screening preset only (non-statutory proxy mapped onto v14 contracts;
-      dedicated Bhutan jurisdiction pack queued for upcoming South Asia release).
-    default_corporate_tax_rate: 0.30
+      Screening proxy only (no committed statutory jurisdiction pack yet; mapped
+      onto v14 contracts pending Wave SA-2 statutory pack).
+    default_corporate_tax_rate: 0.22
   MV:
     label: "Maldives (MV)"
     currency_code: "MVR"
     pack_status: "screening_preset"
     disclosure: >-
-      Screening preset only (non-statutory proxy mapped onto v14 contracts;
-      dedicated Maldives jurisdiction pack queued for upcoming South Asia release).
+      Screening proxy only (no committed statutory jurisdiction pack yet; mapped
+      onto v14 contracts pending Wave SA-2 statutory pack).
     default_corporate_tax_rate: 0.15

@@ -2,6 +2,16 @@
 
 from __future__ import annotations
 
-from app.models.inputs import CaseRequestInputs, ProjectInputs, WindFarmInputs
+from app.models.inputs import (
+    CaseRequestInputs,
+    ProjectInputs,
+    WindFarmInputs,
+    resolve_jurisdiction_pack_metadata,
+)
 
-__all__ = ["CaseRequestInputs", "ProjectInputs", "WindFarmInputs"]
+__all__ = [
+    "CaseRequestInputs",
+    "ProjectInputs",
+    "WindFarmInputs",
+    "resolve_jurisdiction_pack_metadata",
+]

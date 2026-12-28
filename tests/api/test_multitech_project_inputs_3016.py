@@ -62,10 +62,16 @@ def test_south_asia_presets_catalog_and_inference() -> None:
 
     countries = south_asia_countries()
     assert set(countries) == {"LK", "IN", "BD", "PK", "NP", "BT", "MV"}
-    assert countries["LK"]["pack_status"] == "live_jurisdiction_pack"
-    for code in ("IN", "BD", "PK", "NP", "BT", "MV"):
+    for code in ("LK", "IN", "BD", "NP"):
+        assert countries[code]["pack_status"] == "live_jurisdiction_pack"
+        assert countries[code]["pack_bound"] is True
+        assert countries[code]["proxy_tax_regime_active"] is False
+        assert countries[code]["bankable"] is False
+    for code in ("PK", "BT", "MV"):
         assert countries[code]["pack_status"] == "screening_preset"
-        assert "screening preset" in countries[code]["disclosure"].lower()
+        assert countries[code]["pack_bound"] is False
+        assert countries[code]["proxy_tax_regime_active"] is True
+        assert "screening proxy" in countries[code]["disclosure"].lower()
 
     techs = technology_catalog()
     assert set(techs) == {"wind", "solar", "bess", "mini_hydro", "hybrid"}

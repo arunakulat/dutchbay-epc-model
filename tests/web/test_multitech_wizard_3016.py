@@ -65,7 +65,8 @@ def test_wizard_get_renders_south_asia_presets_and_rejects_unknown(
     assert page.status_code == 200
     body = page.text
     assert "India (IN)" in body
-    assert "Screening preset only" in body
+    assert "Statutory Screening Pack (IN v1.0.0 — INR, Non-Bankable)" in body
+    assert "dutchbay.jurisdiction.in" in body
     assert "Solar PV" in body
     assert 'value="dutchbay_solar_only_2025Q4"' in body
     for hold in HOLD_UNION:
@@ -95,7 +96,7 @@ def test_wizard_get_renders_south_asia_presets_and_rejects_unknown(
                 "opex_annual_usd": "700000",
             },
             "India (IN)",
-            "screening_preset",
+            "live_jurisdiction_pack",
         ),
         (
             {
@@ -120,7 +121,7 @@ def test_wizard_get_renders_south_asia_presets_and_rejects_unknown(
                 "opex_annual_usd": "320000",
             },
             "Nepal (NP)",
-            "screening_preset",
+            "live_jurisdiction_pack",
         ),
         (
             {
@@ -132,7 +133,7 @@ def test_wizard_get_renders_south_asia_presets_and_rejects_unknown(
                 "bess_energy_mwh": "20",
             },
             "Bangladesh (BD)",
-            "screening_preset",
+            "live_jurisdiction_pack",
         ),
     ],
 )
