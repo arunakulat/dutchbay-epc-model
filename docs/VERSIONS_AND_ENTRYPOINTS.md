@@ -1,23 +1,23 @@
-# Versions and supported entrypoints: product 15.x and the v14 contracts
+# Versions and supported entrypoints: v16.0.0 product preparation and the v14 contracts
 
 Status: **reference** (#1426, roadmap milestone P2.1 in
 [`CAPABILITY_AND_ASSURANCE_ROADMAP_2026-10-11.md`](CAPABILITY_AND_ASSURANCE_ROADMAP_2026-10-11.md)).
-Written against `main` `4cfed491` (`VERSION` 15.28.0). It explains names and routes only. It
+Refreshed against `main` `0fd7415a` (preparing the upcoming `v16.0.0` product release from `VERSION` `15.39.7`). It explains names and routes only. It
 changes no code, no KPI, no release and no `HOLD`.
 
 ## Two numbering systems, which mean different things
 
-A reader meets two numbers in this repository: a **15.x** number and a **v14** label. They are
+A reader meets two numbers in this repository: a **product version** (for example `15.39.7` advancing to `16.0.0` at release cut) and a **v14** label. They are
 not two versions of the same thing.
 
 | What you see | What it is | Where it lives | What it is not |
 |---|---|---|---|
-| `15.28.0` | The **product version** of the code on `main`. It moves with every change to committed financial behaviour (`CLAUDE.md`, the changelog format; `DOC-02`). | `VERSION` (the single source) and `pyproject.toml` `[project].version` | Not a published release. A version number on `main` is not a release until a signed `v*` tag is pushed and `release-run.yml` publishes it. |
+| `16.0.0` (prepared from `15.39.7`) | The **product version** of the code on `main`. It moves with every change to committed financial behaviour (`CLAUDE.md`, the changelog format; `DOC-02`). | `VERSION` (the single source) and `pyproject.toml` `[project].version` | Not a published release. A version number on `main` is not a release until a signed `v*` tag is pushed and `release-run.yml` publishes it. |
 | `v15.6.1` | The **latest published release** (tag `v15.6.1`, 2026-10-04, `CHANGELOG.md`). | Git tag and GitHub Release | Not cleared for Board or lender circulation. `#1110` and `v15.6.1` remain in force with their non-reliance / circulation `HOLD` across later product versions on `main` (`F-5` was lifted by Owner directive on 2026-12-21, `#2541#issuecomment-7913946984`, while no quarterly CFADS or intra-year DSCR figure carries covenant reliance under the surviving holds). |
-| `v14` in a file or function name (`run_full_pipeline_v14.py`, `run_v14_pipeline`, `contracts_v14`) | The **contract and pipeline generation**: the hardened execution path and its result contracts. | Module, script and function names | Not a product version. The 15.x product runs on the v14 contracts. A name ending `_v14` is not "older than 15". |
+| `v14` in a file or function name (`run_full_pipeline_v14.py`, `run_v14_pipeline`, `contracts_v14`) | The **contract and pipeline generation**: the hardened execution path and its result contracts. | Module, script and function names | Not a product version. Both the `15.x` series and the upcoming `v16.0.0` product run on the `v14` contracts. A name ending `_v14` is not "older than 16". |
 | `manifest_schema_version`, `*_SCHEMA_VERSION` | The **schema version of one output document**. | For example `analytics/run_manifest.py` (`MANIFEST_SCHEMA_VERSION`), `analytics/aep_reconciliation.py`, `analytics/wind/wind_bess_options.py` | Not tied to either number above. Each schema moves only when its own document's shape changes. |
 
-So "15.28.0 on the v14 contracts" is a complete, consistent description of `main` today. A
+So "`v16.0.0` product on the `v14` contracts" (prepared across the `15.x` line since `v15.6.1`) is a complete, consistent description of `main` today. A
 change of the product version does not by itself rename or re-version any v14 contract.
 
 ## Supported entrypoints

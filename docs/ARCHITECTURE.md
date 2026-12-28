@@ -1,5 +1,15 @@
 # DutchBay EPC Model — Architecture (Authoritative Reference)
 
+The DutchBay EPC Model is an institutional **multi-location, multi-technology (onshore wind,
+solar PV, utility-scale BESS, mini-hydro, and EPC construction), multi-country** project-finance
+and technical-analytics platform built on the hardened `v14` execution contracts. Pluggable tax
+regimes (`config/tax_regimes/`) and jurisdiction-pack resolution (`analytics/jurisdiction_packs/`)
+provide the extensible multi-country architecture, while committed scenario bindings in
+`conf/jurisdiction_packs/` (`lk/1.0.0.yaml`) and `scenarios/*.yaml` currently cover Sri Lanka
+(`LK`) only; all remaining South Asian country packs are planned within two weeks, followed by
+gradual global expansion, and the platform is actively seeking VC partners to accelerate
+international reach.
+
 > This is the **single authoritative description** of how the model runs.
 > Point-in-time sprint retrospectives, handovers, audits, and implementation-status
 > reports have been moved to [`docs/archive/`](archive/) — treat them as historical,

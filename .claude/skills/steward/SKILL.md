@@ -608,6 +608,10 @@ train that carries a car it wrote. A pull request may always land alone instead.
    (`REVIEW-01`), with its merge-boundary conditions collected (step 1 above). Take two or three
    adjacent cars in queue order. They must be path-disjoint, none may be stacked on another, and
    at most one may be `R3` or change a KPI.
+   - **Pre-build isolation check (Owner-approved 2026-12-28):** Before opening the train issue or
+     branch, run a fast (`<1s`) local pre-build check across the candidate cars verifying pairwise
+     path disjointness and bidirectional Python `ast` import isolation (pairing any shared
+     runtime or config file with Module 3 §8 consumption checks).
 2. **Record the cars.** Open a focused train issue that lists every car and record it on #1353. For
    each car, take the pull-request number and the reviewed head from the car's lane records, and
    check the head against `refs/pull/<pr>/head`. Record the check against both lane records and

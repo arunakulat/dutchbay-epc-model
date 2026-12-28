@@ -94,7 +94,7 @@ fails at call time with an actionable message, never at import time (the CASPER 
 | `[jobs]` | The durable cross-process async job worker (arq, Redis) |
 | `[grid]` | The grid interconnection screening study (pandapower, ANDES, OpenDSS) |
 
-The `[grid]` extra pins `pandapower==3.3.0` exactly and must be installed under the
+The `[grid]` extra specifies `pandapower>=3.5,<4` (`requirements.txt` pins `3.5.4`) and must be installed under the
 constraints file so the core numeric pins are not downgraded:
 
 ```bash
@@ -137,17 +137,17 @@ The `Makefile` mirrors the gates CI runs. Run them before pushing.
 
 | Command | What it does |
 | --- | --- |
-| `make lint` | `ruff check .` (mandatory), plus `black --check` and `isort --check-only` (advisory locally) |
+| `make lint` | `ruff check .`, `black --check .`, and `isort --check-only --profile=black .` (all mandatory, matching `Makefile`) |
 | `make type` | Strict, complete-annotation `mypy` over the engine surface and entry points |
 | `make security` | `bandit` SAST (fail on medium severity/confidence) and `pip-audit` of the pinned lock |
-| `make test` | `pytest -n auto` with the coverage floor `--cov-fail-under=95` over the six engine packages |
+| `make test` | `pytest -n auto` with the coverage floor `--cov-fail-under=95` over the seven engine packages |
 | `make cov` | The test run with a terminal coverage report but no floor |
 | `make html` | The test run with an HTML coverage report at `htmlcov/index.html` |
 
 Notes:
 
-- **Coverage** is gated at 95% over `finance`, `analytics`, `wind_resource`, `api`, `app`,
-  and `solar_resource` (`.coveragerc`). The floor is enforced in `make test` and in the CI
+- **Coverage** is gated at 95% over `analytics`, `finance`, `wind_resource`, `api`, `app`,
+  `solar_resource`, and `hydro_resource` (`.coveragerc`). The floor is enforced in `make test` and in the CI
   test step, not in `pyproject.toml` `addopts`, so a partial local run
   (`pytest tests/foo.py`) does not spuriously trip it.
 - **Type checking** runs with the full type-stub set (`pandas-stubs`, `scipy-stubs`, and
@@ -277,7 +277,7 @@ Pull-request, `main`, nightly, release, and container gates currently exercise P
 
 ## Governance
 
-Development is governed by the "Go With The Flow" ruleset (GWTF v3.0, 69 rules) in
+Development is governed by the "Go With The Flow" ruleset (GWTF v3.0, 82 rules) in
 [go_with_the_flow_rules_v3_0_clean.csv](../go_with_the_flow_rules_v3_0_clean.csv). The rules
 most relevant day to day:
 
