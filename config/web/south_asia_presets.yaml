@@ -1,0 +1,154 @@
+# South Asia country & multi-technology web wizard presets (#3016).
+#
+# Config-first metadata for ProjectInputs (/v1/cases* and /wizard).
+# Only Sri Lanka (LK) currently carries a live scenario-bound jurisdiction pack
+# (conf/jurisdiction_packs/lk/1.0.0.yaml); all other South Asian countries are
+# explicitly flagged as non-statutory screening presets mapped onto v14 contracts.
+schema_id: dutchbay.web_south_asia_presets.v1
+
+bounds:
+  min_bess_duration_hours: 0.25
+  max_bess_duration_hours: 24.0
+  min_solar_dc_ac_ratio: 0.5
+  max_solar_dc_ac_ratio: 3.0
+  max_hydro_head_m: 2000.0
+  max_hydro_flow_m3s: 1000.0
+  max_corporate_tax_rate: 0.65
+
+hydro_defaults:
+  water_density_kg_m3: 1000.0
+  gravity_m_s2: 9.80665
+  watts_per_mw: 1000000.0
+  default_overall_efficiency: 0.85
+  default_head_loss_fraction: 0.05
+  default_capacity_factor: 0.52
+
+technologies:
+  wind:
+    label: "Onshore Wind"
+    summary: "Utility-scale wind turbine array with frozen-AEP and dual-DSCR sculpting."
+    default_scenario_variant: "lendercase"
+  solar:
+    label: "Solar PV"
+    summary: "Fixed-tilt or utility solar PV array with per-tech degradation and capacity reconciliation."
+    default_scenario_variant: "dutchbay_solar_only_2025Q4"
+  bess:
+    label: "Standalone BESS"
+    summary: "Grid-connected battery storage evaluated on availability capacity-charge or peak-export economics."
+    default_scenario_variant: "ceb_bess_10mw_capacity_charge"
+  mini_hydro:
+    label: "Mini-Hydro (Screening)"
+    summary: "Run-of-river mini-hydro hydraulic sizing (head, flow, efficiency) mapped to v14 screening finance."
+    default_scenario_variant: "basecase"
+  hybrid:
+    label: "Multi-Tech Hybrid (Wind + Solar + BESS)"
+    summary: "Co-located wind, solar PV, and BESS capacity-blended project finance."
+    default_scenario_variant: "blue_whale_hybrid_lot5b_2026"
+
+countries:
+  LK:
+    label: "Sri Lanka (LK)"
+    currency_code: "LKR"
+    pack_status: "live_jurisdiction_pack"
+    disclosure: >-
+      Active scenario-bound Sri Lanka jurisdiction pack
+      (conf/jurisdiction_packs/lk/1.0.0.yaml) and statutory tax regime; active
+      HOLDs still prohibit lender reliance.
+    default_corporate_tax_rate: 0.30
+    default_fx_lkr_per_usd: 333.79
+    default_scenario_by_technology:
+      wind: "lendercase"
+      solar: "dutchbay_solar_only_2025Q4"
+      bess: "ceb_bess_10mw_capacity_charge"
+      mini_hydro: "basecase"
+      hybrid: "blue_whale_hybrid_lot5b_2026"
+  IN:
+    label: "India (IN)"
+    currency_code: "INR"
+    pack_status: "screening_preset"
+    disclosure: >-
+      Screening preset only (non-statutory proxy mapped onto v14 contracts;
+      dedicated India jurisdiction pack queued for upcoming South Asia release).
+    default_corporate_tax_rate: 0.2517
+    default_fx_lkr_per_usd: 333.79
+    default_scenario_by_technology:
+      wind: "basecase"
+      solar: "dutchbay_solar_only_2025Q4"
+      bess: "ceb_bess_10mw_capacity_charge"
+      mini_hydro: "basecase"
+      hybrid: "blue_whale_hybrid_lot5b_2026"
+  BD:
+    label: "Bangladesh (BD)"
+    currency_code: "BDT"
+    pack_status: "screening_preset"
+    disclosure: >-
+      Screening preset only (non-statutory proxy mapped onto v14 contracts;
+      dedicated Bangladesh jurisdiction pack queued for upcoming South Asia release).
+    default_corporate_tax_rate: 0.275
+    default_fx_lkr_per_usd: 333.79
+    default_scenario_by_technology:
+      wind: "basecase"
+      solar: "dutchbay_solar_only_2025Q4"
+      bess: "ceb_bess_10mw_capacity_charge"
+      mini_hydro: "basecase"
+      hybrid: "blue_whale_hybrid_lot5b_2026"
+  PK:
+    label: "Pakistan (PK)"
+    currency_code: "PKR"
+    pack_status: "screening_preset"
+    disclosure: >-
+      Screening preset only (non-statutory proxy mapped onto v14 contracts;
+      dedicated Pakistan jurisdiction pack queued for upcoming South Asia release).
+    default_corporate_tax_rate: 0.29
+    default_fx_lkr_per_usd: 333.79
+    default_scenario_by_technology:
+      wind: "basecase"
+      solar: "dutchbay_solar_only_2025Q4"
+      bess: "ceb_bess_10mw_capacity_charge"
+      mini_hydro: "basecase"
+      hybrid: "blue_whale_hybrid_lot5b_2026"
+  NP:
+    label: "Nepal (NP)"
+    currency_code: "NPR"
+    pack_status: "screening_preset"
+    disclosure: >-
+      Screening preset only (non-statutory proxy mapped onto v14 contracts;
+      dedicated Nepal jurisdiction pack queued for upcoming South Asia release).
+    default_corporate_tax_rate: 0.25
+    default_fx_lkr_per_usd: 333.79
+    default_scenario_by_technology:
+      wind: "basecase"
+      solar: "dutchbay_solar_only_2025Q4"
+      bess: "ceb_bess_10mw_capacity_charge"
+      mini_hydro: "basecase"
+      hybrid: "blue_whale_hybrid_lot5b_2026"
+  BT:
+    label: "Bhutan (BT)"
+    currency_code: "BTN"
+    pack_status: "screening_preset"
+    disclosure: >-
+      Screening preset only (non-statutory proxy mapped onto v14 contracts;
+      dedicated Bhutan jurisdiction pack queued for upcoming South Asia release).
+    default_corporate_tax_rate: 0.30
+    default_fx_lkr_per_usd: 333.79
+    default_scenario_by_technology:
+      wind: "basecase"
+      solar: "dutchbay_solar_only_2025Q4"
+      bess: "ceb_bess_10mw_capacity_charge"
+      mini_hydro: "basecase"
+      hybrid: "blue_whale_hybrid_lot5b_2026"
+  MV:
+    label: "Maldives (MV)"
+    currency_code: "MVR"
+    pack_status: "screening_preset"
+    disclosure: >-
+      Screening preset only (non-statutory proxy mapped onto v14 contracts;
+      dedicated Maldives jurisdiction pack queued for upcoming South Asia release).
+    default_corporate_tax_rate: 0.15
+    default_fx_lkr_per_usd: 333.79
+    default_scenario_by_technology:
+      wind: "basecase"
+      solar: "dutchbay_solar_only_2025Q4"
+      bess: "ceb_bess_10mw_capacity_charge"
+      mini_hydro: "basecase"
+      hybrid: "blue_whale_hybrid_lot5b_2026"

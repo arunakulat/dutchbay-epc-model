@@ -32,11 +32,19 @@
       are None are skipped so a blank value is never re-posted (which would fail
       validation); the download route then re-inherits them from the variant. -#}
   <input type="hidden" name="scenario_variant" value="{{ inputs.scenario_variant }}" />
+  {% if inputs.technology is defined %}
+  <input type="hidden" name="technology" value="{{ inputs.technology }}" />
+  {% endif %}
+  {% if inputs.jurisdiction is defined %}
+  <input type="hidden" name="jurisdiction" value="{{ inputs.jurisdiction }}" />
+  {% endif %}
   <input type="hidden" name="site_name" value="{{ inputs.site_name }}" />
   {% if inputs.location is not none %}
   <input type="hidden" name="location" value="{{ inputs.location }}" />
   {% endif %}
+  {% if inputs.capacity_mw is not none %}
   <input type="hidden" name="capacity_mw" value="{{ inputs.capacity_mw }}" />
+  {% endif %}
   {% if inputs.capacity_factor is not none %}
   <input type="hidden" name="capacity_factor" value="{{ inputs.capacity_factor }}" />
   {% endif %}
@@ -49,6 +57,30 @@
   {% endif %}
   {% if inputs.hub_height_m is not none %}
   <input type="hidden" name="hub_height_m" value="{{ inputs.hub_height_m }}" />
+  {% endif %}
+  {% if inputs.solar_capacity_mw is defined and inputs.solar_capacity_mw is not none %}
+  <input type="hidden" name="solar_capacity_mw" value="{{ inputs.solar_capacity_mw }}" />
+  {% endif %}
+  {% if inputs.solar_capacity_factor is defined and inputs.solar_capacity_factor is not none %}
+  <input type="hidden" name="solar_capacity_factor" value="{{ inputs.solar_capacity_factor }}" />
+  {% endif %}
+  {% if inputs.solar_dc_ac_ratio is defined and inputs.solar_dc_ac_ratio is not none %}
+  <input type="hidden" name="solar_dc_ac_ratio" value="{{ inputs.solar_dc_ac_ratio }}" />
+  {% endif %}
+  {% if inputs.bess_power_mw is defined and inputs.bess_power_mw is not none %}
+  <input type="hidden" name="bess_power_mw" value="{{ inputs.bess_power_mw }}" />
+  {% endif %}
+  {% if inputs.bess_energy_mwh is defined and inputs.bess_energy_mwh is not none %}
+  <input type="hidden" name="bess_energy_mwh" value="{{ inputs.bess_energy_mwh }}" />
+  {% endif %}
+  {% if inputs.hydro_gross_head_m is defined and inputs.hydro_gross_head_m is not none %}
+  <input type="hidden" name="hydro_gross_head_m" value="{{ inputs.hydro_gross_head_m }}" />
+  {% endif %}
+  {% if inputs.hydro_design_flow_m3s is defined and inputs.hydro_design_flow_m3s is not none %}
+  <input type="hidden" name="hydro_design_flow_m3s" value="{{ inputs.hydro_design_flow_m3s }}" />
+  {% endif %}
+  {% if inputs.hydro_efficiency is defined and inputs.hydro_efficiency is not none %}
+  <input type="hidden" name="hydro_efficiency" value="{{ inputs.hydro_efficiency }}" />
   {% endif %}
   {% if inputs.ppa_price_lkr_per_kwh is not none %}
   <input type="hidden" name="ppa_price_lkr_per_kwh" value="{{ inputs.ppa_price_lkr_per_kwh }}" />
@@ -64,6 +96,9 @@
   {% endif %}
   {% if inputs.target_dscr is not none %}
   <input type="hidden" name="target_dscr" value="{{ inputs.target_dscr }}" />
+  {% endif %}
+  {% if inputs.corporate_tax_rate is defined and inputs.corporate_tax_rate is not none %}
+  <input type="hidden" name="corporate_tax_rate" value="{{ inputs.corporate_tax_rate }}" />
   {% endif %}
 {%- endmacro %}
 
@@ -97,7 +132,42 @@
         <dt>Generated</dt>
         <dd>{{ surface.generated_at }}</dd>
       </div>
+      {% if hold_union is defined and hold_union %}
+      <div class="meta-item">
+        <dt>Active HOLDs</dt>
+        <dd>{{ hold_union | join(', ') }}</dd>
+      </div>
+      {% endif %}
+      <div class="meta-item">
+        <dt>Reliance</dt>
+        <dd>{{ surface.reliance_label }}</dd>
+      </div>
+      {% if surface.run_manifest %}
+      {% if surface.run_manifest.get("engine_version") %}
+      <div class="meta-item">
+        <dt>Engine version</dt>
+        <dd>{{ surface.run_manifest.get("engine_version") }}</dd>
+      </div>
+      {% endif %}
+      {% if surface.run_manifest.get("config_sha256") %}
+      <div class="meta-item">
+        <dt>Config SHA-256</dt>
+        <dd>{{ surface.run_manifest.get("config_sha256")[:16] }}…</dd>
+      </div>
+      {% endif %}
+      {% endif %}
     </dl>
+    {% if screening_context %}
+    <p class="note">
+      <strong>{{ screening_context.country_label }}</strong> ·
+      {{ screening_context.technology_label }} ·
+      <span>{{ screening_context.pack_status }}</span> —
+      {{ screening_context.disclosure }}
+    </p>
+    {% endif %}
+    {% if surface.reliance_notice %}
+    <p class="note reliance-notice">{{ surface.reliance_notice }}</p>
+    {% endif %}
   </header>
 
   {# ---- KPI cards ---- #}

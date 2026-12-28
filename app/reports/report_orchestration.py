@@ -29,7 +29,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from analytics.capital_risk_layer_v14 import CapitalRiskReport
 from analytics.executive_workbook import EXECUTIVE_WORKBOOK_F5_CAVEAT
 from app.api.responses import CaseResult
-from app.models.inputs import WindFarmInputs
+from app.models.inputs import CaseRequestInputs
 from app.reports.assembly_provenance import AssemblyProvenance
 from app.reports.report_model import (
     AepResourceSensitivityBlock,
@@ -69,7 +69,7 @@ class ReportCaseData:
     returns no rows for ``None``) and the report prints no register.
     """
 
-    inputs: Optional[WindFarmInputs]
+    inputs: Optional[CaseRequestInputs]
     scenario_config: Mapping[str, Any]
     run_result: Mapping[str, Any]
     case_result: CaseResult
@@ -164,7 +164,7 @@ class ReportSensitivityBundle(BaseModel):
 
 
 def run_report_case(
-    inputs: WindFarmInputs,
+    inputs: CaseRequestInputs,
     *,
     generated_at: str,
     finance_runner: FinanceRunner = run_finance_case,

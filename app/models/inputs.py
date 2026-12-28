@@ -17,10 +17,11 @@ the asynchronous live-ERA5 path (roadmap Sprint 2) when AEP must be recomputed.
 
 from __future__ import annotations
 
+import copy
 import math
 from functools import lru_cache
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Literal, Optional, Tuple, Union
 
 import yaml
 from pydantic import (
@@ -34,6 +35,7 @@ from pydantic import (
 
 from analytics.scenario_loader import load_scenario_config
 from app.api.config import load_serving_security_limits
+from constants import HOURS_PER_YEAR, MWH_TO_GWH
 from finance.cashflow_v14_params import with_project_life
 
 #: Repo root, resolved relative to this file (app/models/inputs.py → parents[2]).
@@ -42,6 +44,32 @@ _REPO_ROOT = Path(__file__).resolve().parents[2]
 #: Which committed scenarios the form offers is project data, not code (#1759, #2698). It is
 #: read from this repository-relative file.
 BASE_SCENARIOS_CONFIG = Path("conf") / "web_base_scenarios.yaml"
+
+#: Multi-technology & South Asia jurisdiction presets (#3016).
+SOUTH_ASIA_PRESETS_CONFIG = Path("config") / "web" / "south_asia_presets.yaml"
+_SOUTH_ASIA_PRESETS_SCHEMA_ID = "dutchbay.web_south_asia_presets.v1"
+
+ProjectTechnology = Literal["wind", "solar", "bess", "mini_hydro", "hybrid"]
+SouthAsiaJurisdiction = Literal["LK", "IN", "BD", "PK", "NP", "BT", "MV"]
+
+_WIND_TECH_FIELDS = frozenset({"num_turbines", "hub_height_m"})
+_SOLAR_TECH_FIELDS = frozenset(
+    {"solar_capacity_mw", "solar_capacity_factor", "solar_dc_ac_ratio"}
+)
+_BESS_TECH_FIELDS = frozenset({"bess_power_mw", "bess_energy_mwh"})
+_HYDRO_TECH_FIELDS = frozenset(
+    {"hydro_gross_head_m", "hydro_design_flow_m3s", "hydro_efficiency"}
+)
+_ALLOWED_FIELDS_BY_TECH: Dict[str, frozenset[str]] = {
+    "wind": _WIND_TECH_FIELDS,
+    "solar": _SOLAR_TECH_FIELDS,
+    "bess": _BESS_TECH_FIELDS,
+    "mini_hydro": _HYDRO_TECH_FIELDS,
+    "hybrid": _WIND_TECH_FIELDS | _SOLAR_TECH_FIELDS | _BESS_TECH_FIELDS,
+}
+_ALL_TECH_SPECIFIC_FIELDS = (
+    _WIND_TECH_FIELDS | _SOLAR_TECH_FIELDS | _BESS_TECH_FIELDS | _HYDRO_TECH_FIELDS
+)
 
 #: Where the scenario holds each form field. The form is filled from these paths and
 #: :meth:`WindFarmInputs.to_overrides` writes back to them, so a form that is submitted
@@ -70,6 +98,150 @@ _OVERRIDE_FIELD_PATHS: Dict[str, Tuple[str, str]] = {
 
 #: Words, not figures: they name the project and are not expected to move the result.
 _TEXT_FIELDS = frozenset({"site_name", "location"})
+
+
+class _UniqueYamlLoader(yaml.SafeLoader):
+    """YAML SafeLoader rejecting duplicate mapping keys."""
+
+
+def _construct_unique_yaml_mapping(
+    loader: _UniqueYamlLoader, node: yaml.nodes.MappingNode, deep: bool = False
+) -> Dict[Any, Any]:
+    mapping: Dict[Any, Any] = {}
+    for key_node, value_node in node.value:
+        key = loader.construct_object(key_node, deep=deep)
+        if key in mapping:
+            raise ValueError(f"Duplicate YAML key in presets config: {key!r}")
+        mapping[key] = loader.construct_object(value_node, deep=deep)
+    return mapping
+
+
+_UniqueYamlLoader.add_constructor(
+    yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG,
+    _construct_unique_yaml_mapping,
+)
+
+
+def _is_bool_scalar(value: Any) -> bool:
+    return isinstance(value, bool) or (
+        type(value).__name__ in ("bool", "bool_")
+        and type(value).__module__.startswith("numpy")
+    )
+
+
+def _reject_boolean_value(value: Any) -> Any:
+    if _is_bool_scalar(value):
+        raise ValueError("boolean value is not a valid physical quantity")
+    return value
+
+
+def _require_finite_float(
+    value: Optional[float], info: ValidationInfo
+) -> Optional[float]:
+    if value is not None and not math.isfinite(value):
+        raise ValueError(f"{info.field_name} must be finite")
+    return value
+
+
+@lru_cache(maxsize=4)
+def _cached_south_asia_presets(config_path: str) -> Dict[str, Any]:
+    target = Path(config_path)
+    if target.is_symlink() or not target.is_file():
+        raise ValueError(f"presets config must be a regular non-symlink file: {target}")
+    loaded = yaml.load(
+        target.read_text(encoding="utf-8"), Loader=_UniqueYamlLoader
+    )  # nosec B506
+    if not isinstance(loaded, dict):
+        raise ValueError(f"{target} must decode to a mapping")
+    if loaded.get("schema_id") != _SOUTH_ASIA_PRESETS_SCHEMA_ID:
+        raise ValueError(
+            f"{target} must declare schema_id={_SOUTH_ASIA_PRESETS_SCHEMA_ID!r}"
+        )
+    return loaded
+
+
+def load_south_asia_presets(repo_root: Optional[Path] = None) -> Dict[str, Any]:
+    """Load the config-first South Asia country and multi-technology preset catalog."""
+    root = repo_root if repo_root is not None else _REPO_ROOT
+    return copy.deepcopy(
+        _cached_south_asia_presets(str(root / SOUTH_ASIA_PRESETS_CONFIG))
+    )
+
+
+def south_asia_countries(repo_root: Optional[Path] = None) -> Dict[str, Dict[str, Any]]:
+    """Return configured South Asia jurisdictions keyed by ISO 3166-1 alpha-2 code."""
+    countries = load_south_asia_presets(repo_root).get("countries")
+    if not isinstance(countries, dict) or not countries:
+        raise ValueError("south_asia_presets.yaml must declare 'countries'")
+    return {str(k): dict(v) for k, v in countries.items()}
+
+
+def technology_catalog(repo_root: Optional[Path] = None) -> Dict[str, Dict[str, Any]]:
+    """Return configured project technologies keyed by canonical selector slug."""
+    techs = load_south_asia_presets(repo_root).get("technologies")
+    if not isinstance(techs, dict) or not techs:
+        raise ValueError("south_asia_presets.yaml must declare 'technologies'")
+    return {str(k): dict(v) for k, v in techs.items()}
+
+
+def default_variant_for(
+    technology: str,
+    jurisdiction: str = "LK",
+    repo_root: Optional[Path] = None,
+) -> str:
+    """Resolve the default committed scenario variant for ``(technology, jurisdiction)``."""
+    countries = south_asia_countries(repo_root)
+    if jurisdiction not in countries:
+        raise ValueError(
+            f"unknown jurisdiction {jurisdiction!r}; use one of {list(countries)}"
+        )
+    by_tech = countries[jurisdiction].get("default_scenario_by_technology")
+    if isinstance(by_tech, dict) and technology in by_tech:
+        variant = str(by_tech[technology])
+    else:
+        techs = technology_catalog(repo_root)
+        if technology not in techs:
+            raise ValueError(
+                f"unknown technology {technology!r}; use one of {list(techs)}"
+            )
+        variant = str(techs[technology]["default_scenario_variant"])
+    offered = variant_scenario_paths(repo_root)
+    if variant not in offered:
+        raise ValueError(
+            f"preset variant {variant!r} is missing from conf/web_base_scenarios.yaml"
+        )
+    return variant
+
+
+def infer_technology_for_variant(
+    variant: str, repo_root: Optional[Path] = None
+) -> ProjectTechnology:
+    """Infer the display technology selector for a committed scenario variant."""
+    root = repo_root if repo_root is not None else _REPO_ROOT
+    scenario = _committed_scenario(root / variant_scenario_paths(root)[variant])
+    techs = (scenario.get("generation") or {}).get("technologies")
+    if isinstance(techs, dict) and techs:
+        types = {
+            str((blk or {}).get("type") or name).lower()
+            for name, blk in techs.items()
+            if isinstance(blk, dict)
+        }
+        has_bess = any("bess" in t for t in types)
+        has_solar = any("solar" in t for t in types)
+        has_wind = any("wind" in t for t in types)
+        has_hydro = any("hydro" in t for t in types)
+        active_count = sum((has_bess, has_solar, has_wind, has_hydro))
+        if active_count > 1:
+            return "hybrid"
+        if has_bess:
+            return "bess"
+        if has_solar:
+            return "solar"
+        if has_hydro:
+            return "mini_hydro"
+        if has_wind:
+            return "wind"
+    return "wind"
 
 
 def variant_scenario_paths(repo_root: Optional[Path] = None) -> Dict[str, str]:
@@ -401,3 +573,597 @@ class WindFarmInputs(BaseModel):
         if not overrides["turbine"]:
             del overrides["turbine"]
         return with_project_life(_deep_merge(base, overrides), self.project_life_years)
+
+
+class ProjectInputs(BaseModel):
+    """Multi-technology & South Asia project-finance input model (#3016).
+
+    Supports wind, solar PV, standalone BESS, screening-grade mini-hydro, and hybrid
+    portfolios across South Asian jurisdictions (``LK`` active jurisdiction pack plus
+    ``IN``/``BD``/``PK``/``NP``/``BT``/``MV`` explicitly marked screening presets).
+    Omitted financial or project-level defaults inherit cleanly from the resolved
+    committed base scenario so callers can supply either minimal tech parameters or
+    full lender overrides without duplicating scenario YAML blocks.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    technology: ProjectTechnology = "wind"
+    jurisdiction: SouthAsiaJurisdiction = "LK"
+    scenario_variant: str = ""
+
+    # Site / project
+    site_name: str = ""
+    location: Optional[str] = None
+    capacity_mw: Optional[float] = Field(default=None, gt=0)
+    capacity_factor: Optional[float] = Field(default=None, gt=0, le=1)
+    project_life_years: Optional[int] = Field(default=None, ge=1, le=60)
+    cod_year: Optional[int] = Field(default=None, ge=2000, le=2100)
+
+    # Wind parameters
+    num_turbines: Optional[int] = Field(default=None, gt=0)
+    hub_height_m: Optional[float] = Field(default=None, gt=0)
+
+    # Solar PV parameters
+    solar_capacity_mw: Optional[float] = Field(default=None, gt=0)
+    solar_capacity_factor: Optional[float] = Field(default=None, gt=0, le=1)
+    solar_dc_ac_ratio: Optional[float] = Field(default=None, gt=0)
+
+    # BESS parameters
+    bess_power_mw: Optional[float] = Field(default=None, gt=0)
+    bess_energy_mwh: Optional[float] = Field(default=None, gt=0)
+
+    # Mini-hydro hydraulic screening parameters
+    hydro_gross_head_m: Optional[float] = Field(default=None, gt=0)
+    hydro_design_flow_m3s: Optional[float] = Field(default=None, gt=0)
+    hydro_efficiency: Optional[float] = Field(default=None, gt=0, le=1)
+
+    # Commercial / finance
+    ppa_price_lkr_per_kwh: Optional[float] = Field(default=None, gt=0)
+    ppa_term_years: Optional[int] = Field(default=None, ge=1, le=40)
+    capex_total_usd: Optional[float] = Field(default=None, gt=0)
+    opex_annual_usd: Optional[float] = Field(default=None, ge=0)
+    fx_start_lkr_per_usd: Optional[float] = Field(default=None, gt=0)
+
+    # Optional debt & tax screening overrides
+    debt_ratio: Optional[float] = Field(default=None, ge=0, le=1)
+    target_dscr: Optional[float] = Field(default=None, gt=0)
+    corporate_tax_rate: Optional[float] = Field(default=None, ge=0, le=1)
+
+    @field_validator("scenario_variant", "site_name", mode="before")
+    @classmethod
+    def _coerce_none_to_empty_str(cls, value: Any) -> Any:
+        return "" if value is None else value
+
+    @field_validator(
+        "capacity_mw",
+        "capacity_factor",
+        "project_life_years",
+        "cod_year",
+        "num_turbines",
+        "hub_height_m",
+        "solar_capacity_mw",
+        "solar_capacity_factor",
+        "solar_dc_ac_ratio",
+        "bess_power_mw",
+        "bess_energy_mwh",
+        "hydro_gross_head_m",
+        "hydro_design_flow_m3s",
+        "hydro_efficiency",
+        "ppa_price_lkr_per_kwh",
+        "ppa_term_years",
+        "capex_total_usd",
+        "opex_annual_usd",
+        "fx_start_lkr_per_usd",
+        "debt_ratio",
+        "target_dscr",
+        "corporate_tax_rate",
+        mode="before",
+    )
+    @classmethod
+    def _reject_boolean_scalars(cls, value: Any) -> Any:
+        return _reject_boolean_value(value)
+
+    @field_validator(
+        "capacity_mw",
+        "capacity_factor",
+        "hub_height_m",
+        "solar_capacity_mw",
+        "solar_capacity_factor",
+        "solar_dc_ac_ratio",
+        "bess_power_mw",
+        "bess_energy_mwh",
+        "hydro_gross_head_m",
+        "hydro_design_flow_m3s",
+        "hydro_efficiency",
+        "ppa_price_lkr_per_kwh",
+        "capex_total_usd",
+        "opex_annual_usd",
+        "fx_start_lkr_per_usd",
+        "debt_ratio",
+        "target_dscr",
+        "corporate_tax_rate",
+    )
+    @classmethod
+    def _require_finite_floats(
+        cls, value: Optional[float], info: ValidationInfo
+    ) -> Optional[float]:
+        return _require_finite_float(value, info)
+
+    @model_validator(mode="after")
+    def _validate_and_resolve_defaults(self) -> "ProjectInputs":
+        presets = load_south_asia_presets()
+        bounds = presets["bounds"]
+        limits = load_serving_security_limits()
+
+        if "scenario_variant" in self.model_fields_set:
+            if not self.scenario_variant.strip():
+                raise ValueError("scenario_variant must not be blank when supplied")
+            offered = variant_scenario_paths()
+            if self.scenario_variant not in offered:
+                raise ValueError(
+                    f"unknown scenario {self.scenario_variant!r}; "
+                    f"use one of {list(offered)}"
+                )
+        else:
+            object.__setattr__(
+                self,
+                "scenario_variant",
+                default_variant_for(self.technology, self.jurisdiction),
+            )
+
+        if "site_name" in self.model_fields_set and not self.site_name.strip():
+            raise ValueError("site_name must not be blank when supplied")
+
+        allowed = _ALLOWED_FIELDS_BY_TECH[self.technology]
+        disallowed = [
+            field
+            for field in sorted(_ALL_TECH_SPECIFIC_FIELDS - allowed)
+            if getattr(self, field) is not None
+        ]
+        if disallowed:
+            raise ValueError(
+                f"{', '.join(disallowed)} not valid for technology={self.technology!r}"
+            )
+
+        if (self.hydro_gross_head_m is None) != (self.hydro_design_flow_m3s is None):
+            raise ValueError(
+                "hydro_gross_head_m and hydro_design_flow_m3s must be supplied together"
+            )
+
+        if (
+            self.num_turbines is not None
+            and self.num_turbines > limits.max_num_turbines
+        ):
+            raise ValueError(
+                f"num_turbines ({self.num_turbines}) exceeds configured maximum "
+                f"({limits.max_num_turbines})"
+            )
+        if (
+            self.hub_height_m is not None
+            and self.hub_height_m > limits.max_hub_height_m
+        ):
+            raise ValueError(
+                f"hub_height_m ({self.hub_height_m}) exceeds configured maximum "
+                f"({limits.max_hub_height_m})"
+            )
+        if self.solar_dc_ac_ratio is not None and not (
+            bounds["min_solar_dc_ac_ratio"]
+            <= self.solar_dc_ac_ratio
+            <= bounds["max_solar_dc_ac_ratio"]
+        ):
+            raise ValueError(
+                f"solar_dc_ac_ratio ({self.solar_dc_ac_ratio}) must be within "
+                f"[{bounds['min_solar_dc_ac_ratio']}, {bounds['max_solar_dc_ac_ratio']}]"
+            )
+        if self.bess_power_mw is not None and self.bess_energy_mwh is not None:
+            duration_h = self.bess_energy_mwh / self.bess_power_mw
+            if not (
+                bounds["min_bess_duration_hours"]
+                <= duration_h
+                <= bounds["max_bess_duration_hours"]
+            ):
+                raise ValueError(
+                    f"bess duration ({duration_h:.2f} h) must be within "
+                    f"[{bounds['min_bess_duration_hours']}, "
+                    f"{bounds['max_bess_duration_hours']}] hours"
+                )
+        if (
+            self.hydro_gross_head_m is not None
+            and self.hydro_gross_head_m > bounds["max_hydro_head_m"]
+        ):
+            raise ValueError(
+                f"hydro_gross_head_m ({self.hydro_gross_head_m}) exceeds "
+                f"configured maximum ({bounds['max_hydro_head_m']})"
+            )
+        if (
+            self.hydro_design_flow_m3s is not None
+            and self.hydro_design_flow_m3s > bounds["max_hydro_flow_m3s"]
+        ):
+            raise ValueError(
+                f"hydro_design_flow_m3s ({self.hydro_design_flow_m3s}) exceeds "
+                f"configured maximum ({bounds['max_hydro_flow_m3s']})"
+            )
+        if (
+            self.corporate_tax_rate is not None
+            and self.corporate_tax_rate > bounds["max_corporate_tax_rate"]
+        ):
+            raise ValueError(
+                f"corporate_tax_rate ({self.corporate_tax_rate}) exceeds "
+                f"configured maximum ({bounds['max_corporate_tax_rate']})"
+            )
+
+        held = scenario_form_values(self.scenario_variant)
+        if not self.site_name.strip():
+            object.__setattr__(self, "site_name", str(held["site_name"]))
+        if self.project_life_years is None:
+            object.__setattr__(
+                self, "project_life_years", int(held["project_life_years"])
+            )
+        if self.capex_total_usd is None:
+            object.__setattr__(self, "capex_total_usd", float(held["capex_total_usd"]))
+        if self.opex_annual_usd is None:
+            object.__setattr__(self, "opex_annual_usd", float(held["opex_annual_usd"]))
+        if self.fx_start_lkr_per_usd is None:
+            object.__setattr__(
+                self, "fx_start_lkr_per_usd", float(held["fx_start_lkr_per_usd"])
+            )
+        if self.ppa_price_lkr_per_kwh is None and "ppa_price_lkr_per_kwh" in held:
+            object.__setattr__(
+                self, "ppa_price_lkr_per_kwh", float(held["ppa_price_lkr_per_kwh"])
+            )
+        if self.ppa_term_years is None and "ppa_term_years" in held:
+            object.__setattr__(self, "ppa_term_years", int(held["ppa_term_years"]))
+        if self.capacity_mw is None:
+            derived = self._derive_capacity_mw()
+            object.__setattr__(
+                self,
+                "capacity_mw",
+                derived if derived is not None else float(held["capacity_mw"]),
+            )
+        if self.capacity_factor is None and "capacity_factor" in held:
+            object.__setattr__(self, "capacity_factor", float(held["capacity_factor"]))
+        return self
+
+    def _derive_capacity_mw(self, repo_root: Optional[Path] = None) -> Optional[float]:
+        """Derive headline MW from technology-specific inputs when set."""
+        if self.technology == "solar" and self.solar_capacity_mw is not None:
+            return float(self.solar_capacity_mw)
+        if self.technology == "bess" and self.bess_power_mw is not None:
+            return float(self.bess_power_mw)
+        if (
+            self.technology == "mini_hydro"
+            and self.hydro_gross_head_m is not None
+            and self.hydro_design_flow_m3s is not None
+        ):
+            hydro = load_south_asia_presets(repo_root)["hydro_defaults"]
+            eta = (
+                float(self.hydro_efficiency)
+                if self.hydro_efficiency is not None
+                else float(hydro["default_overall_efficiency"])
+            )
+            net_head = float(self.hydro_gross_head_m) * (
+                1.0 - float(hydro["default_head_loss_fraction"])
+            )
+            return (
+                eta
+                * float(hydro["water_density_kg_m3"])
+                * float(hydro["gravity_m_s2"])
+                * net_head
+                * float(self.hydro_design_flow_m3s)
+            ) / float(hydro["watts_per_mw"])
+        if self.technology == "hybrid" and self.solar_capacity_mw is not None:
+            scenario = _committed_scenario(self.base_scenario_path(repo_root))
+            techs = (scenario.get("generation") or {}).get("technologies")
+            if isinstance(techs, dict) and techs:
+                non_solar_mw = sum(
+                    float(blk["capacity_mw"])
+                    for name, blk in techs.items()
+                    if name != "solar"
+                    and isinstance(blk, dict)
+                    and str(blk.get("type", "")).lower() != "bess"
+                    and blk.get("capacity_mw") is not None
+                )
+                return non_solar_mw + float(self.solar_capacity_mw)
+        return None
+
+    def screening_context(self, repo_root: Optional[Path] = None) -> Dict[str, str]:
+        """Return country/technology metadata and explicit screening-preset disclosure."""
+        countries = south_asia_countries(repo_root)
+        techs = technology_catalog(repo_root)
+        country = countries[self.jurisdiction]
+        tech = techs[self.technology]
+        return {
+            "jurisdiction": self.jurisdiction,
+            "country_label": str(country["label"]),
+            "currency_code": str(country["currency_code"]),
+            "pack_status": str(country["pack_status"]),
+            "disclosure": str(country["disclosure"]),
+            "technology": self.technology,
+            "technology_label": str(tech["label"]),
+            "scenario_variant": self.scenario_variant,
+        }
+
+    def base_scenario_path(self, repo_root: Optional[Path] = None) -> Path:
+        """Resolve the committed base scenario file for this submission."""
+        root = repo_root if repo_root is not None else _REPO_ROOT
+        return root / variant_scenario_paths(root)[self.scenario_variant]
+
+    def edited_fields(self) -> Dict[str, Any]:
+        """Return explicitly edited figures that must affect the calculation."""
+        held = scenario_form_values(self.scenario_variant)
+        scenario = _committed_scenario(self.base_scenario_path())
+        for field, (block, key) in _OVERRIDE_FIELD_PATHS.items():
+            held[field] = (scenario.get(block) or {}).get(key)
+        edits: Dict[str, Any] = {}
+        for field in (*_FORM_FIELD_PATHS, *_OVERRIDE_FIELD_PATHS):
+            if field in _TEXT_FIELDS or field not in self.model_fields_set:
+                continue
+            val = getattr(self, field)
+            if val is not None and val != held.get(field):
+                edits[field] = held.get(field)
+
+        techs = (scenario.get("generation") or {}).get("technologies")
+        solar_blk = techs.get("solar") if isinstance(techs, dict) else None
+        bess_blk = (
+            (techs.get("bess_unit") or techs.get("bess_1"))
+            if isinstance(techs, dict)
+            else None
+        )
+        bess_rev_model = (
+            (bess_blk.get("revenue") or {}).get("model")
+            if isinstance(bess_blk, dict) and isinstance(bess_blk.get("revenue"), dict)
+            else None
+        )
+        tech_held: Dict[str, Any] = {
+            "solar_capacity_mw": (
+                solar_blk.get("capacity_mw") if isinstance(solar_blk, dict) else None
+            ),
+            "solar_capacity_factor": (
+                solar_blk.get("capacity_factor")
+                if isinstance(solar_blk, dict)
+                else None
+            ),
+            "hydro_gross_head_m": None,
+            "hydro_design_flow_m3s": None,
+        }
+        if isinstance(bess_blk, dict):
+            if bess_rev_model == "energy_tariff":
+                tech_held["bess_energy_mwh"] = bess_blk.get("energy_mwh")
+            else:
+                tech_held["bess_power_mw"] = bess_blk.get("power_mw")
+        for field, own in tech_held.items():
+            if field in self.model_fields_set and getattr(self, field) is not None:
+                if getattr(self, field) != own:
+                    edits[field] = own
+        return edits
+
+    def to_overrides(self) -> Dict[str, Any]:
+        """Build canonical scenario overrides from validated multi-tech inputs."""
+        held = scenario_form_values(self.scenario_variant)
+        project: Dict[str, Any] = {"name": self.site_name}
+        derived_mw = self._derive_capacity_mw()
+        effective_mw = (
+            float(self.capacity_mw)
+            if "capacity_mw" in self.model_fields_set and self.capacity_mw is not None
+            else (
+                derived_mw
+                if derived_mw is not None
+                else (
+                    float(held["capacity_mw"])
+                    if "capacity_mw" in held
+                    else self.capacity_mw
+                )
+            )
+        )
+        if effective_mw is not None:
+            project["capacity_mw"] = effective_mw
+
+        effective_cf: Optional[float] = (
+            self.capacity_factor
+            if "capacity_factor" in self.model_fields_set
+            else held.get("capacity_factor")
+        )
+        if self.technology == "solar" and self.solar_capacity_factor is not None:
+            effective_cf = float(self.solar_capacity_factor)
+        elif (
+            self.technology == "mini_hydro"
+            and "capacity_factor" not in self.model_fields_set
+            and self.hydro_gross_head_m is not None
+            and self.hydro_design_flow_m3s is not None
+        ):
+            hydro = load_south_asia_presets()["hydro_defaults"]
+            effective_cf = float(hydro["default_capacity_factor"])
+        if effective_cf is not None:
+            project["capacity_factor"] = effective_cf
+        if self.project_life_years is not None:
+            project["life_years"] = self.project_life_years
+        if self.location is not None:
+            project["location"] = self.location
+        if self.cod_year is not None:
+            project["cod_year"] = self.cod_year
+
+        turbine: Dict[str, Any] = {}
+        if self.num_turbines is not None:
+            turbine["n_turbines"] = self.num_turbines
+        if self.hub_height_m is not None:
+            turbine["hub_height_m"] = self.hub_height_m
+
+        financing: Dict[str, Any] = {}
+        if self.debt_ratio is not None:
+            financing["debt_ratio"] = self.debt_ratio
+        if self.target_dscr is not None:
+            financing["target_dscr"] = self.target_dscr
+
+        overrides: Dict[str, Any] = {
+            "project": project,
+            "capex": {"usd_total": self.capex_total_usd},
+            "opex": {"usd_per_year": self.opex_annual_usd},
+            "tariff": {
+                key: value
+                for key, value in (
+                    ("lkr_per_kwh", self.ppa_price_lkr_per_kwh),
+                    ("ppa_term_years", self.ppa_term_years),
+                )
+                if value is not None
+            },
+            "fx": {"start_lkr_per_usd": self.fx_start_lkr_per_usd},
+        }
+        if turbine:
+            overrides["turbine"] = turbine
+        if financing:
+            overrides["Financing_Terms"] = financing
+        if self.corporate_tax_rate is not None:
+            overrides["tax"] = {"corporate_tax_rate": self.corporate_tax_rate}
+        return overrides
+
+    def to_scenario_config(self, repo_root: Optional[Path] = None) -> Dict[str, Any]:
+        """Load the base scenario, apply overrides, and reconcile per-tech blocks."""
+        base = dict(load_scenario_config(str(self.base_scenario_path(repo_root))))
+        overrides = self.to_overrides()
+        merged = _deep_merge(base, overrides)
+
+        # Keep generation.technologies reconciled with project capacity/CF so
+        # finance.cashflow_v14_production checks stay consistent across edits.
+        gen = merged.get("generation")
+        techs = gen.get("technologies") if isinstance(gen, dict) else None
+        if isinstance(techs, dict) and techs:
+            self._reconcile_generation_technologies(merged, techs)
+
+        life = (
+            self.project_life_years
+            if self.project_life_years is not None
+            else int(merged["project"]["life_years"])
+        )
+        return with_project_life(merged, life)
+
+    def _reconcile_generation_technologies(
+        self, merged: Dict[str, Any], techs: Dict[str, Any]
+    ) -> None:
+        proj = merged["project"]
+        solar_blk = techs.get("solar") if isinstance(techs.get("solar"), dict) else None
+        if solar_blk is not None:
+            if self.solar_capacity_mw is not None:
+                solar_blk["capacity_mw"] = float(self.solar_capacity_mw)
+            elif (
+                self.technology == "solar"
+                and "capacity_mw" in self.model_fields_set
+                and self.capacity_mw is not None
+            ):
+                solar_blk["capacity_mw"] = float(self.capacity_mw)
+            if self.solar_capacity_factor is not None:
+                solar_blk["capacity_factor"] = float(self.solar_capacity_factor)
+            elif (
+                self.technology == "solar"
+                and "capacity_factor" in self.model_fields_set
+                and self.capacity_factor is not None
+            ):
+                solar_blk["capacity_factor"] = float(self.capacity_factor)
+            if (
+                solar_blk.get("capacity_mw") is not None
+                and solar_blk.get("capacity_factor") is not None
+            ):
+                solar_blk["aep_gwh"] = (
+                    float(solar_blk["capacity_mw"])
+                    * float(solar_blk["capacity_factor"])
+                    * HOURS_PER_YEAR
+                    * MWH_TO_GWH
+                )
+            if self.solar_dc_ac_ratio is not None:
+                res_blk = merged.get("resource")
+                solar_res = res_blk.get("solar") if isinstance(res_blk, dict) else None
+                if isinstance(solar_res, dict):
+                    solar_res["dc_ac_ratio"] = float(self.solar_dc_ac_ratio)
+                    if solar_blk.get("capacity_mw") is not None:
+                        solar_res["dc_capacity_mw"] = float(
+                            solar_blk["capacity_mw"]
+                        ) * float(self.solar_dc_ac_ratio)
+
+        bess_key = (
+            "bess_unit"
+            if isinstance(techs.get("bess_unit"), dict)
+            else ("bess_1" if isinstance(techs.get("bess_1"), dict) else None)
+        )
+        if bess_key is not None:
+            bess_blk = techs[bess_key]
+            if self.bess_power_mw is not None:
+                bess_blk["power_mw"] = float(self.bess_power_mw)
+            elif (
+                self.technology == "bess"
+                and "capacity_mw" in self.model_fields_set
+                and self.capacity_mw is not None
+            ):
+                bess_blk["power_mw"] = float(self.capacity_mw)
+            if self.bess_energy_mwh is not None:
+                bess_blk["energy_mwh"] = float(self.bess_energy_mwh)
+            if bess_blk.get("power_mw") and bess_blk.get("energy_mwh"):
+                bess_blk["duration_h"] = float(bess_blk["energy_mwh"]) / float(
+                    bess_blk["power_mw"]
+                )
+
+        if self.technology == "solar" and solar_blk is not None:
+            proj["capacity_mw"] = float(solar_blk["capacity_mw"])
+            proj["capacity_factor"] = float(solar_blk["capacity_factor"])
+            self._sync_unpinned_expected_results(merged, proj)
+            return
+
+        if self.technology == "hybrid":
+            gen_entries = [
+                blk
+                for blk in techs.values()
+                if isinstance(blk, dict)
+                and str(blk.get("type", "")).lower() != "bess"
+                and "capacity_mw" in blk
+                and "capacity_factor" in blk
+            ]
+            if gen_entries:
+                if (
+                    "capacity_mw" in self.model_fields_set
+                    and self.capacity_mw is not None
+                    and self.solar_capacity_mw is None
+                ):
+                    cur_total = sum(float(b["capacity_mw"]) for b in gen_entries)
+                    if cur_total > 0:
+                        scale = float(self.capacity_mw) / cur_total
+                        for blk in gen_entries:
+                            blk["capacity_mw"] = float(blk["capacity_mw"]) * scale
+                total_mw = sum(float(b["capacity_mw"]) for b in gen_entries)
+                total_eff = sum(
+                    float(b["capacity_mw"]) * float(b["capacity_factor"])
+                    for b in gen_entries
+                )
+                if total_mw > 0:
+                    proj["capacity_mw"] = total_mw
+                    proj["capacity_factor"] = total_eff / total_mw
+            self._sync_unpinned_expected_results(merged, proj)
+
+    @staticmethod
+    def _sync_unpinned_expected_results(
+        merged: Dict[str, Any], proj: Dict[str, Any]
+    ) -> None:
+        """Keep scenario-local expected_results aligned when no external AEP file pins it."""
+        res_blk = merged.get("resource")
+        if isinstance(res_blk, dict) and res_blk.get("aep_summary_path"):
+            return
+        expected = merged.get("expected_results")
+        if not isinstance(expected, dict):
+            return
+        if proj.get("capacity_mw") and proj.get("capacity_factor"):
+            new_p50 = (
+                float(proj["capacity_mw"])
+                * float(proj["capacity_factor"])
+                * HOURS_PER_YEAR
+                * MWH_TO_GWH
+            )
+            old_p50 = expected.get("net_aep_p50_gwh")
+            if isinstance(old_p50, (int, float)) and old_p50 > 0:
+                old_p90 = expected.get("net_aep_p90_gwh")
+                if isinstance(old_p90, (int, float)) and old_p90 > 0:
+                    expected["net_aep_p90_gwh"] = float(old_p90) * (
+                        new_p50 / float(old_p50)
+                    )
+            expected["net_aep_p50_gwh"] = new_p50
+            expected["capacity_factor"] = float(proj["capacity_factor"])
+
+
+CaseRequestInputs = Union[WindFarmInputs, ProjectInputs]
