@@ -1629,6 +1629,11 @@ def run_v14_pipeline_enhanced(
         from analytics.storage_headline import apply_headline_storage_option
 
         cfg = apply_headline_storage_option(cfg)
+        # #3015: evaluate any declared hydro block through hydro_resource before schema
+        # validation and run manifest hashing so overrides move AEP/CF dynamically.
+        from analytics.hydro_wiring import apply_hydro_resource_with_assessment
+
+        cfg, hydro_assessment = apply_hydro_resource_with_assessment(cfg)
         config_path_label = (
             str(config) if isinstance(config, (str, Path)) else "<inline>"
         )
@@ -2092,6 +2097,9 @@ def run_v14_pipeline_enhanced(
                 epc_margin = epc_margin_failure(str(exc))
             if epc_margin is not None:
                 result["epc_margin"] = epc_margin
+
+        if hydro_assessment is not None:
+            result["hydro_assessment"] = hydro_assessment
 
         logger.info(
             "Pipeline complete in %.3f sec: project_irr=%s, min_dscr=%.2f",

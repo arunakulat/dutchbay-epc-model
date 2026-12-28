@@ -20,6 +20,15 @@ from pathlib import Path, PurePosixPath
 from types import MappingProxyType
 from typing import Any, Literal, Mapping, TypeAlias, cast
 
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    StrictBool,
+    StrictStr,
+    field_validator,
+    model_validator,
+)
+
 from analytics.feasibility_report_contract import (
     FEASIBILITY_REPORT_CONTRACT_VERSION,
     FEASIBILITY_REPORT_SCHEMA_ID,
@@ -4950,6 +4959,7 @@ __all__ = [
     "operational_aep_claim_sha256",
     "resource_assessment_claim_sha256",
     "CANONICAL_WIND_INTERFACE_FIELDS",
+    "HydroConfig",
     "SyntheticMCPMeasurementRecord",
     "require_canonical_wind_measurement",
 ]
@@ -5204,3 +5214,101 @@ class BessSyntheticSettlementResult:
     annual: tuple[BessSyntheticAnnualSettlement, ...]
     assumptions: tuple[str, ...]
     evidence_kind: str = "SYNTHETIC_NOT_CONTRACTUAL"
+
+
+class HydroConfig(BaseModel):
+    """Strict fail-closed v14 scenario ``hydro:`` configuration block (#3015)."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    scheme_type: Literal["run_of_river", "pondage"]
+    series_mode: Literal["monthly_flow_m3s", "daily_flow_m3s", "fdc_quantiles_m3s"]
+    gross_head_m: Any
+    penstock_head_loss_pct: Any
+    design_flow_m3s: Any
+    min_turbine_flow_m3s: Any
+    ecological_residual_flow_m3s: Any
+    rated_capacity_mw: Any
+    turbine_efficiency_pct: Any
+    generator_efficiency_pct: Any
+    transformer_availability_pct: Any
+    pondage_active_storage_m3: Any = None
+    initial_pondage_storage_m3: Any = 0.0
+    monthly_inflow_m3s: Any = None
+    daily_inflow_m3s: Any = None
+    fdc_quantiles_m3s: Any = None
+    p75_multiplier: Any = None
+    p90_multiplier: Any = None
+    source_locator: StrictStr
+    hydrology_sha256: StrictStr
+    data_mode: Literal["synthetic_screening", "authenticated_gauge"]
+    exceedance_level: Literal["P50", "P75", "P90"] = "P50"
+    tech_key: StrictStr = "hydro"
+    adapter_mode: Literal["overwrite", "fill_if_absent", "validate_only"] = "overwrite"
+    tolerance_pct: float | None = None
+    allow_authenticated_gauge: StrictBool = False
+
+    @field_validator("tech_key")
+    @classmethod
+    def _validate_tech_key(cls, value: str) -> str:
+        stripped = value.strip()
+        if not stripped:
+            raise ValueError("hydro.tech_key must be non-empty")
+        return stripped
+
+    @field_validator("tolerance_pct", mode="before")
+    @classmethod
+    def _validate_tolerance_pct(cls, value: Any) -> float | None:
+        if value is None:
+            return None
+        if (
+            isinstance(value, bool)
+            or not isinstance(value, (int, float))
+            or not math.isfinite(float(value))
+        ):
+            raise ValueError("hydro.tolerance_pct must be a finite non-boolean number")
+        num = float(value)
+        if num < 0.0:
+            raise ValueError("hydro.tolerance_pct must be non-negative")
+        return num
+
+    def to_plant_spec(self) -> Any:
+        """Build the validated ``HydroPlantSpec`` from this scenario block."""
+        from hydro_resource.contracts import HydroPlantSpec
+
+        return HydroPlantSpec(
+            gross_head_m=self.gross_head_m,
+            penstock_head_loss_pct=self.penstock_head_loss_pct,
+            design_flow_m3s=self.design_flow_m3s,
+            min_turbine_flow_m3s=self.min_turbine_flow_m3s,
+            ecological_residual_flow_m3s=self.ecological_residual_flow_m3s,
+            rated_capacity_mw=self.rated_capacity_mw,
+            turbine_efficiency_pct=self.turbine_efficiency_pct,
+            generator_efficiency_pct=self.generator_efficiency_pct,
+            transformer_availability_pct=self.transformer_availability_pct,
+            scheme_type=self.scheme_type,
+            pondage_active_storage_m3=self.pondage_active_storage_m3,
+            initial_pondage_storage_m3=self.initial_pondage_storage_m3,
+        )
+
+    def to_hydrology_input(self) -> Any:
+        """Build the validated ``HydrologySeriesInput`` from this scenario block."""
+        from hydro_resource.contracts import HydrologySeriesInput
+
+        return HydrologySeriesInput(
+            series_mode=self.series_mode,
+            monthly_inflow_m3s=self.monthly_inflow_m3s,
+            daily_inflow_m3s=self.daily_inflow_m3s,
+            fdc_quantiles_m3s=self.fdc_quantiles_m3s,
+            p75_multiplier=self.p75_multiplier,
+            p90_multiplier=self.p90_multiplier,
+            source_locator=self.source_locator,
+            hydrology_sha256=self.hydrology_sha256,
+            data_mode=self.data_mode,
+        )
+
+    @model_validator(mode="after")
+    def _validate_hydro_subcontracts(self) -> HydroConfig:
+        self.to_plant_spec()
+        self.to_hydrology_input()
+        return self

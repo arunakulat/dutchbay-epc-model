@@ -1,0 +1,2 @@
+- Added strict fail-closed `HydroConfig` schema (`analytics/contracts_v14.py`, `analytics/schema_guard.py`) and native `hydro_resource` evaluation wiring (`analytics/hydro_wiring.py`) into `evaluate_with_overrides()` and `run_v14_pipeline_enhanced()`. (#3015)
+- Added Nepal 10 MW run-of-river mini-hydro synthetic screening scenario (`scenarios/nepal_mini_hydro_screening.yaml`) with end-to-end financial/report integration and independent `TEST-01` physics/conservation oracles (`tests/hydro/test_hydro_pipeline_wiring_3015.py`). (#3015)

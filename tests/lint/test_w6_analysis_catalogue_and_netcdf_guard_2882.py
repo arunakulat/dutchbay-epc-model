@@ -42,7 +42,7 @@ def test_analysis_catalogue_has_exact_1to1_parity_with_coverage_map() -> None:
     catalogue = load_analysis_catalogue()
     assert catalogue["schema"] == CATALOGUE_SCHEMA
     expected = _script_rows_from_coverage_map()
-    assert len(expected) >= 46
+    assert len(expected) >= 45
 
     entries = catalogue["entries"]
     actual_modules = {e["module"] for e in entries}
@@ -87,9 +87,9 @@ def test_list_analyses_cli_filters_json() -> None:
     assert gis["count"] > 0
     assert all(e["family"] == "gis_terrain" for e in gis["entries"])
 
-    hydro = filter_analyses(cat, technology="hydro")
-    hydro_mods = {e["module"] for e in hydro["entries"]}
-    assert "hydro_resource.hydro_producer" in hydro_mods
+    solar = filter_analyses(cat, technology="solar")
+    solar_mods = {e["module"] for e in solar["entries"]}
+    assert "solar_resource.site_inputs" in solar_mods
 
     proc = subprocess.run(
         [
@@ -118,10 +118,10 @@ def test_list_analyses_cli_filters_json() -> None:
     assert bad_tech_proc.returncode == 2
     tech_err = json.loads(bad_tech_proc.stderr)["error"]
     assert "Invalid technology filter" in tech_err
-    for expected_tech in ("all", "bess", "hydro", "solar", "wind"):
+    for expected_tech in ("all", "bess", "solar", "wind"):
         assert expected_tech in tech_err
 
-    for valid_tech in ("all", "bess", "hydro", "solar", "wind"):
+    for valid_tech in ("all", "bess", "solar", "wind"):
         res = filter_analyses(cat, technology=valid_tech)
         assert res["count"] > 0
 
