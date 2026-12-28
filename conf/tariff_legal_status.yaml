@@ -267,3 +267,10 @@ scenarios:
     not_known: "A Wave SA-1 India ISTS wind-solar hybrid screening baseline. Its INR/kWh tariff is an illustrative regional auction benchmark and rests on no executed PPA or tariff order on file."
   bangladesh_solar_bess_screening:
     not_known: "A Wave SA-1 Bangladesh utility solar + BESS screening baseline. Its BDT/kWh tariff is an illustrative regional benchmark and rests on no executed BPDB PPA or BERC determination on file."
+  # Wave SA-2 South Asia regional screening baselines (#3028).
+  pakistan_wind_solar_screening:
+    not_known: "A Wave SA-2 Pakistan Sindh wind-solar hybrid screening baseline. Its PKR/kWh tariff is an illustrative regional competitive-auction benchmark and rests on no executed CPPA-G EPA or NEPRA tariff determination on file."
+  bhutan_mini_hydro_screening:
+    not_known: "A Wave SA-2 Bhutan run-of-river mini-hydro screening baseline. Its BTN/kWh tariff is an illustrative regional export benchmark and rests on no executed Concession Agreement, PPA, or BEA tariff approval on file."
+  maldives_solar_bess_screening:
+    not_known: "A Wave SA-2 Maldives island-grid solar + BESS screening baseline. Its MVR/kWh tariff is an illustrative diesel-displacement benchmark and rests on no executed STELCO/FENAKA PPA or URA tariff order on file."

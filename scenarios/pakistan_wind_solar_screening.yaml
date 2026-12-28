@@ -1,0 +1,228 @@
+# ═══════════════════════════════════════════════════════════════════════════════
+# Pakistan Wind + Solar PV Hybrid Screening Scenario — 120 MW (80 MW Wind + 40 MW Solar)
+# ═══════════════════════════════════════════════════════════════════════════════
+# Wave SA-2 (#3028) South Asia multi-country screening baseline binding Pakistan
+# (`project.jurisdiction: Pakistan` -> `dutchbay.jurisdiction.pk` v1.0.0).
+#
+# SCREENING-ONLY NON-RELIANCE NOTICE:
+#   bankable: false | release_authorized: false | HOLD_UNION (#1110, v15.6.1) active.
+#   All resource, capex, opex, tariff, and financing values are illustrative regional
+#   screening benchmarks (Jhimpir / Gharo Sindh wind-solar corridor reference) and
+#   carry zero lender, tax-counsel, or investment-committee reliance.
+#
+# CURRENCY & STATUTORY TAX NOTE:
+#   The v14 cashflow engine stores the domestic functional-currency numeraire in its
+#   legacy `lkr_per_kwh` / `start_lkr_per_usd` field names. For this Pakistan (`PK`)
+#   screening scenario, those domestic-currency slots represent Pakistani Rupees (PKR)
+#   at an illustrative spot basis of 278.50 PKR/USD and a 25-year competitive EPA
+#   reference tariff of PKR 15.60/kWh (~USD 56.01/MWh equivalent at COD spot).
+#   Direct corporate tax parameters resolve live from `conf/jurisdiction_packs/pk/1.0.0.yaml`
+#   (Income Tax Ordinance, 2001 post-30-June-2021 regime after Second Schedule Clause 132
+#   sunset: 29% headline CIT, 6-year s. 57(2) loss carry-forward, 7-yr plant / 10-yr civil
+#   straight-line equivalents, 10% s. 152(2) foreign-lender interest WHT, and 15% s. 150
+#   standard dividend WHT).
+# ═══════════════════════════════════════════════════════════════════════════════
+
+project:
+  name: "Pakistan Sindh Wind-Solar Hybrid Screening (120 MW)"
+  location: "Jhimpir / Gharo Wind-Solar Corridor, Sindh, Pakistan (illustrative screening site)"
+  capacity_mw: 120.0
+  # Capacity-weighted blended net P50 CF: (80.0 * 0.360 + 40.0 * 0.225) / 120.0 = 0.315
+  capacity_factor: 0.315
+  curtailment_pct: 0.0
+  degradation: 0.5
+  life_years: 25
+  cod_year: 2027
+  developer: "Pakistan Hybrid Screening SPV (illustrative)"
+  grid_poi: "NTDC 220 kV Jhimpir Grid Substation (illustrative)"
+  jurisdiction: Pakistan
+
+generation:
+  technologies:
+    wind:
+      type: wind
+      capacity_mw: 80.0
+      capacity_factor: 0.360
+      degradation_pct: 0.55
+      aep_gwh: 252.29
+      capex_usd: 74000000
+      availability_pct: 97.0
+    solar:
+      type: solar
+      capacity_mw: 40.0
+      capacity_factor: 0.225
+      degradation_pct: 0.40
+      aep_gwh: 78.84
+      capex_usd: 24000000
+      availability_pct: 99.0
+
+tariff:
+  # Domestic functional-currency slot represents PKR 15.60/kWh 25-year competitive EPA benchmark.
+  lkr_per_kwh: 15.60
+  tariff_type: fixed
+  ppa_term_years: 25
+
+fx:
+  enabled: true
+  mode: deterministic
+  base_currency: USD
+  quote_currency: LKR
+  rates:
+    lkr_per_usd: 278.50
+  # Domestic functional-currency slot represents 278.50 PKR/USD with 4.5%/yr PKR drift.
+  start_lkr_per_usd: 278.50
+  annual_depr: 0.045
+  uncertainty_pct: 0.06
+
+capex:
+  cost_basis_year: 2026
+  estimate_class: 5
+  # Turnkey wind ($74.0M) + solar ($24.0M) + grid/civil/development ($6.0M) = $104.0M all-in.
+  usd_total: 104000000
+  capex_per_kw_usd: 866.67
+
+opex:
+  usd_per_year: 2040000
+  opex_per_kw_yr_usd: 17.0
+  escalation_pct: 0.025
+  breakdown:
+    om_contract_usd: 1400000
+    insurance_usd: 290000
+    land_lease_usd: 190000
+    admin_usd: 160000
+
+tax:
+  # Governed statutory parameters match conf/jurisdiction_packs/pk/1.0.0.yaml (post-2021 Clause 132 sunset):
+  corporate_tax_rate: 0.29
+  tax_holiday_route: none
+  tax_holiday_years: 0
+  tax_holiday_start_year: 1
+  depreciation_method: straight_line
+  depreciation_years: 7
+  depreciation_start_year: 1
+  plant_capex_share: 0.85
+  plant_depreciation_years: 7
+  civil_depreciation_years: 10
+  enhanced_capital_allowance_multiple: 1.0
+  enhanced_allowance_applies: false
+  loss_carryforward_years: 6
+  wht_on_interest_to_nonresidents: 0.10
+  wht_on_interest_enabled: true
+  wht_gross_up: false
+  wht_on_dividends: 0.15
+  wht_on_dividends_enabled: true
+  capitalize_idc_in_depreciable_base: true
+  interest_deductibility: true
+
+statutory:
+  success_fee_pct: 0.0
+  env_surcharge_pct: 0.0
+  social_services_levy_pct: 0.0
+
+risk_adjustment:
+  cfads_haircut_pct: 0.08
+
+Financing_Terms:
+  construction_periods: 2
+  construction_schedule:
+    - 41.6
+    - 62.4
+  debt_drawdown_pct:
+    - 0.40
+    - 0.60
+  debt_ratio: 0.70
+  debt_sizing: dual_dscr
+  dscr_p99_downside_factor: 0.82
+  balloon_treatment: cash_sweep
+  tenor_years: 14
+  interest_only_years: 2
+  amortization_style: auto
+  interest_rate_nominal: 0.095
+  mix:
+    lkr_max: 0.30
+    dfi_max: 0.45
+    usd_commercial_min: 0.25
+  rates:
+    lkr_nominal: 0.145
+    lkr_min: 0.145
+    dfi_nominal: 0.068
+    dfi_min: 0.068
+    usd_nominal: 0.085
+    usd_commercial_min: 0.085
+  target_dscr: 1.35
+  min_dscr: 1.20
+  reserves:
+    dsra_months: 6
+  fees:
+    upfront_pct: 0.01
+  enforce_hard_covenants: false
+
+returns:
+  project_life_years: 25
+  project_discount_rate: 0.11
+  equity_discount_rate: 0.145
+
+constraints:
+  max_debt_ratio: 0.75
+  warn_debt_ratio: 0.70
+  min_dscr_covenant: 1.25
+  target_dscr: 1.35
+  warn_dscr: 1.30
+  max_balloon_pct: 0.10
+  warn_balloon_pct: 0.05
+  max_tenor_years: 16
+  warn_tenor_years: 15
+  max_interest_rate: 0.25
+  min_interest_rate: 0.0
+  lender_type: DFI
+  jurisdiction: Pakistan
+  fail_on_covenant_breach: false
+  fail_on_large_balloon: false
+
+monte_carlo:
+  enabled: true
+  n_scenarios: 2000
+  sampler: lhs
+  seed: 3028
+  parameters:
+    - name: project.capacity_factor
+      low: 0.285
+      high: 0.345
+      distribution: uniform
+    - name: tariff.lkr_per_kwh
+      low: 14.00
+      high: 17.20
+      distribution: uniform
+    - name: capex.usd_total
+      low: 93600000.0
+      high: 114400000.0
+      distribution: uniform
+    - name: opex.usd_per_year
+      low: 1750000.0
+      high: 2330000.0
+      distribution: uniform
+  var_confidence: 0.95
+  cvar_confidence: 0.95
+  percentiles: [10, 25, 50, 75, 90]
+  min_dscr_covenant: 1.20
+  min_llcr_covenant: 1.25
+
+timeline:
+  ppa_to_fc_years: 1
+  construction_years: 2
+  ops_years: 25
+  lifetime_years: 27
+
+wacc:
+  mode: build_up
+  drives_discount_rate: true
+  cost_of_equity: 0.145
+  prudential_spread_bps: 100
+  description: "Build-up WACC using Pakistan 29% statutory corporate tax rate."
+
+metadata:
+  version: "1.0"
+  last_updated: "2026-12-28"
+  author: "DutchBay South Asia Expansion Team"
+  review_status: "Screening-only baseline (HOLD #1110, v15.6.1 active; bankable=false)"
+  sprint: "Wave SA-2 South Asia Jurisdiction Packs (#3028)"

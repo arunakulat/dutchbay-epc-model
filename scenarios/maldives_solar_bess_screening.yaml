@@ -1,0 +1,234 @@
+# ═══════════════════════════════════════════════════════════════════════════════
+# Maldives Island-Grid Solar PV + BESS Screening Scenario — 15 MW AC PV + 7.5 MW / 30 MWh BESS
+# ═══════════════════════════════════════════════════════════════════════════════
+# Wave SA-2 (#3028) South Asia multi-country screening baseline binding Maldives
+# (`project.jurisdiction: Maldives` -> `dutchbay.jurisdiction.mv` v1.0.0).
+#
+# SCREENING-ONLY NON-RELIANCE NOTICE:
+#   bankable: false | release_authorized: false | HOLD_UNION (#1110, v15.6.1) active.
+#   All resource, capex, opex, tariff, and financing figures are illustrative regional
+#   screening benchmarks (STELCO / FENAKA outer-atoll / Greater Male diesel-displacement
+#   hybrid solar + storage reference) and carry zero lender, tax-counsel, or Board reliance.
+#
+# CURRENCY & MIRA STATUTORY TAX NOTE:
+#   The v14 cashflow engine stores the domestic functional-currency numeraire in its
+#   legacy `lkr_per_kwh` / `start_lkr_per_usd` field names. For this Maldives (`MV`)
+#   screening scenario, those domestic-currency slots represent Maldivian Rufiyaa (MVR)
+#   at the MMA official peg reference of 15.42 MVR/USD (`annual_depr: 0.0` pegged base
+#   with Monte Carlo convertibility/devaluation stress) and a 20-year island-grid solar
+#   PPA tariff of MVR 1.78/kWh (~USD 115.43/MWh diesel-offset benchmark) plus an evening
+#   4-hour BESS dispatch premium of MVR 0.62/kWh. Direct corporate tax parameters resolve
+#   live from `conf/jurisdiction_packs/mv/1.0.0.yaml` (Income Tax Act Law No. 25/2019
+#   15% CIT, 5-year s. 33 loss carry-forward, MIRA Reg. s. 83 10-year plant & 25-year
+#   building straight-line capital allowances with `capitalize_idc_in_depreciable_base: false`,
+#   and 10% s. 55 NRWT).
+# ═══════════════════════════════════════════════════════════════════════════════
+
+project:
+  name: "Maldives Island-Grid Solar PV + 4h BESS Screening (15 MW AC)"
+  location: "Outer-Atoll / Regional Island Grid, Maldives (illustrative screening site)"
+  capacity_mw: 15.0
+  capacity_factor: 0.195
+  curtailment_pct: 0.0
+  degradation: 0.45
+  life_years: 20
+  cod_year: 2027
+  developer: "Maldives Clean Island Microgrid SPV (illustrative)"
+  grid_poi: "STELCO / FENAKA 11/33 kV Island Interconnector (illustrative)"
+  jurisdiction: Maldives
+
+generation:
+  technologies:
+    solar:
+      type: solar
+      capacity_mw: 15.0
+      capacity_factor: 0.195
+      degradation_pct: 0.45
+      aep_gwh: 25.62
+      capex_usd: 15500000
+      availability_pct: 99.0
+    bess_1:
+      type: bess
+      power_mw: 7.5
+      energy_mwh: 30.0
+      duration_h: 4.0
+      capex_usd: 5200000
+      availability_pct: 97.0
+      revenue:
+        model: energy_tariff
+        # Incremental evening diesel-displacement shift premium in MVR/kWh (domestic slot)
+        tariff_lkr_per_kwh: 0.62
+        cycles_per_year: 340
+        round_trip_efficiency: 0.85
+        availability_factor: 1.0
+        contract_years: 20
+        mdsc_fade_pct_annual: 0.012
+        augmentation_schedule:
+          - year: 11
+            capex_usd: 420000
+            restore_to_soh: 0.95
+
+tariff:
+  # Domestic functional-currency slot represents MVR 1.78/kWh (~11.54 USc/kWh at 15.42 MVR/USD).
+  lkr_per_kwh: 1.78
+  tariff_type: fixed
+  ppa_term_years: 20
+
+fx:
+  enabled: true
+  mode: deterministic
+  base_currency: USD
+  quote_currency: LKR
+  rates:
+    lkr_per_usd: 15.42
+  # MMA managed USD/MVR peg band reference (15.42 MVR/USD).
+  start_lkr_per_usd: 15.42
+  annual_depr: 0.0
+  uncertainty_pct: 0.05
+
+capex:
+  cost_basis_year: 2026
+  estimate_class: 5
+  # Marine-logistics solar ($15.5M) + 30 MWh BESS ($5.2M) + microgrid controls/interconnect ($2.3M) = $23.0M.
+  usd_total: 23000000
+  capex_per_kw_usd: 1533.33
+
+opex:
+  usd_per_year: 460000
+  opex_per_kw_yr_usd: 30.67
+  escalation_pct: 0.025
+
+tax:
+  # Governed statutory parameters match conf/jurisdiction_packs/mv/1.0.0.yaml (Law No. 25/2019 & MIRA Reg. s. 83):
+  # Note: MIRA Reg. s. 83 forbids capitalizing IDC/borrowing costs into the depreciable asset base.
+  corporate_tax_rate: 0.15
+  tax_holiday_route: none
+  tax_holiday_years: 0
+  tax_holiday_start_year: 1
+  depreciation_method: straight_line
+  depreciation_years: 10
+  depreciation_start_year: 1
+  plant_capex_share: 0.90
+  plant_depreciation_years: 10
+  civil_depreciation_years: 25
+  enhanced_capital_allowance_multiple: 1.0
+  enhanced_allowance_applies: false
+  loss_carryforward_years: 5
+  wht_on_interest_to_nonresidents: 0.10
+  wht_on_interest_enabled: true
+  wht_gross_up: false
+  wht_on_dividends: 0.10
+  wht_on_dividends_enabled: true
+  capitalize_idc_in_depreciable_base: false
+  interest_deductibility: true
+
+statutory:
+  success_fee_pct: 0.0
+  env_surcharge_pct: 0.0
+  social_services_levy_pct: 0.0
+
+risk_adjustment:
+  cfads_haircut_pct: 0.06
+
+Financing_Terms:
+  construction_periods: 1
+  construction_schedule:
+    - 23.0
+  debt_drawdown_pct:
+    - 1.0
+  debt_ratio: 0.70
+  debt_sizing: dual_dscr
+  dscr_p99_downside_factor: 0.85
+  balloon_treatment: cash_sweep
+  tenor_years: 14
+  interest_only_years: 1
+  amortization_style: auto
+  interest_rate_nominal: 0.072
+  mix:
+    lkr_max: 0.0
+    dfi_max: 0.65
+    usd_commercial_min: 0.35
+  rates:
+    lkr_nominal: 0.095
+    lkr_min: 0.095
+    dfi_nominal: 0.058
+    dfi_min: 0.058
+    usd_nominal: 0.075
+    usd_commercial_min: 0.075
+  target_dscr: 1.30
+  min_dscr: 1.20
+  reserves:
+    dsra_months: 6
+  fees:
+    upfront_pct: 0.01
+  enforce_hard_covenants: false
+
+returns:
+  project_life_years: 20
+  project_discount_rate: 0.095
+  equity_discount_rate: 0.125
+
+constraints:
+  max_debt_ratio: 0.75
+  warn_debt_ratio: 0.70
+  min_dscr_covenant: 1.20
+  target_dscr: 1.30
+  warn_dscr: 1.25
+  max_balloon_pct: 0.10
+  warn_balloon_pct: 0.05
+  max_tenor_years: 15
+  warn_tenor_years: 14
+  max_interest_rate: 0.20
+  min_interest_rate: 0.0
+  lender_type: DFI
+  jurisdiction: Maldives
+  fail_on_covenant_breach: false
+  fail_on_large_balloon: false
+
+monte_carlo:
+  enabled: true
+  n_scenarios: 2000
+  sampler: lhs
+  seed: 3028
+  parameters:
+    - name: project.capacity_factor
+      low: 0.175
+      high: 0.215
+      distribution: uniform
+    - name: tariff.lkr_per_kwh
+      low: 1.60
+      high: 1.96
+      distribution: uniform
+    - name: capex.usd_total
+      low: 20700000.0
+      high: 25300000.0
+      distribution: uniform
+    - name: opex.usd_per_year
+      low: 390000.0
+      high: 530000.0
+      distribution: uniform
+  var_confidence: 0.95
+  cvar_confidence: 0.95
+  percentiles: [10, 25, 50, 75, 90]
+  min_dscr_covenant: 1.20
+  min_llcr_covenant: 1.25
+
+timeline:
+  ppa_to_fc_years: 1
+  construction_years: 1
+  ops_years: 20
+  lifetime_years: 21
+
+wacc:
+  mode: build_up
+  drives_discount_rate: true
+  cost_of_equity: 0.125
+  prudential_spread_bps: 75
+  description: "Build-up WACC using Maldives Law No. 25/2019 15% statutory corporate tax rate."
+
+metadata:
+  version: "1.0"
+  last_updated: "2026-12-28"
+  author: "DutchBay South Asia Expansion Team"
+  review_status: "Screening-only baseline (HOLD #1110, v15.6.1 active; bankable=false)"
+  sprint: "Wave SA-2 South Asia Jurisdiction Packs (#3028)"

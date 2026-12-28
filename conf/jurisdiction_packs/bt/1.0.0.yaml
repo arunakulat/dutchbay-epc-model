@@ -1,0 +1,201 @@
+# Bhutan reference jurisdiction pack, version 1.0.0 (#3028, Wave SA-2).
+#
+# Statutory direct-tax and supply reference parameters for hydropower and renewable
+# energy projects in Bhutan (DGPC / MoENR / BEA regulatory context) under the Income Tax
+# Act of Bhutan 2025 (effective 1 January 2026), Goods and Services Tax (Amendment) Act
+# of Bhutan 2025 (effective 1 January 2026), Renewable Energy Tax Exemption Act of Bhutan
+# (effective 15 May 2026), Sustainable Hydropower Development Policy (SHDP) 2021, and
+# National Energy Policy (NEP) 2025. Schema: analytics/jurisdiction_packs/schema.py.
+#
+# Direct-tax parameters (subject: tax) are resolved live from this pack by
+# finance/cashflow_v14_tax.py (TaxConfig.from_yaml) when project.jurisdiction binds BT
+# (#1841, #3028). Companion exact-rational TaxRegime pack:
+# config/tax_regimes/bt_reference_v1.yaml.
+#
+# Screening-only reference record: bankable=false, release_authorized=false; active
+# repository HOLD_UNION (#1110, v15.6.1) remains in force. Not a legal or tax opinion.
+
+schema_id: dutchbay.jurisdiction_pack.v1
+pack_id: dutchbay.jurisdiction.bt
+kind: jurisdiction
+version: 1.0.0
+jurisdiction_code: BT
+jurisdiction_name: Bhutan
+status: supported
+owner: DutchBay model product owner
+effective_date: 2026-12-28
+review_date: 2027-06-28
+functional_currency: BTN
+fx_basis_note: "Statutory tax accounting is denominated in Bhutanese Ngultrum (BTN), pegged 1:1 at par to the Indian Rupee (INR) under Royal Monetary Authority of Bhutan (RMA) currency arrangements; cross-border INR/BTN export PPA revenues and USD/BTN FX trajectory are declared in scenario fx and tariff blocks."
+bankable: false
+release_authorized: false
+
+limitations:
+  - "Screening-only statutory reference pack (status as_recorded, bankable=false, release_authorized=false); active repository HOLD_UNION (#1110, v15.6.1) remains in force with zero lender, tax-counsel, or Board reliance."
+  - "Records the unified 22% corporate income tax rate under the Income Tax Act of Bhutan 2025 (effective 1 January 2026, replacing the pre-2026 split of 25% private corporate / 30% state-owned enterprise CIT); valuations prior to 2026-01-01 are outside this pack's effective window and fail closed."
+  - "Income Tax Act of Bhutan 2025 introduces a 30% of EBITDA net interest deduction cap with indefinite carry-forward of disallowed interest (modeled natively in config/tax_regimes/bt_reference_v1.yaml) and Renewable Energy Tax Exemption Act of Bhutan (effective 15 May 2026) grants CIT holidays and 0% Customs/GST/Excise exemptions on approved renewable construction inputs; project-specific holiday duration must be confirmed under MoF/DRC gazetted rules."
+  - "Sustainable Hydropower Development Policy (SHDP) 2021 free-power royalty energy (12% of deliverable energy in Years 1–12 post-COD and 18% from Year 13 onward) is a concession energy/revenue royalty rather than a corporate income tax parameter; hydropower scenarios must reflect net-of-royalty billed energy or explicit concession statutory charges (NEP 2025 permits up to 49% private/foreign PPP equity)."
+  - "DRC WDV depreciation rates of 15% for plant & machinery and 3% for structural improvements (buildings, roads, bridges, dams) are represented in v14 straight-line cashflow as 7-year and 33-year straight-line equivalents (and 15% WDV pool in config/tax_regimes/bt_reference_v1.yaml)."
+  - "Inter-corporate resident dividends carry 0% WHT (10% applies to resident individual dividends > Nu. 300,000); non-resident interest and cross-border dividend WHT are recorded at the 5% non-resident withholding benchmark pending final ITA 2025 Implementing Rules and bilateral treaty verification."
+
+prohibited_substitutions:
+  - "Never apply this pack to a project outside Bhutan, or to a project whose jurisdiction is undeclared or ambiguous."
+  - "Never treat an as_recorded parameter in this pack as a legal opinion, DRC tax ruling, or lender-grade reliance artifact."
+  - "Never apply Sri Lanka indirect import-levy cascades (PAL/SSCL) to a Bhutan project; finance/import_levies.py refuses non-LK jurisdictions."
+  - "Never treat this direct-tax pack as a substitute for SHDP 2021 12%/18% free-power hydropower royalty accounting or Concession Agreement fiscal stabilization terms."
+
+parameters:
+  # --- Direct tax (Income Tax Act of Bhutan 2025, effective 1 Jan 2026) -----------
+  - parameter_id: bt.cit.unified_corporate_rate
+    subject: tax
+    scenario_key: tax.corporate_tax_rate
+    value: 0.22
+    unit: fraction
+    conditions:
+      - "Unified 22% (11/50) corporate income tax rate effective 1 January 2026 under Income Tax Act of Bhutan 2025 across private and corporate entities (statutory tax holidays under the Renewable Energy Tax Exemption Act of 15 May 2026 are declared per project in tax.tax_holiday_years)."
+    effective_from: 2026-01-01
+    effective_from_basis: instrument
+    effective_to: 2066-01-01
+    recorded_at: 2026-12-28
+    status: as_recorded
+    sources:
+      - instrument: "Income Tax Act of Bhutan 2025 (effective 1 January 2026) & Renewable Energy Tax Exemption Act of Bhutan (effective 15 May 2026)"
+        clause: "Corporate Income Tax Schedule (unified 22% CIT rate, replacing 25%/30% legacy rates)"
+        repository_record: "Wave SA-2 Bhutan statutory reference pack (#3028); config/tax_regimes/bt_reference_v1.yaml"
+
+  - parameter_id: bt.tax_loss.carryforward_years
+    subject: tax
+    scenario_key: tax.loss_carryforward_years
+    value: 5
+    unit: years
+    conditions:
+      - "Assessed business loss carry-forward window under Department of Revenue and Customs (DRC) corporate income tax rules (disallowed EBITDA-capped interest carries forward separately under ITA 2025)."
+    effective_from: 2026-01-01
+    effective_from_basis: in_force_by
+    effective_to: 2066-01-01
+    recorded_at: 2026-12-28
+    status: as_recorded
+    sources:
+      - instrument: "Income Tax Act of Bhutan 2025 & DRC Corporate Tax Rules (Bhutan)"
+        clause: "Loss carry-forward provisions (5-income-year carry-forward window)"
+        repository_record: "Wave SA-2 Bhutan statutory reference pack (#3028); config/tax_regimes/bt_reference_v1.yaml"
+
+  - parameter_id: bt.depreciation.plant_machinery_years
+    subject: tax
+    scenario_key: tax.plant_depreciation_years
+    value: 7
+    unit: years
+    conditions:
+      - "7-year straight-line screening equivalent in v14 cashflow (~14.3%/yr) corresponding to DRC 15% WDV block depreciation on power-generation plant and electromechanical machinery (modeled as 15% WDV in config/tax_regimes/bt_reference_v1.yaml)."
+    effective_from: 2026-01-01
+    effective_from_basis: in_force_by
+    effective_to: 2066-01-01
+    recorded_at: 2026-12-28
+    status: as_recorded
+    sources:
+      - instrument: "Income Tax Act of Bhutan 2025 & DRC Depreciation Schedule (Bhutan)"
+        clause: "Depreciation Block Schedule (15% WDV plant and machinery)"
+        repository_record: "Wave SA-2 Bhutan statutory reference pack (#3028); config/tax_regimes/bt_reference_v1.yaml"
+
+  - parameter_id: bt.depreciation.structural_civil_years
+    subject: tax
+    scenario_key: tax.civil_depreciation_years
+    value: 33
+    unit: years
+    conditions:
+      - "33-year straight-line equivalent (~3.03%/yr) in v14 cashflow corresponding to DRC 3% WDV structural improvements block covering buildings, roads, bridges, tunnels, and hydropower civil/dam structures."
+    effective_from: 2026-01-01
+    effective_from_basis: in_force_by
+    effective_to: 2066-01-01
+    recorded_at: 2026-12-28
+    status: as_recorded
+    sources:
+      - instrument: "Income Tax Act of Bhutan 2025 & DRC Depreciation Schedule (Bhutan)"
+        clause: "Depreciation Block Schedule (3% WDV structural improvements: buildings, roads, bridges, dams)"
+        repository_record: "Wave SA-2 Bhutan statutory reference pack (#3028); config/tax_regimes/bt_reference_v1.yaml"
+
+  - parameter_id: bt.wht.interest_nonresident_rate
+    subject: tax
+    scenario_key: tax.wht_on_interest_to_nonresidents
+    value: 0.05
+    unit: fraction
+    conditions:
+      - "5% non-resident withholding benchmark under ITA 2025 non-resident business/financing payment rules; verify exact lender exemption or India-Bhutan DTAA relief under final ITA 2025 Implementing Rules."
+    effective_from: 2026-01-01
+    effective_from_basis: in_force_by
+    effective_to: 2066-01-01
+    recorded_at: 2026-12-28
+    status: as_recorded
+    sources:
+      - instrument: "Income Tax Act of Bhutan 2025 (effective 1 January 2026)"
+        clause: "Non-resident withholding tax schedule (5% cross-border payment WHT benchmark; subject to ITA 2025 Rules verification)"
+        repository_record: "Wave SA-2 Bhutan statutory reference pack (#3028); config/tax_regimes/bt_reference_v1.yaml"
+
+  - parameter_id: bt.wht.dividend_intercorporate_rate
+    subject: tax
+    scenario_key: tax.wht_on_dividends
+    value: 0.0
+    unit: fraction
+    conditions:
+      - "0% WHT on inter-corporate resident dividends under Income Tax Act of Bhutan 2025 (10% applies to individual dividends exceeding Nu. 300,000; cross-border PPP foreign sponsor dividend WHT must be verified against Concession Agreement and ITA 2025 Rules)."
+    effective_from: 2026-01-01
+    effective_from_basis: in_force_by
+    effective_to: 2066-01-01
+    recorded_at: 2026-12-28
+    status: as_recorded
+    sources:
+      - instrument: "Income Tax Act of Bhutan 2025 (effective 1 January 2026)"
+        clause: "Dividend withholding provisions (0% inter-corporate resident dividend WHT; 10% individual > Nu. 300k)"
+        repository_record: "Wave SA-2 Bhutan statutory reference pack (#3028); config/tax_regimes/bt_reference_v1.yaml"
+
+  # --- Supply & indirect tax / hydropower policy reference benchmarks -------------
+  - parameter_id: bt.gst.standard_rate
+    subject: supply
+    scenario_key: supply.gst_standard_pct
+    value: 0.05
+    unit: fraction
+    conditions:
+      - "5% Goods and Services Tax rate effective 1 January 2026; approved renewable energy construction/installation capital inputs qualify for 0% GST, 0% Customs Duty, and 0% Excise from 15 May 2026 under the Renewable Energy Tax Exemption Act."
+    effective_from: 2026-01-01
+    effective_from_basis: instrument
+    effective_to: 2066-01-01
+    recorded_at: 2026-12-28
+    status: as_recorded
+    sources:
+      - instrument: "Goods and Services Tax (Amendment) Act of Bhutan 2025 (effective 1 January 2026) & Renewable Energy Tax Exemption Act of Bhutan (effective 15 May 2026)"
+        clause: "Standard 5% GST rate; 0% GST/Customs/Excise exemption on approved renewable capital inputs from 15 May 2026"
+        repository_record: "Wave SA-2 Bhutan statutory reference pack (#3028)"
+
+  - parameter_id: bt.customs.approved_re_capital_inputs_rate
+    subject: supply
+    scenario_key: supply.customs_approved_re_inputs_pct
+    value: 0.0
+    unit: fraction
+    conditions:
+      - "0% Customs Duty on approved renewable energy construction and installation capital inputs effective 15 May 2026."
+    effective_from: 2026-05-15
+    effective_from_basis: instrument
+    effective_to: 2066-01-01
+    recorded_at: 2026-12-28
+    status: as_recorded
+    sources:
+      - instrument: "Renewable Energy Tax Exemption Act of Bhutan (effective 15 May 2026)"
+        clause: "0% Customs Duty, 0% GST, and 0% Excise on approved renewable energy capital inputs"
+        repository_record: "Wave SA-2 Bhutan statutory reference pack (#3028)"
+
+  - parameter_id: bt.hydro.royalty_free_power_initial_12yr_rate
+    subject: contract
+    scenario_key: contract.shdp_free_power_royalty_initial_pct
+    value: 0.12
+    unit: fraction
+    conditions:
+      - "SHDP 2021 standard hydropower royalty energy: 12% free power in Years 1–12 post-COD and 18% from Year 13 onward (subject to concession-specific override)."
+    effective_from: 2026-01-01
+    effective_from_basis: in_force_by
+    effective_to: 2066-01-01
+    recorded_at: 2026-12-28
+    status: as_recorded
+    sources:
+      - instrument: "Sustainable Hydropower Development Policy (SHDP) 2021 & National Energy Policy (NEP) 2025 (Bhutan)"
+        clause: "Royalty Energy Schedule (12% free power Years 1-12 post-COD; 18% Year 13+)"
+        repository_record: "Wave SA-2 Bhutan statutory reference pack (#3028)"

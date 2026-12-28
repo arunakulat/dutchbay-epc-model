@@ -667,7 +667,7 @@ def test_fail_closed_out_of_window_missing_ambiguous_and_hostile_packs(
     from finance.cashflow_v14_params import validate_parameters
 
     unk_cfg = copy.deepcopy(in_cfg)
-    unk_cfg["project"]["jurisdiction"] = "Bhutan"  # not yet registered in SA-1
+    unk_cfg["project"]["jurisdiction"] = "Atlantis"  # unregistered negative control
     with pytest.raises(PipelineValidationError, match="unknown_jurisdiction"):
         evaluate_with_overrides(raw_config=unk_cfg)
 
@@ -756,6 +756,9 @@ def test_sri_lanka_pack_and_lender_case_zero_drift_regression() -> None:
         "IN",
         "BD",
         "NP",
+        "PK",
+        "BT",
+        "MV",
     ]
 
     f5_json = json.loads(

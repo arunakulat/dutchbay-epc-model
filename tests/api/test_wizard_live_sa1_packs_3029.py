@@ -21,7 +21,7 @@ from app.models import (
     WindFarmInputs,
     resolve_jurisdiction_pack_metadata,
 )
-from app.models.inputs import south_asia_countries
+from app.models.inputs import SouthAsiaJurisdiction, south_asia_countries
 from app.reports.report_orchestration import (
     ORDINARY_REPORT_SENSITIVITY_PROFILE,
     ReportSensitivityBundle,
@@ -81,10 +81,13 @@ def web_client(monkeypatch: pytest.MonkeyPatch) -> TestClient:
         ("IN", "INR", "dutchbay.jurisdiction.in", 0.25168),
         ("BD", "BDT", "dutchbay.jurisdiction.bd", 0.275),
         ("NP", "NPR", "dutchbay.jurisdiction.np", 0.20),
+        ("PK", "PKR", "dutchbay.jurisdiction.pk", 0.29),
+        ("BT", "BTN", "dutchbay.jurisdiction.bt", 0.22),
+        ("MV", "MVR", "dutchbay.jurisdiction.mv", 0.15),
     ],
 )
 def test_live_sa1_packs_bound_and_candid_proxy_fallback(
-    code: str,
+    code: SouthAsiaJurisdiction,
     expected_currency: str,
     expected_pack_id: str,
     expected_cit: float,
@@ -111,16 +114,6 @@ def test_live_sa1_packs_bound_and_candid_proxy_fallback(
     assert ctx["pack_id"] == expected_pack_id
     assert ctx["functional_currency"] == expected_currency
     assert ctx["bankable"] is False
-
-    for proxy_code, proxy_ccy in (("PK", "PKR"), ("BT", "BTN"), ("MV", "MVR")):
-        proxy = countries[proxy_code]
-        assert proxy["pack_bound"] is False
-        assert proxy["proxy_tax_regime_active"] is True
-        assert proxy["pack_status"] == "screening_preset"
-        assert proxy["pack_id"] is None
-        assert proxy["pack_version"] is None
-        assert proxy["functional_currency"] == proxy_ccy
-        assert "Statutory Pack Pending" in proxy["status_badge"]
 
 
 def test_dynamic_registry_auto_graduates_wave_sa2_and_fails_closed_on_unsupported(
@@ -210,6 +203,7 @@ def test_dynamic_registry_auto_graduates_wave_sa2_and_fails_closed_on_unsupporte
 
 def test_live_sa1_packs_drive_real_kpi_responsiveness_and_strip_lk_levies(
     monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
 ) -> None:
     monkeypatch.chdir(REPO_ROOT)
 
@@ -286,14 +280,37 @@ def test_live_sa1_packs_drive_real_kpi_responsiveness_and_strip_lk_levies(
     exact_res = run_case(exact_cit)
     assert exact_res.kpis["project_npv"] == pytest.approx(in_res.kpis["project_npv"])
 
-    # Unbound proxy jurisdiction (PK) keeps base scenario jurisdiction & plain tax override.
-    pk_cit = ProjectInputs(
+    # Wave SA-2 auto-graduation: PK/BT/MV now bind live packs directly on REPO_ROOT!
+    pk_live = ProjectInputs(
+        scenario_variant="blue_whale_hybrid_lot5b_2026",
+        technology="hybrid",
+        jurisdiction="PK",
+    )
+    pk_live_ov = pk_live.to_overrides()
+    assert pk_live_ov["project"]["jurisdiction"] == "PK"
+    assert pk_live_ov["jurisdiction_pack"]["pack_id"] == "dutchbay.jurisdiction.pk"
+    assert pk_live_ov["jurisdiction_pack"]["functional_currency"] == "PKR"
+
+    # Unbound proxy jurisdiction fallback (isolated tmp_path without bindings) keeps base
+    # scenario jurisdiction & plain tax override.
+    (tmp_path / "config" / "web").mkdir(parents=True)
+    shutil.copy2(
+        REPO_ROOT / "config" / "web" / "south_asia_presets.yaml",
+        tmp_path / "config" / "web" / "south_asia_presets.yaml",
+    )
+    (tmp_path / "conf").mkdir(parents=True)
+    shutil.copy2(
+        REPO_ROOT / "conf" / "web_base_scenarios.yaml",
+        tmp_path / "conf" / "web_base_scenarios.yaml",
+    )
+    shutil.copytree(REPO_ROOT / "scenarios", tmp_path / "scenarios")
+    pk_unbound = ProjectInputs(
         scenario_variant="blue_whale_hybrid_lot5b_2026",
         technology="hybrid",
         jurisdiction="PK",
         corporate_tax_rate=0.29,
     )
-    pk_ov = pk_cit.to_overrides()
+    pk_ov = pk_unbound.to_overrides(repo_root=tmp_path)
     assert "jurisdiction" not in pk_ov["project"]
     assert "jurisdiction_pack" not in pk_ov
     assert pk_ov["tax"] == {"corporate_tax_rate": 0.29}
@@ -308,7 +325,7 @@ def test_wizard_and_api_live_sa1_xss_and_backwards_compat(
         api_main, "compute_report_sensitivity", _empty_bounded_sensitivity
     )
 
-    # /wizard GET shows bound statutory status for NP/IN/BD/LK and proxy for PK/BT/MV.
+    # /wizard GET shows bound statutory status across all 7 South Asian packs (including Wave SA-2 PK/BT/MV).
     np_page = web_client.get(
         "/wizard", params={"jurisdiction": "NP", "technology": "mini_hydro"}
     )
@@ -320,7 +337,8 @@ def test_wizard_and_api_live_sa1_xss_and_backwards_compat(
         "/wizard", params={"jurisdiction": "PK", "technology": "solar"}
     )
     assert pk_page.status_code == 200
-    assert "Screening Proxy (PK — Statutory Pack Pending)" in pk_page.text
+    assert "Statutory Screening Pack (PK v1.0.0 — PKR, Non-Bankable)" in pk_page.text
+    assert "dutchbay.jurisdiction.pk" in pk_page.text
 
     # /wizard/run escapes XSS in site_name & location while showing live pack metadata.
     xss_run = web_client.post(

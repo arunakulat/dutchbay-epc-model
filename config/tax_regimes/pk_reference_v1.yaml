@@ -1,0 +1,68 @@
+# Pakistan Corporate Tax reference pack (opt-in exact-rational reference pack, #3028).
+# Records statutory reference values under Income Tax Ordinance, 2001 (Pakistan),
+# as amended through Finance Act, 2025:
+#   - First Schedule Part I Div. II: 29% ("29/100") headline corporate income tax rate
+#     (Second Schedule Part I Clause 132 IPP tax exemption sunsetted for post-30-Jun-2021
+#     projects -> holiday_years: 0; s. 4C progressive 0%-10% Super Tax & s. 113 1.25%
+#     minimum turnover tax noted in limitations)
+#   - Section 22 & Third Schedule Part I: 15% WDV ("3/20") plant & machinery pool
+#     (s. 23 25% first-year Initial Allowance noted in limitations)
+#   - Section 57(2): 6-year business loss carry-forward
+#   - Sections 150 & 152: 10% ("1/10") non-resident foreign-lender interest WHT (2nd Sch.
+#     Part II Cl. 5A/5AA), 15% ("3/20") standard dividend WHT (7.5% IPP pass-through noted),
+#     15% ("3/20") cross-border technical/fee-for-technical-services WHT
+# NOT a legal or tax opinion; grants NO bankability or release authority.
+schema_id: dutchbay.tax_regime_pack.v1
+regime_id: pk_reference_v1
+engine_kind: parametric_corporate_tax
+jurisdiction_code: PK
+jurisdiction_name: Pakistan (Income Tax Ordinance 2001 Post-2021 IPP Corporate Reference)
+regime_version: "2026.1.0"
+effective_date: "2025-07-01"
+functional_currency: PKR
+assessment_year_start_month: 7
+assurance_status: as_recorded_reference
+bankable: false
+wht_rates:
+  interest_wht_rate: "1/10"
+  dividend_wht_rate: "3/20"
+  service_wht_rate: "3/20"
+parametric_rules:
+  statutory_cit_rate: "29/100"
+  holiday_cit_rate: "29/100"
+  holiday_years: 0
+  ebitda_interest_cap_fraction: null
+  disallowed_interest_carryforward_years: null
+  depreciation_method: declining_balance_pool
+  straight_line_life_years: null
+  writing_down_rate: "3/20"
+  depreciation_table_fractions: null
+  loss_carryforward_years: 6
+  loss_offset_annual_allowance: "0"
+  loss_offset_cap_fraction_above_allowance: "1"
+  wht_gross_up_enabled: false
+  indirect_non_recoverable_levy_rate_on_capex: "0"
+  credits_enabled: false
+  ptc_base_per_mwh: "0"
+  ptc_window_years: 0
+  ptc_inflation_index_enabled: false
+  itc_rate: "0"
+  itc_depreciable_basis_reduction_fraction: "0"
+  credit_monetization_mode: offset_only
+  transferability_price_per_credit_unit: "1"
+  credit_carryforward_years: null
+primary_source_refs:
+  - instrument: Income Tax Ordinance, 2001 (Pakistan), as amended through Finance Act, 2025
+    clause: 1st Sch. Part I Div. II (29% CIT), 2nd Sch. Part I Cl. (132) (post-30-Jun-2021 sunset), ss. 22-23 & 3rd Sch. Part I (15% WDV plant pool + 25% s. 23 IA), s. 57(2) (6-yr loss carryforward), s. 150 (15% dividend WHT / 7.5% IPP), s. 152(2) & 2nd Sch. Part II Cl. 5A/5AA (10% foreign-lender interest WHT)
+    repository_record: public_statutory_reference_not_locally_archived
+    document_sha256: null
+limitations: >-
+  Screening-only Pakistan statutory reference pack (#3028); not a legal or tax opinion.
+  Active repository HOLD_UNION (#1110, v15.6.1) remains in force. Models post-30-June-2021
+  renewable IPPs subject to standard 29% CIT following the Finance Act 2021 sunset of
+  Clause (132) Part I Second Schedule (and notes active FBR/ATIR litigation over CPP and
+  DPI even for pre-cutoff IPPs). Excludes s. 4C progressive Super Tax (0%-10%, >PKR 500M
+  at 10%), s. 113 1.25% minimum turnover tax, s. 113C 17% Alternative Corporate Tax,
+  s. 23 25% first-year Initial Allowance uplift above the 15% WDV pool, s. 106/106A
+  foreign thin-capitalization rules, and 7.5% IPP pass-through dividend WHT. Leaves
+  bankable=false and release_authorized=false.
