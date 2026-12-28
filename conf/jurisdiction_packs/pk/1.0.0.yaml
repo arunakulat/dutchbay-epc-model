@@ -1,0 +1,199 @@
+# Pakistan reference jurisdiction pack, version 1.0.0 (#3028, Wave SA-2).
+#
+# Statutory direct-tax and supply reference parameters for renewable energy IPPs in
+# Pakistan (AEDB / CPPA-G / NEPRA regulatory context) under the Income Tax Ordinance,
+# 2001 (through Finance Act 2021/2022/2024/2025), Sales Tax Act, 1990, and Customs Act,
+# 1969 (Fifth Schedule, Part-IV). Schema: analytics/jurisdiction_packs/schema.py.
+#
+# Direct-tax parameters (subject: tax) are resolved live from this pack by
+# finance/cashflow_v14_tax.py (TaxConfig.from_yaml) when project.jurisdiction binds PK
+# (#1841, #3028). Companion exact-rational TaxRegime pack:
+# config/tax_regimes/pk_reference_v1.yaml.
+#
+# Screening-only reference record: bankable=false, release_authorized=false; active
+# repository HOLD_UNION (#1110, v15.6.1) remains in force. Not a legal or tax opinion.
+
+schema_id: dutchbay.jurisdiction_pack.v1
+pack_id: dutchbay.jurisdiction.pk
+kind: jurisdiction
+version: 1.0.0
+jurisdiction_code: PK
+jurisdiction_name: Pakistan
+status: supported
+owner: DutchBay model product owner
+effective_date: 2026-12-28
+review_date: 2027-06-28
+functional_currency: PKR
+fx_basis_note: "Statutory tax accounting is denominated in Pakistani Rupees (PKR); State Bank of Pakistan (SBP) interbank USD/PKR reference basis with NEPRA quarterly FX/CPI tariff indexation and FX trajectory declared in scenario fx and tariff blocks."
+bankable: false
+release_authorized: false
+
+limitations:
+  - "Screening-only statutory reference pack (status as_recorded, bankable=false, release_authorized=false); active repository HOLD_UNION (#1110, v15.6.1) remains in force with zero lender, tax-counsel, or Board reliance."
+  - "Records the 29% headline corporate income tax rate under Income Tax Ordinance, 2001 First Schedule Part I Division II (excluding s. 4C progressive Super Tax of 0%–10% on high-earning slabs > PKR 500M, which remains subject to broad income-base and constitutional/appellate litigation caveats)."
+  - "Clause (132) Part I Second Schedule lifelong IPP corporate tax exemption sunsetted under Finance Act 2021 for projects whose LOI/LOS or agreement was issued after 30 June 2021; new post-cutoff renewable IPPs face standard 29% CIT (and active FBR/ATIR disputes persist regarding Capacity Purchase Price and Delayed Payment Interest even for legacy pre-cutoff IPPs)."
+  - "Section 113 minimum turnover tax (1.25% of gross turnover with 5-year carry-forward credit) and s. 113C Alternative Corporate Tax (17% of accounting profit) are not folded into the headline CIT scalar and require project-specific FBR tax modeling."
+  - "Statutory tax depreciation under Income Tax Ordinance, 2001 ss. 22–23 and Third Schedule Part I combines a 25% first-year Initial Allowance on eligible plant & machinery with 15% WDV normal depreciation (10% WDV on buildings); config/tax_regimes/pk_reference_v1.yaml models the 15% WDV pool, while the v14 straight-line cashflow parameters record 7-year plant and 10-year civil straight-line equivalents."
+  - "Dividend WHT is recorded at the 15% standard rate under s. 150 (a reduced 7.5% rate applies specifically to qualifying IPP pass-through dividends under First Schedule Division III); non-resident interest WHT is recorded at the 10% concessionary foreign-lender rate under s. 152(2) read with Second Schedule Part II Clauses 5A/5AA (assuming no Pakistan PE)."
+
+prohibited_substitutions:
+  - "Never apply this pack to a project outside Pakistan, or to a project whose jurisdiction is undeclared or ambiguous."
+  - "Never treat an as_recorded parameter in this pack as a legal opinion, FBR advance ruling, or lender-grade reliance artifact."
+  - "Never apply Sri Lanka indirect import-levy cascades (PAL/SSCL) to a Pakistan project; finance/import_levies.py refuses non-LK jurisdictions."
+  - "Never assume pre-June-2021 Clause (132) IPP tax-holiday eligibility, Super Tax s. 4C immunity, or NEPRA pass-through tax recovery without executed EPA/IA and local counsel verification."
+
+parameters:
+  # --- Direct tax (Income Tax Ordinance, 2001) ------------------------------------
+  - parameter_id: pk.cit.standard_corporate_rate
+    subject: tax
+    scenario_key: tax.corporate_tax_rate
+    value: 0.29
+    unit: fraction
+    conditions:
+      - "Standard non-banking company corporate income tax rate of 29% (29/100) under First Schedule Part I Division II (post-30-June-2021 IPPs outside sunsetted Second Schedule Clause 132; excludes s. 4C progressive 0%-10% Super Tax and s. 113 1.25% minimum turnover tax)."
+    effective_from: 2025-07-01
+    effective_from_basis: in_force_by
+    effective_to: 2055-07-01
+    recorded_at: 2026-12-28
+    status: as_recorded
+    sources:
+      - instrument: "Income Tax Ordinance, 2001 (Pakistan), as amended through Finance Act, 2025"
+        clause: "First Schedule, Part I, Division II (29% corporate rate); Second Schedule, Part I, Clause (132) (post-30-June-2021 IPP exemption sunset)"
+        repository_record: "Wave SA-2 Pakistan statutory reference pack (#3028); config/tax_regimes/pk_reference_v1.yaml"
+
+  - parameter_id: pk.tax_loss.carryforward_years
+    subject: tax
+    scenario_key: tax.loss_carryforward_years
+    value: 6
+    unit: years
+    conditions:
+      - "Unabsorbed business losses carried forward for up to 6 tax years immediately succeeding the tax year in which the loss was first computed (unabsorbed tax depreciation under s. 57(4) carries forward indefinitely subject to 50% taxable-income offset cap where applicable)."
+    effective_from: 2025-07-01
+    effective_from_basis: in_force_by
+    effective_to: 2055-07-01
+    recorded_at: 2026-12-28
+    status: as_recorded
+    sources:
+      - instrument: "Income Tax Ordinance, 2001 (Pakistan)"
+        clause: "Section 57(2) (6-year business loss carry-forward limit)"
+        repository_record: "Wave SA-2 Pakistan statutory reference pack (#3028); config/tax_regimes/pk_reference_v1.yaml"
+
+  - parameter_id: pk.depreciation.plant_machinery_years
+    subject: tax
+    scenario_key: tax.plant_depreciation_years
+    value: 7
+    unit: years
+    conditions:
+      - "7-year straight-line screening equivalent in v14 cashflow (~14.3%/yr) approximating Third Schedule Part I 15% WDV plant & machinery depreciation (modeled as 15% WDV in config/tax_regimes/pk_reference_v1.yaml; s. 23 25% first-year Initial Allowance on eligible new plant documented in limitations)."
+    effective_from: 2025-07-01
+    effective_from_basis: in_force_by
+    effective_to: 2055-07-01
+    recorded_at: 2026-12-28
+    status: as_recorded
+    sources:
+      - instrument: "Income Tax Ordinance, 2001 (Pakistan)"
+        clause: "Section 22, Section 23 (25% Initial Allowance), and Third Schedule, Part I (15% WDV machinery and plant)"
+        repository_record: "Wave SA-2 Pakistan statutory reference pack (#3028); config/tax_regimes/pk_reference_v1.yaml"
+
+  - parameter_id: pk.depreciation.buildings_civils_years
+    subject: tax
+    scenario_key: tax.civil_depreciation_years
+    value: 10
+    unit: years
+    conditions:
+      - "10-year straight-line equivalent in v14 cashflow representing Third Schedule Part I 10% WDV depreciation rate on buildings and civil works."
+    effective_from: 2025-07-01
+    effective_from_basis: in_force_by
+    effective_to: 2055-07-01
+    recorded_at: 2026-12-28
+    status: as_recorded
+    sources:
+      - instrument: "Income Tax Ordinance, 2001 (Pakistan)"
+        clause: "Section 22 and Third Schedule, Part I (10% WDV buildings)"
+        repository_record: "Wave SA-2 Pakistan statutory reference pack (#3028); config/tax_regimes/pk_reference_v1.yaml"
+
+  - parameter_id: pk.wht.interest_nonresident_rate
+    subject: tax
+    scenario_key: tax.wht_on_interest_to_nonresidents
+    value: 0.10
+    unit: fraction
+    conditions:
+      - "10% concessionary withholding tax rate on profit on debt paid to non-resident lenders having no permanent establishment in Pakistan under s. 152(2) read with Second Schedule Part II Clauses 5A/5AA (subject to bilateral DTAA or specific foreign-loan agreement relief)."
+    effective_from: 2025-07-01
+    effective_from_basis: in_force_by
+    effective_to: 2055-07-01
+    recorded_at: 2026-12-28
+    status: as_recorded
+    sources:
+      - instrument: "Income Tax Ordinance, 2001 (Pakistan)"
+        clause: "Section 152(2) read with Second Schedule, Part II, Clauses 5A and 5AA (10% WHT on non-resident profit on debt)"
+        repository_record: "Wave SA-2 Pakistan statutory reference pack (#3028); config/tax_regimes/pk_reference_v1.yaml"
+
+  - parameter_id: pk.wht.dividend_standard_rate
+    subject: tax
+    scenario_key: tax.wht_on_dividends
+    value: 0.15
+    unit: fraction
+    conditions:
+      - "15% standard dividend withholding tax rate under s. 150 read with First Schedule Part I Division III (qualifying IPPs whose dividend is a pass-through item or covered by specific concession clauses may qualify for 7.5%, recorded via pack override when evidenced)."
+    effective_from: 2025-07-01
+    effective_from_basis: in_force_by
+    effective_to: 2055-07-01
+    recorded_at: 2026-12-28
+    status: as_recorded
+    sources:
+      - instrument: "Income Tax Ordinance, 2001 (Pakistan)"
+        clause: "Section 150 and First Schedule, Part I, Division III (15% standard dividend WHT; 7.5% qualifying IPP pass-through rate)"
+        repository_record: "Wave SA-2 Pakistan statutory reference pack (#3028); config/tax_regimes/pk_reference_v1.yaml"
+
+  # --- Supply & indirect tax reference benchmarks ---------------------------------
+  - parameter_id: pk.gst.standard_sales_tax_rate
+    subject: supply
+    scenario_key: supply.gst_standard_pct
+    value: 0.18
+    unit: fraction
+    conditions:
+      - "Standard 18% federal Goods/Sales Tax rate on taxable goods imports and supplies under Sales Tax Act, 1990 s. 3(1) (provincial sales tax on services ranges 13%-16% by province)."
+    effective_from: 2025-07-01
+    effective_from_basis: in_force_by
+    effective_to: 2055-07-01
+    recorded_at: 2026-12-28
+    status: as_recorded
+    sources:
+      - instrument: "Sales Tax Act, 1990 (Pakistan), as amended through Finance Act, 2025"
+        clause: "Section 3(1) (18% standard federal sales tax rate)"
+        repository_record: "Wave SA-2 Pakistan statutory reference pack (#3028)"
+
+  - parameter_id: pk.gst.solar_pv_reduced_rate
+    subject: supply
+    scenario_key: supply.gst_solar_pv_modules_pct
+    value: 0.10
+    unit: fraction
+    conditions:
+      - "Reduced 10% sales tax rate on specified solar PV modules and allied renewable equipment under Sales Tax Act, 1990 Eighth Schedule, subject to Finance Act tariff conditions."
+    effective_from: 2025-07-01
+    effective_from_basis: in_force_by
+    effective_to: 2055-07-01
+    recorded_at: 2026-12-28
+    status: as_recorded
+    sources:
+      - instrument: "Sales Tax Act, 1990 (Pakistan), as amended through Finance Act, 2025"
+        clause: "Eighth Schedule (10% reduced sales tax schedule for specified solar PV equipment)"
+        repository_record: "Wave SA-2 Pakistan statutory reference pack (#3028)"
+
+  - parameter_id: pk.customs.renewable_machinery_concessional_rate
+    subject: supply
+    scenario_key: supply.customs_renewable_machinery_pct
+    value: 0.0
+    unit: fraction
+    conditions:
+      - "0% concessionary customs duty on eligible dedicated renewable energy generation machinery and equipment imported under Customs Act, 1969 Fifth Schedule, Part-IV subject to AEDB/FBR certification."
+    effective_from: 2025-07-01
+    effective_from_basis: in_force_by
+    effective_to: 2055-07-01
+    recorded_at: 2026-12-28
+    status: as_recorded
+    sources:
+      - instrument: "Customs Act, 1969 (Pakistan)"
+        clause: "Fifth Schedule, Part-IV (0% / concessionary customs duty on eligible renewable power machinery)"
+        repository_record: "Wave SA-2 Pakistan statutory reference pack (#3028)"

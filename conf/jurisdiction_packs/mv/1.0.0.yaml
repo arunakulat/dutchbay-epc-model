@@ -1,0 +1,201 @@
+# Maldives reference jurisdiction pack, version 1.0.0 (#3028, Wave SA-2).
+#
+# Statutory direct-tax and supply reference parameters for utility/island-grid and
+# resort solar PV + BESS projects in the Maldives (STELCO / FENAKA / URA regulatory
+# context) under the Income Tax Act (Law No. 25/2019), MIRA Income Tax Regulation
+# (through 6th Amendment, s. 83 straight-line capital allowances), Goods and Services Tax
+# Act (Law No. 10/2011, through 7th Amendment effective 1 July 2025), and Export-Import
+# Act (Law No. 31/79, ss. 5 & 7). Schema: analytics/jurisdiction_packs/schema.py.
+#
+# Direct-tax parameters (subject: tax) are resolved live from this pack by
+# finance/cashflow_v14_tax.py (TaxConfig.from_yaml) when project.jurisdiction binds MV
+# (#1841, #3028). Companion exact-rational TaxRegime pack:
+# config/tax_regimes/mv_reference_v1.yaml.
+#
+# Screening-only reference record: bankable=false, release_authorized=false; active
+# repository HOLD_UNION (#1110, v15.6.1) remains in force. Not a legal or tax opinion.
+
+schema_id: dutchbay.jurisdiction_pack.v1
+pack_id: dutchbay.jurisdiction.mv
+kind: jurisdiction
+version: 1.0.0
+jurisdiction_code: MV
+jurisdiction_name: Maldives
+status: supported
+owner: DutchBay model product owner
+effective_date: 2026-12-28
+review_date: 2027-06-28
+functional_currency: MVR
+fx_basis_note: "Statutory tax accounting is denominated in Maldivian Rufiyaa (MVR), managed within the Maldives Monetary Authority (MMA) official USD/MVR currency-peg band; USD-denominated or USD-indexed STELCO/FENAKA/resort PPA tariffs and parallel-market FX availability risks are declared in scenario fx and tariff blocks."
+bankable: false
+release_authorized: false
+
+limitations:
+  - "Screening-only statutory reference pack (status as_recorded, bankable=false, release_authorized=false); active repository HOLD_UNION (#1110, v15.6.1) remains in force with zero lender, tax-counsel, or Board reliance."
+  - "Records the 15% corporate income tax rate under Income Tax Act (Law No. 25/2019) s. 7 applicable to non-bank corporate taxable income above the MVR 500,000 annual tax-free threshold (0% on the first MVR 500,000 shared across corporate groups; conservative flat 15% applied without the minor MVR 500,000 slab deduction)."
+  - "Under MIRA Income Tax Regulation s. 83 (including 6th Amendment), capital allowances are strictly straight-line (10%/yr = 10 years for general plant & equipment; 4%/yr = 25 years for general buildings, or 2.5%/yr = 40 years for tourist-establishment buildings) and IDC / borrowing costs MUST NOT be capitalized into the depreciable tax base (scenarios binding MV should set tax.capitalize_idc_in_depreciable_base: false)."
+  - "Thin-capitalization / EBITDA interest-deduction caps (30% of tax-EBITDA for non-bank/non-approved debt) and the 6% maximum interest rate cap on related-party / shareholder loans under Law No. 25/2019 & MIRA Regulation require project-specific financing review (30% EBITDA cap modeled in config/tax_regimes/mv_reference_v1.yaml)."
+  - "Non-Resident Withholding Tax (NRWT, Form MIRA 602) on cross-border interest is 10% standard under s. 55, with an explicit statutory 0% exemption for interest paid to MIRA-approved foreign banks and NBFIs; this pack records the conservative 10% statutory default (projects with MIRA-approved DFI/bank debt may declare a 0.0 pack override with provenance)."
+  - "Import duty exemption (0%) on solar PV / renewable equipment under Export-Import Act (Law No. 31/79, ss. 5 & 7) is discretionary and requires formal project registration and master-sheet approval with Maldives Customs Service (not automatic)."
+
+prohibited_substitutions:
+  - "Never apply this pack to a project outside the Maldives, or to a project whose jurisdiction is undeclared or ambiguous."
+  - "Never treat an as_recorded parameter in this pack as a legal opinion, MIRA tax ruling, or lender-grade reliance artifact."
+  - "Never apply Sri Lanka indirect import-levy cascades (PAL/SSCL) to a Maldives project; finance/import_levies.py refuses non-LK jurisdictions."
+  - "Never capitalize IDC into the Maldives MIRA tax-depreciation base or assume automatic 0% NRWT / 0% customs duty without MIRA lender approval and Maldives Customs Service master-sheet approval."
+
+parameters:
+  # --- Direct tax (Income Tax Act, Law No. 25/2019 & MIRA Regulation) -------------
+  - parameter_id: mv.cit.corporate_rate
+    subject: tax
+    scenario_key: tax.corporate_tax_rate
+    value: 0.15
+    unit: fraction
+    conditions:
+      - "15% (3/20) corporate income tax rate for non-bank companies on taxable profit exceeding MVR 500,000 per tax year (0% first MVR 500,000 group-shared slab conservatively omitted; 25% applies only to commercial banks)."
+    effective_from: 2025-07-01
+    effective_from_basis: in_force_by
+    effective_to: 2055-07-01
+    recorded_at: 2026-12-28
+    status: as_recorded
+    sources:
+      - instrument: "Income Tax Act (Law No. 25/2019, Maldives)"
+        clause: "Section 7(b) (15% corporate tax rate above MVR 500,000 threshold)"
+        repository_record: "Wave SA-2 Maldives statutory reference pack (#3028); config/tax_regimes/mv_reference_v1.yaml"
+
+  - parameter_id: mv.tax_loss.carryforward_years
+    subject: tax
+    scenario_key: tax.loss_carryforward_years
+    value: 5
+    unit: years
+    conditions:
+      - "Assessed business tax losses carried forward up to 5 years from the end of the accounting period in which the loss was incurred."
+    effective_from: 2025-07-01
+    effective_from_basis: in_force_by
+    effective_to: 2055-07-01
+    recorded_at: 2026-12-28
+    status: as_recorded
+    sources:
+      - instrument: "Income Tax Act (Law No. 25/2019, Maldives)"
+        clause: "Section 33 (5-year loss carry-forward limit)"
+        repository_record: "Wave SA-2 Maldives statutory reference pack (#3028); config/tax_regimes/mv_reference_v1.yaml"
+
+  - parameter_id: mv.depreciation.plant_equipment_years
+    subject: tax
+    scenario_key: tax.plant_depreciation_years
+    value: 10
+    unit: years
+    conditions:
+      - "MIRA Income Tax Regulation s. 83 straight-line capital allowance of 10% per annum (10-year straight-line life) for general plant and equipment excluding office equipment/vehicles; IDC/borrowing costs excluded from capital-allowance cost base."
+    effective_from: 2025-07-01
+    effective_from_basis: in_force_by
+    effective_to: 2055-07-01
+    recorded_at: 2026-12-28
+    status: as_recorded
+    sources:
+      - instrument: "MIRA Income Tax Regulation (Regulation No. 2020/R-21, through 6th Amendment, Maldives)"
+        clause: "Section 83 (10% straight-line capital allowance for plant and equipment)"
+        repository_record: "Wave SA-2 Maldives statutory reference pack (#3028); config/tax_regimes/mv_reference_v1.yaml"
+
+  - parameter_id: mv.depreciation.buildings_civils_years
+    subject: tax
+    scenario_key: tax.civil_depreciation_years
+    value: 25
+    unit: years
+    conditions:
+      - "MIRA Income Tax Regulation s. 83 straight-line capital allowance of 4% per annum (25-year straight-line life) for general industrial/utility buildings and structures (note: tourist-establishment buildings take 2.5% / 40 years under the 6th Amendment)."
+    effective_from: 2025-07-01
+    effective_from_basis: in_force_by
+    effective_to: 2055-07-01
+    recorded_at: 2026-12-28
+    status: as_recorded
+    sources:
+      - instrument: "MIRA Income Tax Regulation (Regulation No. 2020/R-21, through 6th Amendment, Maldives)"
+        clause: "Section 83 (4% straight-line buildings capital allowance; 2.5% for tourist establishments)"
+        repository_record: "Wave SA-2 Maldives statutory reference pack (#3028); config/tax_regimes/mv_reference_v1.yaml"
+
+  - parameter_id: mv.wht.interest_nonresident_rate
+    subject: tax
+    scenario_key: tax.wht_on_interest_to_nonresidents
+    value: 0.10
+    unit: fraction
+    conditions:
+      - "10% Non-Resident Withholding Tax (NRWT, Form MIRA 602) on interest paid to non-residents under Law No. 25/2019 s. 55; interest paid to a bank or non-bank financial institution approved by MIRA is statutorily exempt (0%, applied via explicit project pack override when lender approval is evidenced)."
+    effective_from: 2025-07-01
+    effective_from_basis: in_force_by
+    effective_to: 2055-07-01
+    recorded_at: 2026-12-28
+    status: as_recorded
+    sources:
+      - instrument: "Income Tax Act (Law No. 25/2019, Maldives)"
+        clause: "Section 55(a) & Section 55 exemption (10% NRWT on non-resident interest; 0% for MIRA-approved foreign banks/NBFIs)"
+        repository_record: "Wave SA-2 Maldives statutory reference pack (#3028); config/tax_regimes/mv_reference_v1.yaml"
+
+  - parameter_id: mv.wht.dividend_nonresident_rate
+    subject: tax
+    scenario_key: tax.wht_on_dividends
+    value: 0.10
+    unit: fraction
+    conditions:
+      - "10% NRWT on dividends paid to non-resident shareholders under Law No. 25/2019 s. 55 (0% on resident inter-corporate dividends)."
+    effective_from: 2025-07-01
+    effective_from_basis: in_force_by
+    effective_to: 2055-07-01
+    recorded_at: 2026-12-28
+    status: as_recorded
+    sources:
+      - instrument: "Income Tax Act (Law No. 25/2019, Maldives)"
+        clause: "Section 55(a) (10% NRWT on dividends paid to non-residents)"
+        repository_record: "Wave SA-2 Maldives statutory reference pack (#3028); config/tax_regimes/mv_reference_v1.yaml"
+
+  # --- Supply & GST / import duty reference benchmarks ----------------------------
+  - parameter_id: mv.gst.general_sector_rate
+    subject: supply
+    scenario_key: supply.ggst_general_sector_pct
+    value: 0.08
+    unit: fraction
+    conditions:
+      - "8% General Goods and Services Tax (GGST) applicable to non-tourism utility/island-grid goods and services."
+    effective_from: 2025-07-01
+    effective_from_basis: instrument
+    effective_to: 2055-07-01
+    recorded_at: 2026-12-28
+    status: as_recorded
+    sources:
+      - instrument: "Goods and Services Tax Act (Law No. 10/2011, through 7th Amendment, Maldives)"
+        clause: "General Sector GST Rate (8% GGST)"
+        repository_record: "Wave SA-2 Maldives statutory reference pack (#3028)"
+
+  - parameter_id: mv.gst.tourism_sector_rate
+    subject: supply
+    scenario_key: supply.tgst_tourism_sector_pct
+    value: 0.17
+    unit: fraction
+    conditions:
+      - "17% Tourism Goods and Services Tax (TGST) effective 1 July 2025 under the 7th Amendment to the GST Act (applicable to resort/tourism sector supplies)."
+    effective_from: 2025-07-01
+    effective_from_basis: instrument
+    effective_to: 2055-07-01
+    recorded_at: 2026-12-28
+    status: as_recorded
+    sources:
+      - instrument: "Goods and Services Tax Act (Law No. 10/2011, 7th Amendment effective 1 July 2025, Maldives)"
+        clause: "Tourism Sector GST Rate (17% TGST from 1 July 2025)"
+        repository_record: "Wave SA-2 Maldives statutory reference pack (#3028)"
+
+  - parameter_id: mv.customs.approved_re_import_duty_rate
+    subject: supply
+    scenario_key: supply.customs_approved_re_duty_pct
+    value: 0.0
+    unit: fraction
+    conditions:
+      - "Discretionary 0% import duty on approved solar PV and renewable energy equipment under Export-Import Act (Law No. 31/79, ss. 5 & 7), contingent upon formal project registration and master-sheet approval with Maldives Customs Service."
+    effective_from: 2025-07-01
+    effective_from_basis: in_force_by
+    effective_to: 2055-07-01
+    recorded_at: 2026-12-28
+    status: as_recorded
+    sources:
+      - instrument: "Export-Import Act of the Maldives (Law No. 31/79)"
+        clause: "Section 5 and Section 7 (discretionary 0% import duty relief on approved renewable energy master-sheet imports)"
+        repository_record: "Wave SA-2 Maldives statutory reference pack (#3028)"

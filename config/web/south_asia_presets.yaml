@@ -71,8 +71,8 @@ countries:
     currency_code: "PKR"
     pack_status: "screening_preset"
     disclosure: >-
-      Screening proxy only (no committed statutory jurisdiction pack yet; mapped
-      onto v14 contracts pending Wave SA-2 statutory pack).
+      Screening proxy only (no committed statutory jurisdiction pack found in
+      conf/jurisdiction_scenario_bindings.yaml; active HOLDs prohibit lender reliance).
     default_corporate_tax_rate: 0.29
   NP:
     label: "Nepal (NP)"
@@ -87,14 +87,14 @@ countries:
     currency_code: "BTN"
     pack_status: "screening_preset"
     disclosure: >-
-      Screening proxy only (no committed statutory jurisdiction pack yet; mapped
-      onto v14 contracts pending Wave SA-2 statutory pack).
+      Screening proxy only (no committed statutory jurisdiction pack found in
+      conf/jurisdiction_scenario_bindings.yaml; active HOLDs prohibit lender reliance).
     default_corporate_tax_rate: 0.22
   MV:
     label: "Maldives (MV)"
     currency_code: "MVR"
     pack_status: "screening_preset"
     disclosure: >-
-      Screening proxy only (no committed statutory jurisdiction pack yet; mapped
-      onto v14 contracts pending Wave SA-2 statutory pack).
+      Screening proxy only (no committed statutory jurisdiction pack found in
+      conf/jurisdiction_scenario_bindings.yaml; active HOLDs prohibit lender reliance).
     default_corporate_tax_rate: 0.15

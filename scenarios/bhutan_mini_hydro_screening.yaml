@@ -1,0 +1,218 @@
+# ═══════════════════════════════════════════════════════════════════════════════
+# Bhutan Run-of-River Mini-Hydro Screening Scenario — 24 MW
+# ═══════════════════════════════════════════════════════════════════════════════
+# Wave SA-2 (#3028) South Asia multi-country screening baseline binding Bhutan
+# (`project.jurisdiction: Bhutan` -> `dutchbay.jurisdiction.bt` v1.0.0).
+#
+# SCREENING-ONLY NON-RELIANCE NOTICE:
+#   bankable: false | release_authorized: false | HOLD_UNION (#1110, v15.6.1) active.
+#   All hydrological capacity-factor, capex, opex, tariff, and financing figures are
+#   illustrative regional screening benchmarks (DGPC / SHDP 2021 / NEP 2025 small-to-medium
+#   run-of-river PPP reference) and carry zero lender, tax-counsel, or Board reliance.
+#
+# CURRENCY, ROYALTY & STATUTORY TAX NOTE:
+#   The v14 cashflow engine stores the domestic functional-currency numeraire in its
+#   legacy `lkr_per_kwh` / `start_lkr_per_usd` field names. For this Bhutan (`BT`)
+#   screening scenario, those domestic-currency slots represent Bhutanese Ngultrum (BTN),
+#   pegged 1:1 at par to INR (~84.50 BTN/USD spot reference), and a 30-year regional
+#   export PPA tariff of BTN 4.20/kWh (~USD 49.70/MWh equivalent). The net billed P50
+#   capacity factor of 0.475 reflects ~0.540 gross hydrological CF net of SHDP 2021
+#   12% initial free-power royalty energy. Direct corporate tax parameters resolve live
+#   from `conf/jurisdiction_packs/bt/1.0.0.yaml` (Income Tax Act of Bhutan 2025 unified
+#   22% CIT effective 1 Jan 2026, 5-year loss carry-forward, 7-yr plant / 33-yr structural
+#   civil lives, 5% non-resident interest WHT, 0% inter-corporate dividend WHT, and
+#   10-year Renewable Energy Tax Exemption Act holiday).
+# ═══════════════════════════════════════════════════════════════════════════════
+
+project:
+  name: "Bhutan Run-of-River Mini-Hydro Screening (24 MW)"
+  location: "Punatsangchhu / Wangchhu Tributary Basin, Bhutan (illustrative screening site)"
+  capacity_mw: 24.0
+  # Net commercial P50 CF after SHDP 2021 12% initial free-power royalty deduction (~0.54 gross * 0.88)
+  capacity_factor: 0.475
+  curtailment_pct: 0.0
+  degradation: 0.15
+  life_years: 30
+  cod_year: 2028
+  developer: "Bhutan Clean Hydro PPP Screening SPV (illustrative)"
+  grid_poi: "BPC 132 kV Pooling Substation (illustrative)"
+  jurisdiction: Bhutan
+
+generation:
+  technologies:
+    mini_hydro:
+      type: hydro
+      allow_unvalidated_flat_cf: true
+      capacity_mw: 24.0
+      capacity_factor: 0.475
+      degradation_pct: 0.15
+      aep_gwh: 99.86
+      capex_usd: 38400000
+      availability_pct: 98.0
+
+tariff:
+  # Domestic functional-currency slot represents BTN 4.20/kWh (1:1 INR-pegged) export PPA benchmark.
+  lkr_per_kwh: 4.20
+  tariff_type: fixed
+  ppa_term_years: 30
+
+fx:
+  enabled: true
+  mode: deterministic
+  base_currency: USD
+  quote_currency: LKR
+  rates:
+    lkr_per_usd: 84.50
+  # BTN is pegged 1:1 to INR (84.50 BTN/USD spot reference with 2.0%/yr long-run drift).
+  start_lkr_per_usd: 84.50
+  annual_depr: 0.02
+  uncertainty_pct: 0.04
+
+capex:
+  cost_basis_year: 2026
+  estimate_class: 5
+  # Turnkey civil/headworks + electromechanical + interconnection (~$1,600/kW; 0% RE customs/GST).
+  usd_total: 38400000
+  capex_per_kw_usd: 1600.0
+
+opex:
+  usd_per_year: 720000
+  opex_per_kw_yr_usd: 30.0
+  escalation_pct: 0.025
+
+tax:
+  # Governed statutory parameters match conf/jurisdiction_packs/bt/1.0.0.yaml (ITA 2025 unified 22% CIT);
+  # 10-year tax holiday declared under Renewable Energy Tax Exemption Act (effective 15 May 2026).
+  corporate_tax_rate: 0.22
+  tax_holiday_route: none
+  tax_holiday_years: 10
+  tax_holiday_start_year: 1
+  depreciation_method: straight_line
+  depreciation_years: 7
+  depreciation_start_year: 1
+  plant_capex_share: 0.45
+  plant_depreciation_years: 7
+  civil_depreciation_years: 33
+  enhanced_capital_allowance_multiple: 1.0
+  enhanced_allowance_applies: false
+  loss_carryforward_years: 5
+  wht_on_interest_to_nonresidents: 0.05
+  wht_on_interest_enabled: true
+  wht_gross_up: false
+  wht_on_dividends: 0.0
+  wht_on_dividends_enabled: false
+  capitalize_idc_in_depreciable_base: true
+  interest_deductibility: true
+
+statutory:
+  success_fee_pct: 0.0
+  env_surcharge_pct: 0.0
+  social_services_levy_pct: 0.0
+
+risk_adjustment:
+  cfads_haircut_pct: 0.05
+
+Financing_Terms:
+  construction_periods: 2
+  construction_schedule:
+    - 15.36
+    - 23.04
+  debt_drawdown_pct:
+    - 0.40
+    - 0.60
+  debt_ratio: 0.70
+  debt_sizing: dual_dscr
+  dscr_p99_downside_factor: 0.85
+  balloon_treatment: cash_sweep
+  tenor_years: 18
+  interest_only_years: 2
+  amortization_style: auto
+  interest_rate_nominal: 0.08
+  mix:
+    lkr_max: 0.50
+    dfi_max: 0.35
+    usd_commercial_min: 0.15
+  rates:
+    lkr_nominal: 0.095
+    lkr_min: 0.095
+    dfi_nominal: 0.058
+    dfi_min: 0.058
+    usd_nominal: 0.072
+    usd_commercial_min: 0.072
+  target_dscr: 1.30
+  min_dscr: 1.20
+  reserves:
+    dsra_months: 6
+  fees:
+    upfront_pct: 0.01
+  enforce_hard_covenants: false
+
+returns:
+  project_life_years: 30
+  project_discount_rate: 0.09
+  equity_discount_rate: 0.12
+
+constraints:
+  max_debt_ratio: 0.75
+  warn_debt_ratio: 0.70
+  min_dscr_covenant: 1.20
+  target_dscr: 1.30
+  warn_dscr: 1.25
+  max_balloon_pct: 0.10
+  warn_balloon_pct: 0.05
+  max_tenor_years: 20
+  warn_tenor_years: 18
+  max_interest_rate: 0.20
+  min_interest_rate: 0.0
+  lender_type: DFI
+  jurisdiction: Bhutan
+  fail_on_covenant_breach: false
+  fail_on_large_balloon: false
+
+monte_carlo:
+  enabled: true
+  n_scenarios: 2000
+  sampler: lhs
+  seed: 3028
+  parameters:
+    - name: project.capacity_factor
+      low: 0.425
+      high: 0.525
+      distribution: uniform
+    - name: tariff.lkr_per_kwh
+      low: 3.80
+      high: 4.60
+      distribution: uniform
+    - name: capex.usd_total
+      low: 34500000.0
+      high: 42300000.0
+      distribution: uniform
+    - name: opex.usd_per_year
+      low: 620000.0
+      high: 820000.0
+      distribution: uniform
+  var_confidence: 0.95
+  cvar_confidence: 0.95
+  percentiles: [10, 25, 50, 75, 90]
+  min_dscr_covenant: 1.20
+  min_llcr_covenant: 1.25
+
+timeline:
+  ppa_to_fc_years: 1
+  construction_years: 2
+  ops_years: 30
+  lifetime_years: 32
+
+wacc:
+  mode: build_up
+  drives_discount_rate: true
+  cost_of_equity: 0.12
+  prudential_spread_bps: 75
+  description: "Build-up WACC using Bhutan ITA 2025 unified 22% statutory corporate tax rate."
+
+metadata:
+  version: "1.0"
+  last_updated: "2026-12-28"
+  author: "DutchBay South Asia Expansion Team"
+  review_status: "Screening-only baseline (HOLD #1110, v15.6.1 active; bankable=false)"
+  sprint: "Wave SA-2 South Asia Jurisdiction Packs (#3028)"

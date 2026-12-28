@@ -1,0 +1,68 @@
+# Maldives Corporate Tax reference pack (opt-in exact-rational reference pack, #3028).
+# Records statutory reference values under the Income Tax Act (Law No. 25/2019, Maldives)
+# and MIRA Income Tax Regulation (Regulation No. 2020/R-21, through 6th Amendment):
+#   - Section 7(b): 15% ("3/20") corporate income tax rate (MVR 500,000 0% initial slab
+#     conservatively omitted; no default CIT holiday -> holiday_years: 0)
+#   - MIRA Regulation s. 83: straight-line capital allowances at 10%/yr (10-year life)
+#     for plant & equipment (4%/yr general buildings & 2.5%/yr tourist buildings noted;
+#     IDC excluded from depreciable base)
+#   - Thin-cap 30% of tax-EBITDA ("3/10") interest deduction limit with 10-year carryforward
+#   - Section 33: 5-year business loss carry-forward
+#   - Section 55 NRWT (Form MIRA 602): 10% ("1/10") non-resident interest, dividend, and
+#     technical service WHT (0% statutory exemption for MIRA-approved foreign banks/NBFIs
+#     noted in limitations)
+# NOT a legal or tax opinion; grants NO bankability or release authority.
+schema_id: dutchbay.tax_regime_pack.v1
+regime_id: mv_reference_v1
+engine_kind: parametric_corporate_tax
+jurisdiction_code: MV
+jurisdiction_name: Maldives (Income Tax Act Law No. 25/2019 & MIRA Reg. s. 83 Reference)
+regime_version: "2026.1.0"
+effective_date: "2025-07-01"
+functional_currency: MVR
+assessment_year_start_month: 1
+assurance_status: as_recorded_reference
+bankable: false
+wht_rates:
+  interest_wht_rate: "1/10"
+  dividend_wht_rate: "1/10"
+  service_wht_rate: "1/10"
+parametric_rules:
+  statutory_cit_rate: "3/20"
+  holiday_cit_rate: "3/20"
+  holiday_years: 0
+  ebitda_interest_cap_fraction: "3/10"
+  disallowed_interest_carryforward_years: 10
+  depreciation_method: straight_line
+  straight_line_life_years: 10
+  writing_down_rate: null
+  depreciation_table_fractions: null
+  loss_carryforward_years: 5
+  loss_offset_annual_allowance: "0"
+  loss_offset_cap_fraction_above_allowance: "1"
+  wht_gross_up_enabled: false
+  indirect_non_recoverable_levy_rate_on_capex: "0"
+  credits_enabled: false
+  ptc_base_per_mwh: "0"
+  ptc_window_years: 0
+  ptc_inflation_index_enabled: false
+  itc_rate: "0"
+  itc_depreciable_basis_reduction_fraction: "0"
+  credit_monetization_mode: offset_only
+  transferability_price_per_credit_unit: "1"
+  credit_carryforward_years: null
+primary_source_refs:
+  - instrument: Income Tax Act (Law No. 25/2019, Maldives) & MIRA Income Tax Regulation (No. 2020/R-21, through 6th Amendment)
+    clause: Law 25/2019 s. 7(b) (15% CIT above MVR 500k), s. 33 (5-yr loss carryforward), s. 55 (10% NRWT; 0% MIRA-approved foreign banks/NBFIs), MIRA Reg. s. 83 (10-yr straight-line plant capital allowance; no IDC capitalization)
+    repository_record: public_statutory_reference_not_locally_archived
+    document_sha256: null
+limitations: >-
+  Screening-only Maldives statutory reference pack (#3028); not a legal or tax opinion.
+  Active repository HOLD_UNION (#1110, v15.6.1) remains in force. Conservatively applies
+  flat 15% CIT from the first rufiyaa without deducting the group-shared MVR 500,000 0%
+  slab, and applies 10% NRWT on cross-border interest (MIRA-approved foreign bank/NBFI
+  loans qualify for 0% NRWT exemption under s. 55). MIRA Reg. s. 83 forbids capitalizing
+  IDC/borrowing costs into the capital-allowance asset base and imposes a 6% interest-rate
+  ceiling on related-party debt; separate 4% general-building and 2.5% tourist-building
+  allowances, 8% GGST / 17% TGST (eff. 1 Jul 2025), and discretionary Law 31/79 0% customs
+  duty approvals require local counsel verification. Leaves bankable=false and release_authorized=false.

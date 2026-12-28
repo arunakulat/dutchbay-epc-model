@@ -1,0 +1,67 @@
+# Bhutan Corporate Tax reference pack (opt-in exact-rational reference pack, #3028).
+# Records statutory reference values under the Income Tax Act of Bhutan 2025
+# (effective 1 January 2026) and Renewable Energy Tax Exemption Act (15 May 2026):
+#   - Unified 22% ("11/50") corporate income tax rate effective 1 Jan 2026
+#   - 10-year ("0" rate when holiday_enabled=true) illustrative renewable/hydropower
+#     tax-exemption window (project-specific duration subject to MoF/DRC approval)
+#   - 30% of EBITDA ("3/10") net interest deduction cap with indefinite carry-forward
+#     (disallowed_interest_carryforward_years: null)
+#   - DRC 15% WDV ("3/20") plant & machinery declining-balance pool (3% WDV structural
+#     improvements noted in limitations)
+#   - 5-year assessed business loss carry-forward
+#   - 5% ("1/20") non-resident interest & service WHT benchmark, 0% ("0") resident
+#     inter-corporate dividend WHT
+# NOT a legal or tax opinion; grants NO bankability or release authority.
+schema_id: dutchbay.tax_regime_pack.v1
+regime_id: bt_reference_v1
+engine_kind: parametric_corporate_tax
+jurisdiction_code: BT
+jurisdiction_name: Bhutan (Income Tax Act of Bhutan 2025 Unified 22% Corporate Reference)
+regime_version: "2026.1.0"
+effective_date: "2026-01-01"
+functional_currency: BTN
+assessment_year_start_month: 1
+assurance_status: as_recorded_reference
+bankable: false
+wht_rates:
+  interest_wht_rate: "1/20"
+  dividend_wht_rate: "0"
+  service_wht_rate: "1/20"
+parametric_rules:
+  statutory_cit_rate: "11/50"
+  holiday_cit_rate: "0"
+  holiday_years: 10
+  ebitda_interest_cap_fraction: "3/10"
+  disallowed_interest_carryforward_years: null
+  depreciation_method: declining_balance_pool
+  straight_line_life_years: null
+  writing_down_rate: "3/20"
+  depreciation_table_fractions: null
+  loss_carryforward_years: 5
+  loss_offset_annual_allowance: "0"
+  loss_offset_cap_fraction_above_allowance: "1"
+  wht_gross_up_enabled: false
+  indirect_non_recoverable_levy_rate_on_capex: "0"
+  credits_enabled: false
+  ptc_base_per_mwh: "0"
+  ptc_window_years: 0
+  ptc_inflation_index_enabled: false
+  itc_rate: "0"
+  itc_depreciable_basis_reduction_fraction: "0"
+  credit_monetization_mode: offset_only
+  transferability_price_per_credit_unit: "1"
+  credit_carryforward_years: null
+primary_source_refs:
+  - instrument: Income Tax Act of Bhutan 2025 (effective 1 January 2026) & Renewable Energy Tax Exemption Act of Bhutan (effective 15 May 2026)
+    clause: Unified 22% CIT Schedule, 30% EBITDA net interest limitation (indefinite carryforward), DRC 15% WDV plant & machinery / 3% structural improvements schedule, 5% non-resident WHT & 0% inter-corporate dividend WHT
+    repository_record: public_statutory_reference_not_locally_archived
+    document_sha256: null
+limitations: >-
+  Screening-only Bhutan statutory reference pack (#3028); not a legal or tax opinion.
+  Active repository HOLD_UNION (#1110, v15.6.1) remains in force. Models the post-1-Jan-2026
+  unified 22% CIT regime and 30% EBITDA net interest cap with indefinite carry-forward
+  under the Income Tax Act of Bhutan 2025. Separate 3% WDV structural-improvements pool
+  (dams/tunnels/buildings), SHDP 2021 12% (Years 1-12) and 18% (Year 13+) free-power
+  hydropower royalty energy, NEP 2025 49% private/foreign PPP equity conditions, and
+  final ITA 2025 Implementing Rules on non-resident interest/dividend WHT require local
+  Bhutanese counsel verification. Leaves bankable=false and release_authorized=false.

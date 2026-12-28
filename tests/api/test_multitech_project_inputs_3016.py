@@ -62,16 +62,11 @@ def test_south_asia_presets_catalog_and_inference() -> None:
 
     countries = south_asia_countries()
     assert set(countries) == {"LK", "IN", "BD", "PK", "NP", "BT", "MV"}
-    for code in ("LK", "IN", "BD", "NP"):
+    for code in ("LK", "IN", "BD", "NP", "PK", "BT", "MV"):
         assert countries[code]["pack_status"] == "live_jurisdiction_pack"
         assert countries[code]["pack_bound"] is True
         assert countries[code]["proxy_tax_regime_active"] is False
         assert countries[code]["bankable"] is False
-    for code in ("PK", "BT", "MV"):
-        assert countries[code]["pack_status"] == "screening_preset"
-        assert countries[code]["pack_bound"] is False
-        assert countries[code]["proxy_tax_regime_active"] is True
-        assert "screening proxy" in countries[code]["disclosure"].lower()
 
     techs = technology_catalog()
     assert set(techs) == {"wind", "solar", "bess", "mini_hydro", "hybrid"}
@@ -210,10 +205,14 @@ def test_project_inputs_responsiveness_across_technologies(
         capex_total_usd=12_000_000.0,
         opex_annual_usd=300_000.0,
     )
+    assert hydro_small.capacity_mw is not None and hydro_large.capacity_mw is not None
     assert hydro_large.capacity_mw > hydro_small.capacity_mw
     res_small = run_case(hydro_small)
     res_large = run_case(hydro_large)
-    assert res_large.kpis["project_npv"] > res_small.kpis["project_npv"]
+    npv_small = res_small.kpis["project_npv"]
+    npv_large = res_large.kpis["project_npv"]
+    assert npv_small is not None and npv_large is not None
+    assert npv_large > npv_small
 
     # Hybrid solar + BESS sub-overrides reconcile and move project IRR/NPV.
     hybrid_base = run_case(ProjectInputs(technology="hybrid", jurisdiction="BT"))
@@ -315,7 +314,9 @@ def test_project_inputs_surface_and_edited_fields_direct(
     )
     ctx = hybrid.screening_context()
     assert ctx["jurisdiction"] == "MV"
-    assert ctx["pack_status"] == "screening_preset"
+    assert ctx["pack_status"] == "live_jurisdiction_pack"
+    assert ctx["pack_id"] == "dutchbay.jurisdiction.mv"
+    assert ctx["functional_currency"] == "MVR"
     assert "debt_ratio" in hybrid.edited_fields()
     surface = build_case_surface(hybrid)
     assert surface.status == "success"

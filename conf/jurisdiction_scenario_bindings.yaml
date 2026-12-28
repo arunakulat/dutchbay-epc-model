@@ -42,3 +42,24 @@ jurisdictions:
       - Federal Democratic Republic of Nepal
     pack_id: dutchbay.jurisdiction.np
     pack_version: 1.0.0
+  - jurisdiction_code: PK
+    names:
+      - Pakistan
+      - PAK
+      - Islamic Republic of Pakistan
+    pack_id: dutchbay.jurisdiction.pk
+    pack_version: 1.0.0
+  - jurisdiction_code: BT
+    names:
+      - Bhutan
+      - BTN
+      - Kingdom of Bhutan
+    pack_id: dutchbay.jurisdiction.bt
+    pack_version: 1.0.0
+  - jurisdiction_code: MV
+    names:
+      - Maldives
+      - MDV
+      - Republic of Maldives
+    pack_id: dutchbay.jurisdiction.mv
+    pack_version: 1.0.0
