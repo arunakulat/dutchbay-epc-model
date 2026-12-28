@@ -30,24 +30,45 @@
 {% block content %}
 <section class="wizard">
   <div class="wizard__intro">
-    <h1 class="wizard__title">Run a project finance case</h1>
+    <h1 class="wizard__title">Run a multi-technology project finance case</h1>
     <p class="wizard__lede">
-      Choose a scenario, review its figures, adjust as needed, and run the case.
-      Results and downloadable reports appear below.
+      Select a South Asia country preset and technology (Wind, Solar PV, BESS,
+      Mini-Hydro, or Hybrid) or open any committed scenario directly. Results and
+      downloadable reports carry active governance HOLD disclosures
+      ({{ hold_union | join(', ') }}).
     </p>
   </div>
 
   <form id="scenario-form" class="wizard__form" method="get" action="/wizard">
+    <div class="field-row">
+      <div class="field">
+        <label class="field__label" for="preset_jurisdiction">Country / Jurisdiction</label>
+        <select class="field__input" id="preset_jurisdiction" name="jurisdiction">
+          {% for code, info in countries.items() %}
+          <option value="{{ code }}"{% if code == selected_country %} selected{% endif %}>{{ info.label }}{% if info.pack_status == 'live_jurisdiction_pack' %} — Live LK Pack{% else %} — Screening Preset{% endif %}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="field">
+        <label class="field__label" for="preset_technology">Technology</label>
+        <select class="field__input" id="preset_technology" name="technology">
+          {% for slug, info in technologies.items() %}
+          <option value="{{ slug }}"{% if slug == selected_technology %} selected{% endif %}>{{ info.label }}</option>
+          {% endfor %}
+        </select>
+      </div>
+    </div>
+
     <div class="field">
-      <label class="field__label" for="scenario_choice">Scenario</label>
-      <select class="field__input" id="scenario_choice" name="scenario_variant" required>
-        <option value="">Choose a scenario</option>
+      <label class="field__label" for="scenario_choice">Base scenario (optional override)</label>
+      <select class="field__input" id="scenario_choice" name="scenario_variant">
+        <option value="">Auto-select default for country &amp; technology</option>
         {% for name, label in scenarios.items() %}
         <option value="{{ name }}"{% if name == variant %} selected{% endif %}>{{ label }}</option>
         {% endfor %}
       </select>
       <p class="field__hint">
-        Opening a scenario replaces the figures below with its own.
+        {{ country_info.disclosure }}
       </p>
     </div>
     <button class="btn btn--primary" type="submit">Open scenario</button>
@@ -56,9 +77,9 @@
   {% if variant %}
 
   <ol class="wizard__steps" aria-hidden="true">
-    <li class="wizard__step-tab is-active" data-step-tab="1">1. Site &amp; project</li>
-    <li class="wizard__step-tab" data-step-tab="2">2. Commercial &amp; finance</li>
-    <li class="wizard__step-tab" data-step-tab="3">3. Debt (optional)</li>
+    <li class="wizard__step-tab is-active" data-step-tab="1">1. Country, technology &amp; site</li>
+    <li class="wizard__step-tab" data-step-tab="2">2. Technical sizing</li>
+    <li class="wizard__step-tab" data-step-tab="3">3. Tariff, FX, debt &amp; tax</li>
     <li class="wizard__step-tab" data-step-tab="4">4. Review &amp; run</li>
   </ol>
 
@@ -72,9 +93,30 @@
   >
     <input type="hidden" name="scenario_variant" value="{{ variant }}" />
 
-    {# ---- Step 1: Site & project ---- #}
+    {# ---- Step 1: Country, technology & site ---- #}
     <fieldset class="wizard-step is-active" data-step="1">
-      <legend class="wizard-step__legend">Site &amp; project</legend>
+      <legend class="wizard-step__legend">Country, technology &amp; site</legend>
+
+      <div class="field-row">
+        <div class="field">
+          <label class="field__label" for="jurisdiction">Country / Jurisdiction</label>
+          <select class="field__input" id="jurisdiction" name="jurisdiction">
+            {% for code, info in countries.items() %}
+            <option value="{{ code }}"{% if code == selected_country %} selected{% endif %}>{{ info.label }}{% if info.pack_status == 'live_jurisdiction_pack' %} (Live LK Pack){% else %} (Screening Preset){% endif %}</option>
+            {% endfor %}
+          </select>
+          <p class="field__hint">{{ country_info.disclosure }}</p>
+        </div>
+        <div class="field">
+          <label class="field__label" for="technology">Technology</label>
+          <select class="field__input" id="technology" name="technology">
+            {% for slug, info in technologies.items() %}
+            <option value="{{ slug }}"{% if slug == selected_technology %} selected{% endif %}>{{ info.label }}</option>
+            {% endfor %}
+          </select>
+          <p class="field__hint">Step 2 shows engineering inputs for the selected technology.</p>
+        </div>
+      </div>
 
       <div class="field">
         <label class="field__label" for="site_name">Site name</label>
@@ -98,42 +140,6 @@
           value="{{ values.get('location', '') }}"
         />
         <p class="field__hint">Optional.</p>
-      </div>
-
-      <div class="field-row">
-        <div class="field">
-          <label class="field__label" for="capacity_mw">Capacity (MW)</label>
-          <input
-            class="field__input"
-            type="number"
-            id="capacity_mw"
-            name="capacity_mw"
-            value="{{ values.get('capacity_mw', '') }}"
-            min="0"
-            step="any"
-            inputmode="decimal"
-            required
-          />
-        </div>
-        <div class="field">
-          <label class="field__label" for="capacity_factor">Capacity factor</label>
-          <input
-            class="field__input"
-            type="number"
-            id="capacity_factor"
-            name="capacity_factor"
-            value="{{ values.get('capacity_factor', '') }}"
-            min="0"
-            max="1"
-            step="any"
-            inputmode="decimal"
-            {% if 'capacity_factor' in values %}required{% endif %}
-          />
-          {% if 'capacity_factor' not in values %}
-          <p class="field__hint">This scenario has none. Leave it blank.</p>
-          {% endif %}
-          <p class="field__hint">Fraction in (0, 1].</p>
-        </div>
       </div>
 
       <div class="field-row">
@@ -176,7 +182,54 @@
         </div>
       </div>
 
+      <div class="wizard-step__nav">
+        <span></span>
+        <button class="btn btn--primary" type="button" data-next>Next</button>
+      </div>
+    </fieldset>
+
+    {# ---- Step 2: Technical sizing ---- #}
+    <fieldset class="wizard-step" data-step="2">
+      <legend class="wizard-step__legend">Technical sizing</legend>
+
       <div class="field-row">
+        <div class="field">
+          <label class="field__label" for="capacity_mw">Headline capacity (MW)</label>
+          <input
+            class="field__input"
+            type="number"
+            id="capacity_mw"
+            name="capacity_mw"
+            value="{{ values.get('capacity_mw', '') }}"
+            min="0"
+            step="any"
+            inputmode="decimal"
+            {% if selected_technology != 'mini_hydro' %}required{% endif %}
+          />
+          <p class="field__hint">Overridden automatically when Solar MW, BESS MW, or Mini-Hydro head/flow are supplied.</p>
+        </div>
+        <div class="field">
+          <label class="field__label" for="capacity_factor">Capacity factor</label>
+          <input
+            class="field__input"
+            type="number"
+            id="capacity_factor"
+            name="capacity_factor"
+            value="{{ values.get('capacity_factor', '') }}"
+            min="0"
+            max="1"
+            step="any"
+            inputmode="decimal"
+            {% if 'capacity_factor' in values and selected_technology not in ('bess', 'mini_hydro') %}required{% endif %}
+          />
+          {% if 'capacity_factor' not in values %}
+          <p class="field__hint">This scenario has none. Leave it blank.</p>
+          {% endif %}
+          <p class="field__hint">Fraction in (0, 1].</p>
+        </div>
+      </div>
+
+      <div class="field-row" data-tech-group="wind hybrid">
         <div class="field">
           <label class="field__label" for="num_turbines"
             >Number of turbines</label
@@ -192,9 +245,8 @@
             inputmode="numeric"
           />
           {% if 'num_turbines' not in values %}
-          <p class="field__hint">This scenario has none. Leave it blank.</p>
+          <p class="field__hint">Wind / Hybrid only. Leave blank if unused.</p>
           {% endif %}
-          <p class="field__hint">Optional.</p>
         </div>
         <div class="field">
           <label class="field__label" for="hub_height_m">Hub height (m)</label>
@@ -209,21 +261,150 @@
             inputmode="decimal"
           />
           {% if 'hub_height_m' not in values %}
-          <p class="field__hint">This scenario has none. Leave it blank.</p>
+          <p class="field__hint">Wind / Hybrid only. Leave blank if unused.</p>
           {% endif %}
-          <p class="field__hint">Optional.</p>
         </div>
       </div>
 
+      <div class="field-row" data-tech-group="solar hybrid">
+        <div class="field">
+          <label class="field__label" for="solar_capacity_mw">Solar AC capacity (MW)</label>
+          <input
+            class="field__input"
+            type="number"
+            id="solar_capacity_mw"
+            name="solar_capacity_mw"
+            value=""
+            min="0"
+            step="any"
+            inputmode="decimal"
+          />
+          <p class="field__hint">Solar / Hybrid only. Updates per-tech solar generation.</p>
+        </div>
+        <div class="field">
+          <label class="field__label" for="solar_capacity_factor">Solar capacity factor</label>
+          <input
+            class="field__input"
+            type="number"
+            id="solar_capacity_factor"
+            name="solar_capacity_factor"
+            value=""
+            min="0"
+            max="1"
+            step="any"
+            inputmode="decimal"
+          />
+          <p class="field__hint">Optional Solar PV net P50 CF in (0, 1].</p>
+        </div>
+      </div>
+
+      <div class="field" data-tech-group="solar hybrid">
+        <label class="field__label" for="solar_dc_ac_ratio">Solar DC/AC ratio</label>
+        <input
+          class="field__input"
+          type="number"
+          id="solar_dc_ac_ratio"
+          name="solar_dc_ac_ratio"
+          value=""
+          min="0.5"
+          max="3"
+          step="any"
+          inputmode="decimal"
+        />
+        <p class="field__hint">Optional inverter loading ratio (0.5–3.0).</p>
+      </div>
+
+      <div class="field-row" data-tech-group="bess hybrid">
+        <div class="field">
+          <label class="field__label" for="bess_power_mw">BESS power rating (MW)</label>
+          <input
+            class="field__input"
+            type="number"
+            id="bess_power_mw"
+            name="bess_power_mw"
+            value=""
+            min="0"
+            step="any"
+            inputmode="decimal"
+          />
+          <p class="field__hint">BESS / Hybrid only.</p>
+        </div>
+        <div class="field">
+          <label class="field__label" for="bess_energy_mwh">BESS energy capacity (MWh)</label>
+          <input
+            class="field__input"
+            type="number"
+            id="bess_energy_mwh"
+            name="bess_energy_mwh"
+            value=""
+            min="0"
+            step="any"
+            inputmode="decimal"
+          />
+          <p class="field__hint">Storage duration 0.25–24 h.</p>
+        </div>
+      </div>
+
+      <div class="field-row" data-tech-group="mini_hydro">
+        <div class="field">
+          <label class="field__label" for="hydro_gross_head_m">Mini-Hydro gross head (m)</label>
+          <input
+            class="field__input"
+            type="number"
+            id="hydro_gross_head_m"
+            name="hydro_gross_head_m"
+            value=""
+            min="0"
+            step="any"
+            inputmode="decimal"
+          />
+          <p class="field__hint">Supply with design flow to derive screening MW.</p>
+        </div>
+        <div class="field">
+          <label class="field__label" for="hydro_design_flow_m3s">Mini-Hydro design flow (m³/s)</label>
+          <input
+            class="field__input"
+            type="number"
+            id="hydro_design_flow_m3s"
+            name="hydro_design_flow_m3s"
+            value=""
+            min="0"
+            step="any"
+            inputmode="decimal"
+          />
+          <p class="field__hint">Combined hydraulic sizing uses config-first defaults.</p>
+        </div>
+      </div>
+
+      <div class="field" data-tech-group="mini_hydro">
+        <label class="field__label" for="hydro_efficiency">Mini-Hydro overall efficiency</label>
+        <input
+          class="field__input"
+          type="number"
+          id="hydro_efficiency"
+          name="hydro_efficiency"
+          value=""
+          min="0"
+          max="1"
+          step="any"
+          inputmode="decimal"
+        />
+        <p class="field__hint">Optional fraction in (0, 1]; defaults to 0.85.</p>
+      </div>
+
       <div class="wizard-step__nav">
-        <span></span>
+        <button class="btn btn--ghost" type="button" data-back>Back</button>
         <button class="btn btn--primary" type="button" data-next>Next</button>
       </div>
     </fieldset>
 
-    {# ---- Step 2: Commercial & finance ---- #}
-    <fieldset class="wizard-step" data-step="2">
-      <legend class="wizard-step__legend">Commercial &amp; finance</legend>
+    {# ---- Step 3: Tariff, FX, debt & tax ---- #}
+    <fieldset class="wizard-step" data-step="3">
+      <legend class="wizard-step__legend">Tariff, FX, debt &amp; tax</legend>
+      <p class="wizard-step__note">
+        Review commercial tariff, FX, and financing assumptions. Leave optional
+        overrides blank to inherit the scenario's own values.
+      </p>
 
       <div class="field-row">
         <div class="field">
@@ -318,20 +499,6 @@
         />
       </div>
 
-      <div class="wizard-step__nav">
-        <button class="btn btn--ghost" type="button" data-back>Back</button>
-        <button class="btn btn--primary" type="button" data-next>Next</button>
-      </div>
-    </fieldset>
-
-    {# ---- Step 3: Debt (optional) ---- #}
-    <fieldset class="wizard-step" data-step="3">
-      <legend class="wizard-step__legend">Debt (optional)</legend>
-      <p class="wizard-step__note">
-        Leave these blank to inherit the scenario's own financing
-        terms.
-      </p>
-
       <div class="field-row">
         <div class="field">
           <label class="field__label" for="debt_ratio">Debt ratio</label>
@@ -340,6 +507,7 @@
             type="number"
             id="debt_ratio"
             name="debt_ratio"
+            value=""
             min="0"
             max="1"
             step="any"
@@ -354,11 +522,28 @@
             type="number"
             id="target_dscr"
             name="target_dscr"
+            value=""
             min="0"
             step="any"
             inputmode="decimal"
           />
         </div>
+      </div>
+
+      <div class="field">
+        <label class="field__label" for="corporate_tax_rate">Corporate tax rate override (screening)</label>
+        <input
+          class="field__input"
+          type="number"
+          id="corporate_tax_rate"
+          name="corporate_tax_rate"
+          value=""
+          min="0"
+          max="0.65"
+          step="any"
+          inputmode="decimal"
+        />
+        <p class="field__hint">Optional decimal rate (0–0.65) for screening sensitivity.</p>
       </div>
 
       {% if lender_metadata and lender_metadata.fields %}
@@ -418,8 +603,9 @@
     <fieldset class="wizard-step" data-step="4">
       <legend class="wizard-step__legend">Review &amp; run</legend>
       <p class="wizard-step__note">
-        Submit the case to compute the lender KPIs, sensitivity charts, and
-        downloadable reports. This runs the same finance engine as the API.
+        Submit the case to compute lender KPIs, sensitivity charts, and
+        downloadable HTML / DBPL PDF / XLSX reports through the canonical v14 engine.
+        Active governance HOLDs ({{ hold_union | join(', ') }}) prohibit lender reliance.
       </p>
 
       <div class="wizard-step__nav">
@@ -439,9 +625,8 @@
 </section>
 
 <script>
-  // Minimal, dependency-free step navigation for the wizard form. Shows exactly
-  // one .wizard-step at a time and keeps the numbered step tabs in sync. htmx
-  // handles the actual submit; this only toggles visibility.
+  // Minimal, dependency-free step navigation and technology-group visibility
+  // for the multi-tech wizard form. htmx handles the actual submit.
   (function () {
     "use strict";
     var steps = Array.prototype.slice.call(
@@ -463,6 +648,25 @@
       tabs.forEach(function (tab, i) {
         tab.classList.toggle("is-active", i === current);
       });
+    }
+
+    var techSelect = document.getElementById("technology");
+    var techGroups = Array.prototype.slice.call(
+      document.querySelectorAll("[data-tech-group]")
+    );
+    function syncTechGroups() {
+      if (!techSelect) {
+        return;
+      }
+      var selected = techSelect.value || "wind";
+      techGroups.forEach(function (group) {
+        var allowed = (group.getAttribute("data-tech-group") || "").split(/\s+/);
+        group.style.display = allowed.indexOf(selected) !== -1 ? "" : "none";
+      });
+    }
+    if (techSelect) {
+      techSelect.addEventListener("change", syncTechGroups);
+      syncTechGroups();
     }
 
     document.addEventListener("click", function (event) {

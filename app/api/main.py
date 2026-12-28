@@ -72,7 +72,7 @@ from app.api.jobs_router import router as jobs_router
 from app.api.responses import API_CONTRACT_VERSION, CaseResult
 from app.api.security import SecurityHeadersMiddleware
 from app.api.surface import CaseSurface
-from app.models.inputs import WindFarmInputs
+from app.models.inputs import CaseRequestInputs
 from app.ops.extras import DEFAULT_DISTRIBUTION, probe_extras
 from app.reports.renderer import (
     ReportDependencyError,
@@ -92,7 +92,10 @@ from app.services.pipeline_service import refusals_as_config_errors, run_finance
 app = FastAPI(
     title="DutchBay EPC Model API",
     version="1.0.0",
-    description="Lender-grade wind-farm project-finance, served as a web API.",
+    description=(
+        "Lender-grade multi-technology (wind, solar, BESS, mini-hydro, hybrid) "
+        "project-finance engine, served as a web API."
+    ),
 )
 
 # Production hardening (#944): stamp security headers on every response and, in the #858
@@ -391,12 +394,12 @@ def _finance_case(scenario: Mapping[str, Any]) -> dict[str, Any]:
         return run_finance_case(scenario)
 
 
-def run_case(inputs: WindFarmInputs) -> CaseResult:
+def run_case(inputs: CaseRequestInputs) -> CaseResult:
     """Run a lender case from a wizard submission (synchronous, frozen-AEP).
 
-    The request body is validated as ``WindFarmInputs`` by FastAPI (a 422 is
-    returned automatically on malformed input). A scenario that the engine
-    rejects in strict validation surfaces as a 400 (fail-loud, but graceful).
+    The request body is validated as ``WindFarmInputs`` or ``ProjectInputs`` by
+    FastAPI (a 422 is returned automatically on malformed input). A scenario that the
+    engine rejects in strict validation surfaces as a 400 (fail-loud, but graceful).
     Kept as a plain synchronous core so it is directly unit-testable; the HTTP
     endpoint wraps it with auth + a wall-clock timeout.
     """
@@ -420,7 +423,7 @@ def run_case(inputs: WindFarmInputs) -> CaseResult:
     )
 
 
-def _build_report_context(inputs: WindFarmInputs) -> ReportContext:
+def _build_report_context(inputs: CaseRequestInputs) -> ReportContext:
     """Compose the typed case, sensitivity, and context seams for production.
 
     Maps an engine-rejected scenario to a 400 (fail-loud, graceful), mirroring
@@ -445,7 +448,7 @@ def _build_report_context(inputs: WindFarmInputs) -> ReportContext:
     return build_report_context_from_case(report_case, sensitivity)
 
 
-def build_case_surface(inputs: WindFarmInputs) -> CaseSurface:
+def build_case_surface(inputs: CaseRequestInputs) -> CaseSurface:
     """Project a completed run into the wizard result surface (#844, synchronous core).
 
     Reuses the SAME ``ReportContext`` the HTML/PDF report routes build, so the KPI cards,
@@ -458,7 +461,7 @@ def build_case_surface(inputs: WindFarmInputs) -> CaseSurface:
     return CaseSurface.from_report_context(context)
 
 
-def run_case_workbook(inputs: WindFarmInputs) -> Response:
+def run_case_workbook(inputs: CaseRequestInputs) -> Response:
     """Build the executive workbook (.xlsx) for a lender case (synchronous core).
 
     Runs the case (mapping an engine-rejected scenario to a graceful 400, mirroring
@@ -501,7 +504,7 @@ def run_case_workbook(inputs: WindFarmInputs) -> Response:
     )
 
 
-def run_case_report_html(inputs: WindFarmInputs) -> HTMLResponse:
+def run_case_report_html(inputs: CaseRequestInputs) -> HTMLResponse:
     """Build the HTML report for a lender case (synchronous core).
 
     Kept as a plain synchronous core so it is directly unit-testable; the HTTP
@@ -511,7 +514,7 @@ def run_case_report_html(inputs: WindFarmInputs) -> HTMLResponse:
     return HTMLResponse(content=render_report_html(context))
 
 
-def run_case_report_pdf(inputs: WindFarmInputs) -> Response:
+def run_case_report_pdf(inputs: CaseRequestInputs) -> Response:
     """Build the PDF report for a lender case (synchronous core).
 
     Returns a 503 when the optional WeasyPrint backend is not installed
@@ -554,7 +557,7 @@ def run_case_report_pdf(inputs: WindFarmInputs) -> Response:
     operation_id="run_case",
 )
 async def run_case_endpoint(
-    inputs: WindFarmInputs, subject: str = Depends(get_current_subject)
+    inputs: CaseRequestInputs, subject: str = Depends(get_current_subject)
 ) -> CaseResult:
     """Run a lender case (auth-gated; bounded by the sync-route timeout)."""
     return await _run_with_timeout(run_case, inputs)
@@ -567,7 +570,7 @@ async def run_case_endpoint(
     operation_id="run_case_report_html",
 )
 async def run_case_report_html_endpoint(
-    inputs: WindFarmInputs, subject: str = Depends(get_current_subject)
+    inputs: CaseRequestInputs, subject: str = Depends(get_current_subject)
 ) -> HTMLResponse:
     """Run a lender case and return an HTML report (auth-gated; timeout-bounded)."""
     return await _run_with_timeout(run_case_report_html, inputs)
@@ -579,7 +582,7 @@ async def run_case_report_html_endpoint(
     operation_id="run_case_report_pdf",
 )
 async def run_case_report_pdf_endpoint(
-    inputs: WindFarmInputs, subject: str = Depends(get_current_subject)
+    inputs: CaseRequestInputs, subject: str = Depends(get_current_subject)
 ) -> Response:
     """Run a lender case and return a PDF report (auth-gated; timeout-bounded)."""
     return await _run_with_timeout(run_case_report_pdf, inputs)
@@ -592,7 +595,7 @@ async def run_case_report_pdf_endpoint(
     operation_id="run_case_surface",
 )
 async def run_case_surface_endpoint(
-    inputs: WindFarmInputs, subject: str = Depends(get_current_subject)
+    inputs: CaseRequestInputs, subject: str = Depends(get_current_subject)
 ) -> CaseSurface:
     """Run a lender case and return the wizard result surface (#844; auth-gated, bounded).
 
@@ -609,7 +612,7 @@ async def run_case_surface_endpoint(
     operation_id="run_case_workbook",
 )
 async def run_case_workbook_endpoint(
-    inputs: WindFarmInputs, subject: str = Depends(get_current_subject)
+    inputs: CaseRequestInputs, subject: str = Depends(get_current_subject)
 ) -> Response:
     """Run a lender case and return the executive workbook (.xlsx; auth-gated, bounded)."""
     return await _run_with_timeout(run_case_workbook, inputs)

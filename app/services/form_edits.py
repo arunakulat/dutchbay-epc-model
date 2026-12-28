@@ -9,13 +9,12 @@ figure is put back in turn, and the result must change.
 from __future__ import annotations
 
 import math
-from typing import Any, Callable, List, Mapping
+from typing import Any, Callable, List, Mapping, TypeVar, cast
 
 from analytics.schema_guard import ConfigValidationError
-from app.models.inputs import WindFarmInputs, base_scenario_label
+from app.models.inputs import CaseRequestInputs, base_scenario_label
 
-#: Runs the finance case for a set of inputs and returns the canonical result mapping.
-CaseRunner = Callable[[WindFarmInputs], Mapping[str, Any]]
+_InputT = TypeVar("_InputT", bound=CaseRequestInputs)
 
 
 def _same(left: Any, right: Any) -> bool:
@@ -30,7 +29,9 @@ def _same_result(left: Mapping[str, Any], right: Mapping[str, Any]) -> bool:
 
 
 def edits_without_effect(
-    inputs: WindFarmInputs, result: Mapping[str, Any], run: CaseRunner
+    inputs: _InputT,
+    result: Mapping[str, Any],
+    run: Callable[[_InputT], Mapping[str, Any]],
 ) -> List[str]:
     """The edited fields that make no difference to ``result``.
 
@@ -45,7 +46,7 @@ def edits_without_effect(
     found = []
     for field, own in inputs.edited_fields().items():
         try:
-            without = run(inputs.model_copy(update={field: own}))
+            without = run(cast(_InputT, inputs.model_copy(update={field: own})))
         except ValueError:
             # The case is refused without this edit, so the edit matters.
             continue
@@ -55,7 +56,9 @@ def edits_without_effect(
 
 
 def refuse_edits_without_effect(
-    inputs: WindFarmInputs, result: Mapping[str, Any], run: CaseRunner
+    inputs: _InputT,
+    result: Mapping[str, Any],
+    run: Callable[[_InputT], Mapping[str, Any]],
 ) -> None:
     """Raise when an edited figure would be shown but not used.
 

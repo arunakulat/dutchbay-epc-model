@@ -2,6 +2,6 @@
 
 from __future__ import annotations
 
-from app.models.inputs import WindFarmInputs
+from app.models.inputs import CaseRequestInputs, ProjectInputs, WindFarmInputs
 
-__all__ = ["WindFarmInputs"]
+__all__ = ["CaseRequestInputs", "ProjectInputs", "WindFarmInputs"]

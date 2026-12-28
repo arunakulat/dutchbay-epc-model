@@ -54,7 +54,7 @@ from analytics.three_statement import (
 )
 from api.pipeline_api import FinanceReportBlocks, extract_finance_report_blocks
 from app.api.responses import CaseResult
-from app.models.inputs import WindFarmInputs
+from app.models.inputs import CaseRequestInputs
 from app.reports.assembly_provenance import (
     AssemblyProvenance,
     verify_scenario_and_manifest_binding,
@@ -2330,7 +2330,7 @@ def _assumption_row(
 
 
 def _build_assumptions(
-    inputs: Optional[WindFarmInputs],
+    inputs: Optional[CaseRequestInputs],
     scenario_config: Optional[Mapping[str, Any]] = None,
 ) -> List[AssumptionRow]:
     """Render the wizard inputs as an assumptions register (value · source · as-of · impact).
@@ -4377,7 +4377,7 @@ def build_report_context(
     case_result: CaseResult,
     *,
     generated_at: str,
-    inputs: Optional[WindFarmInputs] = None,
+    inputs: Optional[CaseRequestInputs] = None,
     config: Optional[ReportConfig] = None,
     scenario_config: Optional[Mapping[str, Any]] = None,
     debt_result: Optional[Mapping[str, Any]] = None,
