@@ -1,1 +1,0 @@
-- Harden 15 `#2679`-class evidence guards, hydro/wind/QSTS provenance bindings, legacy metadata completeness gating, and readiness summary admission replay against caller-DTO self-certification, placeholder digests, non-boolean coercions, and active `HOLD_UNION` bypasses (#2958).
