@@ -1,0 +1,1 @@
+- Added the `2026-12-28` public semantic dispositions catch-up ledger (`docs/governance/dispositions/2026-12-28/tracker-{2541,2666,2667}.jsonl`: 115 verdicts covering all undecided `#2541` (69), `#2666` (22), and `#2667` (24) versions through `2026-12-28T01:37:17Z`, with zero restricted-tracker touches) and updated `docs/governance/steward_dispositions.md` (#2670).

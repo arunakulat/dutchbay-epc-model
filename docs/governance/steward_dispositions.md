@@ -46,6 +46,14 @@ unchanged. The amended version of `1713/7544869659` already carries a closed
 overwritten without an explicit `--replace` decision. One agent wrote it. A comment posted
 after the cutoff needs the next ledger.
 
+`2026-12-28/` is the fourth ledger: 115 verdicts judged against main
+`454f644f23166b2352496bedfb54484188b7fd98` (`v16.0.0`), covering all 115 undecided public
+comment versions posted through `2026-12-28T01:37:17Z` (`#2541` (69), `#2666` (22), and
+`#2667` (24): 82 current versions plus 33 pre-edit superseded versions). Public trackers
+only; it contains zero restricted-tracker references (`#84` untouched) and carries no
+implicit HOLD changes. One agent wrote it. A comment posted after `2026-12-28T01:37:17Z`
+needs the next ledger.
+
 ## Judge the comments
 
 1. Ingest first, so that the newest comments are in the register.
