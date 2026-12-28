@@ -1,1 +1,0 @@
-- Reconcile and add `scenarios/dutchbay_wind_bess_2026.yaml` (148.9 MW wind + 50 MW / 200 MWh BESS, no solar) against strict v14 schema, AEP reconciliation, web scenario registry, tariff legal status registry, and active-HOLD lints (#2952).

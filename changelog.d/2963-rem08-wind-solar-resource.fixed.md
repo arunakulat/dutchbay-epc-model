@@ -1,1 +1,0 @@
-- Harden wind and solar resource kernels, cashflow adapters, exceedance build-ups, optional PySAM import guards, and PySAM crosscheck staleness tests against non-finite/boolean inputs, tail-truncation bias, and permanent skips (#2963).

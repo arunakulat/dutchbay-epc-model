@@ -1,1 +1,0 @@
-- **ARCH-01 (`#2697` Slice 3):** Annotated 141 genuine technical, operational, physical, and mathematical constants across `scripts/`, `wind_resource/`, and `solar_resource/` with `# arch01: <reason>` comments (zero AST changes) and ratcheted `config/arch01/baseline.json` and `docs/governance/arch01_inventory.md` from `707` committed (`653` live) down to `512` literals.

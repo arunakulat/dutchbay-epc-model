@@ -4,7 +4,51 @@ All notable changes to this project will be documented here.
 
 ## [Unreleased]
 
+## v16.0.0 - 2026-12-28
+
 ### Changed
+- **ARCH-01 (`#2697` Slice 2):** Centralized default analysis lattices, capital-structure screening and optimizer ranges, FX and lender sensitivity sweep grids, solar assessment multipliers/brackets/map step settings, and the GIS-MCDM AHP consistency threshold in `config/defaults.yaml` (`defaults.analysis_ranges`) via fail-closed `analytics.analysis_ranges` with `analysis_ranges.*` scenario override support, and annotated Saaty (1980) `RI(n)` table values.
+
+- **ARCH-01 (`#2697` Slice 3):** Annotated 141 genuine technical, operational, physical, and mathematical constants across `scripts/`, `wind_resource/`, and `solar_resource/` with `# arch01: <reason>` comments (zero AST changes) and ratcheted `config/arch01/baseline.json` and `docs/governance/arch01_inventory.md` from `707` committed (`653` live) down to `512` literals.
+
+- Replaced single-scenario `repository_record` citations across `conf/jurisdiction_packs/lk/1.0.0.yaml` and `conf/jurisdiction_packs/lk/1.1.0.yaml` with scenario-neutral canonical module and multi-scenario commit citations while preserving 100% of parameter values, parameterized `examples/monte_carlo_lender_pack_example.py` to resolve scenario-declared DSCR covenants, trial counts, and seeds across any scenario, retired five zero-caller legacy Monte Carlo and Sprint 10 files (`monte_carlo/dutchbay_*_mc_2025Q4.yaml`, `scripts/github/create_sprint10_issues.sh`), and ratcheted `tests/lint/site_literals_baseline.json` down by 8 files and 47 project ties (#2698).
+
+- Align `finance.import_levies` with the Sri Lanka statutory 10% CIF import valuation uplift and parallel SSCL/VAT base (`1.10 * CIF + CID + PAL`, sourced config-first from `config/lk_statutory/terms.yaml` `import_value_uplift = 11/10` per Sri Lanka Customs Tariff 2026 preamble pp. 11–12, VAT Act s.6, Act 14/2026, and SSCL Act No. 25 of 2022), and tax gross `equity_distribution.terminal_value_usd` at `wht_on_dividends_rate` when dividend WHT is enabled while emitting `terminal_value_net_of_tax_usd` on the immediately adjacent output field across `finance.equity_distribution_v14_hydra` and `analytics.three_statement` (`#2960`, `VERSION` `15.39.6` -> `15.39.7`). On `scenarios/dutchbay_lendercase_2025Q4.yaml` (`5%` PAL, `2.5%` import SSCL, capex VAT relieved), capitalized import levies move from `$7,708,140.55` to `$8,093,547.58` (`+$385,407.03`), shifting `project_irr` `-0.581%` -> `-0.607%`, `equity_irr` `-8.324%` -> `-8.557%`, `project_npv` `-$91.10M` -> `-$91.49M`, and `max_debt_usd` `$52.91M` -> `$53.03M` (`min_dscr` unchanged at `1.3000`); on `nso250_ltl_*`, `project_irr` moves by `-17` to `-29` bps while preserving unit/portfolio scaling parity.
+
+- **Comprehensive `v16.0.0` `README.md` and `QUICK_START.md` overhaul (`#3007`)** —
+  reframed project positioning from a single-site Sri Lanka wind model to a
+  multi-location, multi-technology (onshore wind, solar PV, standalone and hybrid BESS,
+  mini-hydro, and EPC construction), multi-country renewable energy project-finance,
+  resource-engineering, and bankability platform; added an explicit jurisdiction-pack
+  scope, two-week South Asia expansion roadmap, and VC partner callout confirming that
+  only Sri Lanka (`conf/jurisdiction_packs/lk/1.0.0.yaml`) is currently live for
+  scenario direct-tax binding alongside five standalone pluggable `TaxRegime` reference
+  packs (`LK`, `GCC`, `LATAM`, `UK_EU`, `US`); generalized local task setup to a
+  host-neutral AI agent task context (`THREAD-01`, `ENV-01`) across all agent hosts
+  while preserving governed Python 3.12 `/Users/aruna/Downloads/Dutchbay_EPC_Model/.venv`
+  controls; updated quick-start commands (`make setup`, `scripts/venv_up.sh`, multi-site
+  scenario runs, `monte_carlo/default.yaml`, mandatory `black`/`isort` gates, and all 14
+  `pyproject.toml` extras including `pandapower>=3.5,<4`); documented the 7-package
+  `v16.0.0` architecture (`958` commits since `v15.6.1`, active `api/` routers,
+  `hydro_resource/`, `0` unreached modules, `512` `ARCH-01` baseline literals, and `0`
+  `#2698` site-literal ties); added code-verified reference tables covering all 17
+  `emit_all`-governed pipeline emitters, additional report/workbook/API/script
+  producers, and 26 opt-in capability blocks (including `Financing_Terms.payment_support`
+  and owner-isolated `GET /v1/jobs/audit`); and candidly preserved active holds `#1110`,
+  `v15.6.1`, `HOLD-79-80`, `TEST-02 NOT_READY`, `#924`, and Met Mast `617725` (`F-5`
+  lifted 2026-12-21). No model calculation or committed scenario KPI changes.
+
+- Refreshed supporting documentation (`docs/DEVELOPMENT.md`, `docs/VERSIONS_AND_ENTRYPOINTS.md`, `docs/ARCHITECTURE.md`, `docs/MODULE_REFERENCE.md`), verified zero broken relative/anchor links across all five core docs, and added the pre-build pairwise path and AST import-isolation check bullet under `TRAIN-01` in `.agents/skills/steward/SKILL.md` and `.claude/skills/steward/SKILL.md` (#3007).
+
+- Updated Watch Item 1 in `docs/STANDARDS_WATCH.md` (`#919`) to record the verified `2026-11-15` check (`#919#issuecomment-6902426379`) that IFC Phase I (Dialogue Phase, concluding Dec 2026) publishes no standard or draft text, and corrected the actionable trigger to **IFC Phase II public consultation draft release (starting Jan 2027) or `2027-02-01` dated re-check** while keeping all 2012 IFC Performance Standards citations, surviving HOLDs, and `#919` open-watch status intact.
+
+- Refresh the root `README.md` against live `main`, the semantic-disposition ledgers,
+  `CHANGELOG.md`, pending `changelog.d/` fragments, and the public trackers. The page
+  now states the 82-rule GWTF count, scenario-file project identity, the unpublished
+  gap between compiled changelog history and pending fragments, current tracker
+  lineages, and the surviving `#1110` / `v15.6.1` screening holds. It does not call
+  the lifted `F-5` hold active. No model output changes.
+
 - A `utility_provided` grid fault level must now cite its source (#1075 slice 4, #2295): `grid.thevenin.evidence` needs `source_reference` (the utility document) and `source_sha256` (the lowercase SHA-256 of its bytes). Without it, or with an unknown key, a blank reference or a malformed digest, the schema guard refuses the block, so a typed value cannot pass as utility data. `screening_estimate` is unchanged. No committed scenario uses `utility_provided`, so no committed output moves.
 
 - **Gated canon-movers register reviewed (#1140).** The scheduled 2026-11-30 review of the
@@ -2231,6 +2275,36 @@ Retired the never-deployed STEWARD dispatcher. The `steward_recovery` watchdog n
 - Retired unused `finance/irr_config.py` and `tests/finance/test_irr_config.py` standalone per Owner directive (split out of `#2883`), removed the `finance.irr_config` entry from `config/module_roles.yaml`, stale `scripts/ci/quick_test_set.txt` / `tests/analytics/test_no_site_defaults_1759.py` / `docs/MODULE_REFERENCE.md` references, and dead `irr_validation:` blocks from `dutchbay_master_config_v14.yaml`, `dutchbay_optimistic_2025Q4.yaml`, `dutchbay_pessimistic_2025Q4.yaml`, and `edge_extreme_stress.yaml`, and regenerated `docs/MODULE_COVERAGE_MAP.md` (`unreached: 19 -> 18`). No KPI changes (KPI-neutral per DOC-02; `VERSION` unchanged).
 
 ### Fixed
+- **#1399 (`DOM-1` follow-up):** Enforce preflight consistency between financing-side DSRA target months (`Financing_Terms.dsra.target_months`, `Financing_Terms.dsra_months`, `Financing_Terms.reserves.dsra_months`) and `<equity_section>.min_reserve_months` in `analytics/schema_guard.py`, failing closed unless values match within `1e-9`, `min_reserve_months` is omitted (to inherit DSRA months), or `<equity_section>.allow_distinct_reserve_months: true` (strict `bool`) is explicitly declared.
+
+- Synchronized the four opt-in WHALE workflows (`whale-regression-preview.yml`, `whale-experimental-cohort.yml`, `whale-coverage-comparison.yml`, and `whale-f5-performance.yml`) with `test-suite.yml` and `.coveragerc`: aligned the seven-package coverage denominator by adding `--cov=hydro_resource`, pinned workflow-level `COVERAGE_CORE: sysmon` with explicit `COVERAGE_CORE=ctrace` overrides on `--cov-context=test` per-test attribution steps (`no-sysmon-context`), installed the product PDF font library (`scripts/ci/install_pdf_font_library.sh`) before engineering pytest steps, gated `preview-coverage` with the explicit `ci-whale-preview` / `workflow_dispatch` `if:` guard, and added YAML set-equality and negative-control lint oracles (#2041).
+
+- Restrict `scripts/ci/check_magic_constants.py::iter_sources` in git repositories and linked worktrees to git-tracked and non-ignored Python files (`git ls-files -z --cached --others --exclude-standard`) so untracked gitignored/local-excluded files cannot trigger false-positive `ARCH-01` failures, and move the Type-3 DFIG zero-P reactive reserve fraction (`0.10`) and active-power sweep step count (`5`) from Python literals in `analytics/grid/capabilities/wind.py` and `analytics/grid/reactive_screen.py` to `config/defaults.yaml` (`defaults.grid_screening`) with per-scenario override and fail-closed validation (#2697).
+
+- Parameterized `feasibility_reproduce/run_all.sh` via `--scenario` / `DUTCHBAY_SCENARIO`, removed superseded `monte_carlo/dutchbay_lendercase_2025Q4.yaml`, formally classified byte-pinned scenario dependencies (`BYTE_PINNED_SITE_CONFIGS`), immutable offline reproduction evidence (`HISTORICAL_FROZEN`), governed site-specific configs/inputs (`SITE_SPECIFIC_GOVERNED_CONFIGS`), and `ALLOWED_TEXT` entries in `tests/lint/test_no_site_literals_in_model_code.py` with stale-entry and scenario-reference guards, and ratcheted `tests/lint/site_literals_baseline.json` down from 54 files (331 ties) to the 2 `#1075` placeholder files (6 ties) (#2698).
+
+- Decoupled shared configs from single-project ties (`config/sensitivity_parameters.yaml`, `monte_carlo/default.yaml`, `conf/bess_synthetic_assessment.yaml`), added active-scenario `base_value` resolution in `scripts/run_tornado_from_cli.py` and explicit `base_scenario` validation in `analytics/bess_synthetic_assessment.py`, classified `conf/f5_exit_evidence_1893.yaml`, `conf/pysam_energy_crosscheck_1888.yaml`, `config/defaults.yaml` CBSL FX vintage, and `#1403` `scenarios/what_if/` cases in `tests/lint/test_no_site_literals_in_model_code.py`, and ratcheted `tests/lint/site_literals_baseline.json` down by 8 files and 12 ties (#2698).
+
+- Added zero-dependency strict scalar, boolean, integer, and dataclass finiteness validators (`analytics/core/strict_validation.py`), hardened B1 schema/parameter resolvers (`finance/cashflow_v14*.py`, `finance/epc_helper_v14.py`, `analytics/schema_guard.py`, `analytics/wind/*_interface_schema.py`, `analytics/grid/grid_interface_schema.py`) to reject boolean-as-number coercion and IEEE-754 `NaN`/`Inf` while unifying `schema_guard` path aliases and `None`-skipping/case-insensitive lookup with engine resolvers, extended `refuse_uncoupled_capacity_factor` to `capacity_factor_pct`, enforced strict validation in `evaluate_with_casper_tail_risk` and routed `analytics/cost/mc_capex.py` through `evaluate_with_overrides`, sanitized `np.bool_`/`NaN`/`Inf` and forwarded `hold_union`/`report_go` across CASPER payloads, hardened `WaccComponents`, `StrictFrozenModel`, `PackParameter`/`ProjectOverride`, `run_identity.validate_display_matches_unit`, and all `analytics/contracts/ann_c_*.py` dataclasses against non-finite and boolean scalar bypasses, resolved multi-document YAML parsing in `scenarios/example_fx_structured_blocks.yaml`, and refreshed stale jurisdiction-pack wiring commentary (#2956).
+
+- Pin all 19 GitHub Actions workflows to 40-hex commit SHAs with least-privilege permissions, exclude `docs/**/*.py` from `docs_only`, allow macOS OS firmlinks while rejecting workspace/target symlinks, harden CI/utility scripts, and fix B8 test gaps (#2957).
+
+- Harden 15 `#2679`-class evidence guards, hydro/wind/QSTS provenance bindings, legacy metadata completeness gating, and readiness summary admission replay against caller-DTO self-certification, placeholder digests, non-boolean coercions, and active `HOLD_UNION` bypasses (#2958).
+
+- Remediate REM-04 API, job-queue, and reporting fail-closed defects: roll back failed arq/Redis and worker job records to `FAILED` so owner quotas do not leak, handle non-ASCII bearer tokens and non-UTF-8/oversized form bodies cleanly, enforce finite non-boolean numeric validation, preserve zero KPIs and propagate `hold_union`/`report_go`/`non_reliance_notice` on API responses, remove the duplicate `/v1/sensitivity` pipeline mount and fix the `_run_with_timeout` concurrency burst race, synchronize `AuditingJobStore.update`, disable `/docs/oauth2-redirect` in production, tighten strict boolean checks in `steward_endpoint_guard`, render unevaluated balloon checks and non-passing yield reconciliation fail-closed, prevent blank `f5_notice` suppression and display active HOLDs prominently in the Streamlit dashboard, guard non-finite formatters, and route report/workbook outputs through `O_NOFOLLOW` atomic regular-file writers (#2959).
+
+- **REM-06 Batch 2 core finance, debt, BESS, FX, and tax remediation (`#2961`):** Remediate 39 Batch 2 audit findings (`FIND-B02A-01..12,14..19`, `FIND-B02B-06..16`, `FIND-B02C-03..12`) across core cashflow/tax/WACC/IRR/returns/risk/parameter-solver modules, debt sizing/balloon/CAPEX/funding/dated-schedule/SPV-waterfall modules, BESS project economics/LCOS/revenue/monthly reconciliation, and FX contracts/builder/fetch/history/calibration, native CAPEX provenance, CAPEX price basis, WBS lifecycle hashing, ARCH-01 accounting constants, and multi-jurisdiction tax-regime schedule verification while preserving all four canonical `f5_exit` 43-KPI lender vectors bit-identically and explicitly documenting the conservative non-depreciated carrying treatment of mid-life BESS augmentation and capitalized MMRA spend pending Sri Lanka tax counsel confirmation (`#920`).
+
+- Fix `run_full_pipeline_v14.py` summary.json write ordering (#1756/#2170), validate `capital_risk_report.npv_metric` and guard stale `.png` unlinks against path traversal/symlinks, clean up temp patched scenarios on wind ingestion failures, widen `resource_assurance` re-read error handling, and fix `run_intake_wizard_script.py` `D.liveAssistant` bootstrap, `submission()` flush ordering, and scenario-switch state resets (#2962).
+
+- Harden wind and solar resource kernels, cashflow adapters, exceedance build-ups, optional PySAM import guards, and PySAM crosscheck staleness tests against non-finite/boolean inputs, tail-truncation bias, and permanent skips (#2963).
+
+- Fixed DEM North/South aspect and hillshade sign inversion, complex Ybus parallel-resonance harmonic Zbus scanning, 132/33 kV reactive collector impedance referral and voltage-window governing dispatch, complex short-circuit Thevenin phasor summation, fail-closed ride-through verdicts on unreadable `ibr_tripped=None`, duplicate ENPPC group rejection, QSTS unverified fixture `timestep_hours` resolution, macOS `/var` and `/Volumes` path handling, CRS/overlap GIS guards, and deprecated `Affine *` matrix multiplications across `analytics/grid` and `analytics/gis` (#2964).
+
+- Harden stochastic Monte Carlo, global/local sensitivity, portfolio, and root `analytics/` modules across all 29 Batch-4 audit findings (`FIND-B04A-01..17` and `FIND-B04B-08..11,13..16,18,21..23`): fix tornado `=low`/`=high` label attribution for parameter names containing `'low'`, enforce correlation matrix finiteness/`|rho|<=1`/PSD-repair disclosure, run finite masking before flatness in Sobol/PAWN, close `bool('false')` coercions and `NaN`/bool guard bypasses, migrate `monte_carlo/*.yaml` to canonical v14 dotted schema, and enforce `*_pct` scale-boundary and Pareto/pipeline/reconciliation invariants with zero deterministic KPI shift (#2965).
+
+- Reconciled cross-cutting documentation, governance ruleset, ADR `#1565`, NSO corpus README/manifest hashes, and coverage-map surfaces for REM-11 (`#2966`): aligned `scripts/module_coverage_map.py` (`MAPPED_PACKAGES` including `api`), `config/module_roles.yaml` (registering `api.path_safety`, `api.pipeline_api`, and `api.sensitivity_api`), and `.coveragerc` omit commentary with `docs/MODULE_COVERAGE_MAP.md` (`0` unreached); scrubbed stale active `F-5` hold claims across governance, finance, and module-role docs while preserving `#1110` and `v15.6.1`; archived conflicting Sprint-18 discount-rate, debt-bridge, corporate-tax, Pydantic-v2, Sprint-16/18, and `#2086` draft notes and superseded ADR `#1565` in favour of `#1826` Option B; updated `docs/source_materials/nso_bess_250mw_2026/README.md` and `oem/envision/compliance_evidence/README.md` for the 27 Aug 2026 OEM supply tranche reversal with refreshed `MANIFEST.sha256`; reconciled `go_with_the_flow_rules_v3_0_clean.csv` (`MERGE-01` `TEST-02` coverage gate, `INTAKE-01`/`CLEANUP-01` `#2541` rollover citations, `R21` `DUTCHBAY_VENV`, Sprint-16 historical status), `Rules to follow.md`, `docs/DEVELOPMENT.md`, `docs/ARCHITECTURE.md`, `docs/MODULE_REFERENCE.md`, and `docs/DEPRECATIONS.md`; and derived `DFI_WORKBOOK_F5_CAVEAT` directly from `analytics.run_identity.F5_NON_RELIANCE_NOTICE` (#2966).
+
 Hardened `finance/debt/dsra_terms.py` to fail closed on duplicate or blank `assumption` keys in list-form `evidence_register.entries`, non-canonical case/whitespace key variants in `dsra` and `evidence_register.entries`, and `OverflowError` on extreme `lc_fee_pct` values (#1399).
 
 - **Lender report states the run's own operating reserve (#1399)** — when no DSRA is funded at
@@ -3797,6 +3871,22 @@ that runs the hook corrects the file to name itself.
   substituted 0.0, which would read as break-even (#782).
 
 ### Added
+- Default-off `Financing_Terms.payment_support` record and advisory exposure schema (#2295 T4, #1399): adds `finance.debt.payment_support` (`PaymentSupportInput`, `PaymentSupportExposureSummary`, `reconcile_payment_support_exposure`, `extract_payment_support_block`, and `parse_payment_support_block`), re-exported via `finance.debt_v14`, distinguishing `lender_required_borrower_funded` credit support from `offtaker_provided_seller_favour` power-purchase-agreement payment security, validating `evidence_tier` against `config/evidence_register.yaml`, locking `authenticated_lender_commitment` and `finance_eligible` strictly to `False`, and refusing `enabled: true` at `schema_guard` pre-flight while registering inputs and disclosures in `config/scenario_form/catalog.yaml`, `config/run_intake/catalog.yaml`, `analytics/lender_terms.py`, and `app/reports/bankability_pack_emit.py`. No committed scenario declares the block, so all committed KPIs remain byte-identical.
+
+- Reconcile and add `scenarios/dutchbay_wind_bess_2026.yaml` (148.9 MW wind + 50 MW / 200 MWh BESS, no solar) against strict v14 schema, AEP reconciliation, web scenario registry, tariff legal status registry, and active-HOLD lints (#2952).
+
+- Preserved the 4 `runtime-continuity-20261203` RECRUIT-01 review records (`2116-assurance.md`, `2116-domain.md`, `2117-assurance.md`, `2117-domain.md`) under `docs/reviews/runtime-continuity-20261203/` on `main` before retiring the temporary review branch (#2953).
+
+- **Owner-isolated job audit read routes & bounded rotation (`#788`)** — added
+  config-driven size rotation (`jobs_audit.max_audit_ledger_bytes` /
+  `DUTCHBAY_JOBS_AUDIT_MAX_BYTES`) to `JobAuditLedger` under exclusive `flock` with
+  `O_NOFOLLOW` symlink rejection on both `.jsonl` and `.jsonl.1`, `0o600` file modes,
+  and newest-first cross-rotation `entries(owner=..., limit=..., job_id=...)` reads;
+  exposed authenticated, owner-isolated `GET /v1/jobs/audit` (bounded by
+  `jobs_audit.default_audit_read_limit` / `max_audit_read_limit`) and
+  `GET /v1/jobs/audit/{job_id}` (non-leaking `404` across unknown and foreign jobs,
+  `503` when `DUTCHBAY_JOBS_AUDIT_LOG` is disabled) before `GET /v1/jobs/{job_id}`.
+
 - Grid connection data for every scenario (#1075): one YAML package holds the nine items a
   grid study needs, and the questionnaire asks for them one at a time. An item without data
   keeps a labelled placeholder sized to the scenario's plant. `feeder_data.run_study=true`
