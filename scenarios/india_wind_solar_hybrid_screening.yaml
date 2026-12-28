@@ -1,0 +1,226 @@
+# ═══════════════════════════════════════════════════════════════════════════════
+# India Wind + Solar PV Hybrid Screening Scenario — 150 MW (100 MW Wind + 50 MW Solar)
+# ═══════════════════════════════════════════════════════════════════════════════
+# Wave SA-1 (#3014) South Asia multi-country screening baseline binding India
+# (`project.jurisdiction: India` -> `dutchbay.jurisdiction.in` v1.0.0).
+#
+# SCREENING-ONLY NON-RELIANCE NOTICE:
+#   bankable: false | release_authorized: false | HOLD_UNION (#1110, v15.6.1) active.
+#   All resource, capex, opex, tariff, and financing values are illustrative regional
+#   screening benchmarks (SECI ISTS Wind-Solar Hybrid Tranche reference structure) and
+#   carry zero lender, tax-counsel, or investment-committee reliance.
+#
+# CURRENCY & ENGINE NUMERAIRE NOTE:
+#   The v14 cashflow engine stores the domestic functional-currency numeraire in its
+#   legacy `lkr_per_kwh` / `start_lkr_per_usd` field names. For this India (`IN`)
+#   screening scenario, those domestic-currency slots represent Indian Rupees (INR)
+#   at an illustrative spot basis of 84.50 INR/USD and a flat 25-year ISTS hybrid PPA
+#   tariff of INR 3.30/kWh (~USD 39.05/MWh at COD spot). Direct corporate tax,
+#   depreciation lives, loss carry-forward, and non-resident WHT resolve live from
+#   `conf/jurisdiction_packs/in/1.0.0.yaml` (Income-tax Act, 1961 s. 115BAA 25.168% CIT,
+#   8-year s. 72 loss carry-forward, 5% s. 194LC interest WHT, 20% s. 195 dividend WHT).
+# ═══════════════════════════════════════════════════════════════════════════════
+
+project:
+  name: "India ISTS Wind-Solar Hybrid Screening (150 MW)"
+  location: "Kutch / Western Gujarat ISTS Corridor, India (illustrative screening site)"
+  capacity_mw: 150.0
+  # Capacity-weighted blended net P50 CF: (100.0 * 0.335 + 50.0 * 0.245) / 150.0 = 0.305
+  capacity_factor: 0.305
+  curtailment_pct: 0.0
+  degradation: 0.5
+  life_years: 25
+  cod_year: 2027
+  developer: "South Asia Hybrid Screening SPV (illustrative)"
+  grid_poi: "ISTS 220/400 kV Pooling Substation (illustrative)"
+  jurisdiction: India
+
+generation:
+  technologies:
+    wind:
+      type: wind
+      capacity_mw: 100.0
+      capacity_factor: 0.335
+      degradation_pct: 0.55
+      aep_gwh: 293.46
+      capex_usd: 82000000
+      availability_pct: 97.0
+    solar:
+      type: solar
+      capacity_mw: 50.0
+      capacity_factor: 0.245
+      degradation_pct: 0.40
+      aep_gwh: 107.31
+      capex_usd: 28000000
+      availability_pct: 99.0
+
+tariff:
+  # Domestic functional-currency slot represents INR 3.30/kWh flat 25-yr SECI hybrid benchmark.
+  lkr_per_kwh: 3.30
+  tariff_type: fixed
+  ppa_term_years: 25
+
+fx:
+  enabled: true
+  mode: deterministic
+  base_currency: USD
+  quote_currency: LKR
+  rates:
+    lkr_per_usd: 84.50
+  # Domestic functional-currency slot represents 84.50 INR/USD with 2.0%/yr long-run INR drift.
+  start_lkr_per_usd: 84.50
+  annual_depr: 0.02
+  uncertainty_pct: 0.04
+
+capex:
+  cost_basis_year: 2026
+  estimate_class: 5
+  # All-in turnkey capex inclusive of applicable IGST and customs duties ($110.0M total).
+  usd_total: 110000000
+  capex_per_kw_usd: 733.33
+
+opex:
+  usd_per_year: 2100000
+  opex_per_kw_yr_usd: 14.0
+  escalation_pct: 0.025
+  breakdown:
+    om_contract_usd: 1450000
+    insurance_usd: 300000
+    land_lease_usd: 200000
+    admin_usd: 150000
+
+tax:
+  # Governed statutory parameters match conf/jurisdiction_packs/in/1.0.0.yaml (s. 115BAA):
+  corporate_tax_rate: 0.25168
+  tax_holiday_route: none
+  tax_holiday_years: 0
+  tax_holiday_start_year: 1
+  depreciation_method: straight_line
+  depreciation_years: 5
+  depreciation_start_year: 1
+  plant_capex_share: 0.85
+  plant_depreciation_years: 5
+  civil_depreciation_years: 10
+  enhanced_capital_allowance_multiple: 1.0
+  enhanced_allowance_applies: false
+  loss_carryforward_years: 8
+  wht_on_interest_to_nonresidents: 0.05
+  wht_on_interest_enabled: true
+  wht_gross_up: false
+  wht_on_dividends: 0.20
+  wht_on_dividends_enabled: true
+  capitalize_idc_in_depreciable_base: true
+  interest_deductibility: true
+
+statutory:
+  success_fee_pct: 0.0
+  env_surcharge_pct: 0.0
+  social_services_levy_pct: 0.0
+
+risk_adjustment:
+  cfads_haircut_pct: 0.05
+
+Financing_Terms:
+  construction_periods: 2
+  construction_schedule:
+    - 44.0
+    - 66.0
+  debt_drawdown_pct:
+    - 0.40
+    - 0.60
+  debt_ratio: 0.75
+  debt_sizing: dual_dscr
+  dscr_p99_downside_factor: 0.85
+  balloon_treatment: cash_sweep
+  tenor_years: 18
+  interest_only_years: 2
+  amortization_style: auto
+  interest_rate_nominal: 0.085
+  mix:
+    lkr_max: 0.60
+    dfi_max: 0.20
+    usd_commercial_min: 0.20
+  rates:
+    lkr_nominal: 0.095
+    lkr_min: 0.095
+    dfi_nominal: 0.060
+    dfi_min: 0.060
+    usd_nominal: 0.072
+    usd_commercial_min: 0.072
+  target_dscr: 1.30
+  min_dscr: 1.20
+  reserves:
+    dsra_months: 6
+  fees:
+    upfront_pct: 0.01
+  enforce_hard_covenants: false
+
+returns:
+  project_life_years: 25
+  project_discount_rate: 0.095
+  equity_discount_rate: 0.12
+
+constraints:
+  max_debt_ratio: 0.80
+  warn_debt_ratio: 0.75
+  min_dscr_covenant: 1.20
+  target_dscr: 1.30
+  warn_dscr: 1.25
+  max_balloon_pct: 0.10
+  warn_balloon_pct: 0.05
+  max_tenor_years: 20
+  warn_tenor_years: 18
+  max_interest_rate: 0.20
+  min_interest_rate: 0.0
+  lender_type: DFI
+  jurisdiction: India
+  fail_on_covenant_breach: false
+  fail_on_large_balloon: false
+
+monte_carlo:
+  enabled: true
+  n_scenarios: 2000
+  sampler: lhs
+  seed: 3014
+  parameters:
+    - name: project.capacity_factor
+      low: 0.275
+      high: 0.335
+      distribution: uniform
+    - name: tariff.lkr_per_kwh
+      low: 2.95
+      high: 3.65
+      distribution: uniform
+    - name: capex.usd_total
+      low: 99000000.0
+      high: 121000000.0
+      distribution: uniform
+    - name: opex.usd_per_year
+      low: 1800000.0
+      high: 2400000.0
+      distribution: uniform
+  var_confidence: 0.95
+  cvar_confidence: 0.95
+  percentiles: [10, 25, 50, 75, 90]
+  min_dscr_covenant: 1.20
+  min_llcr_covenant: 1.25
+
+timeline:
+  ppa_to_fc_years: 1
+  construction_years: 2
+  ops_years: 25
+  lifetime_years: 27
+
+wacc:
+  mode: build_up
+  drives_discount_rate: true
+  cost_of_equity: 0.12
+  prudential_spread_bps: 75
+  description: "Build-up WACC using India s. 115BAA 25.168% statutory tax shield."
+
+metadata:
+  version: "1.0"
+  last_updated: "2026-12-28"
+  author: "DutchBay South Asia Expansion Team"
+  review_status: "Screening-only baseline (HOLD #1110, v15.6.1 active; bankable=false)"
+  sprint: "Wave SA-1 South Asia Jurisdiction Packs (#3014)"

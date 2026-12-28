@@ -1,0 +1,232 @@
+# ═══════════════════════════════════════════════════════════════════════════════
+# Bangladesh Solar PV + BESS Screening Scenario — 50 MW AC PV + 10 MW / 40 MWh BESS
+# ═══════════════════════════════════════════════════════════════════════════════
+# Wave SA-1 (#3014) South Asia multi-country screening baseline binding Bangladesh
+# (`project.jurisdiction: Bangladesh` -> `dutchbay.jurisdiction.bd` v1.0.0).
+#
+# SCREENING-ONLY NON-RELIANCE NOTICE:
+#   bankable: false | release_authorized: false | HOLD_UNION (#1110, v15.6.1) active.
+#   All resource, capex, opex, tariff, and financing values are illustrative regional
+#   screening benchmarks and carry zero lender, tax-counsel, or Board reliance.
+#
+# CURRENCY & ENGINE NUMERAIRE NOTE:
+#   The v14 cashflow engine stores the domestic functional-currency numeraire in its
+#   legacy `lkr_per_kwh` / `start_lkr_per_usd` field names. For this Bangladesh (`BD`)
+#   screening scenario, those domestic-currency slots represent Bangladeshi Taka (BDT)
+#   at an illustrative spot basis of 120.00 BDT/USD and a 20-year BPDB utility-scale
+#   solar PPA base tariff of BDT 11.40/kWh (~USD 95.00/MWh equivalent) plus a 4-hour
+#   evening-peak BESS shift premium of BDT 3.60/kWh. Direct corporate tax parameters
+#   resolve live from `conf/jurisdiction_packs/bd/1.0.0.yaml` (Income Tax Act, 2023
+#   27.5% standard non-listed CIT after the 10-year 100% renewable tax holiday under
+#   S.R.O. No. 400-Law/Income Tax-54/2024, 6-year s. 70 loss carry-forward, and 20%
+#   s. 119 non-resident WHT).
+# ═══════════════════════════════════════════════════════════════════════════════
+
+project:
+  name: "Bangladesh Utility Solar PV + 4h BESS Screening (50 MW AC)"
+  location: "Northern Grid Corridor, Bangladesh (illustrative screening site)"
+  capacity_mw: 50.0
+  capacity_factor: 0.185
+  curtailment_pct: 0.0
+  degradation: 0.45
+  life_years: 20
+  cod_year: 2027
+  developer: "Bangladesh Solar Storage Screening SPV (illustrative)"
+  grid_poi: "PGCB 132 kV Grid Substation (illustrative)"
+  jurisdiction: Bangladesh
+
+generation:
+  technologies:
+    solar:
+      type: solar
+      capacity_mw: 50.0
+      capacity_factor: 0.185
+      degradation_pct: 0.45
+      aep_gwh: 81.03
+      capex_usd: 36500000
+      availability_pct: 99.0
+    bess_1:
+      type: bess
+      power_mw: 10.0
+      energy_mwh: 40.0
+      duration_h: 4.0
+      capex_usd: 6000000
+      availability_pct: 97.0
+      revenue:
+        model: energy_tariff
+        # Incremental evening-peak dispatch premium in BDT/kWh (domestic currency slot)
+        tariff_lkr_per_kwh: 3.60
+        cycles_per_year: 330
+        round_trip_efficiency: 0.85
+        availability_factor: 1.0
+        contract_years: 20
+        mdsc_fade_pct_annual: 0.012
+        augmentation_schedule:
+          - year: 11
+            capex_usd: 520000
+            restore_to_soh: 0.95
+
+tariff:
+  # Domestic functional-currency slot represents BDT 11.40/kWh 20-year solar PPA rate.
+  lkr_per_kwh: 11.40
+  tariff_type: fixed
+  ppa_term_years: 20
+
+fx:
+  enabled: true
+  mode: deterministic
+  base_currency: USD
+  quote_currency: LKR
+  rates:
+    lkr_per_usd: 120.00
+  # Domestic functional-currency slot represents 120.00 BDT/USD with 3.5%/yr BDT drift.
+  start_lkr_per_usd: 120.00
+  annual_depr: 0.035
+  uncertainty_pct: 0.05
+
+capex:
+  cost_basis_year: 2026
+  estimate_class: 5
+  # Turnkey PV ($36.5M) + BESS ($6.0M) + grid/civil/development ($4.5M) = $47.0M all-in.
+  usd_total: 47000000
+  capex_per_kw_usd: 940.0
+
+opex:
+  usd_per_year: 820000
+  opex_per_kw_yr_usd: 16.4
+  escalation_pct: 0.025
+
+tax:
+  # Governed statutory parameters match conf/jurisdiction_packs/bd/1.0.0.yaml;
+  # 10-year 100% renewable tax holiday declared per S.R.O. No. 400-Law/Income Tax-54/2024.
+  corporate_tax_rate: 0.275
+  tax_holiday_route: none
+  tax_holiday_years: 10
+  tax_holiday_start_year: 1
+  depreciation_method: straight_line
+  depreciation_years: 5
+  depreciation_start_year: 1
+  plant_capex_share: 0.88
+  plant_depreciation_years: 5
+  civil_depreciation_years: 20
+  enhanced_capital_allowance_multiple: 1.0
+  enhanced_allowance_applies: false
+  loss_carryforward_years: 6
+  wht_on_interest_to_nonresidents: 0.20
+  wht_on_interest_enabled: true
+  wht_gross_up: false
+  wht_on_dividends: 0.20
+  wht_on_dividends_enabled: true
+  capitalize_idc_in_depreciable_base: true
+  interest_deductibility: true
+
+statutory:
+  success_fee_pct: 0.0
+  env_surcharge_pct: 0.0
+  social_services_levy_pct: 0.0
+
+risk_adjustment:
+  cfads_haircut_pct: 0.08
+
+Financing_Terms:
+  construction_periods: 1
+  construction_schedule:
+    - 47.0
+  debt_drawdown_pct:
+    - 1.0
+  debt_ratio: 0.70
+  debt_sizing: dual_dscr
+  dscr_p99_downside_factor: 0.82
+  balloon_treatment: cash_sweep
+  tenor_years: 14
+  interest_only_years: 1
+  amortization_style: auto
+  interest_rate_nominal: 0.082
+  mix:
+    lkr_max: 0.20
+    dfi_max: 0.50
+    usd_commercial_min: 0.30
+  rates:
+    lkr_nominal: 0.125
+    lkr_min: 0.125
+    dfi_nominal: 0.062
+    dfi_min: 0.062
+    usd_nominal: 0.078
+    usd_commercial_min: 0.078
+  target_dscr: 1.35
+  min_dscr: 1.20
+  reserves:
+    dsra_months: 6
+  fees:
+    upfront_pct: 0.01
+  enforce_hard_covenants: false
+
+returns:
+  project_life_years: 20
+  project_discount_rate: 0.105
+  equity_discount_rate: 0.135
+
+constraints:
+  max_debt_ratio: 0.75
+  warn_debt_ratio: 0.70
+  min_dscr_covenant: 1.25
+  target_dscr: 1.35
+  warn_dscr: 1.30
+  max_balloon_pct: 0.10
+  warn_balloon_pct: 0.05
+  max_tenor_years: 15
+  warn_tenor_years: 14
+  max_interest_rate: 0.22
+  min_interest_rate: 0.0
+  lender_type: DFI
+  jurisdiction: Bangladesh
+  fail_on_covenant_breach: false
+  fail_on_large_balloon: false
+
+monte_carlo:
+  enabled: true
+  n_scenarios: 2000
+  sampler: lhs
+  seed: 3014
+  parameters:
+    - name: project.capacity_factor
+      low: 0.165
+      high: 0.205
+      distribution: uniform
+    - name: tariff.lkr_per_kwh
+      low: 10.20
+      high: 12.60
+      distribution: uniform
+    - name: capex.usd_total
+      low: 42000000.0
+      high: 52000000.0
+      distribution: uniform
+    - name: opex.usd_per_year
+      low: 700000.0
+      high: 940000.0
+      distribution: uniform
+  var_confidence: 0.95
+  cvar_confidence: 0.95
+  percentiles: [10, 25, 50, 75, 90]
+  min_dscr_covenant: 1.20
+  min_llcr_covenant: 1.25
+
+timeline:
+  ppa_to_fc_years: 1
+  construction_years: 1
+  ops_years: 20
+  lifetime_years: 21
+
+wacc:
+  mode: build_up
+  drives_discount_rate: true
+  cost_of_equity: 0.135
+  prudential_spread_bps: 100
+  description: "Build-up WACC using Bangladesh 27.5% statutory corporate tax rate."
+
+metadata:
+  version: "1.0"
+  last_updated: "2026-12-28"
+  author: "DutchBay South Asia Expansion Team"
+  review_status: "Screening-only baseline (HOLD #1110, v15.6.1 active; bankable=false)"
+  sprint: "Wave SA-1 South Asia Jurisdiction Packs (#3014)"

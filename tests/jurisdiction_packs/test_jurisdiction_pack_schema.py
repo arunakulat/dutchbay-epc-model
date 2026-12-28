@@ -71,8 +71,18 @@ def _scenario_documents(root: Path) -> Iterator[tuple[str, dict[str, Any]]]:
 
 
 def _disagreements(pack: JurisdictionPack, root: Path) -> set[tuple[str, str, Any]]:
+    from analytics.jurisdiction_packs.scenario_binding import (
+        load_scenario_binding_registry,
+    )
+
+    registry = load_scenario_binding_registry()
     found: set[tuple[str, str, Any]] = set()
     for name, document in _scenario_documents(root):
+        project = document.get("project")
+        if isinstance(project, dict) and isinstance(project.get("jurisdiction"), str):
+            entry = registry.entry_for(project["jurisdiction"])
+            if entry is not None and entry.jurisdiction_code != pack.jurisdiction_code:
+                continue
         for parameter in pack.parameters:
             present, value = _lookup(document, parameter.scenario_key)
             if present and not _same(value, parameter.value):

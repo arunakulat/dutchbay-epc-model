@@ -21,3 +21,24 @@ jurisdictions:
       - LKA
     pack_id: dutchbay.jurisdiction.lk
     pack_version: 1.0.0
+  - jurisdiction_code: IN
+    names:
+      - India
+      - IND
+      - Republic of India
+    pack_id: dutchbay.jurisdiction.in
+    pack_version: 1.0.0
+  - jurisdiction_code: BD
+    names:
+      - Bangladesh
+      - BGD
+      - People's Republic of Bangladesh
+    pack_id: dutchbay.jurisdiction.bd
+    pack_version: 1.0.0
+  - jurisdiction_code: NP
+    names:
+      - Nepal
+      - NPL
+      - Federal Democratic Republic of Nepal
+    pack_id: dutchbay.jurisdiction.np
+    pack_version: 1.0.0

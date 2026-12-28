@@ -1,0 +1,164 @@
+# Bangladesh reference jurisdiction pack, version 1.0.0 (#3014, Wave SA-1).
+#
+# Statutory direct-tax and supply reference parameters for renewable energy IPPs in
+# Bangladesh under Income Tax Act, 2023 (Act No. XII of 2023), S.R.O. No.
+# 400-Law/Income Tax-54/2024 renewable power tax-exemption schedule, and Customs Act
+# capital-machinery duty reference benchmarks. Schema: analytics/jurisdiction_packs/schema.py.
+#
+# Direct-tax parameters (subject: tax) are resolved live from this pack by
+# finance/cashflow_v14_tax.py (TaxConfig.from_yaml) when project.jurisdiction binds BD
+# (#1841, #3014). Companion exact-rational TaxRegime pack:
+# config/tax_regimes/bd_reference_v1.yaml.
+#
+# Screening-only reference record: bankable=false, release_authorized=false; active
+# repository HOLD_UNION (#1110, v15.6.1) remains in force. Not a legal or tax opinion.
+
+schema_id: dutchbay.jurisdiction_pack.v1
+pack_id: dutchbay.jurisdiction.bd
+kind: jurisdiction
+version: 1.0.0
+jurisdiction_code: BD
+jurisdiction_name: Bangladesh
+status: supported
+owner: DutchBay model product owner
+effective_date: 2026-12-28
+review_date: 2027-06-28
+functional_currency: BDT
+fx_basis_note: "Statutory tax accounting is denominated in Bangladeshi Taka (BDT); Bangladesh Bank crawling-peg / interbank USD/BDT reference basis with PPA indexation and FX trajectory declared in scenario fx and tariff blocks."
+bankable: false
+release_authorized: false
+
+limitations:
+  - "Screening-only statutory reference pack (status as_recorded, bankable=false, release_authorized=false); active repository HOLD_UNION (#1110, v15.6.1) remains in force with zero lender, tax-counsel, or Board reliance."
+  - "Records the 27.5% standard non-publicly-traded corporate income tax rate under Income Tax Act, 2023 and Finance Act 2025/2026 (25.0% applies only if strict banking-channel transaction conditions are met; 22.5%–20.0% for listed companies)."
+  - "Under S.R.O. No. 400-Law/Income Tax-54/2024 (issued under Income Tax Act, 2023 s. 76(1)) and the Renewable Energy Policy 2025 framework, qualifying private renewable power plants commencing commercial operation between 1 July 2025 and 30 June 2030 receive a 10-year 100% income tax exemption (years 1–10), followed by 50% exemption in years 11–13 and 25% exemption in years 14–15; the 10-year 100% holiday is project-declared in the scenario tax block and config/tax_regimes/bd_reference_v1.yaml, while years 11–15 conservative full post-holiday CIT is applied unless overridden."
+  - "Minimum tax on gross receipts under Income Tax Act, 2023 s. 163 (typically 0.6% where non-exempt) is not modeled in the standard CIT rate parameter and requires project-specific SRO exemption verification."
+  - "Foreign-lender interest WHT (20% standard under s. 119) is frequently exempted or reduced by project-specific Private Sector Power Generation Policy / NBR SRO or bilateral DTAA; any exemption must be recorded as an explicit scenario choice or pack override with provenance."
+
+prohibited_substitutions:
+  - "Never apply this pack to a project outside Bangladesh, or to a project whose jurisdiction is undeclared or ambiguous."
+  - "Never treat an as_recorded parameter in this pack as a legal opinion, NBR ruling, or lender-grade reliance artifact."
+  - "Never apply Sri Lanka indirect import-levy cascades (PAL/SSCL) to a Bangladesh project; finance/import_levies.py refuses non-LK jurisdictions."
+  - "Never assume automatic SRO 400 renewable holiday or foreign-loan interest WHT exemption without verifying COD window, BPDB/PGCB PPA terms, and NBR gazette conditions."
+
+parameters:
+  # --- Direct tax (Income Tax Act, 2023 & NBR SROs) -------------------------------
+  - parameter_id: bd.cit.non_listed_standard_rate
+    subject: tax
+    scenario_key: tax.corporate_tax_rate
+    value: 0.275
+    unit: fraction
+    conditions:
+      - "Standard corporate income tax rate of 27.5% (11/40) for non-publicly-traded companies under Finance Act 2025/2026 read with Income Tax Act, 2023 (25% conditional cashless rate not assumed by default). Qualifying renewable IPPs declare their 10-year 100% tax holiday under S.R.O. No. 400-Law/Income Tax-54/2024 in tax.tax_holiday_years."
+    effective_from: 2025-07-01
+    effective_from_basis: in_force_by
+    effective_to: 2055-07-01
+    recorded_at: 2026-12-28
+    status: as_recorded
+    sources:
+      - instrument: "Income Tax Act, 2023 (Act No. XII of 2023, Bangladesh), Finance Act 2025, and NBR S.R.O. No. 400-Law/Income Tax-54/2024"
+        clause: "Schedule of Corporate Tax Rates (non-listed company 27.5%); Section 76(1) read with S.R.O. No. 400-Law/Income Tax-54/2024 (10-year 100% renewable power tax exemption, 50% yrs 11-13, 25% yrs 14-15)"
+        repository_record: "Wave SA-1 Bangladesh statutory reference pack (#3014); config/tax_regimes/bd_reference_v1.yaml"
+
+  - parameter_id: bd.tax_loss.carryforward_years
+    subject: tax
+    scenario_key: tax.loss_carryforward_years
+    value: 6
+    unit: years
+    conditions:
+      - "Business losses carried forward for up to 6 successive assessment years; unabsorbed tax depreciation carries forward without time limit under Third Schedule."
+    effective_from: 2025-07-01
+    effective_from_basis: in_force_by
+    effective_to: 2055-07-01
+    recorded_at: 2026-12-28
+    status: as_recorded
+    sources:
+      - instrument: "Income Tax Act, 2023 (Act No. XII of 2023, Bangladesh)"
+        clause: "Section 70 (Carry-forward of business loss for 6 assessment years)"
+        repository_record: "Wave SA-1 Bangladesh statutory reference pack (#3014); config/tax_regimes/bd_reference_v1.yaml"
+
+  - parameter_id: bd.depreciation.plant_machinery_years
+    subject: tax
+    scenario_key: tax.plant_depreciation_years
+    value: 5
+    unit: years
+    conditions:
+      - "General plant and machinery normal depreciation allowance of 20% declining-balance under Third Schedule (modeled as 20% WDV in config/tax_regimes/bd_reference_v1.yaml and 5-year straight-line equivalent in v14 cashflow)."
+    effective_from: 2025-07-01
+    effective_from_basis: in_force_by
+    effective_to: 2055-07-01
+    recorded_at: 2026-12-28
+    status: as_recorded
+    sources:
+      - instrument: "Income Tax Act, 2023 (Act No. XII of 2023, Bangladesh)"
+        clause: "Section 42 and Third Schedule, Part 1 (20% general plant and machinery depreciation allowance)"
+        repository_record: "Wave SA-1 Bangladesh statutory reference pack (#3014); config/tax_regimes/bd_reference_v1.yaml"
+
+  - parameter_id: bd.depreciation.buildings_civils_years
+    subject: tax
+    scenario_key: tax.civil_depreciation_years
+    value: 20
+    unit: years
+    conditions:
+      - "General/civil buildings depreciation allowance (5% general building / 10% factory building under Third Schedule; conservative 20-year straight-line equivalent recorded for civil works)."
+    effective_from: 2025-07-01
+    effective_from_basis: in_force_by
+    effective_to: 2055-07-01
+    recorded_at: 2026-12-28
+    status: as_recorded
+    sources:
+      - instrument: "Income Tax Act, 2023 (Act No. XII of 2023, Bangladesh)"
+        clause: "Third Schedule, Part 1 (5% general building / civil structure depreciation allowance)"
+        repository_record: "Wave SA-1 Bangladesh statutory reference pack (#3014); config/tax_regimes/bd_reference_v1.yaml"
+
+  - parameter_id: bd.wht.interest_nonresident_rate
+    subject: tax
+    scenario_key: tax.wht_on_interest_to_nonresidents
+    value: 0.20
+    unit: fraction
+    conditions:
+      - "Statutory 20% non-resident withholding rate on cross-border interest payments under s. 119, before bilateral DTAA relief or specific foreign-loan SRO exemption."
+    effective_from: 2025-07-01
+    effective_from_basis: in_force_by
+    effective_to: 2055-07-01
+    recorded_at: 2026-12-28
+    status: as_recorded
+    sources:
+      - instrument: "Income Tax Act, 2023 (Act No. XII of 2023, Bangladesh)"
+        clause: "Section 119 (Deduction of tax from payment to non-residents: 20% on interest)"
+        repository_record: "Wave SA-1 Bangladesh statutory reference pack (#3014); config/tax_regimes/bd_reference_v1.yaml"
+
+  - parameter_id: bd.wht.dividend_nonresident_rate
+    subject: tax
+    scenario_key: tax.wht_on_dividends
+    value: 0.20
+    unit: fraction
+    conditions:
+      - "Statutory 20% withholding tax rate on dividends paid to non-resident companies (before DTAA reduction, typically 10%-15%)."
+    effective_from: 2025-07-01
+    effective_from_basis: in_force_by
+    effective_to: 2055-07-01
+    recorded_at: 2026-12-28
+    status: as_recorded
+    sources:
+      - instrument: "Income Tax Act, 2023 (Act No. XII of 2023, Bangladesh)"
+        clause: "Section 117 and Section 119 (20% WHT on dividends payable to non-resident companies)"
+        repository_record: "Wave SA-1 Bangladesh statutory reference pack (#3014); config/tax_regimes/bd_reference_v1.yaml"
+
+  # --- Supply & customs duty reference benchmarks ---------------------------------
+  - parameter_id: bd.customs.capital_machinery_concessional_rate
+    subject: supply
+    scenario_key: supply.customs_capital_machinery_pct
+    value: 0.01
+    unit: fraction
+    conditions:
+      - "Concessional 1% customs duty on qualifying imported renewable/power capital machinery and spares under NBR capital-machinery SRO notifications (Advance Tax / VAT exemptions subject to specific project gazette)."
+    effective_from: 2025-07-01
+    effective_from_basis: in_force_by
+    effective_to: 2055-07-01
+    recorded_at: 2026-12-28
+    status: as_recorded
+    sources:
+      - instrument: "Customs Act, 2023 & NBR Capital Machinery / Renewable Energy Duty Notifications (Bangladesh)"
+        clause: "Concessional 1% customs duty schedule for industrial and power-generation capital machinery"
+        repository_record: "Wave SA-1 Bangladesh statutory reference pack (#3014)"

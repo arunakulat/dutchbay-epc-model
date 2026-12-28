@@ -260,3 +260,8 @@ scenarios:
     not_known: "An example or test input. Its price is illustrative and rests on no instrument."
   dutchbay_sprint17_enhanced:
     not_known: "An example or test input. Its price is illustrative and rests on no instrument."
+  # Wave SA-1 South Asia regional screening baselines (#3014).
+  india_wind_solar_hybrid_screening:
+    not_known: "A Wave SA-1 India ISTS wind-solar hybrid screening baseline. Its INR/kWh tariff is an illustrative regional auction benchmark and rests on no executed PPA or tariff order on file."
+  bangladesh_solar_bess_screening:
+    not_known: "A Wave SA-1 Bangladesh utility solar + BESS screening baseline. Its BDT/kWh tariff is an illustrative regional benchmark and rests on no executed BPDB PPA or BERC determination on file."

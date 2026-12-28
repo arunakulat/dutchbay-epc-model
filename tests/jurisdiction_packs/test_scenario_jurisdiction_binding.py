@@ -66,13 +66,18 @@ def test_the_scenario_census_is_not_vacuous() -> None:
 def test_every_scenario_declares_a_bound_jurisdiction(
     label: str, document: dict[str, Any]
 ) -> None:
+    entry = scenario_jurisdiction_entry(document)
     bindings = scenario_jurisdiction_bindings(document)
     assert bindings, label
     resolution = resolve(bindings, [IN_FORCE])
     for subject in resolution.subjects:
         assert subject.disposition is SubjectDisposition.SUPPORTED, (label, subject)
-    # The engine's own guard (#1882) runs the same scenario.
-    require_sri_lanka_jurisdiction(document, label)
+    # The Sri Lanka-only levy guard (#1882) accepts LK scenarios and refuses non-LK ones.
+    if entry.jurisdiction_code == "LK":
+        require_sri_lanka_jurisdiction(document, label)
+    else:
+        with pytest.raises(ValueError, match="#1841"):
+            require_sri_lanka_jurisdiction(document, label)
 
 
 def test_the_sri_lanka_binding_covers_each_pack_subject() -> None:
@@ -125,9 +130,9 @@ def test_registry_spellings_are_all_accepted_by_the_engine_guard() -> None:
             {"project": {"jurisdiction": "Fictionland"}},
             RefusalReason.UNKNOWN_JURISDICTION,
         ),
-        ({"project": {"jurisdiction": "India"}}, RefusalReason.UNKNOWN_JURISDICTION),
+        ({"project": {"jurisdiction": "Atlantis"}}, RefusalReason.UNKNOWN_JURISDICTION),
     ),
-    ids=("no-project", "no-key", "null", "empty", "number", "fictionland", "india"),
+    ids=("no-project", "no-key", "null", "empty", "number", "fictionland", "atlantis"),
 )
 def test_a_scenario_without_a_known_jurisdiction_is_refused(
     config: dict[str, Any], reason: RefusalReason
@@ -194,4 +199,9 @@ def test_a_spelling_may_name_only_one_jurisdiction() -> None:
 
 def test_the_committed_registry_loads_and_names_lk() -> None:
     registry = load_scenario_binding_registry(SCENARIO_BINDINGS_PATH)
-    assert [e.jurisdiction_code for e in registry.jurisdictions] == ["LK"]
+    assert [e.jurisdiction_code for e in registry.jurisdictions] == [
+        "LK",
+        "IN",
+        "BD",
+        "NP",
+    ]
