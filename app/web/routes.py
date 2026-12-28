@@ -54,6 +54,7 @@ from pydantic import ValidationError
 
 from analytics.aep_provenance import AepProvenanceError
 from analytics.aep_reconciliation import AepReconciliationError
+from analytics.run_identity import HOLD_UNION
 from analytics.schema_guard import ConfigValidationError
 from app.api.auth import (
     AuthError,
@@ -61,9 +62,15 @@ from app.api.auth import (
     rate_limited_login_for_access_token,
 )
 from app.models.inputs import (
+    CaseRequestInputs,
+    ProjectInputs,
     WindFarmInputs,
+    default_variant_for,
+    infer_technology_for_variant,
     scenario_form_values,
     scenario_labels,
+    south_asia_countries,
+    technology_catalog,
     variant_scenario_paths,
 )
 from app.web.auth_cookie import (
@@ -204,31 +211,33 @@ async def _parse_form(request: Request) -> Dict[str, str]:
 #: turbine layout + p_level; the sync wizard re-derives nothing, so it still requires both.
 _SYNC_REQUIRED_FIELDS = ("capacity_mw", "capacity_factor")
 
+_MULTI_TECH_FORM_FIELDS = frozenset(
+    {
+        "technology",
+        "jurisdiction",
+        "solar_capacity_mw",
+        "solar_capacity_factor",
+        "solar_dc_ac_ratio",
+        "bess_power_mw",
+        "bess_energy_mwh",
+        "hydro_gross_head_m",
+        "hydro_design_flow_m3s",
+        "hydro_efficiency",
+        "corporate_tax_rate",
+    }
+)
 
-def _inputs_from_form(form: Dict[str, str]) -> WindFarmInputs:
-    """Validate a parsed form mapping into a :class:`WindFarmInputs`.
 
-    Pydantic coerces the string form values to the model's typed fields (e.g. ``"150"`` →
-    ``150.0``) and enforces every physical constraint; a malformed submission raises
-    :class:`pydantic.ValidationError`, which the caller turns into the error fragment.
+def _inputs_from_form(form: Dict[str, str]) -> CaseRequestInputs:
+    """Validate a parsed form mapping into :class:`ProjectInputs` or :class:`WindFarmInputs`.
 
-    ``capacity_mw`` / ``capacity_factor`` are Optional on the model so the async wind path
-    (#1023) can OMIT them (they are derived from ``num_turbines × turbine nameplate`` and the
-    selected ``p_level`` and then overwritten by the screening seam, #997). The SYNC wizard
-    derives nothing, so both stay **required here** — an omission is rejected with the exact
-    same ``pydantic.ValidationError`` (``type='missing'``) shape the route already normalises
-    into per-field error rows. This keeps the sync contract unweakened by the async change.
-
-    Args:
-        form: The ``{field: value}`` mapping from :func:`_parse_form`.
-
-    Returns:
-        The validated wizard inputs.
-
-    Raises:
-        ValidationError: If any field is missing, mistyped, or out of range — including a
-            sync-required capacity / capacity factor omitted from the form.
+    Multi-technology or South Asia jurisdiction submissions route to :class:`ProjectInputs`;
+    legacy wind-only form submissions preserve exact :class:`WindFarmInputs` and
+    ``_SYNC_REQUIRED_FIELDS`` semantics.
     """
+    if any(key in form for key in _MULTI_TECH_FORM_FIELDS):
+        return ProjectInputs.model_validate(form)
+
     inputs = WindFarmInputs.model_validate(form)
     # A battery scenario has no capacity factor to ask for.
     held = scenario_form_values(inputs.scenario_variant)
@@ -308,7 +317,7 @@ def _normalise_validation_error(exc: ValidationError) -> list[Dict[str, str]]:
 
 async def _inputs_or_error(
     request: Request,
-) -> tuple[Optional[WindFarmInputs], Optional[HTMLResponse]]:
+) -> tuple[Optional[CaseRequestInputs], Optional[HTMLResponse]]:
     """Parse + validate the request form, returning either the inputs or an error fragment.
 
     Centralises the "parse the form, and on bad input hand back the ``_error`` fragment
@@ -423,36 +432,55 @@ def logout() -> Response:
 # --------------------------------------------------------------------------- #
 @router.get("/wizard", response_class=HTMLResponse, include_in_schema=False)
 def wizard_page(
-    scenario_variant: str = "", subject: str = Depends(require_web_user)
+    scenario_variant: str = "",
+    technology: str = "",
+    jurisdiction: str = "",
+    subject: str = Depends(require_web_user),
 ) -> HTMLResponse:
-    """Render the multi-step wizard, filled with the chosen scenario's own figures.
-
-    Without a ``scenario_variant`` the page only asks for one: no project's figures stand in
-    for another's (#2698).
-
-    Gated by the session cookie via ``Depends(require_web_user)`` — an unauthenticated
-    visitor is redirected to ``/login`` before the handler runs. The page carries an empty
-    ``#results`` container that the "Run" button's ``hx-post="/wizard/run"`` fills in place.
-
-    Args:
-        scenario_variant: The scenario to fill the form with, from the page's own list.
-        subject: The authenticated subject, injected by :func:`require_web_user`.
-
-    Returns:
-        The wizard page as an :class:`HTMLResponse`; ``404`` for an unknown scenario.
-    """
+    """Render the multi-step wizard, filled with the chosen scenario or preset figures."""
+    countries = south_asia_countries()
+    technologies = technology_catalog()
     if scenario_variant and scenario_variant not in variant_scenario_paths():
         return _message_error_fragment(
             f"Unknown scenario: {scenario_variant}",
             status_code=status.HTTP_404_NOT_FOUND,
         )
+    if technology and technology not in technologies:
+        return _message_error_fragment(
+            f"Unknown technology: {technology}",
+            status_code=status.HTTP_404_NOT_FOUND,
+        )
+    if jurisdiction and jurisdiction not in countries:
+        return _message_error_fragment(
+            f"Unknown jurisdiction: {jurisdiction}",
+            status_code=status.HTTP_404_NOT_FOUND,
+        )
+
+    selected_country = jurisdiction or "LK"
+    if not scenario_variant and (technology or jurisdiction):
+        selected_technology = technology or "wind"
+        resolved_variant = default_variant_for(selected_technology, selected_country)
+    else:
+        resolved_variant = scenario_variant
+        selected_technology = technology or (
+            infer_technology_for_variant(resolved_variant)
+            if resolved_variant
+            else "wind"
+        )
+
     return HTMLResponse(
         content=_render(
             "wizard.html.j2",
             lender_metadata=load_wizard_lender_metadata(),
             scenarios=scenario_labels(),
-            variant=scenario_variant,
-            values=scenario_form_values(scenario_variant) if scenario_variant else {},
+            countries=countries,
+            technologies=technologies,
+            selected_country=selected_country,
+            selected_technology=selected_technology,
+            country_info=countries[selected_country],
+            hold_union=HOLD_UNION,
+            variant=resolved_variant,
+            values=scenario_form_values(resolved_variant) if resolved_variant else {},
         )
     )
 
@@ -529,6 +557,9 @@ async def wizard_run(
     # ``inputs`` model for the hidden download fields (its ``hidden_inputs`` macro reads the
     # attributes and their ``is not none`` state directly). Bar widths are computed inside
     # the template, so nothing else is passed.
+    screening_context = (
+        inputs.screening_context() if isinstance(inputs, ProjectInputs) else None
+    )
     return HTMLResponse(
         content=_render(
             "_results.html.j2",
@@ -536,6 +567,8 @@ async def wizard_run(
             inputs=inputs,
             evidence_tiers=evidence_tiers,
             lender_metadata=lender_metadata,
+            hold_union=HOLD_UNION,
+            screening_context=screening_context,
         )
     )
 
@@ -656,7 +689,7 @@ _W = TypeVar("_W")
 
 
 async def _run_wizard_compute(
-    func: Callable[[WindFarmInputs], _W], inputs: WindFarmInputs
+    func: Callable[[CaseRequestInputs], _W], inputs: CaseRequestInputs
 ) -> _W:
     """Execute a wizard compute action under :func:`app.api.main._run_with_timeout`."""
     runners = _case_runners()
@@ -664,7 +697,7 @@ async def _run_wizard_compute(
 
 
 async def _run_wizard_report_or_error(
-    func: Callable[[WindFarmInputs], Response], inputs: WindFarmInputs
+    func: Callable[[CaseRequestInputs], Response], inputs: CaseRequestInputs
 ) -> Response:
     """Run a wizard artifact generator with bounded concurrency/timeout and friendly 400/422 UX."""
     try:
