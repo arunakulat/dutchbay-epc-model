@@ -117,16 +117,20 @@ def evaluate_with_overrides(
     #    top-level key and silently dropped it — the phantom-solver footgun where a
     #    solver sweeping "capex.usd_total" through this gateway no-ops while the
     #    optimizer's gateway honours it. Nested-dict overrides pass through unchanged.
+    from analytics.hydro_wiring import with_hydro_cf_override_precedence
     from finance.native_cost_inputs import with_native_capex_fx_override_provenance
 
     expanded = expand_dotted_overrides(overrides) if overrides else {}
     refuse_uncoupled_capacity_factor(raw_cfg, expanded)
     merged_cfg = (
-        with_tax_pack_override_provenance(
-            with_native_capex_fx_override_provenance(
-                raw_cfg,
-                with_usd_opex_fx_reference(
-                    raw_cfg, _deep_merge_dicts(raw_cfg, expanded), expanded
+        with_hydro_cf_override_precedence(
+            with_tax_pack_override_provenance(
+                with_native_capex_fx_override_provenance(
+                    raw_cfg,
+                    with_usd_opex_fx_reference(
+                        raw_cfg, _deep_merge_dicts(raw_cfg, expanded), expanded
+                    ),
+                    expanded,
                 ),
                 expanded,
             ),

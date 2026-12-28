@@ -53,6 +53,7 @@ not_offered:
   scenarios/example_fx_structured_blocks.yaml: "documentation of the fx blocks, not a scenario"
   scenarios/good_unit_test.yaml: "test example: it names no project"
   scenarios/kolonnawa_epc_100mw.yaml: "construction contract only: it has no operating project for this form"
+  scenarios/nepal_mini_hydro_screening.yaml: "mini-hydro screening baseline (#3015): run-of-river hydro scenario outside the wind/solar/BESS web wizard"
   scenarios/sensitivity_parameters_examples.yaml: "documentation of the sensitivity settings, not a scenario"
   scenarios/test_base_scenario.yaml: "test example: it names no project"
   scenarios/india_wind_solar_hybrid_screening.yaml: "Wave SA-1 India (INR) screening baseline (#3014): web wizard form fields remain LKR-labelled pending multi-currency UI wiring"

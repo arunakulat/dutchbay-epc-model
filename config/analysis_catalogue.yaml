@@ -351,24 +351,6 @@ entries:
     optional_dependencies: []
     output_contract: Independent entity accounting schedules JSON
     private_output_required: true
-  - id: hydro_resource_contracts
-    module: hydro_resource.contracts
-    entrypoint: scripts.run_hydro_assessment_hydra
-    family: resource_producer
-    applicable_technologies: [hydro]
-    required_inputs: [hydro_site_config]
-    optional_dependencies: []
-    output_contract: Typed mini-hydro contracts and frozen-export schema
-    private_output_required: false
-  - id: hydro_resource_producer
-    module: hydro_resource.hydro_producer
-    entrypoint: scripts.run_hydro_assessment_hydra
-    family: resource_producer
-    applicable_technologies: [hydro]
-    required_inputs: [hydro_site_config, flow_duration_series]
-    optional_dependencies: []
-    output_contract: Mini-hydro energy & cashflow export JSON
-    private_output_required: false
   - id: solar_resource_site_inputs
     module: solar_resource.site_inputs
     entrypoint: scripts.run_capex_solar_resource_v14

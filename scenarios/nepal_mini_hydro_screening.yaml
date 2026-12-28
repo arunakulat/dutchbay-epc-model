@@ -1,0 +1,221 @@
+# Nepal 10 MW Run-of-River Mini-Hydro Screening Baseline (#3015).
+#
+# SYNTHETIC SCREENING / NON-RELIANT SCENARIO:
+# - Uses deterministic synthetic Gandaki-basin monthly inflow hydrology
+#   (`data_mode: synthetic_screening`, non-bankable, HOLD_UNION active: #1110, v15.6.1).
+# - Binds live to Nepal jurisdiction pack `NP 1.0.0` (`conf/jurisdiction_packs/np/1.0.0.yaml`)
+#   via `project.jurisdiction: Nepal`, and carries `ppa.primary_currency: LKR` for the
+#   LKR-primary v14 engine.
+project:
+  name: Nepal Mini-Hydro 10 MW Screening
+  location: Gandaki Basin, Nepal (synthetic screening baseline)
+  capacity_mw: 10.0
+  capacity_factor: 0.6472938473341038
+  degradation: 0.25  # percent; 0.25%/yr civil/turbine aging
+  life_years: 20
+  cod_year: 2028
+  developer: not known (screening baseline)
+  grid_poi: Nepal NEA 132kV Grid Substation (screening)
+  boi_approved: false
+  boi_agreement_date: not known
+  jurisdiction: Nepal
+
+generation_tech: hydro
+
+hydro:
+  scheme_type: run_of_river
+  series_mode: monthly_flow_m3s
+  gross_head_m: 120.0
+  penstock_head_loss_pct: 4.0
+  design_flow_m3s: 10.5
+  min_turbine_flow_m3s: 1.5
+  ecological_residual_flow_m3s: 1.0
+  rated_capacity_mw: 10.0
+  turbine_efficiency_pct: 91.0
+  generator_efficiency_pct: 97.0
+  transformer_availability_pct: 98.5
+  monthly_inflow_m3s: [4.2, 3.8, 4.0, 5.2, 8.0, 14.5, 21.0, 22.5, 17.5, 10.5, 6.2, 4.8]
+  p75_multiplier: 0.90
+  p90_multiplier: 0.82
+  source_locator: synthetic://nepal-gandaki-screening-gauge-v1
+  hydrology_sha256: becde8cc7f89db004217e4509d1deea6b84d9080741d8720ea18b00edcd8daec
+  data_mode: synthetic_screening
+  exceedance_level: P50
+  tech_key: hydro
+  adapter_mode: overwrite
+  allow_authenticated_gauge: false
+
+generation:
+  technologies:
+    hydro:
+      type: hydro
+      capacity_mw: 10.0
+      capacity_factor: 0.6472938473341038
+      aep_gwh: 56.702941026467485
+      allow_unvalidated_flat_cf: true
+      capex_usd: 18000000
+      opex_usd: 450000
+
+ppa:
+  primary_currency: LKR
+  ppa_term_years: 20
+  tariff_type: fixed
+  indexation_start_year: 2
+  cpi_annual_pct: 2.0
+  offtaker: Screening off-taker (LKR-primary parity placeholder)
+  offtaker_credit_rating: B+ (screening placeholder)
+  payment_terms_days: 30
+  revenue_guarantee:
+    enabled: false
+    guarantee_pct: 0.75
+    penalty_rate_same_currency: 5.0
+
+tariff:
+  lkr_per_kwh: 34.0
+  tariff_type: fixed
+  ppa_term_years: 20
+
+fx:
+  enabled: true
+  mode: deterministic
+  base_currency: USD
+  quote_currency: LKR
+  rates:
+    lkr_per_usd: 333.79
+    lkr_per_eur: 330.0
+    lkr_per_cny: 41.7
+    usd_per_eur: 1.1
+  source:
+    mode: fixed
+    provider: open_er_api
+    endpoint: https://open.er-api.com/v6/latest/USD
+    reference_url: https://www.cbsl.gov.lk/en/rates-and-indicators/exchange-rates/daily-indicative-usd-spot-exchange-rates
+    pinned_rate: 333.79
+    pinned_as_of: '2026-06-20T00:02:31Z'
+    drift_tolerance_pct: 5.0
+  start_lkr_per_usd: 333.79
+  annual_depr: 0.0589
+  uncertainty_pct: 0.05
+
+capex:
+  cost_basis_year: 2026
+  estimate_class: 4
+  usd_total: 18000000
+  capex_per_kw_usd: 1800.0
+
+opex:
+  usd_per_year: 450000
+  opex_per_kw_yr_usd: 45.0
+  breakdown:
+    om_contract_usd: 270000
+    insurance_usd: 90000
+    land_lease_usd: 45000
+    admin_usd: 45000
+
+tax:
+  # Governed statutory parameters resolve live from conf/jurisdiction_packs/np/1.0.0.yaml;
+  # 10-year 100% renewable/hydropower holiday declared per Income Tax Act, 2058 s. 11(3)(dha).
+  corporate_tax_rate: 0.20
+  tax_holiday_route: none
+  tax_holiday_years: 10
+  tax_holiday_start_year: 1
+  depreciation_method: straight_line
+  depreciation_years: 5
+  depreciation_start_year: 1
+  plant_capex_share: 0.8
+  plant_depreciation_years: 5
+  civil_depreciation_years: 20
+  enhanced_capital_allowance_multiple: 1.0
+  enhanced_allowance_applies: false
+  loss_carryforward_years: 12
+  wht_on_interest_to_nonresidents: 0.15
+  wht_on_interest_enabled: true
+  wht_gross_up: false
+  wht_on_dividends: 0.05
+  wht_on_dividends_enabled: true
+  capitalize_idc_in_depreciable_base: true
+  interest_deductibility: true
+
+statutory:
+  success_fee_pct: 0.0
+  env_surcharge_pct: 0.0
+
+risk_adjustment:
+  cfads_haircut_pct: 0.1
+
+Financing_Terms:
+  debt_ratio: 0.7
+  debt_sizing: dual_dscr
+  dscr_p99_downside_factor: 0.8
+  balloon_treatment: cash_sweep
+  tenor_years: 15
+  interest_only_years: 2
+  debt_drawdown_pct: [0.5, 0.5]
+  construction_schedule: [40.0, 60.0]
+  amortization_style: auto
+  interest_rate_nominal: 0.08
+  mix:
+    lkr_max: 0.45
+    dfi_max: 0.1
+    usd_commercial_min: 0.45
+  rates:
+    lkr_nominal: 0.1339
+    lkr_min: 0.1339
+    dfi_nominal: 0.065
+    dfi_min: 0.065
+    usd_nominal: 0.075
+    usd_commercial_min: 0.075
+  target_dscr: 1.3
+  min_dscr: 1.2
+  min_dscr_covenant: 1.2
+  reserves:
+    dsra_months: 6
+  use_revenue_guarantee: false
+  guarantee_revenue_pct: 0.0075
+  fees:
+    upfront_pct: 0.01
+  enforce_hard_covenants: false
+
+returns:
+  project_life_years: 20
+  project_discount_rate: 0.1
+  equity_discount_rate: 0.12
+
+constraints:
+  max_debt_ratio: 0.8
+  warn_debt_ratio: 0.75
+  min_dscr_covenant: 1.3
+  target_dscr: 1.35
+  warn_dscr: 1.25
+  max_balloon_pct: 0.1
+  warn_balloon_pct: 0.05
+  max_tenor_years: 20
+  warn_tenor_years: 18
+  max_interest_rate: 0.25
+  min_interest_rate: 0.0
+  lender_type: DFI
+  jurisdiction: Nepal
+  fail_on_covenant_breach: false
+  fail_on_large_balloon: false
+
+timeline:
+  ppa_to_fc_years: 1
+  construction_years: 2
+  ops_years: 20
+  lifetime_years: 22
+
+wacc:
+  mode: build_up
+  drives_discount_rate: true
+  cost_of_equity: 0.12
+  prudential_spread_bps: 100
+  description: Build-up WACC drives the discount rate.
+
+metadata:
+  version: '1.0'
+  last_updated: '2026-12-28'
+  author: DutchBay V16 Engineering
+  review_status: Synthetic Screening - Non-Reliant (HOLD_UNION #1110, v15.6.1 active)
+  assumptions_source: Synthetic Gandaki-basin mini-hydro screening inputs (#3015) bound to Nepal (NP 1.0.0) jurisdiction pack (#3014).
+
+name: Nepal Mini-Hydro 10 MW (Synthetic Screening)
