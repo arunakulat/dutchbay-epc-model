@@ -161,7 +161,8 @@
     <p class="note">
       <strong>{{ screening_context.country_label }}</strong> ·
       {{ screening_context.technology_label }} ·
-      <span>{{ screening_context.pack_status }}</span> —
+      <span>{{ screening_context.status_badge }}</span>
+      ({{ screening_context.pack_status }}{% if screening_context.pack_bound %}, {{ screening_context.pack_id }} v{{ screening_context.pack_version }}, {{ screening_context.functional_currency }}{% else %}, proxy_tax_regime_active={{ screening_context.proxy_tax_regime_active }}{% endif %}) —
       {{ screening_context.disclosure }}
     </p>
     {% endif %}
