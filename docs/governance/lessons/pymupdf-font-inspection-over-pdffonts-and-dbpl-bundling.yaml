@@ -1,0 +1,24 @@
+title: Inspect DBPL PDF fonts with PyMuPDF instead of poppler pdffonts
+theme: ci-and-dependencies
+status: active
+recorded: '2026-12-29'
+applies_when: Testing embedded DBPL PDF fonts or typography regressions in CI and cross-platform environments
+failure: Tests shelling out to poppler pdffonts fail on Linux CI runners where poppler-utils is absent, while missing CSS font-family rules for monospace code or Unicode U+2010 hyphens silently fall back to Andale-Mono or Courier.
+practice: Inspect embedded PDF /BaseFont names via PyMuPDF (fitz.open and page.get_fonts(full=True)) so checks run portably without poppler, and bundle/declare DBPL fonts (Source Code Pro for monospace) in dbpl.css while asserting zero Andale-Mono or Courier leakage.
+rules:
+- DBPL-01
+- DBPL-02
+- TEST-01
+- VERIFY-01
+coverage: covered
+check:
+  kind: automated
+  path: tests/app/test_pipeline_audit_p2_reports_gis_3033.py
+sources:
+- owner
+- gemini
+evidence:
+- '#3033'
+- '#3036'
+- app/reports/dbpl/templates/dbpl.css
+- tests/app/test_pipeline_audit_p2_reports_gis_3033.py

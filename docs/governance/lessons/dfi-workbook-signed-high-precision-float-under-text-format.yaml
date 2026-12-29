@@ -1,0 +1,25 @@
+title: Store signed high-precision floats under Excel @ text format in DFI workbooks
+theme: finance-and-energy
+status: active
+recorded: '2026-12-29'
+applies_when: Projecting scenario or model scalars with more than 15 significant digits (such as negative fx.annual_depr) into DFI or Excel workbooks
+failure: Excel and Calc silently round floats exceeding 15 significant digits, while naive stringification of negative values triggers WorkbookInputItem formula-injection prefix rejection if left under General formatting.
+practice: Emit signed floats that cannot round-trip through 15 significant digits as exact repr(value) text with explicit number_format='@' so WorkbookInputItem allows exact negative high-precision decimal text without formula execution or IEEE truncation.
+rules:
+- VAL-01
+- FIN-01
+- MRM-01
+- TEST-01
+coverage: covered
+check:
+  kind: automated
+  path: tests/analytics/test_pipeline_audit_p1_fixes_3032.py
+sources:
+- owner
+- gemini
+evidence:
+- '#3032'
+- '#3037'
+- analytics/dfi_workbook/foundation.py
+- scripts/dfi_native_adapter.py
+- tests/analytics/test_pipeline_audit_p1_fixes_3032.py

@@ -1,0 +1,24 @@
+title: Adapt downstream report bridges instead of mutating pinned serializer contracts
+theme: config-and-data
+status: active
+recorded: '2026-12-29'
+applies_when: Wiring standalone sidecars or emitter exports (such as ResourceTrend or GIS plates) into unified report binders
+failure: Adding extra keys to pinned serializer outputs such as the two-key serialize_resource_trend contract breaks strict downstream equality and schema tests across executive_workbook and wind/solar export suites.
+practice: Preserve existing pinned serializer shapes verbatim and adapt downstream report builders (such as _build_resource_trend in app/reports/report_model.py) to accept both legacy frozen dicts and richer live mappings.
+rules:
+- VAL-01
+- R14
+- TEST-01
+- R10
+coverage: covered
+check:
+  kind: automated
+  path: tests/app/test_pipeline_audit_p4b_single_binder_3039.py
+sources:
+- owner
+- gemini
+evidence:
+- '#3039'
+- '#3043'
+- app/reports/report_model.py
+- tests/app/test_pipeline_audit_p4b_single_binder_3039.py
