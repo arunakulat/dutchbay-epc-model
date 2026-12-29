@@ -429,6 +429,22 @@ ALLOWED_TEXT: Dict[Tuple[str, str, str], str] = {
         "every_scenario overlays live in conf/what_if/ (#2772)"
     ),
     (
+        "scenarios/what_if/dutchbay_wind_bess_2026_developer_funded_connection.yaml",
+        "other-scenario",
+        "scenarios/dutchbay_wind_bess_2026.yaml",
+    ): (
+        "#1403 scenario-bound what-if overlay in scenarios/what_if/; general "
+        "every_scenario overlays live in conf/what_if/ (#2772, #3040)"
+    ),
+    (
+        "scenarios/what_if/dutchbay_wind_bess_2026_tariff_reference.yaml",
+        "other-scenario",
+        "scenarios/dutchbay_wind_bess_2026.yaml",
+    ): (
+        "#1403 scenario-bound what-if overlay in scenarios/what_if/; general "
+        "every_scenario overlays live in conf/what_if/ (#2772, #3040)"
+    ),
+    (
         "conf/tariff_legal_status.yaml",
         "project-figure",
         "capacity factor=0.164771",

@@ -1,0 +1,41 @@
+# ─────────────────────────────────────────────────────────────────────────────
+# What-if case: published tariff reference for Wind + BESS (#3040; NON-CANONICAL)
+#
+# Replaces tariff.lkr_per_kwh with the PUCSL published 2026 wind reference of
+# LKR 25.73/kWh. REFERENCE, NOT AN ENTITLEMENT: Electricity Act No. 36 of 2024
+# small-IPP FiT eligibility carries a 10 MW ceiling unless superseded by Cabinet
+# or competitive-tender approval, and no tariff agreement at 25.73 exists.
+# ─────────────────────────────────────────────────────────────────────────────
+what_if_case:
+  id: dutchbay_wind_bess_2026_tariff_reference
+  kind: tariff_reference
+  label: "Published 2026 wind tariff reference (Wind + BESS): a reference, not an entitlement"
+  canonical: false
+  base_scenario: scenarios/dutchbay_wind_bess_2026.yaml
+  parameters:
+    tariff_per_kwh:
+      value: 25.73
+      provenance: >-
+        PUCSL Decision on Non-Conventional Renewable Energy Feed-in Tariffs
+        (25 Aug 2026), Annex 2 s.1 Wind reference tariff LKR 25.73/kWh, paired
+        with the Electricity Act No. 36 of 2024 10 MW ceiling caveat (#1403 / #3040).
+    currency:
+      value: LKR
+      provenance: "The base scenario's tariff currency (tariff.lkr_per_kwh)."
+  source: >-
+    PUCSL Aug-25-2026 Decision Annex 2 s.1 (LKR 25.73/kWh Wind reference vs
+    20.30 LKR/kWh base assumption, +26.7%). Subject to Electricity Act No. 36
+    of 2024 10 MW statutory ceiling caveat for this 148.9 MW utility-scale plant.
+  limitations:
+    - "A reference, not an entitlement: no tariff agreement at LKR 25.73/kWh exists."
+    - "Electricity Act No. 36 of 2024 applies a 10 MW ceiling to standard small-IPP FiTs; utility-scale eligibility requires a separate tender/Cabinet instrument."
+    - "Only tariff.lkr_per_kwh changes (applied flat for 20 years); the BESS capacity charge stays fixed at LKR 1,752,500/MW/month."
+    - "Debt is re-sized to the base scenario's 1.30x DSCR target on the higher revenue."
+  report_kpis:
+    - project_irr
+    - project_npv
+    - equity_irr
+    - equity_npv
+    - max_debt_usd
+    - min_dscr
+    - total_cfads_usd

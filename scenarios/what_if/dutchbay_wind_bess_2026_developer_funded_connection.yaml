@@ -1,0 +1,46 @@
+# ─────────────────────────────────────────────────────────────────────────────
+# What-if case: developer-funded grid connection for Wind + BESS (#3040; NON-CANONICAL)
+#
+# Stress-tests developer funding of step-up substation or 220 kV Norochcholai-
+# Wariyapola transmission works alongside the committed $0 baseline:
+#   - $0 baseline (CEB funds the 220 kV evacuation line per owner 17 Dec 2026);
+#   - $5,492,000 Nov-2024 FSR Table 14.7.2-2 step-up substation delta;
+#   - $72,081,249 Cabinet-approved LKR 24.06bn Norochcholai-Wariyapola 220 kV
+#     backbone translated at 333.79 LKR/USD spot FX.
+# ─────────────────────────────────────────────────────────────────────────────
+what_if_case:
+  id: dutchbay_wind_bess_2026_developer_funded_connection
+  kind: developer_funded_connection
+  label: "Developer-funded connection assets (Wind + BESS): illustrative, non-canonical what-if"
+  canonical: false
+  base_scenario: scenarios/dutchbay_wind_bess_2026.yaml
+  parameters:
+    connection_capex_usd:
+      presets: [0, 5492000, 72081249]
+      provenance: >-
+        Committed scenario baseline ($0, CEB-funded 220 kV line); Nov-2024 FSR
+        Table 14.7.2-2 step-up substation delta ($5,492,000); and Cabinet-approved
+        Norochcholai-Wariyapola 220 kV backbone (LKR 24.06bn @ 333.79 LKR/USD =
+        $72,081,249 stress case, #1403 / #3040).
+    reimbursement_usd_per_year:
+      value: 0
+      provenance: >-
+        #1403: reimbursement stays at zero unless evidenced by a written CEB
+        reimbursement/annuity instrument. None has been located.
+  source: >-
+    #1403 / #3040 basis: no written CEB reimbursement or connection funding
+    instrument exists; tests $0 baseline, FSR Table 14.7.2-2 ($5.492M), and
+    Cabinet-approved LKR 24.06bn Wariyapola 220 kV backbone ($72.08M) at 333.79 FX.
+  limitations:
+    - "Illustrative stress presets, not contracted or quoted connection obligations."
+    - "Each preset amount is added to capex.usd_total, so it is debt-sized, depreciated, and taxed over the base construction schedule."
+    - "No separate timing or dedicated tax/import-levy treatment for grid-transfer assets is modelled."
+    - "Reimbursement must remain zero: the engine has no reimbursement or annuity channel."
+  report_kpis:
+    - project_irr
+    - project_npv
+    - equity_irr
+    - equity_npv
+    - total_idc_usd
+    - max_debt_usd
+    - min_dscr

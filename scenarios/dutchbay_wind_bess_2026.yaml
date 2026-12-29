@@ -99,6 +99,10 @@ generation:
         contract_years: 15
         availability_factor: 1.0   # 1.0 = meets the >=97% monthly availability guarantee
         dispatchable_ratio: 1.0    # ADSC/MDSC (<=1); 1.0 = BESS sized to hold MDSC
+        # Screening LTSA OPEX benchmark (1.80 USD/DC-kWh-yr x 1.10 DC/nominal x 200,000 kWh
+        # per scenarios/dutchbay_consolidated_130mw_2032.yaml & conf/wind_solar_bess_pricing_2026.yaml).
+        # Read ONLY by finance/bess_lcos.py; 0 impact on project/equity KPIs.
+        opex_usd_per_year: 396000
 
 
 turbine:
@@ -310,6 +314,14 @@ resource:
     output_dir: "outputs/era5_cache"
     weibull_fit:
       drift_tolerance_pct: 5.0  # warn/flag if |A_fit-A_declared| or |k_fit-k_declared| exceeds this
+
+  # Directional wind rose (display/screening provenance ONLY; 0 impact on billed AEP).
+  # Source: docs/research/envision14_wariyapola_2026_11_24/results/windrose_16sector_screening.csv & conf/met_mast_617725_transfer.yaml
+  # (Met Mast 617725 HOLD: 232-day coastal record transferred 26.7 km via MERRA-2; NOT lender-grade.
+  # Billed P50/P90 AEP remains anchored on ERA5 Weibull + 7.32% PyWake Bastankhah wake basis).
+  wind_rose:
+    sector_deg: [0.0, 22.5, 45.0, 67.5, 90.0, 112.5, 135.0, 157.5, 180.0, 202.5, 225.0, 247.5, 270.0, 292.5, 315.0, 337.5]
+    frequency: [0.037853, 0.078576, 0.111771, 0.077442, 0.044877, 0.020887, 0.013581, 0.012246, 0.029431, 0.124428, 0.265876, 0.127166, 0.012773, 0.008280, 0.010385, 0.024429]
 
 # ═════════════════════════════════════════════════════════════════════════════
 # MULTI-CURRENCY PPA STRUCTURE (NEW: Sprint 17)
@@ -1054,3 +1066,316 @@ wacc:
                          # sensitivity only deepens the shortfall.
   prudential_spread_bps: 100
   description: "Build-up WACC drives the discount rate (replaces a decorative fixed 12%)."
+
+# ═════════════════════════════════════════════════════════════════════════════
+# STANDALONE BESS ECONOMICS, EPC MARGIN & CHRONOLOGICAL DISPATCH (COST/STORAGE)
+# ═════════════════════════════════════════════════════════════════════════════
+# Additive Cost-and-Storage diagnostic blocks (#3040). Zero impact on project KPIs.
+bess_economics:
+  enabled: true
+  capex:
+    equipment_usd: 28148000       # 200,000 kWh x USD 140.74/kWh landed NSO 250 MW blend mode
+    customs_duty_pct: 0.0         # import levies/BoP already embedded in the USD 140.74/kWh blend
+  discharge_cycles_per_year: 365
+  opex_lkr_per_year: 132180840    # 396,000 USD/yr LTSA benchmark x 333.79 LKR/USD spot FX
+  sources:
+    - "conf/wind_solar_bess_pricing_2026.yaml (bess.all_in_usd_per_kwh.mode = USD 140.74/kWh landed)"
+    - "BESS LTSA screening benchmark (USD 1.80/DC-kWh-yr x 1.10 DC/nominal = USD 396,000/yr at 200 MWh)"
+    - "CBSL / open_er_api 2026-Q2 pinned FX spot (333.79 LKR/USD)"
+  notes: >-
+    Standalone pre-tax capacity-charge BESS diagnostic matching the 50 MW / 200 MWh co-located unit
+    ($28.148M landed blend capex; duties embedded in blend). Separate from project cashflow; 0 impact
+    on project/equity KPIs.
+
+# Illustrative 8% EPC wrap benchmark over direct build cost (no awarded EPC contract; advisory only).
+epc:
+  description: "DutchBay 148.9 MW Wind + 50 MW / 200 MWh BESS illustrative EPC construction-margin envelope (8% wrap benchmark; not a contracted quote)"
+  plant_mw: 148.9
+  contract_value_usd: 179555200
+  cost:
+    wind_epc_direct_usd: 140191852
+    bess_epc_direct_usd: 26062963
+  construction_months: 24
+  payment_schedule:
+    - {month: 0, pct: 0.10}
+    - {month: 6, pct: 0.30}
+    - {month: 12, pct: 0.30}
+    - {month: 18, pct: 0.20}
+    - {month: 24, pct: 0.10}
+  cost_overrun_cases: [0.05, 0.10, 0.15, 0.20]
+
+# Representative 24-hour physical envelope check (CEB controls actual dispatch under capacity-charge tolling).
+chronological_dispatch:
+  enabled: true
+  inputs:
+    sizing:
+      power_mw: 50.0
+      duration_h: 4.0
+    timestamps_utc:
+      - "2027-04-01T00:00:00Z"
+      - "2027-04-01T01:00:00Z"
+      - "2027-04-01T02:00:00Z"
+      - "2027-04-01T03:00:00Z"
+      - "2027-04-01T04:00:00Z"
+      - "2027-04-01T05:00:00Z"
+      - "2027-04-01T06:00:00Z"
+      - "2027-04-01T07:00:00Z"
+      - "2027-04-01T08:00:00Z"
+      - "2027-04-01T09:00:00Z"
+      - "2027-04-01T10:00:00Z"
+      - "2027-04-01T11:00:00Z"
+      - "2027-04-01T12:00:00Z"
+      - "2027-04-01T13:00:00Z"
+      - "2027-04-01T14:00:00Z"
+      - "2027-04-01T15:00:00Z"
+      - "2027-04-01T16:00:00Z"
+      - "2027-04-01T17:00:00Z"
+      - "2027-04-01T18:00:00Z"
+      - "2027-04-01T19:00:00Z"
+      - "2027-04-01T20:00:00Z"
+      - "2027-04-01T21:00:00Z"
+      - "2027-04-01T22:00:00Z"
+      - "2027-04-01T23:00:00Z"
+    step_h: 1.0
+    wind_generation_mwh:
+      - 60.0
+      - 60.0
+      - 60.0
+      - 60.0
+      - 50.0
+      - 50.0
+      - 50.0
+      - 50.0
+      - 50.0
+      - 50.0
+      - 50.0
+      - 50.0
+      - 50.0
+      - 50.0
+      - 50.0
+      - 50.0
+      - 50.0
+      - 50.0
+      - 50.0
+      - 50.0
+      - 40.0
+      - 40.0
+      - 40.0
+      - 40.0
+    solar_generation_mwh:
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+    dispatch_instruction_mw:
+      - -12.5
+      - -12.5
+      - -12.5
+      - -12.5
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+      - 10.62605
+      - 10.62605
+      - 10.62605
+      - 10.62605
+    poc_limit_mw:
+      - 148.9
+      - 148.9
+      - 148.9
+      - 148.9
+      - 148.9
+      - 148.9
+      - 148.9
+      - 148.9
+      - 148.9
+      - 148.9
+      - 148.9
+      - 148.9
+      - 148.9
+      - 148.9
+      - 148.9
+      - 148.9
+      - 148.9
+      - 148.9
+      - 148.9
+      - 148.9
+      - 148.9
+      - 148.9
+      - 148.9
+      - 148.9
+    wind_outage:
+      - false
+      - false
+      - false
+      - false
+      - false
+      - false
+      - false
+      - false
+      - false
+      - false
+      - false
+      - false
+      - false
+      - false
+      - false
+      - false
+      - false
+      - false
+      - false
+      - false
+      - false
+      - false
+      - false
+      - false
+    solar_outage:
+      - false
+      - false
+      - false
+      - false
+      - false
+      - false
+      - false
+      - false
+      - false
+      - false
+      - false
+      - false
+      - false
+      - false
+      - false
+      - false
+      - false
+      - false
+      - false
+      - false
+      - false
+      - false
+      - false
+      - false
+    bess_outage:
+      - false
+      - false
+      - false
+      - false
+      - false
+      - false
+      - false
+      - false
+      - false
+      - false
+      - false
+      - false
+      - false
+      - false
+      - false
+      - false
+      - false
+      - false
+      - false
+      - false
+      - false
+      - false
+      - false
+      - false
+    poc_outage:
+      - false
+      - false
+      - false
+      - false
+      - false
+      - false
+      - false
+      - false
+      - false
+      - false
+      - false
+      - false
+      - false
+      - false
+      - false
+      - false
+      - false
+      - false
+      - false
+      - false
+      - false
+      - false
+      - false
+      - false
+    charge_source:
+      - renewable
+      - renewable
+      - renewable
+      - renewable
+      - none
+      - none
+      - none
+      - none
+      - none
+      - none
+      - none
+      - none
+      - none
+      - none
+      - none
+      - none
+      - none
+      - none
+      - none
+      - none
+      - none
+      - none
+      - none
+      - none
+    charge_efficiency: 0.922
+    discharge_efficiency: 0.922
+    soh_fraction: 1.0
+    minimum_soc_fraction: 0.10
+    maximum_soc_fraction: 0.90
+    initial_soc_fraction: 0.50
+    final_soc_fraction: 0.50
+    poc_flow_basis: gross_sum
+    allocation_policy: charge_then_generation_then_discharge
+    tariff_terms: >-
+      CEB 15-year BESS capacity-charge tolling model only (energy-neutral accounting); no
+      merchant arbitrage or energy tariff valuation implied.
+    ld_terms: "No liquidated-damage valuation; representative 24-hour physical envelope check only."
+    provenance: >-
+      Representative 24-hour physical envelope verification (50 MW / 200 MWh BESS behind 148.9 MW
+      POC; 85% round-trip efficiency = 0.922 x 0.922; SOC bounded within [10%, 90%]). CEB
+      controls actual dispatch under capacity-charge tolling; illustrative screening check only.
