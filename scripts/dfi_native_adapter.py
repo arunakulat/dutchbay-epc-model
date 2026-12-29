@@ -68,7 +68,8 @@ def _excel_safe(value: Any) -> tuple[Any, str] | None:
     if type(value) is float and math.isfinite(value):
         if float(format(value, ".15g")) == value:
             return value, "General"
-        # Keep the exact source text instead of letting Excel round it.
+        # Keep exact IEEE-754 decimal text with explicit '@' text cell formatting
+        # so Excel/Calc never rounds >15-significant-digit scalars (positive or negative).
         return repr(value), "@"
     return None
 

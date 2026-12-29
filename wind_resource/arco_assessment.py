@@ -89,6 +89,21 @@ def _resolve_reference_window(era5: Mapping[str, Any]) -> tuple[int, int, str]:
     )
 
 
+def _resolve_era5_project_name(
+    scenario: Mapping[str, Any], era5: Mapping[str, Any]
+) -> str:
+    """Resolve ERA5 ``project_name`` from ``era5.project_name``, ``name``, or ``project.name``."""
+    for raw in (era5.get("project_name"), scenario.get("name")):
+        if isinstance(raw, str) and raw.strip():
+            return raw.strip()
+    project = scenario.get("project")
+    if isinstance(project, Mapping):
+        proj_name = project.get("name")
+        if isinstance(proj_name, str) and proj_name.strip():
+            return proj_name.strip()
+    return "site"
+
+
 def era5_config_from_scenario(scenario: Mapping[str, Any]) -> ERA5RequestConfig:
     """Build an :class:`ERA5RequestConfig` from a v14 scenario (single source of truth).
 
@@ -117,7 +132,7 @@ def era5_config_from_scenario(scenario: Mapping[str, Any]) -> ERA5RequestConfig:
     start_year, end_year, mode = _resolve_reference_window(era5)
 
     return ERA5RequestConfig(
-        project_name=str(era5.get("project_name", scenario.get("name", "site"))),
+        project_name=_resolve_era5_project_name(scenario, era5),
         latitude=float(_require(era5, "latitude")),
         longitude=float(_require(era5, "longitude")),
         start_year=start_year,

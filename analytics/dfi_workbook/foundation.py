@@ -69,6 +69,9 @@ DEFAULT_FORMULA_BOUNDARY_NOTE: str = (
 )
 
 _FORMULA_TRIGGER_PREFIXES: tuple[str, ...] = ("=", "+", "-", "@")
+_EXACT_NEGATIVE_HIGH_PRECISION_FLOAT_TEXT_RE = re.compile(
+    r"^-(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?$"
+)
 _LEDGER_STATUS_RE = re.compile(r"^[a-z][a-z0-9_]*$")
 _SHA256_HEX_RE = re.compile(r"^[0-9a-f]{64}$")
 _ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
@@ -475,11 +478,27 @@ def _validate_xml_characters(value: str, field_name: str) -> None:
         raise ValueError(f"{field_name} must contain valid Unicode XML 1.0 text.")
 
 
+def _is_exact_negative_high_precision_float_text(value: str) -> bool:
+    """Return True iff ``value`` is a strict negative finite >15-sig-digit float literal."""
+    if not _EXACT_NEGATIVE_HIGH_PRECISION_FLOAT_TEXT_RE.fullmatch(value):
+        return False
+    try:
+        parsed = float(value)
+    except ValueError:  # pragma: no cover - guarded by regex
+        return False
+    if not math.isfinite(parsed) or parsed >= 0.0:
+        return False
+    if not (_MIN_INPUT_FLOAT_MAGNITUDE <= abs(parsed) <= _MAX_INPUT_FLOAT_MAGNITUDE):
+        return False
+    return float(format(parsed, ".15g")) != parsed
+
+
 def _validate_literal_text(
     value: object,
     field_name: str,
     *,
     allow_empty: bool = False,
+    allow_exact_negative_high_precision_float: bool = False,
 ) -> str:
     """Validate text against control characters and leading formula triggers."""
     if not isinstance(value, str):
@@ -499,6 +518,12 @@ def _validate_literal_text(
     if not allow_empty and not stripped:
         raise ValueError(f"{field_name} must be a non-empty string.")
     if stripped.startswith(_FORMULA_TRIGGER_PREFIXES):
+        if (
+            allow_exact_negative_high_precision_float
+            and value == stripped
+            and _is_exact_negative_high_precision_float_text(value)
+        ):
+            return value
         raise ValueError(
             f"{field_name} {value!r} starts with forbidden formula-injection "
             f"character {stripped[0]!r}; active formula prefixes are disallowed."
@@ -653,7 +678,12 @@ class WorkbookInputItem(BaseModel):
                 )
             return value
         if isinstance(value, str):
-            return _validate_literal_text(value, "value", allow_empty=False)
+            return _validate_literal_text(
+                value,
+                "value",
+                allow_empty=False,
+                allow_exact_negative_high_precision_float=True,
+            )
         if isinstance(value, (bool, int)):
             if not isinstance(value, bool) and abs(value) > _MAX_EXACT_INPUT_INTEGER:
                 raise ValueError(
@@ -678,6 +708,14 @@ class WorkbookInputItem(BaseModel):
                 "so the displayed text always equals the stored boolean (#1906)."
             )
         if isinstance(self.value, str):
+            if _is_exact_negative_high_precision_float_text(self.value):
+                if self.number_format == "@":
+                    return self
+                raise ValueError(
+                    f"WorkbookInputItem.value {self.value!r} starts with forbidden "
+                    "formula-injection character '-'; exact negative high-precision "
+                    "float text requires number_format='@'."
+                )
             if self.number_format in _TEXT_FORMATS:
                 return self
             raise ValueError(

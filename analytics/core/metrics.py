@@ -376,6 +376,7 @@ def calculate_scenario_kpis(
     scenario_name: Optional[str] = None,
     wacc_is_real: Optional[bool] = None,
     wacc_label: Optional[str] = None,
+    defer_equity_irr: bool = False,
 ) -> Dict[str, Any]:
     """Canonical v14 KPI computation surface.
 
@@ -659,13 +660,15 @@ def calculate_scenario_kpis(
         # Do NOT substitute the (unlevered) project IRR for the (levered) equity IRR — that
         # silently presents one metric as another. When no real equity IRR is available
         # (no equity-distribution waterfall ran), emit None rather than 0.0 so consumers
-        # never confuse an uncomputed metric with a break-even 0% (#2914). The live
-        # pipeline overwrites this with the real waterfall equity IRR (and clears
-        # kpi_statuses["equity_irr"]), so canonical runs are unaffected.
-        logger.warning(
-            "equity_irr not computed (no equity-distribution result); reporting None "
-            "rather than 0.0 or substituting the unlevered project_irr."
-        )
+        # never confuse an uncomputed metric with a break-even 0% (#2914). When the live
+        # pipeline invokes this surface right before running the equity waterfall, it
+        # passes ``defer_equity_irr=True`` so transient per-trial warnings are suppressed
+        # while direct callers omitting equity distribution still receive the warning.
+        if not defer_equity_irr:
+            logger.warning(
+                "equity_irr not computed (no equity-distribution result); reporting None "
+                "rather than 0.0 or substituting the unlevered project_irr."
+            )
         result["equity_irr"] = None
         kpi_statuses["equity_irr"] = KPI_NOT_COMPUTED
 

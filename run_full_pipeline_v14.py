@@ -1139,6 +1139,56 @@ def _load_hydro_export(export_path: str | Path) -> dict[str, Any]:
     return dict(HydroCashflowExport.model_validate(candidate).model_dump(mode="json"))
 
 
+_PATCHED_SCENARIO_TMPDIRS: dict[Path, tempfile.TemporaryDirectory[str]] = {}
+
+
+def _write_temp_patched_scenario_yaml(
+    scenario_path: str | Path,
+    patched: dict[str, Any],
+    *,
+    suffix: str = ".patched.yaml",
+) -> Path:
+    """Write a transient patched scenario inside an isolated ``TemporaryDirectory``.
+
+    Writing outside the source scenario's directory ensures an interrupted run can
+    never leave untracked ``*.patched.yaml`` debris inside tracked ``scenarios/``.
+    Relative ``resource.power_curve.approved_sources_yaml`` paths are resolved
+    against the source scenario file before dumping so provenance loading remains
+    identical from the isolated temp directory.
+    """
+    src_path = Path(scenario_path).resolve()
+    payload = dict(patched)
+    resource = payload.get("resource")
+    if isinstance(resource, dict):
+        pc = resource.get("power_curve")
+        if isinstance(pc, dict):
+            raw_approved = pc.get("approved_sources_yaml")
+            if (
+                isinstance(raw_approved, str)
+                and raw_approved
+                and not Path(raw_approved).is_absolute()
+            ):
+                resolved_pc = dict(pc)
+                resolved_pc["approved_sources_yaml"] = str(
+                    (src_path.parent / raw_approved).resolve()
+                )
+                resolved_res = dict(resource)
+                resolved_res["power_curve"] = resolved_pc
+                payload["resource"] = resolved_res
+
+    tmpdir = tempfile.TemporaryDirectory(prefix="dutchbay_patched_scenario_")
+    out_path = (Path(tmpdir.name) / f"{src_path.stem}{suffix}").resolve()
+    try:
+        with out_path.open("w", encoding="utf-8") as handle:
+            yaml.safe_dump(payload, handle, sort_keys=False)
+            handle.flush()
+    except Exception:
+        tmpdir.cleanup()
+        raise
+    _PATCHED_SCENARIO_TMPDIRS[out_path] = tmpdir
+    return out_path
+
+
 def _apply_hydro_to_scenario(
     scenario_path: str | Path,
     hydro_export_path: str | Path,
@@ -1158,22 +1208,9 @@ def _apply_hydro_to_scenario(
         tech_key=tech_key,
         scenario=cast(HydroScenarioLevel, scenario_name),
     )
-    src_dir = Path(scenario_path).resolve().parent
-    tmp = tempfile.NamedTemporaryFile(
-        mode="w",
-        encoding="utf-8",
-        suffix=".patched.yaml",
-        dir=str(src_dir),
-        delete=False,
+    return _write_temp_patched_scenario_yaml(
+        scenario_path, patched, suffix=".patched.yaml"
     )
-    try:
-        with tmp:
-            yaml.safe_dump(patched, tmp, sort_keys=False)
-            tmp.flush()
-    except Exception:
-        Path(tmp.name).unlink(missing_ok=True)
-        raise
-    return Path(tmp.name)
 
 
 def _hydra_quoted(value: str | Path) -> str:
@@ -1295,30 +1332,20 @@ def _apply_wind_to_scenario(
         tolerance_pct=float(tolerance_pct),
     )
 
-    # Write to a temp file alongside the original scenario so any relative
-    # paths inside the YAML still resolve correctly. delete=False because we
-    # hand the path to run_v14_pipeline; cleanup is performed by the
-    # ``finally`` block in :func:`cli` (see end of this module).
+    # Write inside an isolated TemporaryDirectory outside tracked scenarios/ so an
+    # interrupted run can never dirty scenarios/. Cleanup is performed by the
+    # ``finally`` block in :func:`cli` via :func:`_cleanup_patched_scenarios`.
     # The original scenario YAML on disk is never mutated.
-    src_dir = Path(scenario_path).resolve().parent
-    tmp = tempfile.NamedTemporaryFile(
-        mode="w",
-        encoding="utf-8",
-        suffix=".patched.yaml",
-        dir=str(src_dir),
-        delete=False,
+    out_path = _write_temp_patched_scenario_yaml(
+        scenario_path, patched, suffix=".patched.yaml"
     )
-    try:
-        yaml.safe_dump(patched, tmp, sort_keys=False)
-    finally:
-        tmp.close()
     logger.info(
         "Wind→scenario patch applied (mode=%s, tolerance=%.3f%%, scenario=%s)",
         adapter_mode,
         tolerance_pct,
         scenario_name,
     )
-    return Path(tmp.name)
+    return out_path
 
 
 def _deep_merge_into(
@@ -1359,23 +1386,14 @@ def _apply_resource_overrides_to_scenario(
     _deep_merge_into(resource, resource_overrides)
     scenario_dict["resource"] = resource
 
-    src_dir = Path(scenario_path).resolve().parent
-    tmp = tempfile.NamedTemporaryFile(
-        mode="w",
-        encoding="utf-8",
-        suffix=".patched.yaml",
-        dir=str(src_dir),
-        delete=False,
+    out_path = _write_temp_patched_scenario_yaml(
+        scenario_path, scenario_dict, suffix=".patched.yaml"
     )
-    try:
-        yaml.safe_dump(scenario_dict, tmp, sort_keys=False)
-    finally:
-        tmp.close()
     logger.info(
         "Resource overrides applied to scenario (keys=%s)",
         sorted(resource_overrides.keys()),
     )
-    return Path(tmp.name)
+    return out_path
 
 
 def _apply_run_intake_scenario_physical(
@@ -1400,20 +1418,11 @@ def _apply_run_intake_scenario_physical(
     scenario_dict, applied = apply_intake_to_scenario(scenario_dict, record)
     if not applied:
         return str(scenario_path), []
-    src_dir = Path(scenario_path).resolve().parent
-    tmp = tempfile.NamedTemporaryFile(
-        mode="w",
-        encoding="utf-8",
-        suffix=".intake_era5.yaml",
-        dir=str(src_dir),
-        delete=False,
+    out_path = _write_temp_patched_scenario_yaml(
+        scenario_path, scenario_dict, suffix=".intake_era5.yaml"
     )
-    try:
-        yaml.safe_dump(scenario_dict, tmp, sort_keys=False)
-    finally:
-        tmp.close()
     logger.info("Run intake scenario_physical applied (fields=%s)", applied)
-    return tmp.name, applied
+    return str(out_path), applied
 
 
 def _apply_solar_to_scenario(
@@ -1452,22 +1461,13 @@ def _apply_solar_to_scenario(
         technology=technology,
     )
 
-    # Write to a temp file alongside the original scenario so any relative paths inside
-    # the YAML still resolve correctly. delete=False because we hand the path to
-    # run_v14_pipeline; cleanup is performed by the ``finally`` block in :func:`cli`.
+    # Write inside an isolated TemporaryDirectory outside tracked scenarios/ so an
+    # interrupted run can never dirty scenarios/. Cleanup is performed by the
+    # ``finally`` block in :func:`cli` via :func:`_cleanup_patched_scenarios`.
     # The original scenario YAML on disk is never mutated.
-    src_dir = Path(scenario_path).resolve().parent
-    tmp = tempfile.NamedTemporaryFile(
-        mode="w",
-        encoding="utf-8",
-        suffix=".patched.yaml",
-        dir=str(src_dir),
-        delete=False,
+    out_path = _write_temp_patched_scenario_yaml(
+        scenario_path, patched, suffix=".patched.yaml"
     )
-    try:
-        yaml.safe_dump(patched, tmp, sort_keys=False)
-    finally:
-        tmp.close()
     logger.info(
         "Solar→scenario patch applied (mode=%s, tolerance=%.3f%%, scenario=%s, tech=%s)",
         adapter_mode,
@@ -1475,23 +1475,36 @@ def _apply_solar_to_scenario(
         scenario_name,
         technology,
     )
-    return Path(tmp.name)
+    return out_path
 
 
 def _cleanup_patched_scenarios(paths: list[Path]) -> None:
-    """Best-effort remove temp patched-scenario files; never raises.
+    """Best-effort remove temp patched-scenario files and temp dirs; never raises.
 
     Shared by the pipeline ``finally`` (success/pipeline-error path) and the solar
     ingestion error branches (which ``raise SystemExit`` before the pipeline ``try`` is
     entered, so its ``finally`` would not run and any earlier wind temp file would leak).
     """
     for p in paths:
+        resolved = p.resolve() if p.exists() else p
+        tmpdir = _PATCHED_SCENARIO_TMPDIRS.pop(
+            resolved, None
+        ) or _PATCHED_SCENARIO_TMPDIRS.pop(p, None)
         try:
             p.unlink(missing_ok=True)
         except OSError as cleanup_exc:  # pragma: no cover (best-effort)
             logger.warning(
                 "Could not remove temp patched scenario %s: %s", p, cleanup_exc
             )
+        if tmpdir is not None:
+            try:
+                tmpdir.cleanup()
+            except OSError as cleanup_exc:  # pragma: no cover (best-effort)
+                logger.warning(
+                    "Could not remove temp scenario dir %s: %s",
+                    tmpdir.name,
+                    cleanup_exc,
+                )
 
 
 def _write_annual_rows_csv(path: Path, annual_rows: Any) -> None:

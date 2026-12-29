@@ -958,7 +958,7 @@ def build_annual_cfads(
     cfads_list = [float(r["cfads_final_lkr"]) for r in results]
 
     if cfads_list:
-        logger.info(
+        logger.debug(
             "Calculated CFADS for %d years, range: %.0f to %.0f",
             years,
             min(cfads_list),
@@ -1103,7 +1103,7 @@ def build_annual_rows(
         carried_losses = row["carried_forward_losses"]
 
     if rows:
-        logger.info(
+        logger.debug(
             "Built annual cashflow rows for %d years, CFADS range: %.0f to %.0f, "
             "with loss carry-forward tracking",
             years,
@@ -1979,7 +1979,7 @@ def build_annual_rows_efficient(
         rows.append(row)
 
     if rows:
-        logger.info(
+        logger.debug(
             "Built annual cashflow rows (efficient) for %d years, "
             "CFADS range: %.0f to %.0f, with loss carry-forward tracking",
             years,
