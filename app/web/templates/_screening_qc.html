@@ -1,0 +1,47 @@
+{#
+  BYO Measurement QA/QC receipt fragment (#3056). Autoescaping is enabled globally.
+#}
+<div class="screening-qc-receipt" data-testid="screening-qc-result">
+  <h3>QA/QC Receipt: <code>{{ receipt.source_filename }}</code></h3>
+  <p>
+    <strong>Status:</strong> <strong>{{ receipt.qc_status }}</strong>
+    &middot; <strong>Instrument:</strong> {{ receipt.instrument.value }} ({{ receipt.unit }})
+    &middot; <strong>Completeness:</strong> {{ "%.2f"|format(receipt.completeness_ratio * 100) }}%
+    &middot; <strong>Rows (valid / total):</strong> {{ receipt.valid_rows }} / {{ receipt.total_rows }}
+  </p>
+  <p>
+    <strong>Raw SHA-256:</strong> <code>{{ receipt.sha256 }}</code>
+    &middot; <strong>Size:</strong> {{ receipt.size_bytes }} bytes
+  </p>
+  <p class="screening-governance-flags">
+    <strong>Bankable:</strong> {{ receipt.bankable }}
+    &middot; <strong>Release authorized:</strong> {{ receipt.release_authorized }}
+    &middot; <strong>Active HOLDs:</strong> {{ receipt.hold_union | join(', ') }}
+  </p>
+  <p class="screening-notice">{{ receipt.non_reliance_notice }}</p>
+
+  {% if receipt.findings %}
+  <table class="screening-table">
+    <thead>
+      <tr>
+        <th>Category</th>
+        <th>Severity</th>
+        <th>Count</th>
+        <th>Detail</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for finding in receipt.findings %}
+      <tr>
+        <td><code>{{ finding.category }}</code></td>
+        <td>{{ finding.severity }}</td>
+        <td>{{ finding.count }}</td>
+        <td>{{ finding.detail }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p>No QA/QC findings flagged across the uploaded measurement series.</p>
+  {% endif %}
+</div>

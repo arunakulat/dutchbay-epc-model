@@ -43,6 +43,7 @@ gap). User-supplied fields — the site name and location — are therefore alwa
 
 from __future__ import annotations
 
+import csv
 from pathlib import Path
 from typing import Any, Callable, Dict, Optional, TypeVar, cast
 from urllib.parse import parse_qsl
@@ -54,12 +55,22 @@ from pydantic import ValidationError
 
 from analytics.aep_provenance import AepProvenanceError
 from analytics.aep_reconciliation import AepReconciliationError
-from analytics.run_identity import HOLD_UNION
+from analytics.measurement_qc import InstrumentKind, run_measurement_qc
+from analytics.open_data_screening import (
+    TechnologyKind,
+    evaluate_site_screening_badges,
+    load_open_data_registry,
+)
+from analytics.run_identity import F5_NON_RELIANCE_NOTICE, HOLD_UNION
 from analytics.schema_guard import ConfigValidationError
 from app.api.auth import (
     AuthError,
     extract_client_ip,
     rate_limited_login_for_access_token,
+)
+from app.api.screening_router import (
+    MeasurementQcRequest,
+    ScreeningBadgesRequest,
 )
 from app.models.inputs import (
     CaseRequestInputs,
@@ -655,6 +666,147 @@ async def wizard_report_xlsx(
         return error
     assert inputs is not None
     return await _run_wizard_report_or_error(_case_runners().run_case_workbook, inputs)
+
+
+# --------------------------------------------------------------------------- #
+# Map-first open-data screening & BYO measurement QA/QC UI (#3056).
+# --------------------------------------------------------------------------- #
+_DEFAULT_SCREENING_LAT = 8.16  # arch01: Sri Lanka Mannar UI reference latitude
+_DEFAULT_SCREENING_LON = 79.82  # arch01: Sri Lanka Mannar UI reference longitude
+
+
+@router.get("/screening", response_class=HTMLResponse, include_in_schema=False)
+def screening_page(
+    subject: str = Depends(require_web_user),
+) -> HTMLResponse:
+    """Render the map-first open-data site screening & BYO measurement QA/QC UI."""
+    del subject
+    registry = load_open_data_registry()
+    default_tech: TechnologyKind = "wind"
+    portfolio = evaluate_site_screening_badges(
+        latitude=_DEFAULT_SCREENING_LAT,
+        longitude=_DEFAULT_SCREENING_LON,
+        technology=default_tech,
+        registry=registry,
+    )
+    return HTMLResponse(
+        content=_render(
+            "screening.html",
+            hold_union=HOLD_UNION,
+            non_reliance_notice=F5_NON_RELIANCE_NOTICE,
+            sources=tuple(registry.values()),
+            portfolio=portfolio,
+            default_latitude=_DEFAULT_SCREENING_LAT,
+            default_longitude=_DEFAULT_SCREENING_LON,
+            default_technology=default_tech,
+            technologies=technology_catalog(),
+            instruments=[kind.value for kind in InstrumentKind],
+        )
+    )
+
+
+@router.post(
+    "/screening/badges",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+    dependencies=[Depends(require_same_origin)],
+)
+async def screening_badges_submit(
+    request: Request,
+    subject: str = Depends(require_web_user),
+) -> HTMLResponse:
+    """Evaluate open-data screening badges from the map form (renders HTML fragment)."""
+    del subject
+    try:
+        form = await _parse_form(request)
+    except HTTPException as exc:
+        return _http_error_fragment(exc)
+
+    raw_byo = form.get("known_byo_sources", "")
+    byo_list = [item.strip() for item in raw_byo.split(",") if item.strip()]
+    try:
+        req = ScreeningBadgesRequest.model_validate(
+            {
+                "latitude": form.get("latitude"),
+                "longitude": form.get("longitude"),
+                "technology": form.get("technology"),
+                "known_byo_sources": byo_list,
+            }
+        )
+        portfolio = evaluate_site_screening_badges(
+            latitude=req.latitude,
+            longitude=req.longitude,
+            technology=req.technology,
+            known_byo_sources=req.known_byo_sources,
+        )
+    except ValidationError as exc:
+        return _field_error_fragment(
+            _normalise_validation_error(exc),
+            status_code=_HTTP_422_UNPROCESSABLE,
+        )
+    except ValueError as exc:
+        return _message_error_fragment(str(exc), status_code=_HTTP_422_UNPROCESSABLE)
+    return HTMLResponse(content=_render("_screening_badges.html", portfolio=portfolio))
+
+
+@router.post(
+    "/screening/qc",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+    dependencies=[Depends(require_same_origin)],
+)
+async def screening_qc_submit(
+    request: Request,
+    subject: str = Depends(require_web_user),
+) -> HTMLResponse:
+    """Run BYO measurement CSV QA/QC from the web preview form (renders HTML fragment)."""
+    del subject
+    try:
+        form = await _parse_form(request)
+    except HTTPException as exc:
+        return _http_error_fragment(exc)
+
+    csv_text = form.get("csv_text", "")
+    raw_bytes = csv_text.encode("utf-8")
+
+    payload: dict[str, Any] = {
+        "filename": form.get("filename", ""),
+        "instrument": form.get("instrument", ""),
+        "csv_text": csv_text,
+        "timestamp_column": form.get("timestamp_column", "timestamp_utc"),
+        "value_column": form.get("value_column", "value"),
+    }
+    if "expected_interval_seconds" in form:
+        payload["expected_interval_seconds"] = form["expected_interval_seconds"]
+
+    try:
+        req = MeasurementQcRequest.model_validate(payload)
+        receipt = run_measurement_qc(
+            raw_bytes,
+            filename=req.filename,
+            instrument=req.instrument,
+            timestamp_column=req.timestamp_column,
+            value_column=req.value_column,
+            expected_interval_seconds=req.expected_interval_seconds,
+        )
+    except ValidationError as exc:
+        return _field_error_fragment(
+            _normalise_validation_error(exc),
+            status_code=_HTTP_422_UNPROCESSABLE,
+        )
+    except csv.Error:
+        return _message_error_fragment(
+            "Malformed Measurement CSV or field exceeds maximum cell length.",
+            status_code=_HTTP_422_UNPROCESSABLE,
+        )
+    except OverflowError:
+        return _message_error_fragment(
+            "Measurement CSV timestamp or interval exceeds supported range.",
+            status_code=_HTTP_422_UNPROCESSABLE,
+        )
+    except ValueError as exc:
+        return _message_error_fragment(str(exc), status_code=_HTTP_422_UNPROCESSABLE)
+    return HTMLResponse(content=_render("_screening_qc.html", receipt=receipt))
 
 
 # --------------------------------------------------------------------------- #

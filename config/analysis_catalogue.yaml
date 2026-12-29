@@ -189,24 +189,6 @@ entries:
     optional_dependencies: [py_wake]
     output_contract: Hub-height sensitivity orchestration receipt JSON
     private_output_required: false
-  - id: measurement_qc
-    module: analytics.measurement_qc
-    entrypoint: analytics.measurement_qc
-    family: resource_producer
-    applicable_technologies: [wind, solar, mini_hydro, hybrid]
-    required_inputs: [raw_measurement_csv_bytes, instrument_kind, conf/open_data_screening.yaml]
-    optional_dependencies: []
-    output_contract: MeasurementQcReceipt JSON with SHA-256 provenance and active HOLD_UNION notice
-    private_output_required: false
-  - id: open_data_screening
-    module: analytics.open_data_screening
-    entrypoint: analytics.measurement_qc
-    family: resource_producer
-    applicable_technologies: [wind, solar, bess, mini_hydro, hybrid]
-    required_inputs: [latitude, longitude, technology, conf/open_data_screening.yaml]
-    optional_dependencies: []
-    output_contract: SiteScreeningPortfolio JSON with known/modelled/missing badges and active HOLD_UNION notice
-    private_output_required: false
   - id: pysam_sandbox_runner
     module: analytics.pysam_sandbox.pysam_runner
     entrypoint: scripts.validate_pysam_offline

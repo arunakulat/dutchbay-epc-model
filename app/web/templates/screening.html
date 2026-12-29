@@ -1,0 +1,217 @@
+{#
+  Map-first open-data screening & BYO measurement QA/QC page (#3056).
+  Self-contained SVG coordinate picker + HTMX forms; zero external CDN dependencies.
+#}
+{% extends "base.html.j2" %}
+
+{% block title %}Site Screening &amp; Measurement QA/QC — DutchBay EPC Model{% endblock %}
+
+{% block header_actions %}
+<nav class="site-header__nav">
+  <a class="btn btn--ghost" href="/wizard">Case Wizard</a>
+  <form class="site-header__logout" method="post" action="/logout">
+    <button class="btn btn--ghost" type="submit">Sign out</button>
+  </form>
+</nav>
+{% endblock %}
+
+{% block content %}
+<section class="screening">
+  <div class="screening__hold-banner" role="alert" data-testid="screening-hold-banner">
+    <strong>Screening Only &mdash; Non-Bankable</strong>
+    (Active HOLDs: {{ hold_union | join(', ') }}) &mdash;
+    {{ non_reliance_notice }}
+  </div>
+
+  <div class="wizard__intro">
+    <h1 class="wizard__title">Map-first Open-Data Site Screening &amp; BYO Measurement QA/QC</h1>
+    <p class="wizard__lede">
+      Click any coordinate on the equirectangular SVG map or pick a South Asia country pin
+      to evaluate commercial-safe sovereign open-data coverage (<code>known</code> /
+      <code>modelled</code> / <code>missing</code>; zero Solargis, zero GRDC), or upload
+      inline CSV measurements for SHA-256 verified QA/QC.
+    </p>
+  </div>
+
+  <div class="screening__map-card">
+    <div class="screening__presets" aria-label="South Asia quick site pins">
+      <span>South Asia pins:</span>
+      <button type="button" class="btn btn--ghost js-pin" data-lat="8.16" data-lon="79.82">Sri Lanka (LK)</button>
+      <button type="button" class="btn btn--ghost js-pin" data-lat="23.02" data-lon="72.57">India (IN)</button>
+      <button type="button" class="btn btn--ghost js-pin" data-lat="23.81" data-lon="90.41">Bangladesh (BD)</button>
+      <button type="button" class="btn btn--ghost js-pin" data-lat="27.72" data-lon="85.32">Nepal (NP)</button>
+      <button type="button" class="btn btn--ghost js-pin" data-lat="24.86" data-lon="67.01">Pakistan (PK)</button>
+      <button type="button" class="btn btn--ghost js-pin" data-lat="27.47" data-lon="89.64">Bhutan (BT)</button>
+      <button type="button" class="btn btn--ghost js-pin" data-lat="4.18" data-lon="73.51">Maldives (MV)</button>
+    </div>
+
+    <svg
+      id="screening-map"
+      viewBox="0 0 720 360"
+      role="img"
+      aria-label="Interactive equirectangular world site pin selector"
+      style="width: 100%; max-width: 720px; height: auto; border: 1px solid #cbd5e1; background: #eff6ff; cursor: crosshair;"
+    >
+      <!-- Equirectangular graticule: x=(lon+180)*2, y=(90-lat)*2 -->
+      <line x1="0" y1="180" x2="720" y2="180" stroke="#94a3b8" stroke-dasharray="4 4" />
+      <line x1="360" y1="0" x2="360" y2="360" stroke="#94a3b8" stroke-dasharray="4 4" />
+      <!-- Simplified continental bounds -->
+      <rect x="60" y="55" width="170" height="95" rx="8" fill="#cbd5e1" opacity="0.55" />
+      <rect x="200" y="160" width="90" height="140" rx="8" fill="#cbd5e1" opacity="0.55" />
+      <rect x="340" y="55" width="85" height="65" rx="6" fill="#cbd5e1" opacity="0.55" />
+      <rect x="330" y="125" width="105" height="125" rx="8" fill="#cbd5e1" opacity="0.55" />
+      <rect x="435" y="50" width="215" height="145" rx="8" fill="#cbd5e1" opacity="0.55" />
+      <rect x="580" y="210" width="110" height="80" rx="8" fill="#cbd5e1" opacity="0.55" />
+      <!-- South Asia focus box (lon 60..98 -> x 480..556, lat 4..38 -> y 104..172) -->
+      <rect x="480" y="104" width="76" height="68" fill="#fde68a" opacity="0.45" stroke="#d97706" />
+      <!-- Clickable South Asia preset markers -->
+      <circle cx="519.6" cy="163.7" r="3" fill="#0f766e" />
+      <circle cx="505.1" cy="134.0" r="3" fill="#0f766e" />
+      <circle cx="540.8" cy="132.4" r="3" fill="#0f766e" />
+      <circle cx="530.6" cy="124.6" r="3" fill="#0f766e" />
+      <!-- Active site pin -->
+      <circle
+        id="site-pin"
+        cx="{{ (default_longitude + 180.0) * 2.0 }}"
+        cy="{{ (90.0 - default_latitude) * 2.0 }}"
+        r="6"
+        fill="#dc2626"
+        stroke="#ffffff"
+        stroke-width="2"
+      />
+    </svg>
+  </div>
+
+  <form
+    id="screening-badges-form"
+    class="wizard__form"
+    method="post"
+    action="/screening/badges"
+    hx-post="/screening/badges"
+    hx-target="#badges-results"
+    hx-swap="innerHTML"
+  >
+    <h2>1. Evaluate Sovereign Open-Data Coverage Badges</h2>
+    <div class="field-row">
+      <div class="field">
+        <label class="field__label" for="lat-input">Latitude (&deg;N)</label>
+        <input class="field__input" id="lat-input" name="latitude" type="text" value="{{ default_latitude }}" required />
+      </div>
+      <div class="field">
+        <label class="field__label" for="lon-input">Longitude (&deg;E)</label>
+        <input class="field__input" id="lon-input" name="longitude" type="text" value="{{ default_longitude }}" required />
+      </div>
+      <div class="field">
+        <label class="field__label" for="tech-input">Technology</label>
+        <select class="field__input" id="tech-input" name="technology">
+          {% for slug, info in technologies.items() %}
+          <option value="{{ slug }}"{% if slug == default_technology %} selected{% endif %}>{{ info.label }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="field">
+        <label class="field__label" for="byo-input">BYO Known Sources (comma-separated, optional)</label>
+        <input class="field__input" id="byo-input" name="known_byo_sources" type="text" placeholder="e.g. site_met_mast_01" />
+      </div>
+    </div>
+    <button class="btn btn--primary" type="submit">Evaluate Screening Badges</button>
+  </form>
+
+  <div id="badges-results">
+    {% if portfolio %}
+      {% include "_screening_badges.html" %}
+    {% endif %}
+  </div>
+
+  <hr />
+
+  <form
+    id="screening-qc-form"
+    class="wizard__form"
+    method="post"
+    action="/screening/qc"
+    hx-post="/screening/qc"
+    hx-target="#qc-results"
+    hx-swap="innerHTML"
+  >
+    <h2>2. BYO Measurement CSV QA/QC Preview</h2>
+    <div class="field-row">
+      <div class="field">
+        <label class="field__label" for="qc-filename">Filename (basename only)</label>
+        <input class="field__input" id="qc-filename" name="filename" type="text" value="site_measurement.csv" required />
+      </div>
+      <div class="field">
+        <label class="field__label" for="qc-instrument">Instrument</label>
+        <select class="field__input" id="qc-instrument" name="instrument">
+          {% for inst in instruments %}
+          <option value="{{ inst }}">{{ inst }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="field">
+        <label class="field__label" for="qc-ts-col">Timestamp Column</label>
+        <input class="field__input" id="qc-ts-col" name="timestamp_column" type="text" value="timestamp_utc" />
+      </div>
+      <div class="field">
+        <label class="field__label" for="qc-val-col">Value Column</label>
+        <input class="field__input" id="qc-val-col" name="value_column" type="text" value="value" />
+      </div>
+    </div>
+    <div class="field">
+      <label class="field__label" for="qc-csv-text">Measurement CSV Content</label>
+      <textarea
+        class="field__input"
+        id="qc-csv-text"
+        name="csv_text"
+        rows="6"
+        placeholder="timestamp_utc,value&#10;2026-01-01T00:00:00Z,7.4&#10;2026-01-01T01:00:00Z,7.8"
+      ></textarea>
+    </div>
+    <button class="btn btn--primary" type="submit">Run Measurement QA/QC</button>
+  </form>
+
+  <div id="qc-results"></div>
+</section>
+
+<script>
+  (function () {
+    var svg = document.getElementById("screening-map");
+    var pin = document.getElementById("site-pin");
+    var latInput = document.getElementById("lat-input");
+    var lonInput = document.getElementById("lon-input");
+
+    function movePin(lat, lon) {
+      if (!pin) return;
+      var x = (lon + 180.0) * 2.0;
+      var y = (90.0 - lat) * 2.0;
+      pin.setAttribute("cx", x.toFixed(2));
+      pin.setAttribute("cy", y.toFixed(2));
+    }
+
+    if (svg) {
+      svg.addEventListener("click", function (ev) {
+        var rect = svg.getBoundingClientRect();
+        if (!rect.width || !rect.height) return;
+        var svgX = ((ev.clientX - rect.left) / rect.width) * 720.0;
+        var svgY = ((ev.clientY - rect.top) / rect.height) * 360.0;
+        var lon = Math.max(-180.0, Math.min(180.0, svgX / 2.0 - 180.0));
+        var lat = Math.max(-90.0, Math.min(90.0, 90.0 - svgY / 2.0));
+        if (latInput) latInput.value = lat.toFixed(4);
+        if (lonInput) lonInput.value = lon.toFixed(4);
+        movePin(lat, lon);
+      });
+    }
+
+    var buttons = document.querySelectorAll(".js-pin");
+    for (var i = 0; i < buttons.length; i++) {
+      buttons[i].addEventListener("click", function () {
+        var lat = parseFloat(this.getAttribute("data-lat") || "0");
+        var lon = parseFloat(this.getAttribute("data-lon") || "0");
+        if (latInput) latInput.value = lat.toFixed(4);
+        if (lonInput) lonInput.value = lon.toFixed(4);
+        movePin(lat, lon);
+      });
+    }
+  })();
+</script>
+{% endblock %}
