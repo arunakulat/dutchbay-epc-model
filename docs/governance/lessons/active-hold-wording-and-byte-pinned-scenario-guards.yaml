@@ -1,0 +1,27 @@
+title: Preserve active HOLD_UNION tokens, zero F-5 wording, and byte-pinned scenarios
+theme: review-and-authority
+status: active
+recorded: '2026-12-29'
+applies_when: Updating reliance notices, scenario screening configurations, or report and workbook headers across the model
+failure: Hardcoding hold lists risks emitting retired F-5 claim prose in live output, omitting active HOLD_UNION tokens (#1110, v15.6.1), or accidentally mutating the three byte-pinned scenarios checked by F-5 exit evidence.
+practice: Derive output notices from analytics.run_identity.HOLD_UNION with zero F-5 wording in live code, config, HTML, PDF, and XLSX, keep all three byte-pinned scenarios untouched, and refresh single source hashes in f5_exit_evidence_1893.json when tracked sources change.
+rules:
+- GOV-01
+- R14
+- VERIFY-01
+- DATA-01
+coverage: covered
+check:
+  kind: automated
+  path: tests/lint/test_active_hold_wording_2541.py
+sources:
+- owner
+- gemini
+evidence:
+- '#3034'
+- '#3035'
+- '#3040'
+- '#3042'
+- analytics/run_identity.py
+- tests/lint/test_active_hold_wording_2541.py
+- tests/finance/test_f5_exit_evidence_1893.py
