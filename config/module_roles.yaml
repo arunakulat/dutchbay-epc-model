@@ -38,6 +38,17 @@ modules:
   role_description: Deterministic qualification harness comparing headline KPIs to
     public-domain closed-form reference benchmarks and optional EYA back-test receipts.
   excel_representation: governance_metadata
+- module_path: analytics.measurement_qc
+  pipeline_stage: resource_yield
+  role_description: Automated BYO field-measurement CSV QA/QC engine emitting SHA-256
+    verified screening receipts with active HOLD_UNION non-reliance invariants.
+  excel_representation: non_model_adapter
+- module_path: analytics.open_data_screening
+  pipeline_stage: resource_yield
+  role_description: Config-first sovereign open-data screening registry (ARCO-ERA5,
+    PVGIS SARAH-3, NSRDB, Global Wind Atlas 250m, HydroSHEDS/GloFAS; zero Solargis
+    or GRDC) and known/modelled/missing site badge evaluator.
+  excel_representation: non_model_adapter
 - module_path: analytics.mrm_pma_register
   pipeline_stage: governance
   role_description: "2026 MRM Fed SR 26-2 / PRA SS1/23 risk tiering and tamper-evident PMA override register (#2654)."
