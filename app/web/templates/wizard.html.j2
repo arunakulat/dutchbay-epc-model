@@ -22,9 +22,12 @@
 {% block title %}Wizard — DutchBay EPC Model{% endblock %}
 
 {% block header_actions %}
-<form class="site-header__logout" method="post" action="/logout">
-  <button class="btn btn--ghost" type="submit">Sign out</button>
-</form>
+<nav class="site-header__nav">
+  <a class="btn btn--ghost" href="/screening">Site Screening</a>
+  <form class="site-header__logout" method="post" action="/logout">
+    <button class="btn btn--ghost" type="submit">Sign out</button>
+  </form>
+</nav>
 {% endblock %}
 
 {% block content %}

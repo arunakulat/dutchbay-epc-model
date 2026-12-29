@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="DutchBay">
+  <rect width="512" height="512" rx="96" fill="#1f3a5f"/>
+  <rect x="64" y="64" width="384" height="384" rx="64" fill="none" stroke="#ffffff" stroke-opacity="0.22" stroke-width="10"/>
+  <path d="M132 152h92c68 0 112 41 112 104s-44 104-112 104h-92V152zm48 44v120h42c39 0 64-23 64-60s-25-60-64-60h-42z" fill="#ffffff"/>
+  <circle cx="384" cy="148" r="24" fill="#6ea8fe"/>
+</svg>
