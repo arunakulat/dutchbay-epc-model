@@ -50,6 +50,7 @@ EXPECTED_PAYLOAD_SHA256 = {
     "profile/generation_profile.csv": "cefa4b9e37f85e5f7774a14727bf35a43c9c3bd8b3219bd730a35aff4f36ab76",
 }
 EXPECTED_PRODUCTION_MANIFEST_SHA256 = (
+    # 16.2.0 (#3059 V17-E4b Wave Global-1a VN/ID/PH jurisdiction packs, DOC-02: only VERSION moved).
     # 16.1.0 (#3057 V17-E3b default-off BESS SPV CFADS integration toggle, DOC-02: only VERSION moved).
     # 16.0.0 (#3007 v16.0.0 release cut, DOC-02: only VERSION moved).
     # Re-pinned for 15.39.7 (#2960 REM-05 statutory 10% CIF uplift & terminal-value dividend WHT, DOC-02: only VERSION moved).
@@ -123,7 +124,7 @@ EXPECTED_PRODUCTION_MANIFEST_SHA256 = (
     # and profile are byte-identical - so this moved only because the manifest
     # records which sources produced them, which is the guard working, not
     # drifting. Verified deterministic across repeated runs (MRM-01).
-    "b76d9532a43de06aa7d8018e603fe010630b0325ddf9ef443fa70947e045a3e1"
+    "073f3fc79e8caf37b5d969d38e790a96256286885ed3c830f427653e53c511e6"
 )
 
 MASTER_REDIRECT_MUTATIONS = [

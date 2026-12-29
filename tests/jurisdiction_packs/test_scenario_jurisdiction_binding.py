@@ -207,4 +207,7 @@ def test_the_committed_registry_loads_and_names_lk() -> None:
         "PK",
         "BT",
         "MV",
+        "VN",
+        "ID",
+        "PH",
     ]
