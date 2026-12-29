@@ -2088,6 +2088,22 @@ modules:
   pipeline_stage: reporting_delivery
   role_description: "Config-first #2295 lender-term help text, synthetic examples, and non-authoritative evidence-tier selector metadata for the HTMX web wizard."
   excel_representation: non_model_adapter
+- module_path: app.workspace.models
+  pipeline_stage: reporting_delivery
+  role_description: Strict frozen Pydantic v2 multi-tenant workspace, site, uploaded
+    evidence artifact, JWT revocation, and immutable config_sha256 case-revision
+    models enforcing active HOLD_UNION invariants.
+  excel_representation: non_model_adapter
+- module_path: app.workspace.postgres_store
+  pipeline_stage: reporting_delivery
+  role_description: Optional, call-time import-safe PostgreSQL DBAPI-2 adapter for
+    the multi-tenant WorkspaceStore protocol.
+  excel_representation: non_model_adapter
+- module_path: app.workspace.store
+  pipeline_stage: reporting_delivery
+  role_description: Defines the multi-tenant WorkspaceStore protocol, ANSI SQL DDL,
+    tenant-isolation guards, and thread-safe SQLite WAL backend.
+  excel_representation: non_model_adapter
 - module_path: finance.bess_contract_profiles
   pipeline_stage: tech_hybrid_bess
   role_description: Loads separate CEB 2025 and NSO 2026 source profiles and refuses
