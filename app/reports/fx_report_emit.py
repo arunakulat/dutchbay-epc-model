@@ -167,8 +167,8 @@ class CurrencyExposureRow(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     currency_code: StrictStr
-    capex_share_pct: float
-    opex_share_pct: float
+    capex_share_pct: float | None = None
+    opex_share_pct: float | None = None
     revenue_share_pct: float
     debt_share_pct: float
     debt_principal_usd_equiv: float
@@ -180,9 +180,16 @@ class CurrencyExposureRow(BaseModel):
     def _check_ccy(cls, value: str) -> str:
         return _validate_iso4217(value)
 
+    @field_validator("capex_share_pct", "opex_share_pct", mode="before")
+    @classmethod
+    def _check_optional_share_finite(cls, value: Any) -> float | None:
+        if value is None:
+            return None
+        if not _is_finite_real(value):
+            raise ValueError("exposure numeric field must be finite and non-boolean")
+        return float(value)
+
     @field_validator(
-        "capex_share_pct",
-        "opex_share_pct",
         "revenue_share_pct",
         "debt_share_pct",
         "debt_principal_usd_equiv",
@@ -200,7 +207,7 @@ class CurrencyExposureRow(BaseModel):
     def _check_bounds(self) -> CurrencyExposureRow:
         for field_name in _SHARE_FIELDS:
             val = getattr(self, field_name)
-            if not 0.0 <= val <= _PCT_SCALE:
+            if val is not None and not 0.0 <= val <= _PCT_SCALE:
                 raise ValueError(f"{field_name} must be in [0, 100]")
         if self.debt_principal_usd_equiv < 0.0:
             raise ValueError("debt_principal_usd_equiv must be non-negative")
@@ -296,6 +303,7 @@ class FXReportPayload(BaseModel):
     var_95_usd_million: float
     cvar_95_usd_million: float
     debt_concentration_hhi: float
+    currency_split_status: Literal["declared", "partial", "undeclared"] = "declared"
     currency_exposures: tuple[CurrencyExposureRow, ...]
     calibrated_regime_summary: CalibratedRegimeSummary
     multi_currency_ledger: dict[str, Any] | None = None
@@ -395,7 +403,16 @@ class FXReportPayload(BaseModel):
         if codes != sorted(codes):
             raise ValueError("currency_exposures must be sorted by currency_code")
         for field_name in _SHARE_FIELDS:
-            total = sum(getattr(row, field_name) for row in self.currency_exposures)
+            raw_vals = [getattr(row, field_name) for row in self.currency_exposures]
+            if field_name in ("capex_share_pct", "opex_share_pct") and all(
+                v is None for v in raw_vals
+            ):
+                continue
+            if any(v is None for v in raw_vals):
+                raise ValueError(
+                    f"{field_name} must be uniformly null or numeric across currency_exposures"
+                )
+            total = sum(float(v) for v in raw_vals if v is not None)
             if not (
                 math.isclose(total, 0.0, abs_tol=_SHARE_SUM_TOL)
                 or math.isclose(total, _PCT_SCALE, abs_tol=_SHARE_SUM_TOL)
@@ -560,11 +577,13 @@ def _pct_share(part: float, total: float) -> float:
     return val
 
 
-def _extract_capex_shares(scenario_config: Mapping[str, Any]) -> dict[str, float]:
-    """Read optional declared capex currency splits without touching price-basis amounts."""
+def _extract_capex_shares(
+    scenario_config: Mapping[str, Any],
+) -> dict[str, float] | None:
+    """Read optional declared capex currency splits, returning None when undeclared."""
     capex = scenario_config.get("capex")
     if not isinstance(capex, Mapping):
-        return {}
+        return None
     shares_map = capex.get("currency_shares")
     if isinstance(shares_map, Mapping) and shares_map:
         weights: dict[str, float] = {}
@@ -579,7 +598,7 @@ def _extract_capex_shares(scenario_config: Mapping[str, Any]) -> dict[str, float
         total_w = sum(weights.values())
         if total_w > 0.0:
             return {ccy: _pct_share(w, total_w) for ccy, w in weights.items()}
-        return {}
+        return {ccy: 0.0 for ccy in weights}
     split = capex.get("currency_split")
     if isinstance(split, Mapping) and split.get("usd_share") is not None:
         usd_share = _require_finite_float(
@@ -591,16 +610,16 @@ def _extract_capex_shares(scenario_config: Mapping[str, Any]) -> dict[str, float
             "USD": _PCT_SCALE * usd_share,
             "LKR": _PCT_SCALE * (1.0 - usd_share),
         }
-    return {}
+    return None
 
 
-def _extract_opex_shares(scenario_config: Mapping[str, Any]) -> dict[str, float]:
+def _extract_opex_shares(scenario_config: Mapping[str, Any]) -> dict[str, float] | None:
     opex = scenario_config.get("opex")
     if not isinstance(opex, Mapping):
-        return {}
+        return None
     split = opex.get("currency_split")
     if not isinstance(split, Mapping):
-        return {}
+        return None
     components = split.get("components")
     if components is not None:
         if (
@@ -681,7 +700,7 @@ def _extract_opex_shares(scenario_config: Mapping[str, Any]) -> dict[str, float]
             "USD": _PCT_SCALE * usd_share,
             "LKR": _PCT_SCALE * (1.0 - usd_share),
         }
-    return {}
+    return None
 
 
 def _build_exposure_rows(
@@ -689,7 +708,9 @@ def _build_exposure_rows(
     scenario_config: Mapping[str, Any],
     *,
     year1_fx_lkr_per_usd: float,
-) -> tuple[CurrencyExposureRow, ...]:
+) -> tuple[
+    tuple[CurrencyExposureRow, ...], Literal["declared", "partial", "undeclared"]
+]:
     raw_vol = block_dict.get("volumetry")
     vol_list = (
         raw_vol
@@ -740,8 +761,17 @@ def _build_exposure_rows(
     codes: set[str] = {"LKR", "USD"}
     codes.update(k for k, v in debt_by_ccy.items() if v > 0.0)
     codes.update(k for k, v in rev_usd_equiv.items() if v > 0.0)
-    codes.update(capex_shares)
-    codes.update(opex_shares)
+    if capex_shares is not None:
+        codes.update(capex_shares)
+    if opex_shares is not None:
+        codes.update(opex_shares)
+
+    if capex_shares is not None and opex_shares is not None:
+        split_status: Literal["declared", "partial", "undeclared"] = "declared"
+    elif capex_shares is not None or opex_shares is not None:
+        split_status = "partial"
+    else:
+        split_status = "undeclared"
 
     rows: list[CurrencyExposureRow] = []
     for ccy in sorted(codes):
@@ -750,8 +780,12 @@ def _build_exposure_rows(
         rows.append(
             CurrencyExposureRow(
                 currency_code=ccy,
-                capex_share_pct=capex_shares.get(ccy, 0.0),
-                opex_share_pct=opex_shares.get(ccy, 0.0),
+                capex_share_pct=(
+                    None if capex_shares is None else capex_shares.get(ccy, 0.0)
+                ),
+                opex_share_pct=(
+                    None if opex_shares is None else opex_shares.get(ccy, 0.0)
+                ),
                 revenue_share_pct=_pct_share(rev_amt, rev_total),
                 debt_share_pct=_pct_share(debt_amt, debt_total),
                 debt_principal_usd_equiv=debt_amt,
@@ -759,7 +793,7 @@ def _build_exposure_rows(
                 net_mismatch_usd=rev_amt - debt_amt,
             )
         )
-    return tuple(rows)
+    return tuple(rows), split_status
 
 
 def _build_regime_summary(
@@ -897,7 +931,7 @@ def build_fx_report(
         "fx_risk_profile.debt_concentration_hhi",
     )
 
-    exposures = _build_exposure_rows(
+    exposures, split_status = _build_exposure_rows(
         block_dict, cfg_dict, year1_fx_lkr_per_usd=year1_fx
     )
     regime_summary = _build_regime_summary(
@@ -954,6 +988,7 @@ def build_fx_report(
         "var_95_usd_million": var_95,
         "cvar_95_usd_million": cvar_95,
         "debt_concentration_hhi": hhi,
+        "currency_split_status": split_status,
         "currency_exposures": [row.model_dump(mode="json") for row in exposures],
         "calibrated_regime_summary": regime_summary.model_dump(mode="json"),
         "multi_currency_ledger": mcl_payload,

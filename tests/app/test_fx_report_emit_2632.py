@@ -733,15 +733,16 @@ def test_extra_edge_branches_for_bounds_and_component_fallbacks() -> None:
     assert rep_partial.fx_curve_years == (0,)
     assert base_rep.numeraire_currency == "LKR"
 
-    # Zero-sum capex currency_shares -> 0% shares; malformed opex components fail closed.
+    # Zero-sum capex currency_shares -> 0% shares; undeclared opex split -> None (partial status).
     cfg_zero: dict[str, Any] = {
         "capex": {"currency_shares": {"USD": 0.0, "LKR": 0.0}},
     }
     rep_zero, _ = build_fx_report(
         {"run_manifest": _manifest(cfg_zero)}, cfg_zero, history_series=hist
     )
+    assert rep_zero.currency_split_status == "partial"
     assert all(r.capex_share_pct == 0.0 for r in rep_zero.currency_exposures)
-    assert all(r.opex_share_pct == 0.0 for r in rep_zero.currency_exposures)
+    assert all(r.opex_share_pct is None for r in rep_zero.currency_exposures)
 
     # C1-D-02: usd_per_unit_year * units support & strict fail-closed component validation.
     cfg_unit: dict[str, Any] = {

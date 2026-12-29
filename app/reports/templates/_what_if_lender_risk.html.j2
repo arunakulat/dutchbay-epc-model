@@ -34,7 +34,8 @@
     {% for var in case.variants %}
     <p><strong>Variant: {{ var.label }}</strong>{% if var.changed_paths %}
       <span class="muted">(modified: <code>{{ var.changed_paths | join(", ") }}</code>)</span>{% endif %}</p>
-    <table>
+    <div class="dbpl-landscape casper-lender-risk-landscape">
+    <table class="casper-lender-risk-table">
       <thead>
         <tr>
           <th>KPI</th>
@@ -91,7 +92,8 @@
     <p class="fx-warning"><strong>Fixed-debt stress unavailable:</strong> {{ fixed.get("reason") if fixed.get("reason") is not none else "reason not supplied" }}.
       No fixed-debt breach probability is reported from incomplete coverage.</p>
     {% endif %}
-    <table>
+    <div class="dbpl-landscape casper-lender-risk-landscape">
+    <table class="casper-lender-risk-table">
       <thead>
         <tr>
           <th>Covenant check</th>
@@ -113,7 +115,8 @@
     {% for note in lr.coverage_notes %}
     <p class="fx-warning"><strong>IRR coverage:</strong> {{ note }}</p>
     {% endfor %}
-    <table>
+    <div class="dbpl-landscape casper-lender-risk-landscape">
+    <table class="casper-lender-risk-table">
       <thead>
         <tr>
           <th>Metric</th>
@@ -169,6 +172,7 @@
         {% endfor %}
       </tbody>
     </table>
+    </div>
     <p class="muted">Bankable exceedance convention: P90 and P95 report the 10th and 5th
       percentiles of the stated percentile population, not necessarily of every requested trial.
       Mean and percentile populations may differ; raw percentiles in engine metadata use the opposite direction.</p>

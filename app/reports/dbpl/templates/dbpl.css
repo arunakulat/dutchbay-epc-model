@@ -122,6 +122,13 @@ body {
   hyphens: auto;
 }
 
+/* Bind monospace elements explicitly to bundled Source Code Pro so macOS Fontconfig never falls
+   back to Andale-Mono or Courier. Disable auto-hyphenation inside identifiers. */
+code, pre, kbd, samp {
+  font-family: var(--dbpl-font-mono);
+  hyphens: none;
+}
+
 /* Bringhurst's measure, applied to CONTINUOUS PROSE ONLY. Tables and exhibits are exempt —
    they are not read as prose and a 66-character cap would cripple them. */
 p, li, .dbpl-disclaimer, .dbpl-lede {
@@ -278,6 +285,7 @@ table.dbpl th.dbpl-num {
   white-space: nowrap;
 }
 table.dbpl td.dbpl-unit-col { color: var(--dbpl-meta); white-space: nowrap; }
+table.dbpl.casper-lender-risk-table th.dbpl-num { white-space: normal; }
 
 table.dbpl tr { break-inside: avoid; }
 
