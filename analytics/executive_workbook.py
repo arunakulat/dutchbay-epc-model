@@ -16,6 +16,7 @@ from analytics.reproducible_workbook import normalize_xlsx_reproducible
 from analytics.run_identity import (
     F5_NON_RELIANCE_NOTICE,
     RUN_IDENTITY_FIELDS,
+    UNIT_EXCEL_NUMBER_FORMATS,
     excel_number_format,
     run_identity,
 )
@@ -669,6 +670,95 @@ def _apply_columnar_formats(ws: Any, *, header_row: int = 1) -> None:
                 cell.number_format = fmt
 
 
+_MC_TABLE_HEADER_ROW = (
+    4  # arch01: 1-based Excel header row matching startrow=3 in _write_mc_sheets
+)
+_MC_STAT_COLS = frozenset({"P50", "P90", "P95", "mean", "std"})
+_MC_COUNT_COLS = frozenset(
+    {
+        "defined_trials",
+        "unavailable_trials",
+        "total_trials",
+        "mean_count",
+        "percentile_population_count",
+        "defined_toy_count",
+    }
+)
+
+
+def _mc_risk_stat_format(metric_label: Any) -> Optional[str]:
+    """Resolve openpyxl format for an ``MC_Risk`` row from its ``metric`` label."""
+    if not isinstance(metric_label, str):
+        return None
+    label = metric_label.strip()
+    if label in ("DSCR (min)", "Worst-year DSCR (P95 downside)", "LLCR", "PLCR"):
+        return UNIT_EXCEL_NUMBER_FORMATS["multiple"]
+    if label == "Project IRR" or label.startswith("Prob("):
+        return UNIT_EXCEL_NUMBER_FORMATS["pct"]
+    if label == "Project NPV":
+        return UNIT_EXCEL_NUMBER_FORMATS["usd"]
+    return excel_number_format(label)
+
+
+def _mc_population_field_format(field_name: Any) -> Optional[str]:
+    """Resolve openpyxl format for an ``MC_Population`` row from its ``Field`` key."""
+    if not isinstance(field_name, str):
+        return None
+    key = field_name.strip()
+    if key.endswith("_count"):
+        return UNIT_EXCEL_NUMBER_FORMATS["count"]
+    if key.endswith("_probability") or ".pct" in key or key.endswith("_pct"):
+        return UNIT_EXCEL_NUMBER_FORMATS["pct"]
+    if "_dscr_" in key or key.endswith(".covenant"):
+        return UNIT_EXCEL_NUMBER_FORMATS["multiple"]
+    return excel_number_format(key)
+
+
+def _apply_mc_risk_formats(ws: Any) -> None:
+    """Apply unit-aware openpyxl number formats to finite numeric cells on ``MC_Risk``."""
+    if ws.max_row <= _MC_TABLE_HEADER_ROW:
+        return
+    headers = {
+        str(ws.cell(_MC_TABLE_HEADER_ROW, col_idx).value): col_idx
+        for col_idx in range(1, ws.max_column + 1)
+        if ws.cell(_MC_TABLE_HEADER_ROW, col_idx).value
+    }
+    metric_col = headers.get("metric")
+    if metric_col is None:
+        return
+    count_fmt = UNIT_EXCEL_NUMBER_FORMATS["count"]
+    for row_idx in range(_MC_TABLE_HEADER_ROW + 1, ws.max_row + 1):
+        stat_fmt = _mc_risk_stat_format(ws.cell(row_idx, metric_col).value)
+        for col_name, col_idx in headers.items():
+            cell = ws.cell(row_idx, col_idx)
+            if not _is_numeric_cell(cell.value) or not math.isfinite(float(cell.value)):
+                continue
+            if col_name in _MC_COUNT_COLS:
+                cell.number_format = count_fmt
+            elif col_name in _MC_STAT_COLS and stat_fmt is not None:
+                cell.number_format = stat_fmt
+
+
+def _apply_mc_population_formats(ws: Any) -> None:
+    """Apply unit-aware openpyxl number formats to finite numeric values on ``MC_Population``."""
+    if ws.max_row <= _MC_TABLE_HEADER_ROW or ws.max_column < 3:
+        return
+    if (
+        ws.cell(_MC_TABLE_HEADER_ROW, 2).value != "Field"
+        or ws.cell(_MC_TABLE_HEADER_ROW, 3).value != "Value"
+    ):
+        return
+    for row_idx in range(_MC_TABLE_HEADER_ROW + 1, ws.max_row + 1):
+        val_cell = ws.cell(row_idx, 3)
+        if not _is_numeric_cell(val_cell.value) or not math.isfinite(
+            float(val_cell.value)
+        ):
+            continue
+        fmt = _mc_population_field_format(ws.cell(row_idx, 2).value)
+        if fmt is not None:
+            val_cell.number_format = fmt
+
+
 def _apply_workbook_unit_formats(writer: pd.ExcelWriter) -> None:
     """Stamp canonical unit number_formats across the Executive Workbook sheets."""
     sheets = writer.sheets
@@ -681,6 +771,10 @@ def _apply_workbook_unit_formats(writer: pd.ExcelWriter) -> None:
     for sheet_name in ("Cashflow", "DebtService", "ScenarioSummary"):
         if sheet_name in sheets:
             _apply_columnar_formats(sheets[sheet_name], header_row=1)
+    if "MC_Risk" in sheets:
+        _apply_mc_risk_formats(sheets["MC_Risk"])
+    if "MC_Population" in sheets:
+        _apply_mc_population_formats(sheets["MC_Population"])
 
 
 # ===========================================================================
@@ -805,6 +899,14 @@ def _pipeline_summary_df(
 def _pipeline_cashflow_df(annual_rows: Sequence[Mapping[str, Any]]) -> pd.DataFrame:
     """ "Cashflow" sheet: the annual cashflow rows, ``year`` column first."""
     frame = pd.DataFrame(list(annual_rows))
+    if (
+        "senior_fee_deferred_usd" in frame.columns
+        and not frame.empty
+        and frame["senior_fee_deferred_usd"].isna().all()
+    ):
+        # Present inactive senior-fee deferral schedules as $0 in the workbook view
+        # without altering None vs 0.0 semantics in the canonical pipeline rows (#1539).
+        frame["senior_fee_deferred_usd"] = 0.0
     if "year" in frame.columns:
         ordered = ["year"] + [c for c in frame.columns if c != "year"]
         frame = frame[ordered]

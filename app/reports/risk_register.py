@@ -46,6 +46,7 @@ class RiskFacts:
     debt: str = UNKNOWN  # usd | lkr | none | unknown
     balloon: str = UNKNOWN  # yes | no | unknown
     plant: str = UNKNOWN  # generation | capacity_storage | energy_storage | unknown
+    fx_direction: str = UNKNOWN  # depreciation | appreciation | flat | unknown
     indexed_share_pct: Optional[float] = None
     index_basis: Optional[str] = None
 
@@ -136,6 +137,21 @@ def _balloon(debt_result: Optional[Mapping[str, Any]]) -> str:
     return "yes" if share > 0.0 else "no"
 
 
+def _fx_direction(scenario_config: Mapping[str, Any]) -> str:
+    """Resolve deterministic FX drift sign so Risk Register prose never states the wrong sign."""
+    fx_block = scenario_config.get("fx")
+    if not isinstance(fx_block, Mapping):
+        return UNKNOWN
+    annual_depr = _finite(fx_block.get("annual_depr"))
+    if annual_depr is None:
+        return UNKNOWN
+    if annual_depr > 0.0:
+        return "depreciation"
+    if annual_depr < 0.0:
+        return "appreciation"
+    return "flat"
+
+
 def risk_facts(
     scenario_config: Optional[Mapping[str, Any]],
     debt_result: Optional[Mapping[str, Any]] = None,
@@ -162,6 +178,7 @@ def risk_facts(
         debt=_debt(debt_result),
         balloon=_balloon(debt_result),
         plant=plant,
+        fx_direction=_fx_direction(scenario_config),
         indexed_share_pct=share,
         index_basis=basis,
     )

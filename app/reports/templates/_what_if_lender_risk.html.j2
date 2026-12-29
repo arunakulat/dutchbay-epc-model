@@ -91,6 +91,25 @@
     {% if fixed is mapping and fixed.get("status") == "unavailable" %}
     <p class="fx-warning"><strong>Fixed-debt stress unavailable:</strong> {{ fixed.get("reason") if fixed.get("reason") is not none else "reason not supplied" }}.
       No fixed-debt breach probability is reported from incomplete coverage.</p>
+    {% elif fixed is mapping and fixed.get("status") == "ok" %}
+    <table class="casper-fixed-debt-stress-table">
+      <thead>
+        <tr>
+          <th>Committed fixed-debt stress</th>
+          <th class="num" style="text-align:right;">Value</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr><td>DSCR covenant floor</td><td class="num">{{ fmt_x(fixed.get("covenant")) }}</td></tr>
+        <tr><td>Fixed-debt breach probability</td><td class="num">{{ fmt_ratio_pct(fixed.get("breach_probability")) }}</td></tr>
+        <tr><td>Committed-debt Min DSCR (P10 / P50 / P90)</td><td class="num">{{ fmt_x(fixed.get("min_dscr_p10")) }} / {{ fmt_x(fixed.get("min_dscr_p50")) }} / {{ fmt_x(fixed.get("min_dscr_p90")) }}</td></tr>
+        <tr><td>Committed-debt Min DSCR (Min / Max)</td><td class="num">{{ fmt_x(fixed.get("min_dscr_min")) }} / {{ fmt_x(fixed.get("min_dscr_max")) }}</td></tr>
+        <tr><td>Complete coverage / effective trials (n)</td><td class="num">{{ fixed.get("complete_coverage_count") if fixed.get("complete_coverage_count") is not none else fixed.get("n") }} / {{ fixed.get("effective_trial_count") if fixed.get("effective_trial_count") is not none else fixed.get("n") }}</td></tr>
+      </tbody>
+    </table>
+    <p class="muted">Fixed-debt stress basis: <code>{{ fixed.get("basis") or "dscr_by_year" }}</code>;
+      percentile direction: <code>{{ fixed.get("percentile_direction") or "raw" }}</code>
+      (P10 = 10th-percentile adverse tail, distinct from trial-resized CASPER P90/P95 exceedance labels){% if fixed.get("tax_basis") %}; tax basis: {{ fixed.get("tax_basis") }}{% endif %}{% if fixed.get("financing_basis") %}; financing basis: {{ fixed.get("financing_basis") }}{% endif %}.</p>
     {% endif %}
     <div class="dbpl-landscape casper-lender-risk-landscape">
     <table class="casper-lender-risk-table">

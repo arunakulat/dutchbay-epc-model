@@ -341,10 +341,7 @@
     </p>
     <h3>CAPEX benchmark</h3>
     <p>{{ fmt_usd(ctx.finance.cost.capex_total_usd) }} total{% if ctx.finance.cost.capex_per_kw_usd %} &mdash;
-      {{ fmt_usd(ctx.finance.cost.capex_per_kw_usd) }}/kW{% if ctx.finance.cost.irena_benchmark_per_kw %} vs IRENA {{ fmt_usd(ctx.finance.cost.irena_benchmark_per_kw) }}/kW{% endif %}{% endif %}
-      {% if ctx.finance.cost.within_band is not none %}
-      {% if ctx.finance.cost.within_band %}<span class="badge pass">Within band</span>{% else %}<span class="badge fail">Outside band</span>{% endif %}
-      {% endif %}
+      {{ fmt_usd(ctx.finance.cost.capex_per_kw_usd) }}/kW{% if ctx.finance.cost.irena_benchmark_per_kw %} vs IRENA {{ fmt_usd(ctx.finance.cost.irena_benchmark_per_kw) }}/kW{% endif %}{% endif %}{% if ctx.finance.cost.within_band is not none %}{{ " " }}{% if ctx.finance.cost.within_band %}<span class="badge pass">Within band</span>{% else %}<span class="badge fail">Outside band</span>{% endif %}{% endif %}
     </p>
     {% if ctx.finance.cost.note %}<p class="muted">{{ ctx.finance.cost.note }}</p>{% endif %}
   </section>
@@ -985,6 +982,26 @@
     {% if cr_fixed is mapping and cr_fixed.get("status") == "unavailable" %}
     <p class="fx-warning"><strong>Fixed-debt stress unavailable:</strong> {{ cr_fixed.get("reason") if cr_fixed.get("reason") is not none else "reason not supplied" }}.
       No fixed-debt breach probability is reported from incomplete coverage.</p>
+    {% elif cr_fixed is mapping and cr_fixed.get("status") == "ok" %}
+    <h3>Committed fixed-debt stress</h3>
+    <table class="fixed-debt-stress-table">
+      <thead>
+        <tr>
+          <th>Fixed-debt stress metric</th>
+          <th class="num" style="text-align:right;">Value</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr><td>DSCR covenant floor</td><td class="num">{{ fmt_x(cr_fixed.get("covenant")) }}</td></tr>
+        <tr><td>Fixed-debt breach probability</td><td class="num">{{ fmt_ratio_pct(cr_fixed.get("breach_probability")) }}</td></tr>
+        <tr><td>Committed-debt Min DSCR (P10 / P50 / P90)</td><td class="num">{{ fmt_x(cr_fixed.get("min_dscr_p10")) }} / {{ fmt_x(cr_fixed.get("min_dscr_p50")) }} / {{ fmt_x(cr_fixed.get("min_dscr_p90")) }}</td></tr>
+        <tr><td>Committed-debt Min DSCR (Min / Max)</td><td class="num">{{ fmt_x(cr_fixed.get("min_dscr_min")) }} / {{ fmt_x(cr_fixed.get("min_dscr_max")) }}</td></tr>
+        <tr><td>Complete coverage / effective trials (n)</td><td class="num">{{ cr_fixed.get("complete_coverage_count") if cr_fixed.get("complete_coverage_count") is not none else cr_fixed.get("n") }} / {{ cr_fixed.get("effective_trial_count") if cr_fixed.get("effective_trial_count") is not none else cr_fixed.get("n") }}</td></tr>
+      </tbody>
+    </table>
+    <p class="muted">Basis: <code>{{ cr_fixed.get("basis") or "dscr_by_year" }}</code>;
+      percentile direction: <code>{{ cr_fixed.get("percentile_direction") or "raw" }}</code>
+      (P10 = 10th-percentile adverse tail, distinct from trial-resized exceedance labels){% if cr_fixed.get("tax_basis") %}; tax basis: {{ cr_fixed.get("tax_basis") }}{% endif %}{% if cr_fixed.get("financing_basis") %}; financing basis: {{ cr_fixed.get("financing_basis") }}{% endif %}.</p>
     {% endif %}
     {# #1763 / #1746 step 1: an IRR with undefined trials is reported over its defined
        trials only; say so before any figure, prominently. #}

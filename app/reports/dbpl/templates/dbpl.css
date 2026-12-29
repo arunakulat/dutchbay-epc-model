@@ -63,7 +63,12 @@
     font-size: var(--dbpl-size-footer);
     color: var(--dbpl-meta);
     border-top: var(--dbpl-rule-footer) solid var(--dbpl-rulecolour-footer);
-    width: 100%;
+    padding-top: 4pt;
+    white-space: nowrap;
+  }
+  @bottom-center {
+    content: "";
+    border-top: var(--dbpl-rule-footer) solid var(--dbpl-rulecolour-footer);
     padding-top: 4pt;
   }
   @bottom-right {
@@ -73,6 +78,7 @@
     font-family: var(--dbpl-font-sans);
     font-size: var(--dbpl-size-footer);
     color: var(--dbpl-meta);
+    border-top: var(--dbpl-rule-footer) solid var(--dbpl-rulecolour-footer);
     padding-top: 4pt;
     white-space: nowrap;
     width: 34mm;
@@ -286,6 +292,20 @@ table.dbpl th.dbpl-num {
 }
 table.dbpl td.dbpl-unit-col { color: var(--dbpl-meta); white-space: nowrap; }
 table.dbpl.casper-lender-risk-table th.dbpl-num { white-space: normal; }
+table.dbpl.yield-reconciliation-table {
+  table-layout: fixed;
+  width: 100%;
+  font-size: var(--dbpl-size-footer);
+}
+table.dbpl.yield-reconciliation-table th,
+table.dbpl.yield-reconciliation-table td {
+  padding: 4pt 3pt;
+  overflow-wrap: anywhere;
+}
+table.dbpl.yield-reconciliation-table td:nth-child(2) {
+  word-break: break-all;
+}
+table.dbpl.yield-reconciliation-table th.dbpl-num { white-space: normal; }
 
 table.dbpl tr { break-inside: avoid; }
 

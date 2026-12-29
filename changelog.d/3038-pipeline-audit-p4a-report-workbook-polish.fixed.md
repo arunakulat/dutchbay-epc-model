@@ -1,0 +1,5 @@
+- Wave P4a report & workbook polish (`#3038`):
+  - Surfaced committed `fixed_debt_stress` metrics (`breach_probability`, covenant, `P10/P50/P90/Min/Max` DSCR, cohort counts, and raw percentile-direction disclosure) in both Capital Risk and CASPER Lender Report PDF sections when `status == "ok"`.
+  - Carried `yield-reconciliation-table` fixed-layout / word-wrap styling and footer `@bottom-center`/`@bottom-right` rule alignment into `dbpl.css`, stripped redundant screen cover sections from DBPL print HTML, restored CAPEX benchmark badge spacing, and deduplicated the Page 1 `0. Document control` HOLD callout.
+  - Added scenario-driven `fx_direction` (`depreciation`, `appreciation`, `flat`, `unknown`) wording to the Revenue / FX risk register row based on `fx.annual_depr`.
+  - Applied canonical openpyxl unit formats to `MC_Risk` and `MC_Population` sheets and rendered uniformly inactive `Cashflow!senior_fee_deferred_usd` as `$0` in the workbook view.

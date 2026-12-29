@@ -46,12 +46,13 @@ MethodologyKey = Literal[
 
 #: The facts of a scenario that the general risk register may name (#2698 item 3). Each is
 #: read in ``app.reports.risk_register``; the values below are what it can answer.
-RiskFactKey = Literal["payment", "debt", "balloon", "plant"]
+RiskFactKey = Literal["payment", "debt", "balloon", "plant", "fx_direction"]
 RISK_FACT_VALUES: Mapping[RiskFactKey, frozenset[str]] = {
     "payment": frozenset({"fixed", "om_indexed", "storage", "unknown"}),
     "debt": frozenset({"usd", "lkr", "none", "unknown"}),
     "balloon": frozenset({"yes", "no", "unknown"}),
     "plant": frozenset({"generation", "capacity_storage", "energy_storage", "unknown"}),
+    "fx_direction": frozenset({"depreciation", "appreciation", "flat", "unknown"}),
 }
 #: The bases a tariff's O&M component can be indexed on.
 RISK_INDEX_BASES: frozenset[str] = frozenset({"ccpi_fx", "fixed_rate"})

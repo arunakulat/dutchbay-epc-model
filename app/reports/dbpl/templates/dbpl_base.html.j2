@@ -40,7 +40,7 @@
    a three-column sign-off, and the convention in regulated engineering deliverables. #}
 {% if doc.control or doc.revisions %}
 <h2 class="dbpl-section">{{ doc.control_section_number | default(0) }}. Document control</h2>
-{% if doc.section_caveat %}
+{% if doc.section_caveat and doc.section_caveat != doc.headline_caveat %}
 <div class="dbpl-caveat">{{ doc.section_caveat }}</div>
 {% endif %}
 
