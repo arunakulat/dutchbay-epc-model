@@ -1,5 +1,14 @@
 schema: dutchbay.analysis_catalogue.v1
 entries:
+  - id: bess_milp_dispatch
+    module: analytics.bess_milp_dispatch
+    entrypoint: analytics.bess_milp_dispatch
+    family: intake_advisory_sensitivity
+    applicable_technologies: [bess, hybrid]
+    required_inputs: [bess_milp_dispatch_input]
+    optional_dependencies: [scipy]
+    output_contract: BessMilpResult JSON receipt with active HOLD_UNION notice (non-reliance, default-off)
+    private_output_required: false
   - id: budget_2027_advisory
     module: analytics.budget_2027_advisory
     entrypoint: app.reports.held_advisory_preparation
