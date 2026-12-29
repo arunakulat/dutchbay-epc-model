@@ -25,6 +25,7 @@ from app.reports.assembly_provenance import (
 from app.reports.report_model import (
     ReportContext,
     fmt_decimal,
+    fmt_delta_x,
     fmt_gwh,
     fmt_pct,
     fmt_pp,
@@ -91,6 +92,7 @@ def _environment() -> Environment:
         fmt_usd_or_undefined=fmt_usd_or_undefined,
         fmt_gwh=fmt_gwh,
         fmt_x=fmt_x,
+        fmt_delta_x=fmt_delta_x,
         fmt_x_or_undefined=fmt_x_or_undefined,
         fmt_ratio_pct=fmt_ratio_pct,
         fmt_ratio_pct_or_undefined=fmt_ratio_pct_or_undefined,

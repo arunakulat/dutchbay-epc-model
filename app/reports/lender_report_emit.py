@@ -361,7 +361,7 @@ _COVER_SECTION = re.compile(
     re.DOTALL | re.IGNORECASE,
 )
 _FIRST_H1 = re.compile(r"<h1\b[^>]*>.*?</h1>\s*", re.DOTALL | re.IGNORECASE)
-_H2_CLOSE = re.compile(r"</h2>", re.IGNORECASE)
+_H2_ELEMENT = re.compile(r"<h2\b[^>]*>(.*?)</h2>", re.DOTALL | re.IGNORECASE)
 #: A numeric cell or header: the report's screen rule for ``.num`` is dropped with its
 #: stylesheet, so the house ``dbpl-num`` class carries the right alignment in print.
 _NUM_CELL = re.compile(
@@ -578,10 +578,16 @@ def to_dbpl_print_html(
                 compact_automated_missing=compact_automated_missing,
             )
         )
-    band = f'</h2>\n<div class="dbpl-caveat">{_escape(furniture.caveat)}</div>'
+    caveat_div = f'<div class="dbpl-caveat">{_escape(furniture.caveat)}</div>'
+
+    def _inject_caveat(match: "re.Match[str]") -> str:
+        heading = " ".join(_html.unescape(_TAGS.sub(" ", match.group(1))).split())
+        if furniture.caveat and heading.casefold() == "important notice":
+            return match.group(0)
+        return f"{match.group(0)}\n{caveat_div}"
 
     def dress(fragment: str, source: str) -> str:
-        fragment = _H2_CLOSE.sub(lambda _m: band, fragment)
+        fragment = _H2_ELEMENT.sub(_inject_caveat, fragment)
         fragment = _OPEN_TAG.sub(add_class, fragment)
         fragment = _NUM_CELL.sub(
             lambda m: f'<{m.group(1)}{m.group(2)}class="{m.group(3)} dbpl-num"',

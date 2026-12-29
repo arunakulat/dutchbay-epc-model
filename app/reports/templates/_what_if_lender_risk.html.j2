@@ -59,7 +59,7 @@
           {% elif r.unit == "ratio" %}
           <td class="num">{{ fmt_x(r.base) }}</td>
           <td class="num">{{ fmt_x(r.case) }}</td>
-          <td class="num">{% if r.delta is not none %}{{ "%+.2fx"|format(r.delta) }}{% else %}&mdash;{% endif %}</td>
+          <td class="num">{{ fmt_delta_x(r.delta) }}</td>
           {% else %}
           <td class="num">{{ r.base if r.base is not none else "&mdash;"|safe }}</td>
           <td class="num">{{ r.case if r.case is not none else "&mdash;"|safe }}</td>
