@@ -206,8 +206,9 @@ def test_every_answer_needs_its_own_wording() -> None:
             "The PPA tariff is paid in LKR and only its O&M component (19.2% of the base "
             "tariff) is indexed, to local inflation and the LKR/USD exchange rate; the "
             "rest is fixed for the term, while sponsor returns are measured in USD (the "
-            "debt is in LKR) — LKR depreciation erodes the hard- currency value of every "
-            "future rupee of revenue.",
+            "debt is in LKR) — the base scenario holds the exchange rate flat, though "
+            "unhedged USD obligations or sponsor returns remain exposed to FX-depreciation "
+            "sensitivity if the rupee weakens.",
             ["Refinancing"],
         ),
     ],

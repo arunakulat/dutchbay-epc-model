@@ -352,6 +352,10 @@ _STYLE_BLOCK = re.compile(r"<style\b[^>]*>.*?</style>\s*", re.DOTALL | re.IGNORE
 _OPEN_TAG = re.compile(r"<(h1|h2|h3|table)(\s[^>]*)?>", re.IGNORECASE)
 _CLASS_ATTR = re.compile(r"""\bclass\s*=\s*"([^"]*)\"""", re.IGNORECASE)
 _BODY = re.compile(r"<body\b[^>]*>(.*)</body>", re.DOTALL | re.IGNORECASE)
+_COVER_SECTION = re.compile(
+    r'<section\b[^>]*class\s*=\s*"[^"]*\bcover\b[^"]*"[^>]*>.*?</section>\s*',
+    re.DOTALL | re.IGNORECASE,
+)
 _FIRST_H1 = re.compile(r"<h1\b[^>]*>.*?</h1>\s*", re.DOTALL | re.IGNORECASE)
 _H2_CLOSE = re.compile(r"</h2>", re.IGNORECASE)
 #: A numeric cell or header: the report's screen rule for ``.num`` is dropped with its
@@ -552,7 +556,14 @@ def to_dbpl_print_html(
     body_match = _BODY.search(_STYLE_BLOCK.sub("", html, count=1))
     if body_match is None:
         raise ValueError("the lender report HTML has no <body> element")
-    body = _FIRST_H1.sub("", body_match.group(1), count=1)
+    raw_body = body_match.group(1)
+    # Screen HTML renders a dedicated cover <section class="page cover">; DBPL
+    # replaces that cover with the Document control / headline HOLD block on
+    # Page 1, so strip the redundant screen cover when present (falling back
+    # to stripping only the first <h1> for plain HTML fragments).
+    body, cover_count = _COVER_SECTION.subn("", raw_body, count=1)
+    if cover_count == 0:
+        body = _FIRST_H1.sub("", raw_body, count=1)
     if evidence_readiness_annex is not None:
         body = (
             body
