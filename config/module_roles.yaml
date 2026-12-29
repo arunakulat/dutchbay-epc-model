@@ -1590,6 +1590,14 @@ modules:
   role_description: Typed result-surfacing response models consumed by the wizard
     frontend client.
   excel_representation: non_model_adapter
+- module_path: app.api.workspaces_router
+  pipeline_stage: reporting_delivery
+  role_description: FastAPI router exposing JWT jti revocation, org-scoped RBAC,
+    and /v1/workspaces CRUD over WorkspaceStore.
+  excel_representation: non_model_adapter
+  optional_extras:
+  - api
+  extra_mode: required
 - module_path: app.jobs.analysis_runner
   pipeline_stage: reporting_delivery
   role_description: Executes asynchronous bounded Monte Carlo, sensitivity, and global-SA

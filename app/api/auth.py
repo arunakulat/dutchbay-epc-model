@@ -58,13 +58,15 @@ import math
 import os
 import threading
 import time
+import uuid
 from collections import OrderedDict, deque
-from typing import Callable, Dict, Optional
+from typing import Any, Callable, Dict, Optional, Protocol, runtime_checkable
 
 from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import OAuth2PasswordBearer
 
 from app.api.config import load_serving_security_limits
+from app.workspace.models import RevokedToken
 
 # --------------------------------------------------------------------------- #
 # Constants (CESSPIT: explicit, documented — not buried magic).
@@ -113,6 +115,89 @@ _INSECURE_SECRET_VALUES = frozenset(
 #: whose clock is a few seconds fast is not spuriously rejected, while a wildly future-dated
 #: (forged) token still is. Symmetric with typical JWT-library defaults.
 _CLOCK_SKEW_SECONDS = 60
+#: Maximum in-memory revocation entries retained before LRU eviction.
+_DEFAULT_REVOCATION_MAX_ENTRIES = 10_000  # arch01: bounded LRU denylist capacity
+
+
+@runtime_checkable
+class TokenRevocationStore(Protocol):
+    """Protocol for JWT ``jti`` denylist stores (satisfied by WorkspaceStore)."""
+
+    def revoke_token(self, token: RevokedToken) -> Any: ...
+    def is_token_revoked(self, jti: str) -> bool: ...
+
+
+class InMemoryRevocationStore:
+    """Thread-safe, expiry-pruned, LRU-bounded in-memory JWT ``jti`` denylist."""
+
+    def __init__(
+        self,
+        *,
+        max_entries: int = _DEFAULT_REVOCATION_MAX_ENTRIES,
+        clock: Callable[[], float] = time.time,
+    ) -> None:
+        self._max_entries = max(1, int(max_entries))
+        self._clock = clock
+        self._lock = threading.RLock()
+        self._revoked: "OrderedDict[str, float]" = OrderedDict()
+
+    def _prune_locked(self, now_epoch: float) -> int:
+        expired = [jti for jti, exp in self._revoked.items() if exp <= now_epoch]
+        for jti in expired:
+            del self._revoked[jti]
+        return len(expired)
+
+    def revoke_token(self, token: RevokedToken) -> RevokedToken:
+        with self._lock:
+            now_epoch = self._clock()
+            self._prune_locked(now_epoch)
+            if token.jti not in self._revoked:
+                while len(self._revoked) >= self._max_entries:
+                    self._revoked.popitem(last=False)
+            self._revoked[token.jti] = float(token.expires_at)
+            self._revoked.move_to_end(token.jti)
+        return token
+
+    def is_token_revoked(self, jti: str) -> bool:
+        with self._lock:
+            self._prune_locked(self._clock())
+            return jti in self._revoked
+
+    def purge_expired_revocations(self, *, now_epoch: Optional[float] = None) -> int:
+        cutoff = self._clock() if now_epoch is None else float(now_epoch)
+        with self._lock:
+            return self._prune_locked(cutoff)
+
+    def reset(self) -> None:
+        with self._lock:
+            self._revoked.clear()
+
+
+_default_revocation_store = InMemoryRevocationStore()
+_active_revocation_store: TokenRevocationStore = _default_revocation_store
+_revocation_lock = threading.RLock()
+
+
+def get_revocation_store() -> TokenRevocationStore:
+    """Return the active process-wide JWT revocation store."""
+    with _revocation_lock:
+        return _active_revocation_store
+
+
+def configure_revocation_store(store: TokenRevocationStore) -> None:
+    """Replace the active process-wide JWT revocation store."""
+    global _active_revocation_store
+    with _revocation_lock:
+        _active_revocation_store = store
+
+
+def reset_revocation_store() -> None:
+    """Clear and restore the default in-memory JWT revocation store."""
+    global _active_revocation_store
+    with _revocation_lock:
+        _default_revocation_store.reset()
+        _active_revocation_store = _default_revocation_store
+
 
 #: Bearer-token extractor. ``auto_error=False`` so *this* module owns the 401 shape
 #: (consistent ``WWW-Authenticate`` challenge) rather than FastAPI's default.
@@ -208,8 +293,9 @@ def create_access_token(
     now: Optional[int] = None,
     issuer: Optional[str] = None,
     audience: Optional[str] = None,
+    jti: Optional[str] = None,
 ) -> str:
-    """Mint a signed ``HS256`` JWT for ``sub`` with an expiry claim.
+    """Mint a signed ``HS256`` JWT for ``sub`` with ``exp`` and ``jti`` claims.
 
     Args:
         sub: The token subject (the authenticated username / client id).
@@ -221,13 +307,18 @@ def create_access_token(
             ``None`` so tokens stay backward-compatible with issuer-agnostic
             deployments).
         audience: Optional ``aud`` claim to stamp (omitted when ``None``).
+        jti: Optional JWT ID. When ``None`` a fresh UUID4 hex is generated; when
+            ``""`` the ``jti`` claim is omitted (for legacy-token testing).
 
     Returns:
         The compact ``header.payload.signature`` JWT string.
     """
     issued = int(time.time()) if now is None else now
     header = {"alg": _JWT_ALG, "typ": "JWT"}
-    payload = {"sub": sub, "iat": issued, "exp": issued + expires_in}
+    payload: Dict[str, Any] = {"sub": sub, "iat": issued, "exp": issued + expires_in}
+    token_jti = uuid.uuid4().hex if jti is None else (jti or None)
+    if token_jti is not None:
+        payload["jti"] = token_jti
     if issuer is not None:
         payload["iss"] = issuer
     if audience is not None:
@@ -242,41 +333,17 @@ def create_access_token(
     return ".".join(segments)
 
 
-def decode_token(
+def decode_token_claims(
     token: str,
     *,
     secret: str,
     now: Optional[int] = None,
     issuer: Optional[str] = None,
     audience: Optional[str] = None,
-) -> str:
-    """Validate a JWT and return its subject, or raise :class:`AuthError`.
-
-    Verifies the signature in constant time, rejects any algorithm other than the
-    pinned ``HS256`` (defeating ``alg: none`` / alg-confusion forgeries), and
-    enforces the ``exp`` claim. A present ``iat`` / ``nbf`` claim is checked against
-    ``now`` with a small clock-skew tolerance, so a token dated in the future (a
-    mis-set clock or a forged forward-dated claim) is rejected rather than trusted.
-    When ``issuer`` / ``audience`` are supplied, the matching ``iss`` / ``aud`` claim
-    must be present and equal (defeating token replay across issuers/audiences); when
-    they are ``None`` the claim is not inspected (opt-in binding).
-
-    Args:
-        token: The compact JWT string.
-        secret: The HMAC secret the token must be signed with.
-        now: Optional validation time (epoch seconds) for deterministic tests.
-        issuer: When set, the required ``iss`` claim (exact match, else 401).
-        audience: When set, the required ``aud`` claim (exact match, else 401).
-
-    Returns:
-        The token's ``sub`` claim.
-
-    Raises:
-        AuthError: If the token is malformed, mis-signed, uses an unexpected
-            algorithm, is expired, is not yet valid / future-dated (``nbf`` / ``iat``),
-            has a mismatched/absent issuer or audience (when one is required), or
-            carries no usable subject.
-    """
+    check_revocation: bool = True,
+    revocation_store: Optional[TokenRevocationStore] = None,
+) -> dict[str, Any]:
+    """Validate a JWT and return its decoded claims dict, or raise :class:`AuthError`."""
     current = int(time.time()) if now is None else now
     try:
         header_seg, payload_seg, sig_seg = token.split(".")
@@ -304,9 +371,6 @@ def decode_token(
     exp = payload.get("exp")
     if not isinstance(exp, (int, float)) or isinstance(exp, bool) or current >= exp:
         raise AuthError("token expired")
-    # "Not-yet-valid" checks: a token whose nbf/iat is in the future (beyond the skew
-    # tolerance) is a mis-set clock or a forged forward-dated claim -- reject it rather
-    # than silently accept a token that shouldn't be usable yet (#858, residual #842).
     nbf = payload.get("nbf")
     if isinstance(nbf, (int, float)) and not isinstance(nbf, bool):
         if current + _CLOCK_SKEW_SECONDS < nbf:
@@ -322,7 +386,36 @@ def decode_token(
     sub = payload.get("sub")
     if not isinstance(sub, str) or not sub:
         raise AuthError("missing subject")
-    return sub
+    if check_revocation:
+        jti = payload.get("jti")
+        if isinstance(jti, str) and jti:
+            store = (
+                revocation_store
+                if revocation_store is not None
+                else get_revocation_store()
+            )
+            if store.is_token_revoked(jti):
+                raise AuthError("token revoked")
+    return dict(payload)
+
+
+def decode_token(
+    token: str,
+    *,
+    secret: str,
+    now: Optional[int] = None,
+    issuer: Optional[str] = None,
+    audience: Optional[str] = None,
+) -> str:
+    """Validate a JWT and return its subject, or raise :class:`AuthError`."""
+    claims = decode_token_claims(
+        token,
+        secret=secret,
+        now=now,
+        issuer=issuer,
+        audience=audience,
+    )
+    return str(claims["sub"])
 
 
 # --------------------------------------------------------------------------- #
@@ -675,6 +768,24 @@ def _unauthorized() -> HTTPException:
         detail="Not authenticated",
         headers={"WWW-Authenticate": "Bearer"},
     )
+
+
+def get_current_token_claims(
+    token: Optional[str] = Depends(oauth2_scheme),
+) -> dict[str, Any]:
+    """FastAPI dependency: validate bearer token and return decoded claims, or 401."""
+    if not token:
+        raise _unauthorized()
+    secret = _jwt_secret()
+    try:
+        return decode_token_claims(
+            token,
+            secret=secret,
+            issuer=_jwt_issuer(),
+            audience=_jwt_audience(),
+        )
+    except AuthError as exc:
+        raise _unauthorized() from exc
 
 
 def get_current_subject(token: Optional[str] = Depends(oauth2_scheme)) -> str:
