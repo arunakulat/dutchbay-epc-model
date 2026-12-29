@@ -50,6 +50,8 @@ project:
   degradation: 0.5  # Annual production degradation (0.5%/year for turbine aging)
   life_years: 20  # Project operational life
   cod_year: 2027  # Commercial Operation Date
+  cod_month: 4  # Sri Lanka April-1 statutory accounting alignment (for emit_project_accounting)
+  cod_day: 1
   developer: "DutchBay Wind Power Pvt Ltd"
   grid_poi: "Dutch Bay WCS 220kV -> CEB Wariyapola South 220kV GS"  # owner 2026-12-17 (was Puttalam); route per EIA Annex III I + CEB letter 25 Sep 2024
 
@@ -185,17 +187,17 @@ layout:
 grid:
   study_enabled: false          # master gate — advisory feature default-OFF
   allow_unvalidated_grid: true  # REQUIRED: the Thevenin below is a screening estimate
-  # --- D1 flat core (the values the closed-form / pandapower screen consumes) ---
-  poc_voltage_kv: 33.0          # collector-side POC (33kV) stepped up to the 220kV line
+  # --- D1 flat core (220 kV Wariyapola South basis aligned with conf/dutchbay_wariyapola_grid_screen.yaml) ---
+  poc_voltage_kv: 220.0         # 220 kV POC to CEB Wariyapola South GS (reconciled from stale 33.0 kV collector voltage)
   source_fault_level_mva: 1610.0 # Dutch Bay 220 kV bus, base case (GCFIA R1.1 Table 5: 4.22 kA, SCR 10.73); was 900 (Puttalam proxy)
   source_rx: 0.083              # ≈ 1 / (X/R 12); ESTIMATE, the GCFIA gives no X/R
-  connection_r_ohm: 0.6         # connection resistance @ POC kV (estimate)
-  connection_x_ohm: 6.0         # connection reactance @ POC kV (estimate)
+  connection_r_ohm: 1.83871     # 104.77 km DC twin ACSR Zebra @ 220 kV (conf/dutchbay_wariyapola_grid_screen.yaml)
+  connection_x_ohm: 14.14395    # 104.77 km DC twin ACSR Zebra @ 220 kV (conf/dutchbay_wariyapola_grid_screen.yaml)
   plant_rating_mva: 148.9       # 148.9 MW aggregate plant, 14 turbines (the SCR denominator; was 159.6, #1577)
   # --- D2 structured per-site interconnection block ---
   poc:
     bus_name: "Dutch Bay WCS 220kV (to CEB Wariyapola South 220kV GS)"
-    nominal_kv: 33.0            # POC nominal voltage (collector side)
+    nominal_kv: 220.0           # 220 kV POC nominal voltage (reconciled with poc_voltage_kv and conf/dutchbay_wariyapola_grid_screen.yaml)
     plant_rated_mva: 148.9
   thevenin:
     short_circuit_mva_min: 1063.0  # N-1, one Dutch Bay-Wariyapola South circuit out (GCFIA case 3.1: 2.79 kA) — GOVERNS
@@ -563,6 +565,8 @@ risk_adjustment:
 Financing_Terms:
   # Financial close to COD. Shared by debt construction and operating FX start.
   construction_periods: 2
+  debt_drawdown_pct: [0.5, 0.5]       # explicit even construction draw schedule (eliminates startup fallback warning)
+  construction_schedule: [40.0, 60.0]  # explicit 2-period capex phasing % (eliminates startup fallback warning)
   debt_ratio: 0.7                  # MAX gearing cap; actual gearing auto-solved to target_dscr
   debt_sizing: dual_dscr           # auto-size debt on the real schedule to target_dscr (capped at debt_ratio); robust to AEP (#180)
   dscr_p99_downside_factor: 0.80   # P99 CFADS = 80% of P50 (~P90 AEP) for the dual-DSCR (P50/P99) capacity detail
@@ -988,7 +992,7 @@ evidence_register:
       as_of: "2026"
       tier: benchmark
     inflation:
-      source: "No explicit USD/CPI cost escalation applied — cost stack held at 2026 USD vintage (opex flat, tariff flat-nominal-LKR); LKR cost erosion enters only via fx.annual_depr (5.89%/yr)"
+      source: "No explicit USD/CPI cost escalation applied — cost stack held at 2026 USD vintage (opex flat, tariff flat-nominal-LKR); LKR revenue/cost progression reflects fx.annual_depr (-0.68%/yr CBSL calibration)"
       as_of: "2026"
       tier: assumption
       note: "cpi_annual_pct 2.0 is declared but gated to tariff_type=indexed; this scenario is tariff_type=fixed, so it is inert (no escalation reaches the engine)."
@@ -1032,7 +1036,7 @@ development_readiness:
       note: "SINOHYDRO bottom-up EPC quote received; contract not yet awarded."
     financing:
       status: red
-      note: "Blended-finance case; equity IRR negative at the flat-LKR tariff — debt+equity not committed."
+      note: "Blended-finance case; +4.59% equity IRR / negative equity NPV at 12% ke on the flat-LKR tariff — debt+equity not committed."
 
 wacc:
   # The discount rate is DERIVED from a build-up WACC (no longer hardcoded/decorative):

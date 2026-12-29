@@ -46,7 +46,9 @@ def _cohort_payload(tag: str, values: tuple[float, ...]) -> dict[str, Any]:
 def _verify_manifest(annexure_dir: Path, expected_receipt_sha256: str) -> None:
     manifest = json.loads((annexure_dir / "manifest.json").read_text(encoding="utf-8"))
     assert manifest["receipt_sha256"] == expected_receipt_sha256
-    assert "F-5" in manifest["non_reliance_notice"]
+    assert "#1110" in manifest["non_reliance_notice"]
+    assert "v15.6.1" in manifest["non_reliance_notice"]
+    assert "F-5" not in manifest["non_reliance_notice"]
     for name, expected_hash in manifest["files"].items():
         actual_hash = hashlib.sha256((annexure_dir / name).read_bytes()).hexdigest()
         assert actual_hash == expected_hash
@@ -90,13 +92,17 @@ def test_emit_risk_debt_from_pipeline_and_hydra_cli_create_real_annexures(
     out_dir = tmp_path / "risk_annexures"
     summary = _emit_risk(req_path, out_dir, manifest_sha)
     assert len(summary["receipt_sha256"]) == 64
-    assert "F-5" in summary["non_reliance_notice"]
+    assert "#1110" in summary["non_reliance_notice"]
+    assert "v15.6.1" in summary["non_reliance_notice"]
+    assert "F-5" not in summary["non_reliance_notice"]
     assert summary["basis"] == "committed_model_usd_equivalent_not_authenticated_native"
     assert (out_dir / "risk-debt.xlsx").exists()
     assert (out_dir / "risk-debt-casper.json").exists()
     html_files = list(out_dir.glob("*.html"))
     assert html_files, "expected DBPL HTML output from emit_internal_risk_debt_dbpl"
-    assert "F-5" in html_files[0].read_text(encoding="utf-8")
+    html_text = html_files[0].read_text(encoding="utf-8")
+    assert "#1110" in html_text and "v15.6.1" in html_text
+    assert "F-5" not in html_text
     pdf_files = list(out_dir.glob("*.pdf"))
     assert pdf_files, "expected DBPL PDF output from emit_internal_risk_debt_dbpl"
     assert pdf_files[0].read_bytes().startswith(b"%PDF-")
@@ -211,13 +217,17 @@ def test_emit_joint_spv_from_pipeline_creates_real_workbook_casper_dbpl_and_guar
         expected_manifest_config_sha256=manifest_sha,
     )
     assert len(summary["receipt_sha256"]) == 64
-    assert "F-5" in summary["non_reliance_notice"]
+    assert "#1110" in summary["non_reliance_notice"]
+    assert "v15.6.1" in summary["non_reliance_notice"]
+    assert "F-5" not in summary["non_reliance_notice"]
     assert (out_dir / "joint-spv.xlsx").exists()
     assert (out_dir / "joint-spv.json").exists()
     assert (out_dir / "joint-spv-casper.json").exists()
     html_files = list(out_dir.glob("*.html"))
     assert html_files, "expected DBPL HTML output from emit_internal_joint_spv_dbpl"
-    assert "F-5" in html_files[0].read_text(encoding="utf-8")
+    html_text = html_files[0].read_text(encoding="utf-8")
+    assert "#1110" in html_text and "v15.6.1" in html_text
+    assert "F-5" not in html_text
     pdf_files = list(out_dir.glob("*.pdf"))
     assert pdf_files, "expected DBPL PDF output from emit_internal_joint_spv_dbpl"
     assert pdf_files[0].read_bytes().startswith(b"%PDF-")

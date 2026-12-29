@@ -74,6 +74,10 @@ _DEFAULT_GATES_PATH = (
 )
 _HEX64_RE = re.compile(r"\A[0-9a-f]{64}\Z")
 _EMPTY_SHA256 = hashlib.sha256(b"").hexdigest()
+# SHA-256 of pre-#3034 F5_NON_RELIANCE_NOTICE carried by authenticated pre-profile v1 receipts.
+_LEGACY_F5_PARENTHETICAL_NOTICE_SHA256 = (
+    "5fbf89d4127e9b02e8c88760fd018485647efacb5b95ddb62b4c2de3091054ad"
+)
 
 
 def _is_placeholder_digest(digest: str) -> bool:
@@ -881,9 +885,21 @@ def verify_bankability_readiness_summary(
             or not hmac.compare_digest(summary.summary_sha256, _summary_digest(legacy))
         ):
             raise BankabilityReadinessError("legacy summary_sha256 mismatch")
-        summary = summary.model_copy(
-            update={"summary_sha256": _summary_digest(normalized)}
-        )
+        if (
+            hashlib.sha256(summary.non_reliance_notice.encode("utf-8")).hexdigest()
+            == _LEGACY_F5_PARENTHETICAL_NOTICE_SHA256
+        ):
+            normalized["non_reliance_notice"] = F5_NON_RELIANCE_NOTICE
+            summary = summary.model_copy(
+                update={
+                    "non_reliance_notice": F5_NON_RELIANCE_NOTICE,
+                    "summary_sha256": _summary_digest(normalized),
+                }
+            )
+        else:
+            summary = summary.model_copy(
+                update={"summary_sha256": _summary_digest(normalized)}
+            )
     try:
         expected_profile = load_governance_profile(summary.governance_profile_id)
     except GovernanceProfileError as exc:

@@ -464,7 +464,16 @@ def test_only_authentic_legacy_default_can_be_normalized() -> None:
     verified = verify_bankability_readiness_summary(record).model_dump(mode="json")
     assert verified.pop("governance_profile_id") == DEFAULT_GOVERNANCE_PROFILE_ID
     assert verified.pop("summary_sha256") != record["summary_sha256"]
-    assert verified == {k: v for k, v in record.items() if k != "summary_sha256"}
+    assert verified.pop("non_reliance_notice") == F5_NON_RELIANCE_NOTICE
+    assert verified == {
+        k: v
+        for k, v in record.items()
+        if k not in ("summary_sha256", "non_reliance_notice")
+    }
+    bad_notice_legacy = json.loads(json.dumps(record))
+    bad_notice_legacy["non_reliance_notice"] = "HOLD (#1110, v15.6.1): custom notice."
+    with pytest.raises(BankabilityReadinessError, match="non_reliance_notice"):
+        verify_bankability_readiness_summary(_rehash_summary(bad_notice_legacy))
     altered = json.loads(json.dumps(record))
     altered["camp_clean_room_state"]["guard_sha256"] = "0" * 64
     with pytest.raises(BankabilityReadinessError, match="legacy summary_sha256"):
