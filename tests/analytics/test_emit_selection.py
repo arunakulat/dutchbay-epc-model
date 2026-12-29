@@ -547,8 +547,8 @@ def test_cli_default_runs_what_applies_and_records_the_plan(
     out = json.loads(capsys.readouterr().out)
     assert calls == [
         "emit_executive_workbook",
-        "emit_lender_report",
         "emit_grid_screen",
+        "emit_lender_report",
     ]
     assert out["emitters"]["emit_capital_risk_report"]["status"] == STATUS_NOT_RUN
     assert out["kpis"] == _STUB_RESULT["kpis"]
@@ -579,8 +579,8 @@ def test_cli_emit_all_runs_what_applies_and_lists_the_rest(
     out = json.loads(capsys.readouterr().out)
     assert calls == [
         "emit_executive_workbook",
-        "emit_lender_report",
         "emit_grid_screen",
+        "emit_lender_report",
     ]
     assert out["emitters"]["emit_capital_risk_report"]["status"] == "not_run"
     assert out["emitters"]["emit_interaction_grid"]["status"] == "not_run"
@@ -661,8 +661,8 @@ def test_cli_default_records_a_failed_emitter_and_completes(
     # The failure does not stop the emitters after it.
     assert calls == [
         "emit_executive_workbook",
-        "emit_lender_report",
         "emit_grid_screen",
+        "emit_lender_report",
     ]
     failed = out["emitters"]["emit_executive_workbook"]
     assert failed == {
@@ -682,7 +682,7 @@ def test_cli_default_records_a_failed_emitter_and_completes(
     [
         (
             "emit_grid_screen",
-            ["emit_executive_workbook", "emit_lender_report", "emit_grid_screen"],
+            ["emit_executive_workbook", "emit_grid_screen"],
         ),
         # The workbook is the one emitter every default run that writes files reaches
         # (assurance F-2, M20): switched on explicitly, its failure still stops the run.

@@ -51,6 +51,7 @@ __all__ = [
     "build_executive_workbook",
     "frames_from_pipeline_result",
     "serialize_resource_trend",
+    "resource_trend_block_from_export",
     "resource_trend_df_from_wind_export",
     "resource_trend_df_from_solar_export",
     "emit_executive_workbook_from_pipeline",
@@ -1055,7 +1056,8 @@ def serialize_resource_trend(analysis: Mapping[str, Any]) -> dict[str, Any]:
 
     Args:
         analysis: A mapping carrying a ``summary_df`` DataFrame, i.e. the dict
-            returned by ``wind_resource.long_term_trend.analyze_long_term_resource``.
+            returned by ``wind_resource.long_term_trend.analyze_long_term_resource``
+            or ``solar_resource.long_term_trend.analyze_long_term_solar_resource``.
             A mapping already marked ``{"analyzed": False, ...}`` (the shape a
             future short-series-degrade producer would emit) is passed through
             verbatim.
@@ -1063,8 +1065,9 @@ def serialize_resource_trend(analysis: Mapping[str, Any]) -> dict[str, Any]:
     Returns:
         A JSON-serialisable dict ``{"analyzed": True, "summary_records": [...]}``
         (the ``summary_df`` rendered via ``to_dict('records')``) suitable for
-        embedding under ``long_term_trend`` in a frozen wind export. The inverse
-        of :func:`resource_trend_df_from_wind_export`.
+        embedding under ``long_term_trend`` in a frozen wind or solar export. The
+        inverse of :func:`resource_trend_df_from_wind_export` and
+        :func:`resource_trend_block_from_export`.
     """
     if analysis.get("analyzed") is False:
         return dict(analysis)
@@ -1077,6 +1080,46 @@ def serialize_resource_trend(analysis: Mapping[str, Any]) -> dict[str, Any]:
     return {"analyzed": True, "summary_records": summary_df.to_dict("records")}
 
 
+def _unwrap_resource_trend_block(
+    export: Optional[Mapping[str, Any]],
+) -> Optional[dict[str, Any]]:
+    """Extract an analyzed ``long_term_trend`` mapping from a frozen resource export."""
+    if not isinstance(export, Mapping):
+        return None
+    block = export.get(RESOURCE_TREND_KEY)
+    if not isinstance(block, Mapping):
+        for wrapper in ("cashflow_export", "solar_export"):
+            nested = export.get(wrapper)
+            if isinstance(nested, Mapping):
+                candidate = nested.get(RESOURCE_TREND_KEY)
+                if isinstance(candidate, Mapping):
+                    block = candidate
+                    break
+    if not isinstance(block, Mapping) or block.get("analyzed") is not True:
+        return None
+    records = block.get("summary_records")
+    if not isinstance(records, list) or not records:
+        return None
+    return dict(block)
+
+
+def resource_trend_block_from_export(
+    wind_export: Optional[Mapping[str, Any]] = None,
+    solar_export: Optional[Mapping[str, Any]] = None,
+) -> Optional[dict[str, Any]]:
+    """Return the active ``long_term_trend`` block from frozen wind/solar exports (#3039).
+
+    Follows the same precedence rule as :func:`emit_executive_workbook_from_pipeline`:
+    wind takes precedence when both exports carry an analyzed trend block; solar fills
+    it on solar-only runs (or when wind carries none). Returns ``None`` when neither
+    export carries an analyzed non-empty ``long_term_trend`` block.
+    """
+    wind_block = _unwrap_resource_trend_block(wind_export)
+    if wind_block is not None:
+        return wind_block
+    return _unwrap_resource_trend_block(solar_export)
+
+
 def _resource_trend_df_from_export(
     export: Optional[Mapping[str, Any]],
 ) -> Optional[pd.DataFrame]:
@@ -1086,24 +1129,16 @@ def _resource_trend_df_from_export(
     ``long_term_trend`` block contract (``serialize_resource_trend``) is identical for
     wind and solar (a tidy Metric/Value ``summary_records`` list), so one decoder serves
     both. Looks for a ``long_term_trend`` block at the export top level or nested under
-    ``cashflow_export`` (both wrapper shapes the finance CLI already tolerates). Returns
+    ``cashflow_export`` / ``solar_export``. Returns
     the (Metric, Value) DataFrame when the block is present and marked ``analyzed`` with
     non-empty ``summary_records``; otherwise ``None`` (absent, opt-out, or an explicit
     short-series degrade) so the workbook simply omits the sheet. The inverse of
     :func:`serialize_resource_trend`.
     """
-    if not isinstance(export, Mapping):
+    block = _unwrap_resource_trend_block(export)
+    if block is None:
         return None
-    block = export.get(RESOURCE_TREND_KEY)
-    if not isinstance(block, Mapping):
-        nested = export.get("cashflow_export")
-        block = nested.get(RESOURCE_TREND_KEY) if isinstance(nested, Mapping) else None
-    if not isinstance(block, Mapping) or not block.get("analyzed"):
-        return None
-    records = block.get("summary_records")
-    if not isinstance(records, list) or not records:
-        return None
-    return pd.DataFrame(records)
+    return pd.DataFrame(block["summary_records"])
 
 
 def resource_trend_df_from_wind_export(

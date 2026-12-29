@@ -2814,6 +2814,8 @@ def cli(cfg: DictConfig) -> None:
                 if flag == "emit_lender_report" and isinstance(
                     lender_report_cfg, Mapping
                 ):
+                    if lender_report_cfg.get("embed_gis_plates") is True:
+                        raise
                     visual_cfg = lender_report_cfg.get("visuals")
                     if (
                         isinstance(visual_cfg, Mapping)
@@ -2840,10 +2842,16 @@ def cli(cfg: DictConfig) -> None:
                     "reason": reason,
                 }
 
-        # Shared MC results are captured once by the capital-risk emitter.
+        # Shared MC results are captured once by the capital-risk emitter; sidecar
+        # report blocks and GIS plates are captured once by their emitters so the
+        # combined single-binder lender report reuses them without recomputation (#3039).
         shared_capital_risk: list[Any] = []
         shared_mc_result: list[Any] = []
         shared_producer_evidence: dict[str, Any] = {}
+        shared_interaction_grid: list[Any] = []
+        shared_tech_comparison: list[Any] = []
+        shared_grid_screen: list[Any] = []
+        shared_gis_bundle: list[Any] = []
 
         def _shared_cohort_content_id() -> str | None:
             """Content identity of the run's shared MC cohort, re-derived (#2170).
@@ -3160,148 +3168,6 @@ def cli(cfg: DictConfig) -> None:
         ):
             _run_emitter("emit_executive_workbook", _emit_executive_workbook)
 
-        # #1752: the combined lender report, HTML and a DBPL-01 PDF. The same sections as
-        # POST /v1/cases/report.pdf, through app.reports.report_orchestration, plus the
-        # capital-risk section. The Monte Carlo is the one the capital-risk emitter ran above
-        # when it ran; if that emitter failed, the section is listed as not run rather than
-        # run a second time. Imported lazily so the report stack stays off the finance CLI's
-        # import path unless this step runs.
-        if emit_lender_report and isinstance(result, dict):
-
-            def _emit_lender_report() -> dict[str, Any]:
-                from app.reports.lender_report_emit import (
-                    LENDER_REPORT_HTML_NAME,
-                    build_default_evidence_readiness_input,
-                    capital_structure_settings_from_config,
-                    cost_storage_settings_from_config,
-                    dbpl_settings_from_config,
-                    emit_lender_report_from_pipeline,
-                    lender_sensitivity_settings_from_config,
-                    what_if_lender_risk_settings_from_config,
-                )
-
-                lr_path_raw = lender_report_cfg.get("path", None)
-                lr_out = (
-                    Path(str(lr_path_raw))
-                    if lr_path_raw
-                    else export_dir_scoped / LENDER_REPORT_HTML_NAME
-                )
-                cr_entry = (result.get("emitters") or {}).get(
-                    "emit_capital_risk_report"
-                )
-                cr_not_run = None
-                if not shared_capital_risk and isinstance(cr_entry, dict):
-                    # Never re-attempt a Monte Carlo this run already declined or failed:
-                    # list the capital-risk emitter's own reason instead.
-                    if cr_entry.get("status") == STATUS_FAILED:
-                        cr_not_run = (
-                            "not run: the capital-risk Monte Carlo failed in this run ("
-                            f"{cr_entry.get('reason')})"
-                        )
-                    elif cr_entry.get("status") == STATUS_NOT_RUN:
-                        cr_not_run = f"not run: {cr_entry.get('reason')}"
-                cr_seed_raw = capital_risk_report_cfg.get("seed", None)
-                cr_trials_raw = capital_risk_report_cfg.get("n_trials", None)
-                dbpl_er_settings = dbpl_settings_from_config(
-                    lender_report_cfg.get("dbpl", None)
-                    if isinstance(lender_report_cfg, Mapping)
-                    else None
-                )
-                er_input = (
-                    build_default_evidence_readiness_input(result, effective_config)
-                    if dbpl_er_settings.enabled
-                    else None
-                )
-                written = emit_lender_report_from_pipeline(
-                    result,
-                    effective_config,
-                    lr_out,
-                    capital_risk=(
-                        shared_capital_risk[0] if shared_capital_risk else None
-                    ),
-                    capital_risk_not_run=cr_not_run,
-                    n_trials=int(cr_trials_raw) if cr_trials_raw is not None else None,
-                    seed=int(cr_seed_raw) if cr_seed_raw is not None else None,
-                    npv_metric=str(
-                        capital_risk_report_cfg.get("npv_metric", "equity_npv")
-                    ),
-                    require_pdf=emit_plan["emit_lender_report"].source != "emit_all",
-                    capital_structure=capital_structure_settings_from_config(
-                        lender_report_cfg.get("capital_structure", None)
-                    ),
-                    sensitivities=lender_sensitivity_settings_from_config(
-                        lender_report_cfg.get("sensitivities", None)
-                    ),
-                    cost_storage=cost_storage_settings_from_config(
-                        lender_report_cfg.get("cost_storage", None)
-                    ),
-                    what_if_lender_risk=what_if_lender_risk_settings_from_config(
-                        lender_report_cfg.get("what_if_lender_risk", None)
-                    ),
-                    mc_result=shared_mc_result[0] if shared_mc_result else None,
-                    visual_settings=(
-                        lender_report_cfg.get("visuals")
-                        if isinstance(lender_report_cfg, Mapping)
-                        else None
-                    ),
-                    visual_emit_all=emit_all,
-                    dbpl_evidence_readiness=dbpl_er_settings,
-                    evidence_readiness_input=er_input,
-                )
-                result["lender_report"] = written.as_dict()
-                logger.info("Wrote lender report to %s", written.html_path)
-                if written.pdf_path is not None:
-                    logger.info("Wrote lender report PDF to %s", written.pdf_path)
-                else:
-                    logger.warning(
-                        "Lender report PDF not written: %s", written.pdf_not_written
-                    )
-                    lr_entry = (result.get("emitters") or {}).get("emit_lender_report")
-                    if isinstance(lr_entry, dict):
-                        lr_entry["pdf_not_written"] = written.pdf_not_written
-                lr_artifacts = [str(written.html_path)]
-                if written.pdf_path is not None:
-                    lr_artifacts.append(str(written.pdf_path))
-                visual_receipt = getattr(written, "visuals", None)
-                if isinstance(visual_receipt, Mapping) and visual_receipt.get(
-                    "manifest_path"
-                ):
-                    lr_artifacts.append(str(visual_receipt["manifest_path"]))
-                observed_ids = tuple(getattr(written, "mc_object_ids", ()) or ())
-                if len(observed_ids) > 1:
-                    raise ValueError(
-                        "emit_lender_report observed multiple distinct MonteCarloResult objects: "
-                        + ", ".join(observed_ids)
-                    )
-                if observed_ids:
-                    mc_object_id: str | None = observed_ids[0]
-                else:
-                    mc_obj = (
-                        shared_mc_result[0]
-                        if shared_mc_result
-                        else (shared_capital_risk[0] if shared_capital_risk else None)
-                    )
-                    mc_object_id = str(id(mc_obj)) if mc_obj is not None else None
-                # #2170: a cohort identity is claimed only for the shared cohort this
-                # run's capital-risk emitter published; a report-local MC claims none.
-                shared_obj = (
-                    shared_mc_result[0]
-                    if shared_mc_result
-                    else (shared_capital_risk[0] if shared_capital_risk else None)
-                )
-                lr_cohort = (
-                    _shared_cohort_content_id()
-                    if shared_obj is not None and mc_object_id == str(id(shared_obj))
-                    else None
-                )
-                return {
-                    "artifact_paths": lr_artifacts,
-                    "mc_object_id": mc_object_id,
-                    "cohort_content_id": lr_cohort,
-                }
-
-            _run_emitter("emit_lender_report", _emit_lender_report)
-
         # #739 slice-2: optional two-factor interaction-grid report emission. OFF unless
         # emit_interaction_grid=true (committed scenarios leave it off → byte-identical). Builds
         # the grid (N×M full-pipeline evaluations — heavy, batch-path only, never the synchronous
@@ -3322,11 +3188,14 @@ def cli(cfg: DictConfig) -> None:
                     if ig_path_raw
                     else export_dir_scoped / "interaction_grid_report.html"
                 )
+                pending_ig: list[Any] = []
                 ig_written = emit_interaction_grid_report_from_pipeline(
                     result,
                     effective_config,
                     ig_out,
+                    on_built=pending_ig.append,
                 )
+                shared_interaction_grid.extend(pending_ig)
                 result["interaction_grid_report_path"] = str(ig_written)
                 logger.info("Wrote interaction-grid report to %s", ig_written)
                 return {"artifact_paths": [str(ig_written)]}
@@ -3354,12 +3223,15 @@ def cli(cfg: DictConfig) -> None:
                     if tc_path_raw
                     else export_dir_scoped / "tech_comparison_report.html"
                 )
+                pending_tc: list[Any] = []
                 tc_written = emit_tech_comparison_report_from_pipeline(
                     result,
                     effective_config,
                     tc_out,
                     scenarios=tech_comparison_cfg.get("scenarios", None),
+                    on_built=pending_tc.append,
                 )
+                shared_tech_comparison.extend(pending_tc)
                 result["tech_comparison_report_path"] = str(tc_written)
                 logger.info("Wrote tech-comparison report to %s", tc_written)
                 return {"artifact_paths": [str(tc_written)]}
@@ -3390,11 +3262,14 @@ def cli(cfg: DictConfig) -> None:
                     if gs_path_raw
                     else export_dir_scoped / "grid_screening_report.html"
                 )
+                pending_gs: list[Any] = []
                 gs_written = emit_grid_screening_report_from_pipeline(
                     result,
                     effective_config,
                     gs_out,
+                    on_built=pending_gs.append,
                 )
+                shared_grid_screen.extend(pending_gs)
                 result["grid_screening_report_path"] = str(gs_written)
                 logger.info("Wrote grid-screening report to %s", gs_written)
                 return {"artifact_paths": [str(gs_written)]}
@@ -3887,6 +3762,7 @@ def cli(cfg: DictConfig) -> None:
                 result["gis_visual_plates"] = gv_status
                 if gv_receipt is None:
                     raise ImportError(str(gv_status["reason"]))
+                shared_gis_bundle.append(gv_receipt)
                 return {
                     "artifact_paths": [
                         *gv_receipt.plate_paths.values(),
@@ -3896,6 +3772,184 @@ def cli(cfg: DictConfig) -> None:
                 }
 
             _run_emitter("emit_gis_visual_plates", _emit_gis_visual_plates)
+
+        # #1752 / #3039: the combined single-binder lender report, HTML and a DBPL-01 PDF.
+        # Runs after interaction_grid, tech_comparison, grid_screen, and gis_visual_plates so
+        # already-computed sidecar models and opt-in GIS plates are synthesized directly into
+        # the combined binder with zero duplicate evaluations.
+        if emit_lender_report and isinstance(result, dict):
+
+            def _emit_lender_report() -> dict[str, Any]:
+                from analytics.executive_workbook import (
+                    resource_trend_block_from_export,
+                )
+                from app.reports.lender_report_emit import (
+                    LENDER_REPORT_HTML_NAME,
+                    build_default_evidence_readiness_input,
+                    capital_structure_settings_from_config,
+                    cost_storage_settings_from_config,
+                    dbpl_settings_from_config,
+                    emit_lender_report_from_pipeline,
+                    lender_sensitivity_settings_from_config,
+                    what_if_lender_risk_settings_from_config,
+                )
+
+                lr_path_raw = lender_report_cfg.get("path", None)
+                lr_out = (
+                    Path(str(lr_path_raw))
+                    if lr_path_raw
+                    else export_dir_scoped / LENDER_REPORT_HTML_NAME
+                )
+                cr_entry = (result.get("emitters") or {}).get(
+                    "emit_capital_risk_report"
+                )
+                cr_not_run = None
+                if not shared_capital_risk and isinstance(cr_entry, dict):
+                    # Never re-attempt a Monte Carlo this run already declined or failed:
+                    # list the capital-risk emitter's own reason instead.
+                    if cr_entry.get("status") == STATUS_FAILED:
+                        cr_not_run = (
+                            "not run: the capital-risk Monte Carlo failed in this run ("
+                            f"{cr_entry.get('reason')})"
+                        )
+                    elif cr_entry.get("status") == STATUS_NOT_RUN:
+                        cr_not_run = f"not run: {cr_entry.get('reason')}"
+                cr_seed_raw = capital_risk_report_cfg.get("seed", None)
+                cr_trials_raw = capital_risk_report_cfg.get("n_trials", None)
+                dbpl_er_settings = dbpl_settings_from_config(
+                    lender_report_cfg.get("dbpl", None)
+                    if isinstance(lender_report_cfg, Mapping)
+                    else None
+                )
+                er_input = (
+                    build_default_evidence_readiness_input(result, effective_config)
+                    if dbpl_er_settings.enabled
+                    else None
+                )
+                raw_embed_gis = (
+                    lender_report_cfg.get("embed_gis_plates", False)
+                    if isinstance(lender_report_cfg, Mapping)
+                    else False
+                )
+                if type(raw_embed_gis) is not bool:
+                    raise ValueError(
+                        "lender_report.embed_gis_plates must be a strict Boolean "
+                        f"(true/false); got {raw_embed_gis!r}"
+                    )
+                lr_wind_export = (
+                    _read_wind_export_payload(resolved_wind_json_path)
+                    if resolved_wind_json_path is not None
+                    else None
+                )
+                lr_solar_export = (
+                    _read_solar_export_payload(resolved_solar_json_path)
+                    if resolved_solar_json_path is not None
+                    else None
+                )
+                lr_resource_trend = resource_trend_block_from_export(
+                    lr_wind_export, lr_solar_export
+                )
+                written = emit_lender_report_from_pipeline(
+                    result,
+                    effective_config,
+                    lr_out,
+                    capital_risk=(
+                        shared_capital_risk[0] if shared_capital_risk else None
+                    ),
+                    capital_risk_not_run=cr_not_run,
+                    interaction_grid=(
+                        shared_interaction_grid[0] if shared_interaction_grid else None
+                    ),
+                    tech_comparison=(
+                        shared_tech_comparison[0] if shared_tech_comparison else None
+                    ),
+                    grid_screen=(shared_grid_screen[0] if shared_grid_screen else None),
+                    resource_trend=lr_resource_trend,
+                    n_trials=int(cr_trials_raw) if cr_trials_raw is not None else None,
+                    seed=int(cr_seed_raw) if cr_seed_raw is not None else None,
+                    npv_metric=str(
+                        capital_risk_report_cfg.get("npv_metric", "equity_npv")
+                    ),
+                    require_pdf=emit_plan["emit_lender_report"].source != "emit_all",
+                    capital_structure=capital_structure_settings_from_config(
+                        lender_report_cfg.get("capital_structure", None)
+                    ),
+                    sensitivities=lender_sensitivity_settings_from_config(
+                        lender_report_cfg.get("sensitivities", None)
+                    ),
+                    cost_storage=cost_storage_settings_from_config(
+                        lender_report_cfg.get("cost_storage", None)
+                    ),
+                    what_if_lender_risk=what_if_lender_risk_settings_from_config(
+                        lender_report_cfg.get("what_if_lender_risk", None)
+                    ),
+                    mc_result=shared_mc_result[0] if shared_mc_result else None,
+                    visual_settings=(
+                        lender_report_cfg.get("visuals")
+                        if isinstance(lender_report_cfg, Mapping)
+                        else None
+                    ),
+                    visual_emit_all=emit_all,
+                    embed_gis_plates=raw_embed_gis,
+                    gis_visual_bundle=(
+                        shared_gis_bundle[0] if shared_gis_bundle else None
+                    ),
+                    dbpl_evidence_readiness=dbpl_er_settings,
+                    evidence_readiness_input=er_input,
+                )
+                result["lender_report"] = written.as_dict()
+                logger.info("Wrote lender report to %s", written.html_path)
+                if written.pdf_path is not None:
+                    logger.info("Wrote lender report PDF to %s", written.pdf_path)
+                else:
+                    logger.warning(
+                        "Lender report PDF not written: %s", written.pdf_not_written
+                    )
+                    lr_entry = (result.get("emitters") or {}).get("emit_lender_report")
+                    if isinstance(lr_entry, dict):
+                        lr_entry["pdf_not_written"] = written.pdf_not_written
+                lr_artifacts = [str(written.html_path)]
+                if written.pdf_path is not None:
+                    lr_artifacts.append(str(written.pdf_path))
+                visual_receipt = getattr(written, "visuals", None)
+                if isinstance(visual_receipt, Mapping) and visual_receipt.get(
+                    "manifest_path"
+                ):
+                    lr_artifacts.append(str(visual_receipt["manifest_path"]))
+                observed_ids = tuple(getattr(written, "mc_object_ids", ()) or ())
+                if len(observed_ids) > 1:
+                    raise ValueError(
+                        "emit_lender_report observed multiple distinct MonteCarloResult objects: "
+                        + ", ".join(observed_ids)
+                    )
+                if observed_ids:
+                    mc_object_id: str | None = observed_ids[0]
+                else:
+                    mc_obj = (
+                        shared_mc_result[0]
+                        if shared_mc_result
+                        else (shared_capital_risk[0] if shared_capital_risk else None)
+                    )
+                    mc_object_id = str(id(mc_obj)) if mc_obj is not None else None
+                # #2170: a cohort identity is claimed only for the shared cohort this
+                # run's capital-risk emitter published; a report-local MC claims none.
+                shared_obj = (
+                    shared_mc_result[0]
+                    if shared_mc_result
+                    else (shared_capital_risk[0] if shared_capital_risk else None)
+                )
+                lr_cohort = (
+                    _shared_cohort_content_id()
+                    if shared_obj is not None and mc_object_id == str(id(shared_obj))
+                    else None
+                )
+                return {
+                    "artifact_paths": lr_artifacts,
+                    "mc_object_id": mc_object_id,
+                    "cohort_content_id": lr_cohort,
+                }
+
+            _run_emitter("emit_lender_report", _emit_lender_report)
 
         # #1756 / #1760: record, on each emitter that did not write to its default path, the
         # earlier outputs this run cleared there (the rule above).

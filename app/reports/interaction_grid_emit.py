@@ -46,7 +46,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Mapping, Optional
+from typing import Any, Callable, Mapping, Optional
 
 from analytics.contracts_v14 import ParameterRangeConfig, TwoFactorInteractionGrid
 from analytics.reproducible_workbook import write_regular_file_text
@@ -186,6 +186,7 @@ def emit_interaction_grid_report_from_pipeline(
     run_cfg: SensitivityRunConfig = _DEFAULT_SENSITIVITY_RUN_CONFIG,
     scenario_variant: Optional[str] = None,
     generated_at: Optional[str] = None,
+    on_built: Optional[Callable[[TwoFactorInteractionGrid], None]] = None,
 ) -> Path:
     """Render a lender HTML report with the two-factor interaction-grid section (#739 slice-2).
 
@@ -208,6 +209,9 @@ def emit_interaction_grid_report_from_pipeline(
         scenario_variant: Report label; defaults to the scenario file stem.
         generated_at: ISO timestamp stamped on the report; defaults to ``now(UTC)`` (production
             edge — the wall-clock is stamped here, not in the pure builder).
+        on_built: Optional callback handed the built :class:`TwoFactorInteractionGrid` once
+            standalone HTML publication succeeds so the combined single-binder lender report can
+            reuse it without recomputing (#3039).
 
     Returns:
         The path the HTML report was written to.
@@ -231,4 +235,7 @@ def emit_interaction_grid_report_from_pipeline(
     html = render_report_html(context)
 
     out_path = Path(output_html_path)
-    return write_regular_file_text(out_path, html, label="interaction_grid_html")
+    written = write_regular_file_text(out_path, html, label="interaction_grid_html")
+    if on_built is not None:
+        on_built(grid)
+    return written

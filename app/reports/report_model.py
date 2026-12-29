@@ -20,7 +20,7 @@ import math
 import numbers
 import re
 from pathlib import Path
-from typing import Any, Dict, List, Mapping, Optional, Sequence
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Union
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -981,6 +981,41 @@ class TechComparisonBlock(BaseModel):
         return len(treatments) > 1
 
 
+class GridScreenSummaryBlock(BaseModel):
+    """Compact advisory grid-interconnection screening summary for single-binder reports (#3039).
+
+    Pure read-only projection of :class:`~app.reports.grid_screening_emit.GridScreeningModel`
+    built out-of-band by ``emit_grid_screen``. Carries the un-suppressible
+    ``SCREENING / DESIGN-STAGE ONLY`` and ``EMT GAP`` caveats structurally and never alters
+    any financial KPI (``bankable=False``). ``None`` (the default on :class:`ReportContext`)
+    omits the section so direct/API report routes stay byte-identical.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    poc_bus_name: Optional[str] = None
+    scr: float
+    scr_band: str
+    gfl_gfm_recommendation: str
+    fault_level_poc_mva: float
+    fault_level_poc_max_mva: Optional[float] = None
+    plant_rating_mva: float
+    method: str
+    emt_confirmation_required: bool
+    emt_confirmation_stamp: Optional[str] = None
+    inside_pq_box: Optional[bool] = None
+    mvar_shortfall: Optional[float] = None
+    thd_voltage_pct: Optional[float] = None
+    thd_voltage_limit_pct: Optional[float] = None
+    harmonic_within_limits: Optional[bool] = None
+    flicker_pst: Optional[float] = None
+    flicker_pst_limit: Optional[float] = None
+    flicker_within_limits: Optional[bool] = None
+    degraded_screens: Dict[str, str] = Field(default_factory=dict)
+    mandatory_caveat: str
+    emt_gap_caveat: str
+
+
 class RefinanceCoverageRow(BaseModel):
     """One operating year's refinanced-balloon debt service and coverage (#1491)."""
 
@@ -1723,6 +1758,11 @@ class ReportContext(BaseModel):
     #: omits the section — the synchronous API report route and every committed scenario stay
     #: byte-identical (#645).
     tech_comparison: Optional[TechComparisonBlock] = None
+    #: Compact advisory grid-interconnection screening summary (#3039): SCR, fault level,
+    #: reactive PQ-box, THD voltage, flicker Pst, and structural SCREENING / EMT-gap caveats
+    #: projected from the same-run ``emit_grid_screen`` model. None (the default) omits the
+    #: section so API/direct callers stay byte-identical.
+    grid_screen: Optional[GridScreenSummaryBlock] = None
     #: Assumption-evidence register coverage (#435 → RPT-1). None for legacy callers
     #: (no scenario config), in which case the section is omitted.
     evidence: Optional[EvidenceBlock] = None
@@ -3911,45 +3951,263 @@ def _waterfall_block(
     )
 
 
-def _build_resource_trend(
-    analysis: Optional[Mapping[str, Any]],
-) -> Optional[ResourceTrendBlock]:
-    """Project a live long-term-trend analysis into its report block (#178 → #656).
+def _parse_optional_trend_float(value: Any) -> Optional[float]:
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        parsed = float(value)
+    except (TypeError, ValueError):
+        return None
+    return parsed if math.isfinite(parsed) else None
 
-    Consumes the dict returned by
-    :func:`wind_resource.long_term_trend.analyze_long_term_resource` — its ``trend``
-    (:class:`~wind_resource.long_term_trend.TrendResult`), ``recommendation``, ``markdown`` and
-    ``summary_df``. Nothing is re-derived here (CCCDIR — one source of truth): the narrative is
-    the analysis's own ``markdown`` and the table is its own ``summary_df``. Returns ``None`` when
-    no analysis is supplied (every existing report caller passes none), so the section is omitted
-    and the rendered report is byte-identical. Report/VALIDATE-only: the recommended forward P50
-    basis is disclosed, never applied to the committed/frozen scenario P50.
+
+def _parse_trend_bool(value: Any) -> bool:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        norm = value.strip().lower()
+        if norm in {"true", "yes", "1", "significant"}:
+            return True
+        if norm in {"false", "no", "0", "not significant"}:
+            return False
+    return bool(value)
+
+
+def _build_grid_screen_summary(
+    grid_screen: Optional[Any],
+) -> Optional[GridScreenSummaryBlock]:
+    """Project a pre-computed ``GridScreeningModel`` into a compact report summary (#3039)."""
+    if grid_screen is None:
+        return None
+    if isinstance(grid_screen, GridScreenSummaryBlock):
+        return grid_screen
+    study = getattr(grid_screen, "study", None)
+    strength = getattr(study, "strength", None) if study is not None else None
+    if strength is None:
+        raise TypeError(
+            "grid_screen must be a GridScreenSummaryBlock or GridScreeningModel "
+            f"exposing study.strength; got {type(grid_screen).__name__}"
+        )
+    reactive = getattr(study, "reactive", None)
+    harmonics = getattr(grid_screen, "harmonics", None)
+    emt_req = bool(getattr(strength, "emt_confirmation_required", False))
+    emt_stamp_raw = getattr(grid_screen, "emt_confirmation_stamp", None)
+    degraded_raw = getattr(grid_screen, "degraded_screens", None) or {}
+    return GridScreenSummaryBlock(
+        poc_bus_name=getattr(grid_screen, "poc_bus_name", None),
+        scr=float(strength.scr),
+        scr_band=str(strength.scr_band),
+        gfl_gfm_recommendation=str(strength.gfl_gfm_recommendation),
+        fault_level_poc_mva=float(strength.fault_level_poc_mva),
+        fault_level_poc_max_mva=_finite_or_none(
+            getattr(strength, "fault_level_poc_max_mva", None)
+        ),
+        plant_rating_mva=float(strength.plant_rating_mva),
+        method=str(strength.method),
+        emt_confirmation_required=emt_req,
+        emt_confirmation_stamp=(
+            str(emt_stamp_raw) if emt_req and emt_stamp_raw else None
+        ),
+        inside_pq_box=(
+            bool(reactive.inside_pq_box)
+            if reactive is not None
+            and getattr(reactive, "inside_pq_box", None) is not None
+            else None
+        ),
+        mvar_shortfall=(
+            _finite_or_none(float(reactive.mvar_shortfall))
+            if reactive is not None
+            and getattr(reactive, "mvar_shortfall", None) is not None
+            else None
+        ),
+        thd_voltage_pct=(
+            _finite_or_none(float(harmonics.thd_voltage_pct))
+            if harmonics is not None
+            and getattr(harmonics, "thd_voltage_pct", None) is not None
+            else None
+        ),
+        thd_voltage_limit_pct=(
+            _finite_or_none(float(harmonics.thd_voltage_limit_pct))
+            if harmonics is not None
+            and getattr(harmonics, "thd_voltage_limit_pct", None) is not None
+            else None
+        ),
+        harmonic_within_limits=(
+            bool(harmonics.harmonic_within_limits)
+            if harmonics is not None
+            and getattr(harmonics, "harmonic_within_limits", None) is not None
+            else None
+        ),
+        flicker_pst=(
+            _finite_or_none(float(harmonics.flicker_pst))
+            if harmonics is not None
+            and getattr(harmonics, "flicker_pst", None) is not None
+            else None
+        ),
+        flicker_pst_limit=(
+            _finite_or_none(float(harmonics.flicker_pst_limit))
+            if harmonics is not None
+            and getattr(harmonics, "flicker_pst_limit", None) is not None
+            else None
+        ),
+        flicker_within_limits=(
+            bool(harmonics.flicker_within_limits)
+            if harmonics is not None
+            and getattr(harmonics, "flicker_within_limits", None) is not None
+            else None
+        ),
+        degraded_screens=(
+            {str(k): str(v) for k, v in degraded_raw.items()}
+            if isinstance(degraded_raw, Mapping)
+            else {}
+        ),
+        mandatory_caveat=str(grid_screen.mandatory_caveat),
+        emt_gap_caveat=str(grid_screen.emt_gap_caveat),
+    )
+
+
+def _build_resource_trend(
+    analysis: Optional[Union[ResourceTrendBlock, Mapping[str, Any]]],
+) -> Optional[ResourceTrendBlock]:
+    """Project a live or frozen long-term-trend analysis into its report block (#178 → #656 / #3039).
+
+    Consumes either:
+    1. An already-projected :class:`ResourceTrendBlock`;
+    2. The live dict returned by :func:`wind_resource.long_term_trend.analyze_long_term_resource`
+       (or :func:`solar_resource.long_term_trend.analyze_long_term_solar_resource`); or
+    3. A frozen ``long_term_trend`` export block produced by
+       :func:`analytics.executive_workbook.serialize_resource_trend` (including legacy
+       ``summary_records``-only blocks).
+
+    Returns ``None`` when no analysis is supplied or when a frozen block is marked
+    ``analyzed: False`` (short-series degrade), so the section is omitted cleanly.
+    Report/VALIDATE-only: the recommended forward P50 basis is disclosed, never applied
+    to the committed/frozen scenario P50.
     """
     if analysis is None:
         return None
-    trend = analysis["trend"]
-    rec = analysis["recommendation"]
-    summary_df = analysis["summary_df"]
-    summary_rows = [
-        ResourceTrendRow(metric=str(m), value=str(v))
-        for m, v in zip(summary_df["Metric"], summary_df["Value"], strict=True)
-    ]
+    if isinstance(analysis, ResourceTrendBlock):
+        return analysis
+    if analysis.get("analyzed") is False:
+        return None
+
+    summary_df = analysis.get("summary_df")
+    summary_records = analysis.get("summary_records")
+    if summary_df is not None and hasattr(summary_df, "__getitem__"):
+        summary_rows = [
+            ResourceTrendRow(metric=str(m), value=str(v))
+            for m, v in zip(summary_df["Metric"], summary_df["Value"], strict=True)
+        ]
+        by_metric: dict[str, Any] = dict(
+            zip(summary_df["Metric"], summary_df["Value"], strict=True)
+        )
+    elif isinstance(summary_records, Sequence) and not isinstance(
+        summary_records, (str, bytes)
+    ):
+        if not summary_records:
+            return None
+        summary_rows = [
+            ResourceTrendRow(
+                metric=str(row["Metric"]),
+                value=str(row["Value"]),
+            )
+            for row in summary_records
+            if isinstance(row, Mapping) and "Metric" in row and "Value" in row
+        ]
+        if not summary_rows:
+            return None
+        by_metric = {
+            str(row["Metric"]): row["Value"]
+            for row in summary_records
+            if isinstance(row, Mapping) and "Metric" in row and "Value" in row
+        }
+    else:
+        raise TypeError(
+            "resource_trend mapping must carry 'summary_df' or non-empty 'summary_records'"
+        )
+
+    trend = analysis.get("trend")
+    rec = analysis.get("recommendation")
+    if trend is not None and not isinstance(trend, Mapping):
+        ref_period = f"{trend.start_year}-{trend.end_year} ({trend.n_years} yr)"
+        classification = str(trend.classification).replace("_", " ")
+        classification_note = str(trend.classification_note)
+        trend_sig = bool(trend.significant)
+        mk_tau = float(trend.mk_tau)
+        mk_pvalue = float(trend.mk_pvalue)
+        sen_slope = float(trend.sen_slope_per_decade)
+        ols_r2 = float(trend.ols_r2)
+    elif isinstance(trend, Mapping):
+        ref_period = (
+            f"{int(trend['start_year'])}-{int(trend['end_year'])} "
+            f"({int(trend['n_years'])} yr)"
+        )
+        classification = str(trend["classification"]).replace("_", " ")
+        classification_note = str(trend["classification_note"])
+        trend_sig = bool(trend["significant"])
+        mk_tau = float(trend["mk_tau"])
+        mk_pvalue = float(trend["mk_pvalue"])
+        sen_slope = float(trend["sen_slope_per_decade"])
+        ols_r2 = float(trend["ols_r2"])
+    else:
+        ref_period = str(by_metric["Reference period"])
+        classification = str(by_metric["Classification"]).replace("_", " ")
+        classification_note = str(by_metric.get("Classification note", ""))
+        trend_sig = _parse_trend_bool(by_metric["Trend significant (5%)"])
+        mk_tau = float(by_metric["Mann-Kendall tau"])
+        mk_pvalue = float(by_metric["Mann-Kendall p-value"])
+        sen_raw = (
+            by_metric["Sen slope (m/s/decade)"]
+            if "Sen slope (m/s/decade)" in by_metric
+            else by_metric["Sen slope (kWh/m2/decade)"]
+        )
+        sen_slope = float(sen_raw)
+        ols_r2 = float(by_metric["OLS R2"])
+
+    if isinstance(rec, Mapping) and "central_basis" in rec:
+        rec_basis = str(rec["central_basis"]).replace("_", " ")
+        rec_p50_gwh = _parse_optional_trend_float(rec.get("p50_gwh"))
+        rec_p50_cf = _parse_optional_trend_float(rec.get("p50_cf"))
+        down_gwh = _parse_optional_trend_float(rec.get("downside_gwh"))
+        up_gwh = _parse_optional_trend_float(rec.get("upside_gwh"))
+    else:
+        rec_basis = str(
+            by_metric.get("Recommended P50 basis", "longterm 20yr")
+        ).replace("_", " ")
+        rec_p50_gwh = _parse_optional_trend_float(
+            by_metric.get("Recommended P50 (GWh)")
+        )
+        rec_p50_cf = _parse_optional_trend_float(by_metric.get("Recommended P50 CF"))
+        down_gwh = _parse_optional_trend_float(by_metric.get("Downside P50 (GWh)"))
+        up_gwh = _parse_optional_trend_float(by_metric.get("Upside P50 (GWh)"))
+
+    raw_md = analysis.get("markdown")
+    markdown = (
+        str(raw_md)
+        if isinstance(raw_md, str) and raw_md.strip()
+        else (
+            f"## Long-Term Resource & Trend\n\n"
+            f"Reference {ref_period}; classification: {classification}. "
+            f"{classification_note}"
+        )
+    )
+
     return ResourceTrendBlock(
-        markdown=str(analysis["markdown"]),
+        markdown=markdown,
         summary_rows=summary_rows,
-        reference_period=f"{trend.start_year}-{trend.end_year} ({trend.n_years} yr)",
-        classification=trend.classification.replace("_", " "),
-        classification_note=trend.classification_note,
-        trend_significant=bool(trend.significant),
-        mk_tau=float(trend.mk_tau),
-        mk_pvalue=float(trend.mk_pvalue),
-        sen_slope_per_decade=float(trend.sen_slope_per_decade),
-        ols_r2=float(trend.ols_r2),
-        recommended_basis=str(rec["central_basis"]).replace("_", " "),
-        recommended_p50_gwh=rec.get("p50_gwh"),
-        recommended_p50_cf=rec.get("p50_cf"),
-        downside_p50_gwh=rec.get("downside_gwh"),
-        upside_p50_gwh=rec.get("upside_gwh"),
+        reference_period=ref_period,
+        classification=classification,
+        classification_note=classification_note,
+        trend_significant=trend_sig,
+        mk_tau=mk_tau,
+        mk_pvalue=mk_pvalue,
+        sen_slope_per_decade=sen_slope,
+        ols_r2=ols_r2,
+        recommended_basis=rec_basis,
+        recommended_p50_gwh=rec_p50_gwh,
+        recommended_p50_cf=rec_p50_cf,
+        downside_p50_gwh=down_gwh,
+        upside_p50_gwh=up_gwh,
     )
 
 
@@ -4394,7 +4652,8 @@ def build_report_context(
     capital_risk: Optional[CapitalRiskReport] = None,
     interaction_grid: Optional[TwoFactorInteractionGrid] = None,
     tech_comparison: Optional[TechComparisonBlock] = None,
-    resource_trend: Optional[Mapping[str, Any]] = None,
+    grid_screen: Optional[Any] = None,
+    resource_trend: Optional[Union[ResourceTrendBlock, Mapping[str, Any]]] = None,
     run_result: Optional[Mapping[str, Any]] = None,
     site_analyses: Optional[SiteAnalysesBlock] = None,
     assembly_provenance: Optional[AssemblyProvenance] = None,
@@ -4568,6 +4827,7 @@ def build_report_context(
         capital_risk=_build_capital_risk(capital_risk),
         interaction_grid=_build_interaction_grid(interaction_grid),
         tech_comparison=tech_comparison,
+        grid_screen=_build_grid_screen_summary(grid_screen),
         evidence=_build_evidence(scenario_config),
         evidence_score=_build_evidence_score(scenario_config),
         multi_tech=_build_multi_tech(case_result, scenario_config),
