@@ -42,7 +42,6 @@ from typing import Any, Callable, Dict, Mapping, Optional, Tuple
 EMIT_FLAGS: Tuple[str, ...] = (
     "emit_executive_workbook",
     "emit_capital_risk_report",
-    "emit_lender_report",
     "emit_interaction_grid",
     "emit_tech_comparison",
     "emit_grid_screen",
@@ -57,6 +56,7 @@ EMIT_FLAGS: Tuple[str, ...] = (
     "emit_feasibility_annexures",
     "emit_bankability_pack",
     "emit_gis_visual_plates",
+    "emit_lender_report",
 )
 
 #: Plan statuses. ``failed`` is set by the CLI, not the plan: an emitter that ran under
@@ -661,7 +661,13 @@ def validate_emitter_config_placement(
                 raise ValueError("fx_report.path must be a non-empty string or null")
 
     if isinstance(lender_block, Mapping):
-        allowed_lender_keys = {"path", "visuals", "dbpl", *OPT_IN_ANNEXURES}
+        allowed_lender_keys = {
+            "path",
+            "visuals",
+            "embed_gis_plates",
+            "dbpl",
+            *OPT_IN_ANNEXURES,
+        }
         unknown_lender_keys = sorted(
             str(k) for k in lender_block.keys() if str(k) not in allowed_lender_keys
         )
@@ -670,6 +676,28 @@ def validate_emitter_config_placement(
                 f"Unknown lender_report key(s): {', '.join(unknown_lender_keys)}; "
                 f"allowed keys are {sorted(allowed_lender_keys)}"
             )
+        if "embed_gis_plates" in lender_block:
+            raw_embed = lender_block["embed_gis_plates"]
+            if type(raw_embed) is not bool:
+                raise ValueError(
+                    "lender_report.embed_gis_plates must be a strict Boolean "
+                    f"(true/false); got {raw_embed!r}"
+                )
+            parent = _switch(run_cfg, "emit_lender_report")
+            if raw_embed is True and (
+                parent is False
+                or (
+                    parent is None
+                    and (
+                        not emit_all_requested(run_cfg)
+                        or _get(run_cfg, "write_artifacts") is False
+                    )
+                )
+            ):
+                raise ValueError(
+                    "explicit lender_report.embed_gis_plates opt-in "
+                    "requires an active lender report"
+                )
 
     if isinstance(lender_block, Mapping) and lender_block.get("dbpl") is not None:
         dbpl_cfg = lender_block["dbpl"]
@@ -692,18 +720,29 @@ def validate_emitter_config_placement(
                     "lender_report.dbpl.evidence_readiness must be a mapping; "
                     f"got {type(er_cfg).__name__}"
                 )
+            allowed_er_keys = {"enabled", "compact_automated_missing"}
             unknown_er_keys = sorted(
-                str(k) for k in er_cfg.keys() if str(k) != "enabled"
+                str(k) for k in er_cfg.keys() if str(k) not in allowed_er_keys
             )
             if unknown_er_keys:
                 raise ValueError(
                     "Unknown lender_report.dbpl.evidence_readiness key(s): "
-                    f"{', '.join(unknown_er_keys)}; allowed keys are ['enabled']"
+                    f"{', '.join(unknown_er_keys)}; "
+                    f"allowed keys are {sorted(allowed_er_keys)}"
                 )
             if "enabled" in er_cfg and type(er_cfg["enabled"]) is not bool:
                 raise ValueError(
                     "lender_report.dbpl.evidence_readiness.enabled must be a "
                     f"strict Boolean (true/false); got {er_cfg['enabled']!r}"
+                )
+            if (
+                "compact_automated_missing" in er_cfg
+                and type(er_cfg["compact_automated_missing"]) is not bool
+            ):
+                raise ValueError(
+                    "lender_report.dbpl.evidence_readiness.compact_automated_missing "
+                    f"must be a strict Boolean (true/false); "
+                    f"got {er_cfg['compact_automated_missing']!r}"
                 )
             parent = _switch(run_cfg, "emit_lender_report")
             if er_cfg.get("enabled") is True and (

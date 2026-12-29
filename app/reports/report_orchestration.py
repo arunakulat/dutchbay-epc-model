@@ -22,11 +22,12 @@ selects it implicitly.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Callable, Literal, Mapping, Optional, Sequence
+from typing import Any, Callable, Literal, Mapping, Optional, Sequence, Union
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from analytics.capital_risk_layer_v14 import CapitalRiskReport
+from analytics.contracts_v14 import TwoFactorInteractionGrid
 from analytics.executive_workbook import EXECUTIVE_WORKBOOK_F5_CAVEAT
 from app.api.responses import CaseResult
 from app.models.inputs import CaseRequestInputs
@@ -37,7 +38,9 @@ from app.reports.report_model import (
     CostStorageBlock,
     LenderSensitivityBlock,
     ReportContext,
+    ResourceTrendBlock,
     SectionNotRun,
+    TechComparisonBlock,
     WhatIfLenderRiskBlock,
     build_report_context,
 )
@@ -367,6 +370,10 @@ def build_report_context_from_case(
     sensitivity: ReportSensitivityBundle,
     *,
     capital_risk: Optional[CapitalRiskReport] = None,
+    interaction_grid: Optional[TwoFactorInteractionGrid] = None,
+    tech_comparison: Optional[TechComparisonBlock] = None,
+    grid_screen: Optional[Any] = None,
+    resource_trend: Optional[Union[ResourceTrendBlock, Mapping[str, Any]]] = None,
     sections_not_run: Sequence[SectionNotRun] = (),
     aep_resource_sensitivity: Optional[AepResourceSensitivityBlock] = None,
     capital_structure: Optional[CapitalStructureBlock] = None,
@@ -377,10 +384,11 @@ def build_report_context_from_case(
 ) -> ReportContext:
     """Assemble a render-ready context from already-computed typed inputs.
 
-    ``capital_risk``, ``sections_not_run``, ``aep_resource_sensitivity`` (#1615 step B),
+    ``capital_risk``, ``interaction_grid``, ``tech_comparison``, ``grid_screen``,
+    ``resource_trend``, ``sections_not_run``, ``aep_resource_sensitivity`` (#1615 step B),
     ``capital_structure`` (#1825 slice i), ``lender_sensitivities`` (#1825 slice ii),
     ``cost_storage`` (#1825 slice iii) and ``what_if_lender_risk`` (#1825 slice iv) are
-    supplied only by the batch CLI's lender report (#1752); the API route passes none.
+    supplied only by the batch CLI's lender report (#1752 / #3039); the API route passes none.
 
     Every lender report built through this seam carries the F-5 non-reliance notice on its
     cover and beside its sensitivities, and says when its tornado was not computed (#1818).
@@ -397,6 +405,10 @@ def build_report_context_from_case(
         global_sa=sensitivity.morris,
         global_sa_pawn=sensitivity.pawn,
         capital_risk=capital_risk,
+        interaction_grid=interaction_grid,
+        tech_comparison=tech_comparison,
+        grid_screen=grid_screen,
+        resource_trend=resource_trend,
         run_result=result,
         assembly_provenance=assembly_provenance,
     )

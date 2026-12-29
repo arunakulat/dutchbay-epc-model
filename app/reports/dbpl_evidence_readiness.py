@@ -205,11 +205,17 @@ class DbplEvidenceReadinessSettings(_StrictModel):
     """Run-level strict Boolean opt-in for ``lender_report.dbpl.evidence_readiness``."""
 
     enabled: bool = False
+    compact_automated_missing: bool = True
 
     @field_validator("enabled", mode="before")
     @classmethod
     def _validate_enabled_bool(cls, value: object) -> bool:
         return _require_literal_bool(value, f"{_PREFIX}.enabled")
+
+    @field_validator("compact_automated_missing", mode="before")
+    @classmethod
+    def _validate_compact_bool(cls, value: object) -> bool:
+        return _require_literal_bool(value, f"{_PREFIX}.compact_automated_missing")
 
 
 #: Default-off policy (#2120): never implicitly enabled by ``emit_all``.
@@ -222,8 +228,8 @@ def settings_from_config(
     """Validate ``lender_report.dbpl.evidence_readiness`` strictly (CESSPIT).
 
     ``None`` defaults to disabled (``enabled=False``). Non-mapping inputs,
-    unknown keys, or non-literal-boolean ``enabled`` values (e.g. ``1``,
-    ``"true"``, ``None``) fail closed.
+    unknown keys, or non-literal-boolean values (e.g. ``1``, ``"true"``,
+    ``None``) fail closed.
     """
     if raw is None:
         return DEFAULT_DBPL_EVIDENCE_READINESS_SETTINGS
@@ -231,13 +237,19 @@ def settings_from_config(
         raise DbplEvidenceReadinessError(
             f"{_PREFIX} must be a mapping; got {type(raw).__name__}"
         )
-    unknown = sorted(str(k) for k in raw.keys() if str(k) != "enabled")
+    allowed = {"enabled", "compact_automated_missing"}
+    unknown = sorted(str(k) for k in raw.keys() if str(k) not in allowed)
     if unknown:
         raise DbplEvidenceReadinessError(f"{_PREFIX}: unknown key(s) {unknown}")
-    if "enabled" not in raw:
+    if not raw:
         return DEFAULT_DBPL_EVIDENCE_READINESS_SETTINGS
+    kwargs: dict[str, Any] = {}
+    if "enabled" in raw:
+        kwargs["enabled"] = raw["enabled"]
+    if "compact_automated_missing" in raw:
+        kwargs["compact_automated_missing"] = raw["compact_automated_missing"]
     try:
-        return DbplEvidenceReadinessSettings(enabled=raw["enabled"])
+        return DbplEvidenceReadinessSettings(**kwargs)
     except ValueError as exc:
         raise DbplEvidenceReadinessError(str(exc)) from exc
 
@@ -2327,6 +2339,36 @@ _ANNEX_HTML_TEMPLATE = """\
     {{ annex.n_missing }} missing
     (of {{ annex.total_canonical }} canonical sections).
   </p>
+  {% if compact_mode %}
+  <p>
+    <em>Automated-run compact disposition rollup:</em> all {{ annex.total_canonical }} canonical
+    feasibility sections share the uniform automated unreviewed <strong>missing</strong>
+    disposition (<code>{{ annex.review_state.declared_by }}</code>); grouped below by canonical
+    taxonomy group rather than repeating {{ annex.total_canonical }} identical missing-artifact rows.
+  </p>
+  <table>
+    <thead>
+      <tr>
+        <th scope="col">Taxonomy group</th>
+        <th scope="col" class="num">Count</th>
+        <th scope="col">Canonical sections</th>
+        <th scope="col">Disposition &amp; review</th>
+        <th scope="col">Shared automated-run note</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for grp in group_rollup %}
+      <tr class="dbpl-emphasis">
+        <td><strong>{{ grp.group }}</strong></td>
+        <td class="num">{{ grp.count }}</td>
+        <td>{{ grp.section_summary }}</td>
+        <td><strong>missing</strong> (not_applicable)<br>not_reviewed / missing</td>
+        <td>{{ grp.note }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
   <table>
     <thead>
       <tr>
@@ -2349,6 +2391,7 @@ _ANNEX_HTML_TEMPLATE = """\
       {% endfor %}
     </tbody>
   </table>
+  {% endif %}
 
   <h3>3. Declared Review State, Grade Ceiling &amp; Surviving HOLDs</h3>
   <div class="dbpl-keep">
@@ -2389,12 +2432,12 @@ _ANNEX_HTML_TEMPLATE = """\
   </table>
   </div>
   {% endif %}
-  {% if annex.evidence_gaps %}
+  {% if rendered_gaps %}
   <div class="dbpl-keep">
   <table>
     <thead><tr><th scope="col">Section</th><th scope="col">Evidence gap</th><th scope="col">Severity</th><th scope="col">Detail</th></tr></thead>
     <tbody>
-      {% for gap in annex.evidence_gaps %}
+      {% for gap in rendered_gaps %}
       <tr>
         <td><span class="dbpl-id">{{ gap.section }}</span></td>
         <td>{{ gap.item }}</td>
@@ -2426,15 +2469,111 @@ _ANNEX_HTML_TEMPLATE = """\
 """
 
 
+_AUTOMATED_PIPELINE_DECLARER = "pipeline:run_full_pipeline_v14"
+
+
+def _is_uniform_automated_missing_run(annex: DbplEvidenceReadinessAnnex) -> bool:
+    """Return True iff the annex is a uniform automated 20/20-missing pipeline run (#3039)."""
+    if annex.review_state.declared_by != _AUTOMATED_PIPELINE_DECLARER:
+        return False
+    if annex.review_state.overall_status != ReviewStatus.NOT_REVIEWED:
+        return False
+    if (
+        annex.review_state.open_blocking_findings != 0
+        or annex.review_state.open_non_blocking_findings != 0
+    ):
+        return False
+    if annex.visible_sources or annex.editorial_preparation is not None:
+        return False
+    if annex.n_missing != annex.total_canonical or not annex.sections:
+        return False
+    first_note = annex.sections[0].reason_or_note or ""
+    return all(
+        row.disposition == "missing"
+        and row.verification_state == "not_applicable"
+        and row.review_status == ReviewStatus.NOT_REVIEWED
+        and row.evidence_status == "missing"
+        and row.artifact_id is None
+        and (row.reason_or_note or "") == first_note
+        for row in annex.sections
+    )
+
+
+def _build_compact_group_rollup(
+    annex: DbplEvidenceReadinessAnnex,
+) -> tuple[list[dict[str, Any]], tuple[Any, ...]]:
+    """Group uniform automated missing sections by taxonomy group and collapse section gaps."""
+    groups_in_order: list[str] = []
+    by_group: dict[str, list[AnnexSectionRow]] = {}
+    for row in annex.sections:
+        if row.group not in by_group:
+            groups_in_order.append(row.group)
+            by_group[row.group] = []
+        by_group[row.group].append(row)
+
+    shared_note = (annex.sections[0].reason_or_note or "—") if annex.sections else "—"
+    rollup: list[dict[str, Any]] = []
+    for grp in groups_in_order:
+        rows = by_group[grp]
+        items = ", ".join(f"#{r.position} {r.section}" for r in rows)
+        rollup.append(
+            {
+                "group": grp,
+                "count": len(rows),
+                "section_summary": items,
+                "note": shared_note,
+            }
+        )
+
+    canonical_sec_set = {r.section for r in annex.sections}
+    missing_sec_gaps = [
+        g
+        for g in annex.evidence_gaps
+        if g.section in canonical_sec_set and g.item == "missing_section"
+    ]
+    other_gaps = [
+        g
+        for g in annex.evidence_gaps
+        if not (g.section in canonical_sec_set and g.item == "missing_section")
+    ]
+    rendered_gaps: list[Any] = []
+    if len(missing_sec_gaps) == annex.total_canonical:
+        rendered_gaps.append(
+            {
+                "section": f"all_{annex.total_canonical}_canonical_sections",
+                "item": (
+                    f"missing_section ({annex.total_canonical}/{annex.total_canonical} "
+                    "uniform automated-run gap)"
+                ),
+                "severity": "blocking",
+                "detail": missing_sec_gaps[0].detail,
+            }
+        )
+        rendered_gaps.extend(other_gaps)
+    else:
+        rendered_gaps = list(annex.evidence_gaps)
+
+    return rollup, tuple(rendered_gaps)
+
+
 def render_dbpl_evidence_readiness_annex_html(
     annex: DbplEvidenceReadinessAnnex,
+    *,
+    compact_automated_missing: bool = True,
 ) -> str:
     """Render a validated :class:`DbplEvidenceReadinessAnnex` to autoescaped HTML.
 
     Intended to be embedded into the DBPL print body before ``to_dbpl_print_html``
     applies house heading classes, per-section F-5 caveat bands, table classes,
-    and ADB table source notes.
+    and ADB table source notes. When ``compact_automated_missing`` is ``True``
+    (default) and the annex represents an automated ``pipeline:run_full_pipeline_v14``
+    run with uniform 20/20 missing unreviewed sections, Section 2 renders a concise
+    taxonomy-group rollup and Section 4 collapses the 20 identical
+    ``missing_section`` rows into a single blocking rollup row (#3039).
     """
+    _require_literal_bool(
+        compact_automated_missing, f"{_PREFIX}.compact_automated_missing"
+    )
     if not isinstance(annex, DbplEvidenceReadinessAnnex):
         raise DbplEvidenceReadinessError(
             "annex must be a DbplEvidenceReadinessAnnex instance"
@@ -2466,6 +2605,14 @@ def render_dbpl_evidence_readiness_annex_html(
             raise DbplEvidenceReadinessError(
                 "invalid editorial preparation summary"
             ) from exc
+    compact_mode = bool(
+        compact_automated_missing and _is_uniform_automated_missing_run(annex)
+    )
+    if compact_mode:
+        group_rollup, rendered_gaps = _build_compact_group_rollup(annex)
+    else:
+        group_rollup = []
+        rendered_gaps = annex.evidence_gaps
     env = Environment(
         loader=BaseLoader(),
         autoescape=True,
@@ -2473,4 +2620,10 @@ def render_dbpl_evidence_readiness_annex_html(
         lstrip_blocks=True,
     )
     template = env.from_string(_ANNEX_HTML_TEMPLATE)
-    return template.render(annex=annex, heading=ANNEX_HEADING)
+    return template.render(
+        annex=annex,
+        heading=ANNEX_HEADING,
+        compact_mode=compact_mode,
+        group_rollup=group_rollup,
+        rendered_gaps=rendered_gaps,
+    )

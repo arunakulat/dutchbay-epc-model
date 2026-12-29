@@ -1227,6 +1227,75 @@
   </section>
   {% endif %}
 
+  {# 4k. Compact advisory grid-interconnection screening summary — #3039. Render-when-present;
+     projected from the same-run emit_grid_screen model (batch-path only; never the synchronous
+     HTTP report route). The SCREENING / DESIGN-STAGE ONLY and EMT GAP caveats are structural. #}
+  {%- if ctx.grid_screen %}
+  {% set gs = ctx.grid_screen %}
+  <section class="page">
+    <h2>Grid Interconnection Screening Summary (Advisory)</h2>
+    <p class="fx-warning"><strong>Advisory screening notice:</strong> {{ gs.mandatory_caveat }}</p>
+    <p class="fx-warning"><strong>RMS / EMT boundary:</strong> {{ gs.emt_gap_caveat }}</p>
+    {% if gs.emt_confirmation_required and gs.emt_confirmation_stamp %}
+    <p class="fx-warning"><strong>Marginal SCR notice:</strong> {{ gs.emt_confirmation_stamp }}</p>
+    {% endif %}
+    <table>
+      <thead>
+        <tr>
+          <th>Screening parameter</th>
+          <th style="text-align:right;">Value / Verdict</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>Point of connection (POC)</td>
+          <td class="num">{{ gs.poc_bus_name or "—" }}</td>
+        </tr>
+        <tr>
+          <td>Short-circuit ratio (SCR, min case)</td>
+          <td class="num">{{ fmt_decimal(gs.scr, 2) }} ({{ gs.scr_band }})</td>
+        </tr>
+        <tr>
+          <td>Converter-control recommendation</td>
+          <td class="num">{{ gs.gfl_gfm_recommendation }}</td>
+        </tr>
+        <tr>
+          <td>Fault level @ POC (min{% if gs.fault_level_poc_max_mva is not none %} / max{% endif %}, MVA)</td>
+          <td class="num">{{ fmt_decimal(gs.fault_level_poc_mva, 2) }}{% if gs.fault_level_poc_max_mva is not none %} / {{ fmt_decimal(gs.fault_level_poc_max_mva, 2) }}{% endif %}</td>
+        </tr>
+        <tr>
+          <td>Plant rating (MVA) / Method</td>
+          <td class="num">{{ fmt_decimal(gs.plant_rating_mva, 2) }} ({{ gs.method }})</td>
+        </tr>
+        <tr>
+          <td>EMT confirmation required?</td>
+          <td class="num">{{ "YES — marginal SCR" if gs.emt_confirmation_required else "no" }}</td>
+        </tr>
+        <tr>
+          <td>Reactive capability (inside PQ box / Mvar shortfall)</td>
+          <td class="num">{% if gs.inside_pq_box is none %}not run{% else %}{{ "yes" if gs.inside_pq_box else "NO — shortfall" }}{% if gs.mvar_shortfall is not none %} ({{ fmt_decimal(gs.mvar_shortfall, 2) }} Mvar){% endif %}{% endif %}</td>
+        </tr>
+        <tr>
+          <td>Harmonic voltage THD (%)</td>
+          <td class="num">{% if gs.thd_voltage_pct is none %}not run{% else %}{{ fmt_decimal(gs.thd_voltage_pct, 2) }}%{% if gs.thd_voltage_limit_pct is not none %} (limit {{ fmt_decimal(gs.thd_voltage_limit_pct, 2) }}%){% endif %}{% if gs.harmonic_within_limits is not none %} &mdash; {{ "within limits" if gs.harmonic_within_limits else "BREACH" }}{% endif %}{% endif %}</td>
+        </tr>
+        <tr>
+          <td>Flicker Pst</td>
+          <td class="num">{% if gs.flicker_pst is none %}not run{% else %}{{ fmt_decimal(gs.flicker_pst, 2) }}{% if gs.flicker_pst_limit is not none %} (limit {{ fmt_decimal(gs.flicker_pst_limit, 2) }}){% endif %}{% if gs.flicker_within_limits is not none %} &mdash; {{ "within limits" if gs.flicker_within_limits else "BREACH" }}{% endif %}{% endif %}</td>
+        </tr>
+        <tr>
+          <td>Bankable?</td>
+          <td class="num">NO &mdash; advisory screening only (0 KPI impact)</td>
+        </tr>
+      </tbody>
+    </table>
+    {% if gs.degraded_screens %}
+    <p class="muted"><strong>Screens not run / degraded:</strong>
+      {% for name, reason in gs.degraded_screens.items() %}{{ name }} ({{ reason }}){% if not loop.last %}; {% endif %}{% endfor %}.</p>
+    {% endif %}
+  </section>
+  {%- endif %}
+
   {# 5. Covenant assessment #}
   <section class="page">
     <h2>Covenant Assessment</h2>

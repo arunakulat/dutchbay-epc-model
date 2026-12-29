@@ -386,6 +386,11 @@ lender_report:
   # and policy_sha256. Explicit false wins; null follows emit_all with an admitted
   # policy. No private policy or evidence is bundled here.
   visuals: null
+  # #3039: opt-in VIS-01 GIS visual plate embedding from the same-run
+  # gis_visual_plates bundle. Strict literal Boolean, default false; emit_all never
+  # implicitly enables it. Verifies MANIFEST.sha256, catalogue digests, and
+  # run_manifest.config_sha256 fail-closed before embedding.
+  embed_gis_plates: false
   # Target .html path. When null, defaults to '<export_dir>/lender_report.html'.
   # The PDF is written beside it with a .pdf suffix.
   path: null

@@ -36,7 +36,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Mapping, Optional, Sequence
+from typing import Any, Callable, Mapping, Optional, Sequence
 
 from analytics.pipeline_v14_enhanced import run_v14_pipeline
 from analytics.reproducible_workbook import write_regular_file_text
@@ -183,6 +183,7 @@ def emit_tech_comparison_report_from_pipeline(
     scenarios: Any,
     scenario_variant: Optional[str] = None,
     generated_at: Optional[str] = None,
+    on_built: Optional[Callable[[TechComparisonBlock], None]] = None,
 ) -> Path:
     """Render a lender HTML report with the cross-technology comparison section (#745 slice-1).
 
@@ -208,6 +209,9 @@ def emit_tech_comparison_report_from_pipeline(
         scenario_variant: Report label; defaults to the primary scenario file stem.
         generated_at: ISO timestamp stamped on the report; defaults to ``now(UTC)`` (this is a
             production edge, so the wall-clock is stamped here rather than inside the pure builder).
+        on_built: Optional callback handed the built :class:`TechComparisonBlock` once standalone
+            HTML publication succeeds so the combined single-binder lender report can reuse it
+            without recomputing (#3039).
 
     Returns:
         The path the HTML report was written to.
@@ -236,4 +240,7 @@ def emit_tech_comparison_report_from_pipeline(
     html = render_report_html(context)
 
     out_path = Path(output_html_path)
-    return write_regular_file_text(out_path, html, label="tech_comparison_html")
+    written = write_regular_file_text(out_path, html, label="tech_comparison_html")
+    if on_built is not None:
+        on_built(block)
+    return written

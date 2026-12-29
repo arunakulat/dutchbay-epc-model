@@ -63,7 +63,7 @@ from datetime import datetime, timezone
 from enum import StrEnum
 from importlib import metadata as importlib_metadata
 from pathlib import Path
-from typing import Any, Mapping, Optional
+from typing import Any, Callable, Mapping, Optional
 
 import yaml
 from jinja2 import Environment, FileSystemLoader
@@ -859,6 +859,7 @@ def emit_grid_screening_report_from_pipeline(
     use_pandapower: bool = True,
     scenario_variant: Optional[str] = None,
     generated_at: Optional[str] = None,
+    on_built: Optional[Callable[[GridScreeningModel], None]] = None,
 ) -> Path:
     """Render a standalone advisory grid-screening HTML report from a finance run (#884, D8).
 
@@ -881,6 +882,9 @@ def emit_grid_screening_report_from_pipeline(
         scenario_variant: report label; defaults to the scenario file stem.
         generated_at: ISO timestamp stamped on the report; defaults to ``now(UTC)`` (production
             edge — the wall-clock is stamped here, not in the pure builder).
+        on_built: Optional callback handed the built :class:`GridScreeningModel` once standalone
+            HTML publication succeeds so the combined single-binder lender report can surface a
+            compact advisory summary without recomputing (#3039).
 
     Returns:
         The path the HTML report was written to.
@@ -902,4 +906,7 @@ def emit_grid_screening_report_from_pipeline(
     html = render_grid_screening_html(model)
 
     out_path = _segregated_qsts_output_path(Path(output_html_path), model)
-    return write_regular_file_text(out_path, html, label="grid_screening_html")
+    written = write_regular_file_text(out_path, html, label="grid_screening_html")
+    if on_built is not None:
+        on_built(model)
+    return written

@@ -40,7 +40,9 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from analytics.mc.risk_constrained_debt import Holdout, ModelDebtSearch, Score
 
+import base64
 import dataclasses
+import hashlib
 import html as _html
 import logging
 import os
@@ -57,7 +59,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Mapping, Optional, Union
 
 from analytics.capital_risk_layer_v14 import CapitalRiskReport
-from analytics.contracts_v14 import MonteCarloResult
+from analytics.contracts_v14 import MonteCarloResult, TwoFactorInteractionGrid
 from analytics.executive_workbook import EXECUTIVE_WORKBOOK_F5_CAVEAT
 from analytics.reproducible_workbook import (
     write_regular_file_bytes,
@@ -123,8 +125,10 @@ from app.reports.report_model import (
     LenderSensitivityBlock,
     LimitationRow,
     ReportContext,
+    ResourceTrendBlock,
     SectionNotRun,
     TariffLegalStatusBlock,
+    TechComparisonBlock,
     WhatIfLenderRiskBlock,
 )
 from app.reports.report_orchestration import (
@@ -513,6 +517,7 @@ def to_dbpl_print_html(
     furniture: DbplFurniture,
     *,
     evidence_readiness_annex: Optional[DbplEvidenceReadinessAnnex] = None,
+    compact_automated_missing: bool = True,
     ann_c_annex: Optional[AnnCDbplInput] = None,
 ) -> str:
     """Print the lender report through the DBPL base template (``DBPL-01``).
@@ -568,7 +573,10 @@ def to_dbpl_print_html(
         body = (
             body
             + "\n"
-            + render_dbpl_evidence_readiness_annex_html(evidence_readiness_annex)
+            + render_dbpl_evidence_readiness_annex_html(
+                evidence_readiness_annex,
+                compact_automated_missing=compact_automated_missing,
+            )
         )
     band = f'</h2>\n<div class="dbpl-caveat">{_escape(furniture.caveat)}</div>'
 
@@ -627,6 +635,7 @@ def _render_pdf(
     pdf_path: Path,
     *,
     evidence_readiness_annex: Optional[DbplEvidenceReadinessAnnex] = None,
+    compact_automated_missing: bool = True,
 ) -> tuple[str, ...]:
     """Print the PDF once, with the print core's provenance stamped into it.
 
@@ -643,6 +652,7 @@ def _render_pdf(
             html,
             stamped,
             evidence_readiness_annex=evidence_readiness_annex,
+            compact_automated_missing=compact_automated_missing,
         ),
         assembly_provenance=context.assembly_provenance,
     )
@@ -819,6 +829,8 @@ def _publish_report_pair(
     html_path: Path,
     pdf_path: Path,
     annex: Optional[DbplEvidenceReadinessAnnex],
+    *,
+    compact_automated_missing: bool = True,
 ) -> tuple[str, ...]:
     """Stage both files and recover their original inodes on failed publication.
 
@@ -853,6 +865,7 @@ def _publish_report_pair(
                 staged_html.decode("utf-8"),
                 pdf_stage,
                 evidence_readiness_annex=annex,
+                compact_automated_missing=compact_automated_missing,
             )
         except DbplDependencyError:
             # Preserve the ordinary HTML-only fallback when there is no PDF to supersede.
@@ -1037,6 +1050,164 @@ def build_default_evidence_readiness_input(
     )
 
 
+_VIS01_ANCHOR_RE = re.compile(r"<!--VIS-01:[A-Za-z0-9_.-]+-->")
+_GIS_ESG_PLATE_TAGS = frozenset({"safety_and_buffer_map"})
+
+
+def _embed_verified_gis_plates_html(
+    html: str,
+    *,
+    gis_visual_bundle: Any,
+    run_manifest: Optional[Mapping[str, Any]],
+) -> tuple[str, Dict[str, Any]]:
+    """Verify a same-run GIS visual bundle fail-closed and embed base64 figures (#3039)."""
+    from analytics.run_identity import HOLD_UNION
+    from app.reports.visual_augmentation import Catalogue
+    from app.reports.visual_provenance_verify import (
+        MAX_FILE_BYTES,
+        MAX_POLICY_BYTES,
+        VisualProvenanceError,
+        _open_dir_for_manifest,
+        _read_regular_child,
+        verify_gis_visual_bundle,
+    )
+
+    if gis_visual_bundle is None:
+        raise ValueError(
+            "lender_report.embed_gis_plates=True requires a same-run GIS visual bundle "
+            "(enable gis_visual_emitter.enabled=true)"
+        )
+    if not isinstance(run_manifest, Mapping):
+        raise VisualProvenanceError(
+            "lender_report.embed_gis_plates=True requires a mapping run_manifest"
+        )
+    expected_cfg_sha = run_manifest.get("config_sha256")
+    if (
+        type(expected_cfg_sha) is not str
+        or len(expected_cfg_sha) != 64  # arch01: 64-hex SHA-256 digest length
+    ):
+        raise VisualProvenanceError(
+            "run_manifest.config_sha256 is required to embed GIS visual plates"
+        )
+
+    if isinstance(gis_visual_bundle, (str, Path)):
+        manifest_or_dir = Path(gis_visual_bundle)
+    elif isinstance(gis_visual_bundle, Mapping):
+        raw_mp = gis_visual_bundle.get("manifest_path")
+        if not isinstance(raw_mp, str) or not raw_mp.strip():
+            raise ValueError(
+                "gis_visual_bundle mapping must provide a non-empty manifest_path"
+            )
+        manifest_or_dir = Path(raw_mp)
+    else:
+        raw_mp = getattr(gis_visual_bundle, "manifest_path", None)
+        if not isinstance(raw_mp, str) or not raw_mp.strip():
+            raise ValueError("gis_visual_bundle must expose a non-empty manifest_path")
+        manifest_or_dir = Path(raw_mp)
+
+    verified = verify_gis_visual_bundle(manifest_or_dir)
+    _bundle_dir, dir_fd = _open_dir_for_manifest(manifest_or_dir, "MANIFEST.sha256")
+    try:
+        raw_catalogue = _read_regular_child(
+            dir_fd, verified.catalogue_name, limit=MAX_POLICY_BYTES
+        )
+        if hashlib.sha256(raw_catalogue).hexdigest() != verified.catalogue_sha256:
+            raise VisualProvenanceError(
+                "GIS catalogue changed after verify_gis_visual_bundle"
+            )
+        catalogue = Catalogue.model_validate_json(raw_catalogue.decode("utf-8"))
+        if not catalogue.assets:
+            raise VisualProvenanceError(
+                "GIS visual catalogue contains zero assets to embed"
+            )
+        holds_str = ", ".join(HOLD_UNION)
+        slot_blocks: dict[str, list[str]] = {
+            "engineering": [],
+            "esg": [],
+            "executive": [],
+        }
+        embedded_ids: list[str] = []
+        for idx, asset in enumerate(catalogue.assets, start=1):
+            if asset.config_sha256 != expected_cfg_sha:
+                raise VisualProvenanceError(
+                    f"GIS asset {asset.visual_id!r} config_sha256={asset.config_sha256!r} "
+                    f"disagrees with active run_manifest.config_sha256={expected_cfg_sha!r}"
+                )
+            png_bytes = _read_regular_child(
+                dir_fd, asset.asset.path, limit=MAX_FILE_BYTES
+            )
+            actual_sha = hashlib.sha256(png_bytes).hexdigest()
+            if actual_sha != asset.asset.sha256:
+                raise VisualProvenanceError(
+                    f"GIS asset {asset.asset.path!r} SHA-256 mismatch during embedding"
+                )
+            fig_id = f"GIS-PLATE-{idx:03d}"
+            encoded = base64.b64encode(png_bytes).decode("ascii")
+            caption = (
+                f"{asset.title}. CANDIDATE / UNREVIEWED GIS PLATE "
+                f"(admission={asset.admission}, visual_review={asset.visual_review}, "
+                f"release_authorized=false; surviving HOLDs: {holds_str}; "
+                f"config SHA-256: {expected_cfg_sha[:12]}; "
+                f"plate SHA-256: {actual_sha[:12]})."
+            )
+            markup = (
+                f'<figure id="{_escape(fig_id)}" class="vis01-figure">'
+                f'<img width="600" src="data:image/png;base64,{encoded}" '
+                f'alt="{_escape(asset.alt_text)}"/>'
+                f"<figcaption>{_escape(fig_id)} &mdash; {_escape(caption)}</figcaption>"
+                "</figure>"
+            )
+            preferred_slot = (
+                "esg"
+                if any(tag in _GIS_ESG_PLATE_TAGS for tag in asset.tags)
+                else "engineering"
+            )
+            target_slot = (
+                preferred_slot
+                if f"<!--VIS-01:{preferred_slot}-->" in html
+                else "executive"
+            )
+            slot_blocks[target_slot].append(markup)
+            embedded_ids.append(fig_id)
+    finally:
+        os.close(dir_fd)
+
+    updated = html
+    for slot_name, blocks in slot_blocks.items():
+        if not blocks:
+            continue
+        marker = f"<!--VIS-01:{slot_name}-->"
+        if marker not in updated:
+            raise VisualProvenanceError(
+                f"VIS-01 anchor {marker} missing from rendered lender report HTML"
+            )
+        updated = updated.replace(marker, "".join(blocks), 1)
+
+    updated = _VIS01_ANCHOR_RE.sub("", updated)
+    if "<!--VIS-01:" in updated:
+        raise VisualProvenanceError(
+            "unreplaced VIS-01 anchor marker remained after GIS plate embedding"
+        )
+
+    receipt: Dict[str, Any] = {
+        "status": "gis_plates_embedded",
+        "figure_count": len(embedded_ids),
+        "embedded_figure_ids": embedded_ids,
+        "manifest_sha256": verified.manifest_sha256,
+        "catalogue_name": verified.catalogue_name,
+        "catalogue_sha256": verified.catalogue_sha256,
+        "verified_assets": list(verified.verified_assets),
+        "config_sha256": expected_cfg_sha,
+        "admission": "candidate",
+        "visual_review": "unreviewed",
+        "hold_union": list(HOLD_UNION),
+        "report_qa_required": True,
+        "lender_acceptance_granted": False,
+        "release_authorized": False,
+    }
+    return updated, receipt
+
+
 def emit_lender_report_from_pipeline(
     result: Mapping[str, Any],
     scenario_config_path: str | Path,
@@ -1045,6 +1216,10 @@ def emit_lender_report_from_pipeline(
     output_pdf_path: Optional[str | Path] = None,
     capital_risk: Optional[CapitalRiskReport] = None,
     capital_risk_not_run: Optional[str] = None,
+    interaction_grid: Optional[TwoFactorInteractionGrid] = None,
+    tech_comparison: Optional[TechComparisonBlock] = None,
+    grid_screen: Optional[Any] = None,
+    resource_trend: Optional[Union[ResourceTrendBlock, Mapping[str, Any]]] = None,
     n_trials: Optional[int] = None,
     seed: Optional[int] = None,
     npv_metric: str = "equity_npv",
@@ -1068,6 +1243,8 @@ def emit_lender_report_from_pipeline(
     recomputed_p90_builder: RecomputedP90Builder = build_recomputed_p90_block,
     visual_settings: Optional[Mapping[str, Any]] = None,
     visual_emit_all: bool = False,
+    embed_gis_plates: bool = False,
+    gis_visual_bundle: Optional[Any] = None,
     dbpl_evidence_readiness: (
         DbplEvidenceReadinessSettings | Mapping[str, Any]
     ) = DEFAULT_DBPL_EVIDENCE_READINESS_SETTINGS,
@@ -1143,6 +1320,11 @@ def emit_lender_report_from_pipeline(
         ProvenanceMismatchError: The opted-in PDF verifier is unavailable or the
             staged report fails provenance verification.
     """
+    if type(embed_gis_plates) is not bool:
+        raise ValueError(
+            "lender_report.embed_gis_plates must be a strict Boolean "
+            f"(true/false); got {embed_gis_plates!r}"
+        )
     if isinstance(dbpl_evidence_readiness, DbplEvidenceReadinessSettings):
         er_settings = dbpl_evidence_readiness
     elif isinstance(dbpl_evidence_readiness, Mapping):
@@ -1380,6 +1562,10 @@ def emit_lender_report_from_pipeline(
         case,
         sensitivity,
         capital_risk=capital_risk,
+        interaction_grid=interaction_grid,
+        tech_comparison=tech_comparison,
+        grid_screen=grid_screen,
+        resource_trend=resource_trend,
         sections_not_run=left_out,
         aep_resource_sensitivity=aep_resource,
         capital_structure=cs_block,
@@ -1402,7 +1588,7 @@ def emit_lender_report_from_pipeline(
                 "model_limitations": [*context.model_limitations, *wake_limitations]
             }
         )
-    html = render_report_html(context)
+    html = render_report_html(context, visual_anchors=embed_gis_plates)
     visual_receipt: Optional[Dict[str, Any]] = (
         {"status": "not_applicable", "reason": "no admitted visual policy configured"}
         if visual_emit_all and visual_settings is None
@@ -1479,6 +1665,29 @@ def emit_lender_report_from_pipeline(
             "report_qa_required": verified_visuals.report_qa_required,
             "lender_acceptance_granted": verified_visuals.lender_acceptance_granted,
         }
+    if embed_gis_plates:
+        if visual_bundle is not None:
+            raise ValueError(
+                "lender_report.embed_gis_plates=True cannot be combined with an active "
+                "lender_report.visuals policy bundle in the same assembly"
+            )
+        raw_manifest_for_gis = result.get("run_manifest")
+        html, gis_embed_receipt = _embed_verified_gis_plates_html(
+            html,
+            gis_visual_bundle=gis_visual_bundle,
+            run_manifest=(
+                raw_manifest_for_gis
+                if isinstance(raw_manifest_for_gis, Mapping)
+                else None
+            ),
+        )
+        if visual_receipt is None or visual_receipt.get("status") in {
+            "not_applicable",
+            "off",
+        }:
+            visual_receipt = gis_embed_receipt
+        else:
+            visual_receipt["gis_plates_verification"] = gis_embed_receipt
     if evidence_annex is not None:
         evidence_annex = enrich_annex_with_report_context(
             evidence_annex,
@@ -1492,10 +1701,21 @@ def emit_lender_report_from_pipeline(
     er_receipt = evidence_annex.receipt() if evidence_annex is not None else None
     try:
         provenance = _publish_report_pair(
-            context, html, html_path, pdf_path, evidence_annex
+            context,
+            html,
+            html_path,
+            pdf_path,
+            evidence_annex,
+            compact_automated_missing=er_settings.compact_automated_missing,
         )
     except DbplDependencyError as exc:
-        if require_pdf or visual_explicit or er_settings.enabled or pdf_path.exists():
+        if (
+            require_pdf
+            or visual_explicit
+            or embed_gis_plates
+            or er_settings.enabled
+            or pdf_path.exists()
+        ):
             raise
         return LenderReportOutput(
             html_path=html_path,
