@@ -92,7 +92,7 @@ PINNED_REPOSITORY_SOURCE_TRIPLES = (
     (
         "version_file",
         "VERSION",
-        "63f771c327e92574fbd77919586079c38f669058a5e6b67ccec385ef8fcde882",
+        "32432b1207472725d2ff242a3c804108d734db278bc9013841d4c4992d090a6c",
     ),
 )
 

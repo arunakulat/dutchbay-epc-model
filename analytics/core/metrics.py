@@ -240,13 +240,18 @@ def _derive_capex_usd(config: Optional[Mapping[str, Any]]) -> float:
 
     config = normalize_native_capex(config)
     refuse_unapplied_price_basis(config, "the KPI capex resolver")
+    from finance.bess_project_economics import has_folded_bess_capex
     from finance.import_levies import has_taxes_indirect
 
     capex_section = _section_case_insensitive(config, "capex")
     if (
-        capex_section
-        and _lookup_case_insensitive(capex_section, "derive_from_breakdown")
-    ) or has_taxes_indirect(config):
+        (
+            capex_section
+            and _lookup_case_insensitive(capex_section, "derive_from_breakdown")
+        )
+        or has_taxes_indirect(config)
+        or has_folded_bess_capex(config)
+    ):
         from finance.debt_v14 import _extract_capex_usd as _resolve_capex_bottom_up
 
         return float(_resolve_capex_bottom_up(dict(config)))

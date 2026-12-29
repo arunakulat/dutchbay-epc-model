@@ -24,6 +24,7 @@ if TYPE_CHECKING:
 
 from analytics.config_schema import RequiredFieldSpec, register_required_fields
 
+from .bess_project_economics import resolve_bess_spv_cfads_fold_series
 from .bess_revenue import (
     bess_augmentation_capex_lkr_for_year,
     bess_revenue_lkr_for_year,
@@ -288,6 +289,8 @@ def _prepare_cashflow_context(
     params_dict["loss_vintages"] = ()
 
     years = int(params_obj.project_life_years)
+    fold_series = resolve_bess_spv_cfads_fold_series(config, project_years=years)
+    params_dict["bess_spv_fold_series"] = fold_series
 
     # One timeline resolver governs both debt construction and the operating FX
     # start.  The call-time import preserves the finance module's cycle-safe lazy
@@ -419,6 +422,7 @@ def _prepare_cashflow_context(
 
     # Depreciable capex base in LKR – explicit tax base takes precedence.
     capex_dep_resolved = capex_depreciable_lkr
+    explicit_tax_dep_lkr = False
 
     if capex_dep_resolved is None:
         # 1) Explicit tax base if provided
@@ -435,6 +439,7 @@ def _prepare_cashflow_context(
 
         if dep_lkr is not None:
             capex_dep_resolved = dep_lkr
+            explicit_tax_dep_lkr = True
         else:
             # 2) Project-wide LKR capex
             capex_lkr = as_float(
@@ -466,6 +471,15 @@ def _prepare_cashflow_context(
     levies_uplift_usd = capex_uplift_from_config(config)
     if levies_uplift_usd and capex_dep_resolved is not None:
         capex_dep_resolved += levies_uplift_usd * tax_basis_fx
+
+    if (
+        fold_series is not None
+        and fold_series.incremental_landed_capex_usd > 0.0
+        and capex_dep_resolved is not None
+        and capex_depreciable_lkr is None
+        and not explicit_tax_dep_lkr
+    ):
+        capex_dep_resolved += fold_series.incremental_landed_capex_usd * tax_basis_fx
 
     # Optionally augment the depreciable base with extra USD capex — used by the
     # equity-facing pass to capitalize debt IDC into the tax base (#36/#75). The IDC is a
@@ -755,6 +769,18 @@ def calculate_single_year_cfads(
         params.get("bess_revenue_specs"), year_index, tariff_lkr_per_kwh
     )
 
+    fold_series = params.get("bess_spv_fold_series")
+    bess_charging_cost_lkr = (
+        float(fold_series.charging_cost_lkr[year_index])
+        if fold_series is not None
+        else 0.0
+    )
+    bess_warranty_draw_lkr = (
+        float(fold_series.warranty_draw_lkr[year_index])
+        if fold_series is not None
+        else 0.0
+    )
+
     # For this engine, EBITDA and EBIT coincide (no other non-cash items)
     # Depreciation is NOT in EBIT; it's a tax deduction.
     # senior_fee_lkr (#737) is the annual credit-support fee (guarantee + PRI on
@@ -769,6 +795,10 @@ def calculate_single_year_cfads(
         - bess_standby_cost_lkr
         - senior_fee_lkr
     )
+    if bess_charging_cost_lkr:
+        ebitda_lkr -= bess_charging_cost_lkr
+    if bess_warranty_draw_lkr:
+        ebitda_lkr -= bess_warranty_draw_lkr
     ebit = ebitda_lkr
 
     # --- Tax and depreciation (with loss carry-forward) ----------------------
@@ -855,6 +885,8 @@ def calculate_single_year_cfads(
         "fx_rate": fx_rate,
         "opex_lkr": opex_lkr,
         "bess_standby_cost_lkr": bess_standby_cost_lkr,
+        "bess_charging_cost_lkr": bess_charging_cost_lkr,
+        "bess_warranty_draw_lkr": bess_warranty_draw_lkr,
         "senior_fee_lkr": senior_fee_lkr,
         "ebitda_lkr": ebitda_lkr,
         "pretax_cfads_lkr": ebit,
@@ -1846,6 +1878,17 @@ def build_annual_rows_efficient(
         bess_standby_cost_lkr = bess_standby_cost_lkr_for_year(
             params.get("bess_revenue_specs"), year_index, tariff_lkr_per_kwh
         )
+        fold_series = params.get("bess_spv_fold_series")
+        bess_charging_cost_lkr = (
+            float(fold_series.charging_cost_lkr[year_index])
+            if fold_series is not None
+            else 0.0
+        )
+        bess_warranty_draw_lkr = (
+            float(fold_series.warranty_draw_lkr[year_index])
+            if fold_series is not None
+            else 0.0
+        )
 
         # Senior credit-support fee at the EBITDA line (#737) — mirrors
         # calculate_single_year_cfads so the two builders stay identical.
@@ -1857,6 +1900,10 @@ def build_annual_rows_efficient(
             - bess_standby_cost_lkr
             - senior_fee_lkr
         )
+        if bess_charging_cost_lkr:
+            ebitda_lkr -= bess_charging_cost_lkr
+        if bess_warranty_draw_lkr:
+            ebitda_lkr -= bess_warranty_draw_lkr
 
         production_data.append(
             {
@@ -1877,6 +1924,8 @@ def build_annual_rows_efficient(
                 "fx_rate": fx_rate,
                 "opex_lkr": opex_lkr,
                 "bess_standby_cost_lkr": bess_standby_cost_lkr,
+                "bess_charging_cost_lkr": bess_charging_cost_lkr,
+                "bess_warranty_draw_lkr": bess_warranty_draw_lkr,
                 "senior_fee_lkr": senior_fee_lkr,
                 "ebitda_lkr": ebitda_lkr,
             }

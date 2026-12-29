@@ -68,6 +68,10 @@ def validate_storage_capex_declared(config: Dict[str, Any]) -> None:
                 val = float(raw_capex)
                 capex_usd = val if math.isfinite(val) else None
             if capex_usd is None or capex_usd <= 0.0:
+                from .bess_project_economics import bess_folded_landed_capex_usd
+
+                if raw_capex is None and bess_folded_landed_capex_usd(config) > 0.0:
+                    continue
                 raise ValueError(
                     f"generation.technologies['{name}'] is a revenue-producing type:bess "
                     "block but declares no positive capex_usd. A storage asset is not free "

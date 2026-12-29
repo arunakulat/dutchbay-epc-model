@@ -81,6 +81,8 @@ Each key of an annual row takes exactly one of four treatments. A key in no set 
 | `opex_usd` | Allocated | A share of the year's opex. Escalation is annual, so there is no within-year drift. |
 | `opex_lkr` | Allocated | As `opex_usd`, at the year's single FX rate. |
 | `bess_standby_cost_lkr` | Allocated | A share of the year's BESS standby/auxiliary power cost (`0.0` when disabled); the monthly cascade accrues it by days (#2870). |
+| `bess_charging_cost_lkr` | Allocated | A share of the year's folded BESS round-trip charging cost (`0.0` when `bess_economics.fold_into_spv_cfads` is disabled); the monthly cascade accrues it by days (#3057). |
+| `bess_warranty_draw_lkr` | Allocated | A share of the year's folded BESS warranty/service draw (`0.0` when `bess_economics.fold_into_spv_cfads` is disabled); the monthly cascade spreads the annual figure by days (#3057). |
 | `senior_fee_lkr` | Allocated | A share of the year's credit-support fee. |
 | `ebitda_lkr` | Allocated | A share of the year's EBITDA. |
 | `pretax_cfads_lkr` | Allocated | A share of the year's pre-tax CFADS. |
