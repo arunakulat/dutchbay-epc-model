@@ -135,7 +135,7 @@ def apply_debt_layer(
     capex = _extract_capex_usd(params)
     debt_total = capex * debt_ratio
 
-    logger.info(
+    logger.debug(
         "V14 Debt: %d-yr construction, %d-yr tenor, CAPEX=%.2f, debt=%.2f",
         construction_periods,
         tenor,

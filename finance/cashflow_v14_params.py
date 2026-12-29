@@ -250,7 +250,7 @@ def _extract_project_life_years(
         raise ValueError(f"the scenario states different project lives: {listed}")
     label, life = next(iter(stated.items()))
     if log:
-        logger.info("Project life resolved from %s = %d years", label, life)
+        logger.debug("Project life resolved from %s = %d years", label, life)
     return life
 
 

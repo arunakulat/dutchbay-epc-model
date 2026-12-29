@@ -667,7 +667,7 @@ def _size_debt_on_levered_cfads(
             )
             <= fixed_point_tol
         ):
-            logger.info(
+            logger.debug(
                 "Debt sized on levered CFADS: converged in %d iteration(s)", iteration
             )
             _record_covenant_sizing_interest(
@@ -683,7 +683,7 @@ def _size_debt_on_levered_cfads(
         if not interest_deductible:
             # Nothing varies between passes, so the first pass IS the fixed point, and
             # it is the pre-#1397 sizing pass unchanged.
-            logger.info("Debt sized with interest non-deductible: no iteration needed")
+            logger.debug("Debt sized with interest non-deductible: no iteration needed")
             _record_covenant_sizing_interest(
                 cfg,
                 debt_result,
@@ -781,7 +781,7 @@ def _settle_sweep_on_waterfall_cash(
                 default=0.0,
             )
             if gap <= fixed_point_tol:
-                logger.info(
+                logger.debug(
                     "Cash sweep settled on the waterfall's cash in %d pass(es)", passes
                 )
                 return debt_result, sizing_rows, fixed_point_iterations, passes
@@ -1638,8 +1638,11 @@ def run_v14_pipeline_enhanced(
             str(config) if isinstance(config, (str, Path)) else "<inline>"
         )
 
+        _inline_eval = not isinstance(config, (str, Path))
+        _stage_log = logger.debug if _inline_eval else logger.info
+
         metrics.config_load_time_sec = time.time() - phase_start
-        logger.info(
+        _stage_log(
             "Config loaded in %.3f sec from %s",
             metrics.config_load_time_sec,
             config_path_label,
@@ -1653,9 +1656,9 @@ def run_v14_pipeline_enhanced(
                 config_path=config_path_label,
                 modules=modules,
             )
-            logger.info("Schema validation passed: %s", ", ".join(modules))
+            _stage_log("Schema validation passed: %s", ", ".join(modules))
         else:
-            logger.info("Schema validation skipped (mode=off)")
+            _stage_log("Schema validation skipped (mode=off)")
 
         metrics.validation_time_sec = time.time() - phase_start
 
@@ -1696,7 +1699,7 @@ def run_v14_pipeline_enhanced(
         annual_rows = _validate_annual_rows_structure(annual_rows)
         metrics.annual_rows_count = len(annual_rows)
         metrics.cashflow_time_sec = time.time() - phase_start
-        logger.info(
+        _stage_log(
             "Cashflow built in %.3f sec: %d rows",
             metrics.cashflow_time_sec,
             len(annual_rows),
@@ -1786,12 +1789,12 @@ def run_v14_pipeline_enhanced(
             project_row["cfads_coverage_usd"] = coverage_by_row.get(
                 row_idx, float(sizing_row.get("cfads_usd") or 0.0)
             )
-        logger.info(
+        _stage_log(
             "Debt sized on levered-tax CFADS in %d fixed-point iteration(s)",
             fixed_point_iterations,
         )
         metrics.debt_time_sec = time.time() - phase_start
-        logger.info("Debt structured in %.3f sec", metrics.debt_time_sec)
+        _stage_log("Debt structured in %.3f sec", metrics.debt_time_sec)
 
         # WACC + discount rates resolved BEFORE the NPV so a build_up WACC (derived
         # from the sized debt) can drive the project/equity discounting instead of a
@@ -1813,7 +1816,7 @@ def run_v14_pipeline_enhanced(
             str(wacc_dict.get("mode")) if (wacc_drives and wacc_dict) else "base"
         )
         metrics.wacc_time_sec = time.time() - phase_start
-        logger.info(
+        _stage_log(
             "WACC resolved in %.3f sec: project discount %.3f%%",
             metrics.wacc_time_sec,
             project_discount * 100.0,
@@ -1834,6 +1837,7 @@ def run_v14_pipeline_enhanced(
             wacc_is_real=wacc_drives,
             wacc_label=wacc_label_val,
             prudential_rate=prudential_rate,
+            defer_equity_irr=True,
         )
         # Populate the (frozen) WaccResult contract's prudential_npv from the freshly
         # computed metric so the CASPER payload no longer advertises a rate beside a None NPV.
@@ -1844,7 +1848,7 @@ def run_v14_pipeline_enhanced(
             )
         metrics.kpis_count = len(kpis)
         metrics.kpi_time_sec = time.time() - phase_start
-        logger.info(
+        _stage_log(
             "KPIs calculated in %.3f sec: %d metrics", metrics.kpi_time_sec, len(kpis)
         )
 
@@ -1918,7 +1922,7 @@ def run_v14_pipeline_enhanced(
         )
         metrics.equity_distribution_time_sec = time.time() - phase_start
         metrics.kpis_count = len(kpis)
-        logger.info(
+        _stage_log(
             "Equity distribution %s in %.3f sec",
             equity_distribution.get("status", "unknown"),
             metrics.equity_distribution_time_sec,
@@ -2009,7 +2013,7 @@ def run_v14_pipeline_enhanced(
         metrics.fx_integration_attempted = True
         metrics.fx_integration_time_sec = time.perf_counter() - _fx_t0
 
-        logger.info(
+        _stage_log(
             "ScenarioResult assembled: project_irr=%s, min_dscr=%.2f, project_npv=%s",
             _format_irr_for_log(project_irr),
             min_dscr,
@@ -2101,7 +2105,7 @@ def run_v14_pipeline_enhanced(
         if hydro_assessment is not None:
             result["hydro_assessment"] = hydro_assessment
 
-        logger.info(
+        _stage_log(
             "Pipeline complete in %.3f sec: project_irr=%s, min_dscr=%.2f",
             metrics.total_runtime_sec,
             _format_irr_for_log(project_irr),

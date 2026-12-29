@@ -498,7 +498,7 @@ def _maybe_autosolve_dscr(
             detail["downside_source"] = downside_source
         except ValueError:
             detail = None
-    logger.info(
+    logger.debug(
         "DSCR debt sizing (%s): gearing %.3f (P50 %.3f%s) for target DSCR %.2f",
         mode,
         binding_gearing,
