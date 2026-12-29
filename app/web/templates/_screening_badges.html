@@ -1,0 +1,52 @@
+{#
+  Screening coverage badges fragment (#3056). Rendered standalone for HTMX POST
+  /screening/badges or included inside screening.html. Autoescaping is enabled globally.
+#}
+<div class="screening-badges" data-testid="screening-badges-result">
+  <div class="screening-summary">
+    <p>
+      <strong>Site:</strong> {{ "%.4f"|format(portfolio.latitude) }}, {{ "%.4f"|format(portfolio.longitude) }}
+      &middot; <strong>Technology:</strong> {{ portfolio.technology }}
+      &middot; <strong>Known:</strong> {{ portfolio.known_count }}
+      &middot; <strong>Modelled:</strong> {{ portfolio.modelled_count }}
+      &middot; <strong>Missing:</strong> {{ portfolio.missing_count }}
+    </p>
+    <p class="screening-governance-flags">
+      <strong>Bankable:</strong> {{ portfolio.bankable }}
+      &middot; <strong>Release authorized:</strong> {{ portfolio.release_authorized }}
+      &middot; <strong>Active HOLDs:</strong> {{ portfolio.hold_union | join(', ') }}
+    </p>
+    <p class="screening-notice">{{ portfolio.non_reliance_notice }}</p>
+  </div>
+
+  <table class="screening-table">
+    <thead>
+      <tr>
+        <th>Source</th>
+        <th>Provider</th>
+        <th>License</th>
+        <th>Spatial &amp; Temporal Resolution</th>
+        <th>Period</th>
+        <th>Coverage Status</th>
+        <th>Uncertainty Band</th>
+        <th>Caveats</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for badge in portfolio.badges %}
+      <tr>
+        <td><code>{{ badge.source_id }}</code></td>
+        <td>{{ badge.provider }}</td>
+        <td>{{ badge.license_id }}</td>
+        <td>{{ badge.spatial_resolution_desc }} / {{ badge.temporal_resolution_desc }}</td>
+        <td>{{ badge.period_desc }}</td>
+        <td>
+          <span class="badge badge--{{ badge.coverage_status.value }}">{{ badge.coverage_status.value }}</span>
+        </td>
+        <td>&plusmn;{{ "%.1f"|format(badge.uncertainty_band_pct) }}%</td>
+        <td>{{ badge.caveats | join(' ') }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>

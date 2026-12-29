@@ -70,6 +70,7 @@ from app.api.auth import (
 from app.api.config import SYNC_ROUTE_MAX_CONCURRENCY, SYNC_ROUTE_TIMEOUT_SECONDS
 from app.api.jobs_router import router as jobs_router
 from app.api.responses import API_CONTRACT_VERSION, CaseResult
+from app.api.screening_router import router as screening_router
 from app.api.security import SecurityHeadersMiddleware
 from app.api.surface import CaseSurface
 from app.api.workspaces_router import router as workspaces_router
@@ -140,6 +141,9 @@ app.include_router(
 app.include_router(
     workspaces_router, prefix=API_V1_PREFIX
 )  # multi-tenant workspace & token revocation routes (#3049)
+app.include_router(
+    screening_router, prefix=API_V1_PREFIX
+)  # open-data screening badges & measurement QC routes (#3056)
 
 # Serve the HTMX wizard's static assets (CSS + vendored htmx.min.js) under /static. The
 # directory is resolved from this file's location (``app/api/main.py`` → ``app/web/static``)

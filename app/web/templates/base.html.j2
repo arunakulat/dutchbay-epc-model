@@ -40,14 +40,14 @@
     </footer>
     <script>
       // htmx swaps only 2xx/3xx responses by default. The wizard's validation /
-      // engine-rejection errors come back as 400/422 (honest client-error status)
-      // with the _error fragment as the body; opt those into the swap so the error
-      // renders in #results instead of being silently discarded (#843). These are
-      // expected client errors, not system errors, so clear isError to keep htmx
-      // from logging them as failures.
+      // engine-rejection / payload-cap errors come back as 400/413/422 (honest
+      // client-error status) with the _error fragment as the body; opt those into
+      // the swap so the error renders in #results instead of being silently
+      // discarded (#843, #3056). These are expected client errors, not system
+      // errors, so clear isError to keep htmx from logging them as failures.
       document.body.addEventListener("htmx:beforeSwap", function (event) {
         var status = event.detail.xhr.status;
-        if (status === 400 || status === 422) {
+        if (status === 400 || status === 413 || status === 422) {
           event.detail.shouldSwap = true;
           event.detail.isError = false;
         }
