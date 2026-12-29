@@ -67,9 +67,12 @@
     white-space: nowrap;
   }
   @bottom-center {
-    content: "";
+    content: "\00a0";
+    font-family: var(--dbpl-font-sans);
+    font-size: var(--dbpl-size-footer);
     border-top: var(--dbpl-rule-footer) solid var(--dbpl-rulecolour-footer);
     padding-top: 4pt;
+    width: 100%;
   }
   @bottom-right {
     /* nowrap + explicit width: the default margin box is narrow enough that

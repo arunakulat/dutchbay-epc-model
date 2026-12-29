@@ -1,0 +1,4 @@
+- Polish DBPL PDF and report presentation (`#3045`):
+  - Skip injecting a duplicate `<div class="dbpl-caveat">` immediately beneath the Page 1 `<h2>Important Notice</h2>` heading in `to_dbpl_print_html()` when `headline_caveat` already carries the notice, while preserving caveat bands under every other `<h2>` section and keeping active `HOLD_UNION` (`#1110`, `v15.6.1`) intact with zero retired `F-5` text.
+  - Expand `@bottom-center` (`content: "\00a0"; width: 100%;`) in `app/reports/dbpl/templates/dbpl.css` so the running footer hairline spans continuously across portrait and landscape pages without a center gap.
+  - Add `fmt_delta_x()` in `app/reports/report_model.py`, register it in `app/reports/renderer.py`, normalize signed zero in both `fmt_delta_x()` and `fmt_pp()`, and wire `fmt_delta_x(r.delta)` into `app/reports/templates/_what_if_lender_risk.html.j2` to prevent `-0.00x` / `-0.00 pp` output.

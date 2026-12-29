@@ -137,6 +137,16 @@ def fmt_x(value: Optional[float]) -> str:
     return f"{value:.2f}x"
 
 
+def fmt_delta_x(value: Optional[float]) -> str:
+    """Display a signed DSCR/multiple DELTA, normalizing ``-0.00x`` to ``+0.00x``."""
+    if value is None or not math.isfinite(value):
+        return _ABSENT
+    rounded = round(float(value), 2)
+    if rounded == 0.0:
+        rounded = 0.0
+    return f"{rounded:+.2f}x"
+
+
 def fmt_ratio_pct(value: Optional[float]) -> str:
     """Display a RATIO as a percentage, e.g. ``0.332 -> 33.20%`` (None or non-finite -> em-dash)."""
     if value is None or not math.isfinite(value):
@@ -190,7 +200,10 @@ def fmt_pp(value: Optional[float]) -> str:
     """
     if value is None or not math.isfinite(value):
         return _ABSENT
-    return f"{value * 100:+.2f} pp"
+    rounded = round(float(value) * 100.0, 2)
+    if rounded == 0.0:
+        rounded = 0.0
+    return f"{rounded:+.2f} pp"
 
 
 def fmt_decimal(
