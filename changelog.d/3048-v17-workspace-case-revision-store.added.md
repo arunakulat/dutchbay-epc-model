@@ -1,0 +1,3 @@
+- Added `app/workspace/` multi-tenant workspace and immutable `config_sha256` case-revision store (`#3048`, `V17-E1a`):
+  - Implemented strict, frozen Pydantic v2 models (`WorkspaceRole`, `role_allows`, `Organization`, `WorkspaceUser`, `WorkspaceMembership`, `Project`, `Site`, `CaseRevision`, `UploadedEvidenceArtifact`, `RevokedToken`, and `canonical_config_digest`) preserving active `HOLD_UNION` (`#1110`, `v15.6.1`) and `F5_NON_RELIANCE_NOTICE` fail-closed invariants.
+  - Implemented `WorkspaceStore` protocol, `SCHEMA_VERSION = 1` ANSI DDL, tenant-isolation errors (`TenantIsolationError`, `WorkspaceConflictError`, `WorkspaceNotFoundError`), thread-safe `SqliteWorkspaceStore` (WAL + foreign keys), and call-time import-safe optional `PostgresWorkspaceStore`.
