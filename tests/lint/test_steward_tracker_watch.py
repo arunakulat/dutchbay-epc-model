@@ -203,8 +203,8 @@ def test_skill_mirrors_and_followup() -> None:
 
 
 def test_successor_trackers_are_watched() -> None:
-    # #1353 reached GitHub's 2,500-comment cap on 16 Dec 2026; #2541 succeeds it.
+    # #1353 reached GitHub's 2,500-comment cap on 16 Dec 2026; #2541 and #3061 succeed it.
     # #1713 and #1714 passed the 500-comment limit; #2666 and #2667 succeed them.
     # An independent pin of the known trackers: none may be dropped, later ones may be added.
-    assert {1353, 1713, 1714, 2541, 2666, 2667} <= set(watcher.TRACKERS)
+    assert {1353, 1713, 1714, 2541, 2666, 2667, 3061} <= set(watcher.TRACKERS)
     assert watcher.TRACKERS == tuple(sorted(set(watcher.TRACKERS)))

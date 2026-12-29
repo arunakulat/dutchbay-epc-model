@@ -1,7 +1,8 @@
-"""INTAKE-01 accepts work items recorded on #1353 or its successor #2541 (#2541).
+"""INTAKE-01 accepts work items recorded on #1353 or its roadmap successors (#2541, #3061).
 
-#1353 reached GitHub's 2,500-comment limit on 16 Dec 2026, so new work items can only be
-recorded on #2541. Items already recorded on #1353 must keep passing.
+#1353 reached GitHub's 2,500-comment limit on 16 Dec 2026, and successors roll at the
+500-comment limit (config/trackers.json). Items recorded on the newest roadmap tracker
+or any predecessor must pass.
 """
 
 from __future__ import annotations
@@ -25,9 +26,12 @@ ITEM = 2600
 PR = 2601
 OPENED = "2026-12-17T03:00:00Z"
 HUMAN = {"login": "arunakulat", "type": "User"}
+CURRENT = int(check.TRACKER_NUMBERS[0])
 
 
-def _record(n: int, tracker: int, created: str = "2026-12-17T02:00:00Z") -> dict:
+def _record(
+    n: int, tracker: int, created: str = "2026-12-17T02:00:00Z"
+) -> dict[str, Any]:
     return {
         "id": 9_000_000_000 + n,
         "body": f"Work item: #{ITEM}\nDone when: the successor tracker intake passes.",
@@ -47,9 +51,20 @@ def _body(work: str | None = None, recorded: str | None = None) -> str:
 
 
 class Fake:
-    def __init__(self, on_1353: list[dict], on_2541: list[dict]) -> None:
-        self.comments = {1353: on_1353, 2541: on_2541}
-        self.direct: dict | None = None
+    def __init__(
+        self,
+        on_1353: list[dict[str, Any]],
+        on_2541: list[dict[str, Any]],
+        extra: dict[int, list[dict[str, Any]]] | None = None,
+    ) -> None:
+        self.comments: dict[int, list[dict[str, Any]]] = {
+            n: [] for n in check.TRACKER_NUMBERS
+        }
+        self.comments[1353] = on_1353
+        self.comments[2541] = on_2541
+        if extra:
+            self.comments.update(extra)
+        self.direct: dict[str, Any] | None = None
         self.paths: list[str] = []
 
     def __call__(self, repository: str, path: str, token: str) -> Any:
@@ -87,6 +102,15 @@ def _run(monkeypatch: pytest.MonkeyPatch, fake: Fake, body: str) -> int:
     return int(check.main())
 
 
+def test_record_on_current_successor_passes_without_reading_predecessors(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake = Fake([], [], extra={CURRENT: [_record(1, CURRENT)]})
+    assert _run(monkeypatch, fake, _body()) == 0
+    for pred in check.TRACKER_NUMBERS[1:]:
+        assert not any(p.startswith(f"issues/{pred}") for p in fake.paths)
+
+
 def test_record_on_successor_passes_without_reading_1353(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -102,15 +126,29 @@ def test_record_only_on_1353_still_passes(monkeypatch: pytest.MonkeyPatch) -> No
 
 def test_record_on_neither_tracker_fails(monkeypatch: pytest.MonkeyPatch) -> None:
     other = {**_record(1, 1353), "body": "Work item: #2599\nDone when: unrelated."}
-    assert _run(monkeypatch, Fake([other], [other]), _body()) == 1
+    fake = Fake(
+        [other],
+        [other],
+        extra={
+            n: [
+                {
+                    **other,
+                    "issue_url": f"https://api.github.com/repos/{REPO}/issues/{n}",
+                }
+            ]
+            for n in check.TRACKER_NUMBERS
+            if n not in (1353, 2541)
+        },
+    )
+    assert _run(monkeypatch, fake, _body()) == 1
 
 
 def test_late_record_on_successor_fails(monkeypatch: pytest.MonkeyPatch) -> None:
-    late = _record(1, 2541, created="2026-12-17T04:00:00Z")
-    assert _run(monkeypatch, Fake([], [late]), _body()) == 1
+    late = _record(1, CURRENT, created="2026-12-17T04:00:00Z")
+    assert _run(monkeypatch, Fake([], [], extra={CURRENT: [late]}), _body()) == 1
 
 
-@pytest.mark.parametrize("tracker", [1353, 2541])
+@pytest.mark.parametrize("tracker", list(check.TRACKER_NUMBERS))
 def test_tracker_alone_is_not_a_work_item(
     monkeypatch: pytest.MonkeyPatch, tracker: int
 ) -> None:
@@ -118,7 +156,7 @@ def test_tracker_alone_is_not_a_work_item(
     assert _run(monkeypatch, Fake([], []), body) == 1
 
 
-@pytest.mark.parametrize("tracker", [1353, 2541])
+@pytest.mark.parametrize("tracker", list(check.TRACKER_NUMBERS))
 def test_direct_comment_url_on_either_tracker_passes(
     monkeypatch: pytest.MonkeyPatch, tracker: int
 ) -> None:
@@ -136,10 +174,10 @@ def test_direct_comment_url_on_either_tracker_passes(
 
 def test_direct_comment_on_another_issue_fails(monkeypatch: pytest.MonkeyPatch) -> None:
     record = {
-        **_record(7, 2541),
+        **_record(7, CURRENT),
         "issue_url": f"https://api.github.com/repos/{REPO}/issues/1714",
     }
-    url = f"https://github.com/{REPO}/issues/2541#issuecomment-{record['id']}"
+    url = f"https://github.com/{REPO}/issues/{CURRENT}#issuecomment-{record['id']}"
     fake = Fake([], [])
     fake.direct = record
     assert _run(monkeypatch, fake, _body(work=url, recorded=url)) == 1

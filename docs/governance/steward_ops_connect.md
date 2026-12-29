@@ -32,7 +32,7 @@ Include the following fields in the source-evidence object.
 - `census` containing `coverage=COMPLETE_TRACKER_COMMENT_CENSUS`, independent
   `observed_utc`, the same `epoch` and `tip`, and `trackers`. The latter has
   exactly one key per tracker in `config/trackers.json`, predecessors and
-  successors alike (`1353`, `1713`, `1714`, `2541`, `2666` and `2667`; an export
+  successors alike (`1353`, `1713`, `1714`, `2541`, `2666`, `2667` and `3061`; an export
   that lacks any of them is refused). Each entry has `count`, `anchor_id`,
   `anchor_updated`, and `comments_sha256`. The digest covers the complete
   landed producer comment objects in ascending numeric comment ID order. An

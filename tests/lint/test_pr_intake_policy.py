@@ -39,7 +39,7 @@ TRACKER_COMMENTS = [
         "user": {"login": "arunakulat", "type": "User"},
     }
 ]
-DIRECT_COMMENT = {
+DIRECT_COMMENT: dict[str, Any] = {
     "id": 6119665270,
     "body": "Work item: Add a strict F-03 schema preflight.\nDone when: Invalid profiles fail before evaluation.",
     "issue_url": "https://api.github.com/repos/arunakulat/dutchbay-epc-model/issues/1353",
@@ -429,6 +429,8 @@ def test_main_ignores_prs_opened_later(monkeypatch: pytest.MonkeyPatch) -> None:
         {"event": "closed", "created_at": "2026-10-12T08:00:00Z"},
     ]
 
+    successor_paths = {f"issues/{n}": n for n in check.TRACKER_NUMBERS if n != 1353}
+
     def fake_get_json(repository: str, path: str, token: str) -> Any:
         if path.startswith("pulls?"):
             return pulls
@@ -436,8 +438,12 @@ def test_main_ignores_prs_opened_later(monkeypatch: pytest.MonkeyPatch) -> None:
             return events
         if path.startswith("issues/1353/comments"):
             return TRACKER_COMMENTS
-        if path == "issues/2541":
-            return {"number": 2541, "body": "Successor index.", "comments": 0}
+        if path in successor_paths:
+            return {
+                "number": successor_paths[path],
+                "body": "Successor index.",
+                "comments": 0,
+            }
         if path == "issues/1353":
             return tracker
         if path == "issues/1354":

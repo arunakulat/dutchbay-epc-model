@@ -85,6 +85,9 @@ class FakeGitHub:
         self.pages_read: List[int] = []
         self.tracker_issue_read = False
         self.paths: List[str] = []
+        self._successor_paths = {
+            f"issues/{n}": n for n in check.TRACKER_NUMBERS if n != 1353
+        }
 
     def __call__(self, repository: str, path: str, token: str) -> Any:
         assert repository == REPOSITORY and token == "token"
@@ -93,9 +96,13 @@ class FakeGitHub:
             return {"number": WORK_ISSUE, "created_at": "2026-11-15T02:40:00Z"}
         if path.startswith("issues/comments/"):
             return self.work_comment
-        if path == "issues/2541":
-            # The successor tracker (#2541) is read first and holds no record here.
-            return {"number": 2541, "body": "Successor index.", "comments": 0}
+        if path in self._successor_paths:
+            # Roadmap successor trackers (#2541, #3061, ...) are read first and hold no record here.
+            return {
+                "number": self._successor_paths[path],
+                "body": "Successor index.",
+                "comments": 0,
+            }
         if path == "issues/1353":
             self.tracker_issue_read = True
             return self.tracker
