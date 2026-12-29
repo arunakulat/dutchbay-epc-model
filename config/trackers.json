@@ -8,7 +8,7 @@
     "roadmap": {
       "purpose": "Capability and assurance roadmap; INTAKE-01 work items are recorded here.",
       "intake": true,
-      "issues": [1353, 2541]
+      "issues": [1353, 2541, 3061]
     },
     "landings": {
       "purpose": "Merge queue and landing records.",

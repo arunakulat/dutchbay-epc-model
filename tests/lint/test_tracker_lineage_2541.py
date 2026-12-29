@@ -20,7 +20,7 @@ RAW = json.loads(tl.REGISTRY_PATH.read_text(encoding="utf-8"))
 def test_committed_registry_names_every_tracker_once():
     reg = tl.load_registry()
     assert reg.roll_at_comments == 500 and reg.github_comment_cap == 2500
-    assert reg.lineage("roadmap").issues[:2] == (1353, 2541)
+    assert reg.lineage("roadmap").issues[:3] == (1353, 2541, 3061)
     assert reg.lineage("landings").issues[:2] == (1713, 2666)
     assert reg.lineage("messages").issues[:2] == (1714, 2667)
     assert reg.originals() == (1353, 1713, 1714)
@@ -56,10 +56,11 @@ def test_consumers_read_the_registry():
 
 def test_intake_accepts_a_comment_on_any_roadmap_tracker(tmp_path):
     raw = copy.deepcopy(RAW)
+    prior = tl.load_registry().intake_trackers()
     raw["lineages"]["roadmap"]["issues"].append(9999)
     path = tmp_path / "trackers.json"
     path.write_text(json.dumps(raw))
-    assert intake._intake_trackers(path) == (9999, 2541, 1353)
+    assert intake._intake_trackers(path) == (9999, *prior)
     raw["lineages"]["roadmap"]["intake"] = False
     path.write_text(json.dumps(raw))
     with pytest.raises(ValueError, match="no intake tracker"):

@@ -1,0 +1,1 @@
+- The roadmap tracker rolled over at the 500-comment limit: #3061 continues #2541 (and #1353) in `config/trackers.json`, and the intake tests now read registered roadmap successors dynamically from the registry (#2541).
