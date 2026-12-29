@@ -54,6 +54,18 @@ only; it contains zero restricted-tracker references (`#84` untouched) and carri
 implicit HOLD changes. One agent wrote it. A comment posted after `2026-12-28T01:37:17Z`
 needs the next ledger.
 
+`2026-12-29/` is the fifth ledger: 46 verdicts covering the Wave SA-1/SA-2 and Pipeline-Audit
+Remediation Wave comments on `#2541` (20), `#2666` (12), and `#2667` (14).
+
+`2026-12-29-refresh/` is the sixth ledger: 60 stale-open refresh verdicts judged at
+`2026-12-29T15:15:00Z` against main `50fac9e3b248582801e8848ccb610367eced133d` (`#1353` (11),
+`#1714` (6), `#2541` (39), and `#2667` (4)), transitioning 60 previously `REVIEWED_OPEN`
+public tracker comments whose engineering deliverables have since landed on `origin/main` or
+closed with durable reconciliation receipts (`#3061#issuecomment-8190102428` and
+`#2210#issuecomment-8190054198`), including two follow targets from `2026-12-25/`
+(`2541/7998980797` and `2667/8061329497`) now settled on `main`. Public trackers only; zero
+restricted-tracker references (`#84` untouched) and zero HOLD changes.
+
 ## Judge the comments
 
 1. Ingest first, so that the newest comments are in the register.

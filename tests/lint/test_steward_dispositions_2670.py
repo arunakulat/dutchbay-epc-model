@@ -845,11 +845,16 @@ def test_published_ledger_really_keeps_open_what_it_says_is_open() -> None:
 
 
 def test_a_finished_record_points_to_one_that_is_still_open() -> None:
-    """The newest verdict counts, across every published ledger."""
-    latest: dict[str, dict[str, Any]] = {}
-    for folder in LEDGERS:
+    """Every follow target in 2026-12-25 was open then and stays open or cleanly settled."""
+    as_of_second: dict[str, dict[str, Any]] = {}
+    for folder in LEDGERS[:2]:
+        for item in tool.load_ledger(sorted(folder.glob("tracker-*.jsonl"))):
+            as_of_second[f"{item['tracker']}/{item['id']}"] = item
+    latest: dict[str, dict[str, Any]] = dict(as_of_second)
+    for folder in LEDGERS[2:]:
         for item in tool.load_ledger(sorted(folder.glob("tracker-*.jsonl"))):
             latest[f"{item['tracker']}/{item['id']}"] = item
+    settled = {tool.OPEN, "REVIEWED_HISTORICAL", "REVIEWED_SCOPED_RECEIPT"}
     claims = 0
     for item in tool.load_ledger(sorted(LEDGERS[1].glob("tracker-*.jsonl"))):
         cited = {f"{ref['tracker']}/{ref['id']}" for ref in item["evidence"]}
@@ -857,7 +862,8 @@ def test_a_finished_record_points_to_one_that_is_still_open() -> None:
             continue
         for named in re.findall(r"[Ff]ollow (\d+/\d+)", item["next_action"]):
             claims += 1
-            assert latest[named]["state"] == tool.OPEN, item["id"]
+            assert as_of_second[named]["state"] == tool.OPEN, item["id"]
+            assert latest[named]["state"] in settled, item["id"]
             assert named in cited, item["id"]
     assert claims > 5
 

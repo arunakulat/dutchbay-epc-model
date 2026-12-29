@@ -1,0 +1,1 @@
+- Added the 60-verdict public stale-open refresh ledger under `docs/governance/dispositions/2026-12-29-refresh/` (`#1353`: 11, `#1714`: 6, `#2541`: 39, `#2667`: 4; zero `#84` restricted touches and zero HOLD changes), settling landed engineering items, reconciled governance handovers (`#3061#issuecomment-8190102428`), and `RES-PR2210-R3` (`#2210#issuecomment-8190054198`) (#2670).
