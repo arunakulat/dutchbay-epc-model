@@ -360,7 +360,10 @@ def test_build_case_surface_projects_a_real_run(
     assert surface.run_manifest is not None
     assert len(surface.run_manifest["config_sha256"]) == 64
     assert surface.reliance_label == "lender_reliance_prohibited"
-    assert surface.reliance_notice is not None and "F-5" in surface.reliance_notice
+    assert surface.reliance_notice is not None
+    assert "#1110" in surface.reliance_notice
+    assert "v15.6.1" in surface.reliance_notice
+    assert "F-5" not in surface.reliance_notice
     assert surface.section_dispositions["kpis"] == "computed"
     assert surface.section_dispositions["capital_risk"] == "omitted"
 

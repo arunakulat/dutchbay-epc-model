@@ -43,11 +43,11 @@ HOLD_UNION: tuple[str, ...] = ("#1110", "v15.6.1")
 
 #: Un-suppressible non-reliance notice shared across workbook, report/DBPL, and API.
 F5_NON_RELIANCE_NOTICE: str = (
-    "HOLD (#1110, v15.6.1): Non-reliance notice (F-5 lifted by Owner directive "
-    "2026-12-21, #2541#issuecomment-7913946984). These are model outputs for internal "
-    "engineering and screening review only; #1110 and v15.6.1 remain in force with "
-    "no lender reliance and no covenant, IC, or Board release authority, and no "
-    "quarterly CFADS or intra-year DSCR figure may be used for covenant purposes."
+    "HOLD (#1110, v15.6.1): Non-reliance notice — these are model outputs for "
+    "internal engineering and screening review only; #1110 and v15.6.1 remain in "
+    "force with no lender reliance and no covenant, IC, or Board release authority, "
+    "and no quarterly CFADS or intra-year DSCR figure may be used for covenant "
+    "purposes."
 )
 
 #: Canonical section dispositions across API, report/DBPL, and ledger surfaces.

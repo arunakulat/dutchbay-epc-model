@@ -431,13 +431,13 @@ class TestF5NonRelianceNotice:
     """Owner ruling 2026-11-16 07:19Z (#1760): the F-5 caveat sits on sheet one."""
 
     def test_wording_is_pinned(self) -> None:
+        assert "F-5" not in EXECUTIVE_WORKBOOK_F5_CAVEAT
         assert EXECUTIVE_WORKBOOK_F5_CAVEAT == (
-            "HOLD (#1110, v15.6.1): Non-reliance notice (F-5 lifted by Owner directive "
-            "2026-12-21, #2541#issuecomment-7913946984). These are model outputs for "
-            "internal engineering and screening review only; #1110 and v15.6.1 remain "
-            "in force with no lender reliance and no covenant, IC, or Board release "
-            "authority, and no quarterly CFADS or intra-year DSCR figure may be used "
-            "for covenant purposes."
+            "HOLD (#1110, v15.6.1): Non-reliance notice — these are model outputs for "
+            "internal engineering and screening review only; #1110 and v15.6.1 remain in "
+            "force with no lender reliance and no covenant, IC, or Board release "
+            "authority, and no quarterly CFADS or intra-year DSCR figure may be used for "
+            "covenant purposes."
         )
 
     def test_first_sheet_opens_with_the_notice_above_the_kpi_table(
