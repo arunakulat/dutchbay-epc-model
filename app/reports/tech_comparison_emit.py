@@ -3,7 +3,7 @@
 The lender report renders a :class:`~app.reports.report_model.TechComparisonBlock`
 render-when-present (#745) — this module is the missing "separate call" that runs the compared
 configs and supplies the block. It emits a side-by-side table of the headline KPIs of MULTIPLE
-scenario configs (this slice: the wind lender case + the hybrid case that exist).
+scenario configs (comparing whichever configured wind, solar, BESS, or hybrid configs are declared).
 
 Canonical basis (lender integrity — the #745 decision): each compared config is run through the
 CANONICAL pipeline ``analytics.pipeline_v14_enhanced.run_v14_pipeline(config=<path>,

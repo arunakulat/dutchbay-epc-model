@@ -98,10 +98,13 @@ def format_kpi_value(value: float, kind: KpiKind) -> str:
         return f"{value * 100:.2f}%"
     if kind == "multiple":
         return f"{value:.2f}x"
-    # usd — accounting-style sign on the dollar marker
-    if value < 0:
-        return f"-${abs(value):,.0f}"
-    return f"${value:,.0f}"
+    # usd — accounting-style sign on the dollar marker (never emit $-0 or -$0)
+    rounded = int(round(float(value)))
+    if rounded == 0:
+        return "$0"
+    if rounded < 0:
+        return f"-${abs(rounded):,}"
+    return f"${rounded:,}"
 
 
 #: Em-dash placeholder for an absent (None) value in the finance tables.
@@ -112,9 +115,12 @@ def fmt_usd(value: Optional[float]) -> str:
     """Whole-dollar display with an accounting-style sign (None or non-finite -> em-dash)."""
     if value is None or not math.isfinite(value):
         return _ABSENT
-    if value < 0:
-        return f"-${abs(value):,.0f}"
-    return f"${value:,.0f}"
+    rounded = int(round(float(value)))
+    if rounded == 0:
+        return "$0"
+    if rounded < 0:
+        return f"-${abs(rounded):,}"
+    return f"${rounded:,}"
 
 
 def fmt_gwh(value: Optional[float]) -> str:
@@ -944,8 +950,8 @@ class TechComparisonBlock(BaseModel):
     multiple full-pipeline runs are heavy, so the block is computed OUT-OF-BAND (like the tornado /
     capital-risk / interaction-grid blocks) and passed in; ``None`` (the default on
     :class:`ReportContext`) omits the section — the synchronous API report route and every committed
-    scenario stay byte-identical (the #645 latency ledger). Solar-only and hybrid+BESS columns are a
-    deferred follow-up (those configs do not yet exist — no fabricated columns).
+    scenario stay byte-identical (the #645 latency ledger). Additional columns (such as
+    solar-only or hybrid+BESS scenarios) are rendered whenever declared in ``tech_comparison.scenarios``.
     """
 
     model_config = ConfigDict(extra="forbid", frozen=True)

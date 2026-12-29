@@ -1023,8 +1023,16 @@ def build_bankability_pack(
         )
 
     raw_name = scenario.get("scenario_name")
+    if (not isinstance(raw_name, str) or not raw_name.strip()) and isinstance(
+        scenario.get("project"), Mapping
+    ):
+        raw_name = scenario["project"].get("name")
     if (not isinstance(raw_name, str) or not raw_name.strip()) and res is not None:
         raw_name = res.get("scenario_name")
+        if (not isinstance(raw_name, str) or not raw_name.strip()) and isinstance(
+            res.get("kpis"), Mapping
+        ):
+            raw_name = res["kpis"].get("scenario_name")
     scenario_name = (
         raw_name.strip()
         if isinstance(raw_name, str) and raw_name.strip()

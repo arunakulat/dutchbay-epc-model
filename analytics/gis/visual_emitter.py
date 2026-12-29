@@ -32,6 +32,7 @@ import math
 import os
 import re
 import tempfile
+import textwrap
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal, Mapping, Sequence
@@ -56,6 +57,61 @@ _PCT_MAX = 100.0  # arch01: percentage upper bound
 _ZERO = 0.0  # arch01: mathematical zero boundary
 _HALF = 0.5  # arch01: midpoint interpolation constant
 _METRES_PER_KM = 1000.0  # arch01: SI unit conversion (m per km)
+_PT_PER_INCH = 72.0  # arch01: typographic points per inch
+_MIN_FOOTER_PT = 4.5  # arch01: minimum readable footer font size in points
+_FOOTER_WRAP_Y = 0.024  # arch01: wrapped two-line footer vertical anchor
+_FOOTER_LINESPACING = 1.15  # arch01: wrapped footer line spacing multiplier
+_FOOTER_SAFETY_SHRINK = 0.96  # arch01: horizontal margin safety shrink factor
+_LABEL_PAD_X_PX = 3.0  # arch01: horizontal bounding-box clearance between labels (px)
+_LABEL_PAD_Y_PX = 2.5  # arch01: vertical bounding-box clearance between labels (px)
+_AXES_INSET_PX = 4.0  # arch01: inner axes frame clearance for placed labels (px)
+_OBSTACLE_PAD_PX = (
+    5.0  # arch01: bounding-box clearance around legend and text boxes (px)
+)
+_LEADER_DIST_PT = 12.5  # arch01: offset threshold (pt) above which leader lines draw
+_ADJACENT_DX_PT = 9.0  # arch01: adjacent label horizontal offset (pt)
+_ADJACENT_DY_PT = 7.0  # arch01: adjacent label vertical stagger (pt)
+_LEADER_RING_RADII_PT: tuple[float, ...] = (
+    16.0,
+    24.0,
+    34.0,
+    46.0,
+    60.0,
+    76.0,
+    96.0,
+)  # arch01: concentric collision-avoidance search radii (pt)
+_RIGHT_FAN_DEG: tuple[float, ...] = (
+    0.0,
+    25.0,
+    -25.0,
+    50.0,
+    -50.0,
+    75.0,
+    -75.0,
+    180.0,
+    155.0,
+    -155.0,
+    130.0,
+    -130.0,
+    105.0,
+    -105.0,
+)  # arch01: deterministic outward-right angular search order (degrees)
+_LEFT_FAN_DEG: tuple[float, ...] = (
+    180.0,
+    155.0,
+    -155.0,
+    130.0,
+    -130.0,
+    105.0,
+    -105.0,
+    0.0,
+    25.0,
+    -25.0,
+    50.0,
+    -50.0,
+    75.0,
+    -75.0,
+)  # arch01: deterministic outward-left angular search order (degrees)
 
 _PLATE_SPECS_WITH_JETTY: tuple[tuple[str, str, str, str], ...] = (
     (
@@ -650,7 +706,7 @@ def _prepare_figure(
         f"Source: scenario={spec.scenario_name} | WGS-84 equirectangular local view | "
         f"Candidate unreviewed visual | Active HOLD ({hold_str})"
     )
-    fig.text(
+    footer_artist = fig.text(
         layout["left"],
         0.04,  # arch01: source footer vertical anchor in figure fraction
         source_line,
@@ -658,6 +714,13 @@ def _prepare_figure(
         color=palette["meta"],
         fontfamily=font_list,
         va="bottom",
+    )
+    _fit_footer_text(
+        canvas,
+        footer_artist,
+        source_line=source_line,
+        max_x_px=float(layout["right"]) * float(spec.width_px),
+        base_fontsize=float(typo["source"]),
     )
 
     ax.apply_aspect()
@@ -671,6 +734,295 @@ def _prepare_figure(
         font_list,
     )
     return fig, canvas, ax
+
+
+def _fit_footer_text(
+    canvas: Any,
+    footer_artist: Any,
+    *,
+    source_line: str,
+    max_x_px: float,
+    base_fontsize: float,
+) -> None:
+    """Wrap and/or downsize the source footer so it never clips past the right margin."""
+    canvas.draw()
+    renderer = canvas.get_renderer()
+    bbox = footer_artist.get_window_extent(renderer=renderer)
+    if bbox.x1 <= max_x_px:
+        return
+    if " | " in source_line:
+        parts = source_line.split(" | ")
+        mid = len(source_line) * _HALF
+        best_idx = 1  # arch01: fallback split after first pipe segment
+        best_diff = float("inf")
+        for idx in range(1, len(parts)):
+            left_len = len(" | ".join(parts[:idx]))
+            diff = abs(left_len - mid)
+            if diff < best_diff:
+                best_diff = diff
+                best_idx = idx
+        wrapped = f"{' | '.join(parts[:best_idx])}\n{' | '.join(parts[best_idx:])}"
+        footer_artist.set_text(wrapped)
+        footer_artist.set_y(_FOOTER_WRAP_Y)
+        footer_artist.set_linespacing(_FOOTER_LINESPACING)
+        canvas.draw()
+        renderer = canvas.get_renderer()
+        bbox = footer_artist.get_window_extent(renderer=renderer)
+    cur_fs = base_fontsize
+    while bbox.x1 > max_x_px and cur_fs > _MIN_FOOTER_PT:
+        span_px = max(1.0, float(bbox.x1 - bbox.x0))  # arch01: guard zero width
+        avail_px = max(
+            1.0, max_x_px - float(bbox.x0)
+        )  # arch01: guard zero target width
+        next_fs = max(
+            _MIN_FOOTER_PT, cur_fs * (avail_px / span_px) * _FOOTER_SAFETY_SHRINK
+        )
+        if next_fs >= cur_fs:
+            break
+        cur_fs = next_fs
+        footer_artist.set_fontsize(cur_fs)
+        canvas.draw()
+        renderer = canvas.get_renderer()
+        bbox = footer_artist.get_window_extent(renderer=renderer)
+    if bbox.x1 > max_x_px:
+        avail_px = max(1.0, max_x_px - float(bbox.x0))  # arch01: guard zero width
+        span_px = max(1.0, float(bbox.x1 - bbox.x0))  # arch01: guard zero width
+        max_line_chars = max(
+            1, max(len(line) for line in footer_artist.get_text().splitlines())
+        )
+        wrap_width = max(
+            24,
+            int(max_line_chars * (avail_px / span_px) * _FOOTER_SAFETY_SHRINK),
+        )  # arch01: minimum readable wrapped footer width in characters
+        wrapped_lines: list[str] = []
+        for raw_line in footer_artist.get_text().splitlines():
+            wrapped_lines.extend(
+                textwrap.wrap(raw_line, width=wrap_width, break_on_hyphens=False)
+                or [raw_line]
+            )
+        footer_artist.set_text("\n".join(wrapped_lines))
+        footer_artist.set_y(_FOOTER_WRAP_Y)
+        footer_artist.set_linespacing(_FOOTER_LINESPACING)
+        canvas.draw()
+
+
+@dataclass(frozen=True)
+class _LabelSpec:
+    x: float
+    y: float
+    text: str
+    color: Any
+    fontweight: str = "normal"
+    marker_radius_pt: float = (
+        5.5  # arch01: default scatter marker exclusion radius (pt)
+    )
+
+
+def _rect_intersection_area(
+    a: tuple[float, float, float, float],
+    b: tuple[float, float, float, float],
+) -> float:
+    ix0 = max(a[0], b[0])
+    iy0 = max(a[1], b[1])
+    ix1 = min(a[2], b[2])
+    iy1 = min(a[3], b[3])
+    if ix1 <= ix0 or iy1 <= iy0:
+        return _ZERO
+    return (ix1 - ix0) * (iy1 - iy0)
+
+
+def _rect_outside_area(
+    rect: tuple[float, float, float, float],
+    bounds: tuple[float, float, float, float],
+) -> float:
+    total = max(_ZERO, rect[2] - rect[0]) * max(_ZERO, rect[3] - rect[1])
+    inside = _rect_intersection_area(rect, bounds)
+    return max(_ZERO, total - inside)
+
+
+def _candidate_offsets(prefer_right: bool) -> list[tuple[float, float, str, str]]:
+    right_adj = [
+        (_ADJACENT_DX_PT, _ZERO, "left", "center"),
+        (_ADJACENT_DX_PT, _ADJACENT_DY_PT, "left", "bottom"),
+        (_ADJACENT_DX_PT, -_ADJACENT_DY_PT, "left", "top"),
+    ]
+    left_adj = [
+        (-_ADJACENT_DX_PT, _ZERO, "right", "center"),
+        (-_ADJACENT_DX_PT, _ADJACENT_DY_PT, "right", "bottom"),
+        (-_ADJACENT_DX_PT, -_ADJACENT_DY_PT, "right", "top"),
+    ]
+    vert_adj = [
+        (
+            _ZERO,
+            _ADJACENT_DX_PT + 1.0,
+            "center",
+            "bottom",
+        ),  # arch01: vertical stagger clearance
+        (
+            _ZERO,
+            -(_ADJACENT_DX_PT + 1.0),
+            "center",
+            "top",
+        ),  # arch01: vertical stagger clearance
+    ]
+    out: list[tuple[float, float, str, str]] = (
+        [*right_adj, *left_adj, *vert_adj]
+        if prefer_right
+        else [*left_adj, *right_adj, *vert_adj]
+    )
+    angles = _RIGHT_FAN_DEG if prefer_right else _LEFT_FAN_DEG
+    for dist in _LEADER_RING_RADII_PT:
+        for deg in angles:
+            rad = math.radians(deg)
+            dx = dist * math.cos(rad)
+            dy = dist * math.sin(rad)
+            ha = (
+                "left" if dx > 2.0 else ("right" if dx < -2.0 else "center")
+            )  # arch01: alignment deadband (pt)
+            va = (
+                "center" if abs(dy) < 4.0 else ("bottom" if dy > _ZERO else "top")
+            )  # arch01: vertical alignment deadband (pt)
+            out.append((dx, dy, ha, va))
+    return out
+
+
+def _place_non_overlapping_annotations(
+    ax: Any,
+    canvas: Any,
+    items: Sequence[_LabelSpec],
+    *,
+    dpi: int,
+    fontsize: float,
+    font_list: list[str],
+    leader_color: Any,
+) -> None:
+    """Place deterministic collision-avoiding marker annotations inside plot bounds."""
+    if not items:
+        return
+    canvas.draw()
+    renderer = canvas.get_renderer()
+    ax_bb = ax.get_window_extent(renderer=renderer)
+    inner_bounds = (
+        float(ax_bb.x0) + _AXES_INSET_PX,
+        float(ax_bb.y0) + _AXES_INSET_PX,
+        float(ax_bb.x1) - _AXES_INSET_PX,
+        float(ax_bb.y1) - _AXES_INSET_PX,
+    )
+
+    obstacles: list[tuple[float, float, float, float]] = []
+    legend = ax.get_legend()
+    if legend is not None:
+        lb = legend.get_window_extent(renderer=renderer)
+        obstacles.append(
+            (
+                float(lb.x0) - _OBSTACLE_PAD_PX,
+                float(lb.y0) - _OBSTACLE_PAD_PX,
+                float(lb.x1) + _OBSTACLE_PAD_PX,
+                float(lb.y1) + _OBSTACLE_PAD_PX,
+            )
+        )
+    for txt_artist in ax.texts:
+        tb = txt_artist.get_window_extent(renderer=renderer)
+        obstacles.append(
+            (
+                float(tb.x0) - _OBSTACLE_PAD_PX,
+                float(tb.y0) - _OBSTACLE_PAD_PX,
+                float(tb.x1) + _OBSTACLE_PAD_PX,
+                float(tb.y1) + _OBSTACLE_PAD_PX,
+            )
+        )
+
+    px_per_pt = float(dpi) / _PT_PER_INCH
+    marker_boxes: list[tuple[float, float, float, float]] = []
+    for it in items:
+        mx, my = ax.transData.transform((it.x, it.y))
+        r_px = it.marker_radius_pt * px_per_pt + _LABEL_PAD_X_PX
+        marker_boxes.append(
+            (float(mx) - r_px, float(my) - r_px, float(mx) + r_px, float(my) + r_px)
+        )
+
+    sorted_xs = sorted(it.x for it in items)
+    mid_x = sorted_xs[len(sorted_xs) // 2]  # arch01: median index
+    ordered = sorted(items, key=lambda it: (-it.y, it.x, it.text))
+    placed_boxes: list[tuple[float, float, float, float]] = []
+
+    for it in ordered:
+        prefer_right = True if len(items) == 1 else (it.x >= mid_x)
+        candidates = _candidate_offsets(prefer_right)
+        ann = ax.annotate(
+            it.text,
+            (it.x, it.y),
+            xytext=(candidates[0][0], candidates[0][1]),
+            textcoords="offset points",
+            ha=candidates[0][2],
+            va=candidates[0][3],
+            fontsize=fontsize,
+            fontweight=it.fontweight,
+            color=it.color,
+            fontfamily=font_list,
+            zorder=5,  # arch01: matplotlib draw order for direct labels
+        )
+        best_choice = candidates[0]
+        best_rect = (0.0, 0.0, 0.0, 0.0)
+        best_penalty = float("inf")
+
+        for dx, dy, ha, va in candidates:
+            ann.set_position((dx, dy))
+            ann.set_ha(ha)
+            ann.set_va(va)
+            bb = ann.get_window_extent(renderer=renderer)
+            rect = (
+                float(bb.x0) - _LABEL_PAD_X_PX,
+                float(bb.y0) - _LABEL_PAD_Y_PX,
+                float(bb.x1) + _LABEL_PAD_X_PX,
+                float(bb.y1) + _LABEL_PAD_Y_PX,
+            )
+            outside = _rect_outside_area(rect, inner_bounds)
+            lbl_overlap = sum(_rect_intersection_area(rect, pb) for pb in placed_boxes)
+            obs_overlap = sum(_rect_intersection_area(rect, ob) for ob in obstacles)
+            mrk_overlap = sum(_rect_intersection_area(rect, mb) for mb in marker_boxes)
+            penalty = (
+                outside * 100.0  # arch01: heavy penalty for clipping outside axes
+                + lbl_overlap * 10.0  # arch01: penalty weight for label-label collision
+                + obs_overlap * 5.0  # arch01: penalty weight for obstacle overlap
+                + mrk_overlap * 5.0  # arch01: penalty weight for marker overlap
+            )
+            if penalty < best_penalty:
+                best_penalty = penalty
+                best_choice = (dx, dy, ha, va)
+                best_rect = rect
+            if penalty == _ZERO:
+                break
+
+        dx, dy, ha, va = best_choice
+        if math.hypot(dx, dy) > _LEADER_DIST_PT:
+            ann.remove()
+            ax.annotate(
+                it.text,
+                (it.x, it.y),
+                xytext=(dx, dy),
+                textcoords="offset points",
+                ha=ha,
+                va=va,
+                fontsize=fontsize,
+                fontweight=it.fontweight,
+                color=it.color,
+                fontfamily=font_list,
+                arrowprops={
+                    "arrowstyle": "-",
+                    "color": leader_color,
+                    "linewidth": _DEFAULTS.line_widths["grid"],
+                    "alpha": 0.75,  # arch01: subtle leader line opacity
+                    "shrinkA": 2.0,  # arch01: leader tail pad (pt)
+                    "shrinkB": it.marker_radius_pt,
+                },
+                zorder=5,  # arch01: matplotlib draw order for direct labels
+            )
+        else:
+            ann.set_position((dx, dy))
+            ann.set_ha(ha)
+            ann.set_va(va)
+        placed_boxes.append(best_rect)
 
 
 def _draw_scale_bar(
@@ -786,6 +1138,8 @@ def _draw_pad_layout_plate(
         entity: palette[roles[idx % len(roles)]] for idx, entity in enumerate(entities)
     }
 
+    label_items: list[_LabelSpec] = []
+    pad_radius_pt = math.sqrt(_DEFAULTS.marker_sizes["pad"] / math.pi)
     for entity in entities:
         pts = [p for p in spec.pads if p.entity == entity]
         ax.scatter(
@@ -799,18 +1153,18 @@ def _draw_pad_layout_plate(
             zorder=4,  # arch01: matplotlib draw order for turbine markers
         )
         for p in pts:
-            ax.annotate(
-                p.pad_id,
-                (p.lon_deg, p.lat_deg),
-                xytext=(5, 4),  # arch01: marker label offset in points
-                textcoords="offset points",
-                fontsize=_DEFAULTS.typography_pt["label"],
-                color=palette["ink"],
-                fontfamily=font_list,
-                zorder=5,  # arch01: matplotlib draw order for direct labels
+            label_items.append(
+                _LabelSpec(
+                    x=p.lon_deg,
+                    y=p.lat_deg,
+                    text=p.pad_id,
+                    color=palette["ink"],
+                    marker_radius_pt=pad_radius_pt,
+                )
             )
 
     if jetty_lat is not None and jetty_lon is not None:
+        jetty_radius_pt = math.sqrt(_DEFAULTS.marker_sizes["jetty"] / math.pi)
         ax.scatter(
             [jetty_lon],
             [jetty_lat],
@@ -822,16 +1176,15 @@ def _draw_pad_layout_plate(
             label="Jetty",
             zorder=5,  # arch01: matplotlib draw order for jetty marker
         )
-        ax.annotate(
-            "Jetty",
-            (jetty_lon, jetty_lat),
-            xytext=(6, -9),  # arch01: marker label offset in points
-            textcoords="offset points",
-            fontsize=_DEFAULTS.typography_pt["label"],
-            fontweight="bold",
-            color=palette["warn_rule"],
-            fontfamily=font_list,
-            zorder=5,  # arch01: matplotlib draw order for direct labels
+        label_items.append(
+            _LabelSpec(
+                x=jetty_lon,
+                y=jetty_lat,
+                text="Jetty",
+                color=palette["warn_rule"],
+                fontweight="bold",
+                marker_radius_pt=jetty_radius_pt,
+            )
         )
     ax.legend(
         loc="upper left",
@@ -839,6 +1192,15 @@ def _draw_pad_layout_plate(
         facecolor=palette["paper"],
         edgecolor=palette["rule_section"],
         fontsize=_DEFAULTS.typography_pt["legend"],
+    )
+    _place_non_overlapping_annotations(
+        ax,
+        canvas,
+        label_items,
+        dpi=spec.dpi,
+        fontsize=_DEFAULTS.typography_pt["label"],
+        font_list=font_list,
+        leader_color=palette["meta"],
     )
     return _render_rgb_png(fig, canvas, image_mod, spec)
 
@@ -877,6 +1239,7 @@ def _draw_wake_deficit_plate(
     font_list = list(_DEFAULTS.font_family_priority)
 
     if not wake_vals and not aep_vals:
+        pad_radius_pt = math.sqrt(_DEFAULTS.marker_sizes["pad"] / math.pi)
         ax.scatter(
             lons,
             lats,
@@ -886,16 +1249,6 @@ def _draw_wake_deficit_plate(
             linewidths=0.8,  # arch01: marker outline width in points
             zorder=4,  # arch01: matplotlib draw order for turbine markers
         )
-        for p in spec.pads:
-            ax.annotate(
-                p.pad_id,
-                (p.lon_deg, p.lat_deg),
-                xytext=(5, 4),  # arch01: marker label offset in points
-                textcoords="offset points",
-                fontsize=_DEFAULTS.typography_pt["label"],
-                color=palette["meta"],
-                fontfamily=font_list,
-            )
         ax.text(
             _HALF,
             _HALF,
@@ -913,6 +1266,24 @@ def _draw_wake_deficit_plate(
                 "linewidth": _DEFAULTS.line_widths["spine"],
             },
         )
+        _place_non_overlapping_annotations(
+            ax,
+            canvas,
+            [
+                _LabelSpec(
+                    x=p.lon_deg,
+                    y=p.lat_deg,
+                    text=p.pad_id,
+                    color=palette["meta"],
+                    marker_radius_pt=pad_radius_pt,
+                )
+                for p in spec.pads
+            ],
+            dpi=spec.dpi,
+            fontsize=_DEFAULTS.typography_pt["label"],
+            font_list=font_list,
+            leader_color=palette["meta"],
+        )
         return _render_rgb_png(fig, canvas, image_mod, spec)
 
     color_basis = wake_vals if wake_vals else aep_vals
@@ -926,6 +1297,7 @@ def _draw_wake_deficit_plate(
     s_min = _DEFAULTS.marker_sizes["wake_min"]
     s_max = _DEFAULTS.marker_sizes["wake_max"]
 
+    wake_label_items: list[_LabelSpec] = []
     for p in spec.pads:
         metric = p.wake_loss_pct if wake_vals else p.net_aep_gwh
         if metric is None:
@@ -954,17 +1326,25 @@ def _draw_wake_deficit_plate(
             parts.append(f"{p.wake_loss_pct:.1f}% wake")
         if p.net_aep_gwh is not None:
             parts.append(f"{p.net_aep_gwh:.2f} GWh")
-        ax.annotate(
-            " | ".join(parts),
-            (p.lon_deg, p.lat_deg),
-            xytext=(6, 4),  # arch01: marker label offset in points
-            textcoords="offset points",
-            fontsize=_DEFAULTS.typography_pt["label"],
-            color=palette["ink"],
-            fontfamily=font_list,
-            zorder=5,  # arch01: matplotlib draw order for direct labels
+        wake_label_items.append(
+            _LabelSpec(
+                x=p.lon_deg,
+                y=p.lat_deg,
+                text=" | ".join(parts),
+                color=palette["ink"],
+                marker_radius_pt=math.sqrt(size / math.pi),
+            )
         )
 
+    _place_non_overlapping_annotations(
+        ax,
+        canvas,
+        wake_label_items,
+        dpi=spec.dpi,
+        fontsize=_DEFAULTS.typography_pt["label"],
+        font_list=font_list,
+        leader_color=palette["meta"],
+    )
     return _render_rgb_png(fig, canvas, image_mod, spec)
 
 
@@ -1039,7 +1419,9 @@ def _draw_transmission_corridor_plate(
             label="Transmission corridor",
             zorder=4,  # arch01: matplotlib draw order for primary series
         )
+    wp_label_items: list[_LabelSpec] = []
     if wp_count >= 1:
+        wp_radius_pt = math.sqrt(_DEFAULTS.marker_sizes["waypoint"] / math.pi)
         ax.scatter(
             [w.lon_deg for w in spec.corridor_waypoints],
             [w.lat_deg for w in spec.corridor_waypoints],
@@ -1051,15 +1433,14 @@ def _draw_transmission_corridor_plate(
             zorder=5,  # arch01: matplotlib draw order for waypoint markers
         )
         for wp in spec.corridor_waypoints:
-            ax.annotate(
-                wp.name,
-                (wp.lon_deg, wp.lat_deg),
-                xytext=(5, 4),  # arch01: marker label offset in points
-                textcoords="offset points",
-                fontsize=_DEFAULTS.typography_pt["label"],
-                color=palette["ink"],
-                fontfamily=font_list,
-                zorder=5,  # arch01: matplotlib draw order for direct labels
+            wp_label_items.append(
+                _LabelSpec(
+                    x=wp.lon_deg,
+                    y=wp.lat_deg,
+                    text=wp.name,
+                    color=palette["ink"],
+                    marker_radius_pt=wp_radius_pt,
+                )
             )
     else:
         ax.text(
@@ -1086,6 +1467,15 @@ def _draw_transmission_corridor_plate(
         facecolor=palette["paper"],
         edgecolor=palette["rule_section"],
         fontsize=_DEFAULTS.typography_pt["legend"],
+    )
+    _place_non_overlapping_annotations(
+        ax,
+        canvas,
+        wp_label_items,
+        dpi=spec.dpi,
+        fontsize=_DEFAULTS.typography_pt["label"],
+        font_list=font_list,
+        leader_color=palette["meta"],
     )
     return _render_rgb_png(fig, canvas, image_mod, spec)
 
@@ -1147,17 +1537,6 @@ def _draw_safety_buffer_plate(
         label="Turbine pad centre",
         zorder=4,  # arch01: matplotlib draw order for pad centres
     )
-    for p in spec.pads:
-        ax.annotate(
-            p.pad_id,
-            (p.lon_deg, p.lat_deg),
-            xytext=(4, 4),  # arch01: marker label offset in points
-            textcoords="offset points",
-            fontsize=_DEFAULTS.typography_pt["label"],
-            color=palette["ink"],
-            fontfamily=font_list,
-            zorder=5,  # arch01: matplotlib draw order for direct labels
-        )
 
     ax.legend(
         loc="upper left",
@@ -1165,6 +1544,25 @@ def _draw_safety_buffer_plate(
         facecolor=palette["paper"],
         edgecolor=palette["rule_section"],
         fontsize=_DEFAULTS.typography_pt["legend"],
+    )
+    pad_ctx_radius_pt = math.sqrt(_DEFAULTS.marker_sizes["pad_context"] / math.pi)
+    _place_non_overlapping_annotations(
+        ax,
+        canvas,
+        [
+            _LabelSpec(
+                x=p.lon_deg,
+                y=p.lat_deg,
+                text=p.pad_id,
+                color=palette["ink"],
+                marker_radius_pt=pad_ctx_radius_pt,
+            )
+            for p in spec.pads
+        ],
+        dpi=spec.dpi,
+        fontsize=_DEFAULTS.typography_pt["label"],
+        font_list=font_list,
+        leader_color=palette["meta"],
     )
     return _render_rgb_png(fig, canvas, image_mod, spec)
 

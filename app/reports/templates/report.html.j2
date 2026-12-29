@@ -54,6 +54,13 @@
     th, td { text-align: left; padding: 5pt 8pt; border-bottom: 1px solid #dfe6ec; }
     th { background: #eef3f7; color: #0b3d62; font-size: 9.5pt; }
     td.num { text-align: right; font-variant-numeric: tabular-nums; }
+    code, pre, kbd, samp {
+      font-family: "Source Code Pro", Menlo, Consolas, monospace;
+      font-size: 0.9em;
+    }
+    .casper-lender-risk-table { table-layout: fixed; font-size: 8.8pt; }
+    .casper-lender-risk-table th, .casper-lender-risk-table td { padding: 4pt 4pt; }
+    .casper-lender-risk-table th { white-space: normal; }
     .yield-reconciliation-table { table-layout: fixed; }
     .yield-reconciliation-table th, .yield-reconciliation-table td { padding: 5pt 4pt; }
     .yield-reconciliation-table td:nth-child(2) {
@@ -290,7 +297,7 @@
         {% if ctx.finance.funding.initial_dsra_usd %}
         <tr><td>DSRA funded at close</td><td class="num">{{ fmt_usd(ctx.finance.funding.initial_dsra_usd) }}</td></tr>
         {% else %}
-        <tr><td>DSRA funded at close</td><td class="num">None</td></tr>
+        <tr><td>DSRA funded at close</td><td class="num">{{ fmt_usd(ctx.finance.funding.initial_dsra_usd) if ctx.finance.funding.initial_dsra_usd is not none else "&mdash;"|safe }}</td></tr>
         {% endif %}
         {% if ctx.finance.funding.upfront_fee_usd %}
         <tr><td>Loan upfront fee, paid by shareholders at close</td><td class="num">{{ fmt_usd(ctx.finance.funding.upfront_fee_usd) }}</td></tr>
@@ -1145,8 +1152,9 @@
     <p class="muted">Side-by-side headline KPIs across the compared configurations, each run through
       the same canonical v14 pipeline (strict validation) so every column reconciles to that
       config's own committed headline &mdash; the wind column equals this report's Project IRR. A
-      metric a run did not publish shows as an em-dash (never fabricated). Solar-only and
-      hybrid-plus-BESS columns are a deferred follow-up (those configurations do not yet exist).</p>
+      metric a run did not publish shows as an em-dash (never fabricated). Additional technology
+      columns (including solar-only and hybrid-plus-BESS configurations) are rendered whenever
+      declared in <code>tech_comparison.scenarios</code>.</p>
     <table>
       <thead>
         <tr>
@@ -1183,7 +1191,7 @@
         </tr>
         <tr>
           <td>Balloon at maturity</td>
-          {% for row in tc.rows %}<td class="num">{% if row.balloon_at_maturity_usd is none %}&mdash;{% elif row.carries_balloon %}{{ fmt_usd(row.balloon_at_maturity_usd) }}{% else %}None{% endif %}</td>{% endfor %}
+          {% for row in tc.rows %}<td class="num">{% if row.balloon_at_maturity_usd is none %}&mdash;{% elif row.carries_balloon %}{{ fmt_usd(row.balloon_at_maturity_usd) }}{% else %}&mdash;{% endif %}</td>{% endfor %}
         </tr>
         <tr>
           <td>Balloon treatment</td>
@@ -1902,7 +1910,7 @@
         {% for key, value in ctx.manifest.items() %}
         {# Manifest values are identifiers/timestamps (run id, version, git SHA, config hash) —
            left-aligned, not numeric (RPT-4). #}
-        <tr><td>{{ key }}</td><td>{{ value }}</td></tr>
+        <tr><td>{{ key }}</td><td>{% if value is not none %}{{ value }}{% else %}&mdash;{% endif %}</td></tr>
         {% endfor %}
       </tbody>
     </table>
