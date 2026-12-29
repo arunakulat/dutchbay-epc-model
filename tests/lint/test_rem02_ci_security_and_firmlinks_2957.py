@@ -38,7 +38,7 @@ def test_all_workflows_pin_uses_to_40_hex_sha_and_declare_top_level_permissions(
 ):
     """Every workflow action reference must be pinned to a 40-hex commit SHA and declare top-level permissions."""
     workflows = sorted(WORKFLOWS_DIR.glob("*.yml"))
-    assert len(workflows) == 19
+    assert len(workflows) == 15  # 19 minus 4 retired experimental whale-*.yml (#2041)
     for wf_path in workflows:
         doc = yaml.safe_load(wf_path.read_text(encoding="utf-8"))
         assert isinstance(doc, dict), wf_path.name

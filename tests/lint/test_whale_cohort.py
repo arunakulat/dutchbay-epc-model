@@ -141,23 +141,16 @@ def test_workflows_keep_full_policy_and_f5_separate_without_required_gate_change
     import yaml
 
     root = Path(__file__).resolve().parents[2]
-    path = root / ".github/workflows/whale-experimental-cohort.yml"
-    jobs = yaml.safe_load(path.read_text())["jobs"]
-    matrix = jobs["lanes"]["strategy"]["matrix"]["include"]
-    assert [(x["lane"], x["shard"]) for x in matrix] == [
-        *[("engineering", i) for i in range(1, 9)],
-        ("policy", 1),
-        ("f5", 1),
-    ]
-    assert jobs["lanes"]["needs"] == "preflight"
-    assert jobs["reconcile"]["needs"] == "lanes"
-    assert all(j["name"].startswith("WHALE Cohort") for j in jobs.values())
-    assert "coverage report --fail-under=95" in path.read_text()
-    assert "continue-on-error" not in path.read_text()
-    assert "run-id:" in path.read_text()
-    assert "whale_f5_profile" in path.read_text()
+    workflows_dir = root / ".github/workflows"
+    for retired in (
+        "whale-coverage-comparison.yml",
+        "whale-experimental-cohort.yml",
+        "whale-f5-performance.yml",
+        "whale-regression-preview.yml",
+    ):
+        assert not (workflows_dir / retired).exists()
     policy = yaml.safe_load(
-        (root / ".github/workflows/whale-policy-qualification.yml").read_text()
+        (workflows_dir / "whale-policy-qualification.yml").read_text(encoding="utf-8")
     )
     assert "schedule" in policy[True]
     assert "workflow_dispatch" in policy[True]
@@ -170,7 +163,7 @@ def test_workflows_keep_full_policy_and_f5_separate_without_required_gate_change
     assert "pytest tests/lint/" in run and " -m " not in run.replace(
         "python -m pytest", ""
     )
-    required = (root / ".github/workflows/test-suite.yml").read_text()
+    required = (workflows_dir / "test-suite.yml").read_text(encoding="utf-8")
     assert "whale_cohort" not in required and "whale-cohort-lane" not in required
 
 
@@ -215,7 +208,7 @@ def test_real_collection_plugin_refuses_source_and_population_drift(
     (tmp_path / MANIFEST).write_text(json.dumps(manifest))
     env = {**os.environ, "PYTHONPATH": str(root), "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1"}
 
-    def collect(lane: str, *options: str):
+    def collect(lane: str, *options: str) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
             [
                 sys.executable,
