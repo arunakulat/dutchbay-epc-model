@@ -72,6 +72,7 @@ from app.api.jobs_router import router as jobs_router
 from app.api.responses import API_CONTRACT_VERSION, CaseResult
 from app.api.security import SecurityHeadersMiddleware
 from app.api.surface import CaseSurface
+from app.api.workspaces_router import router as workspaces_router
 from app.models.inputs import CaseRequestInputs
 from app.ops.extras import DEFAULT_DISTRIBUTION, probe_extras
 from app.reports.renderer import (
@@ -136,6 +137,9 @@ app.include_router(
 app.include_router(
     jobs_router, prefix=API_V1_PREFIX
 )  # async live-ERA5 job path (Sprint 2 PR E)
+app.include_router(
+    workspaces_router, prefix=API_V1_PREFIX
+)  # multi-tenant workspace & token revocation routes (#3049)
 
 # Serve the HTMX wizard's static assets (CSS + vendored htmx.min.js) under /static. The
 # directory is resolved from this file's location (``app/api/main.py`` → ``app/web/static``)
