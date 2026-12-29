@@ -1,0 +1,132 @@
+schema: dutchbay.open_data_screening.v1
+prohibited_upstream_sources:
+  - solargis
+  - grdc
+
+sources:
+  arco_era5_zarr:
+    display_name: ARCO-ERA5 Zarr (AWS Open Data)
+    provider: ECMWF / Copernicus CC-BY via AWS Open Data
+    license_id: CC-BY-4.0
+    commercial_safe: true
+    technologies:
+      - wind
+      - solar
+      - hybrid
+    spatial_resolution_desc: ~31 km (0.25 deg global grid)
+    temporal_resolution_desc: hourly
+    period_desc: 1979-present
+    lat_min: -90.0
+    lat_max: 90.0
+    lon_min: -180.0
+    lon_max: 180.0
+    uncertainty_band_pct: 8.0
+    limitations: >-
+      Mesoscale reanalysis (~31 km); requires local met-mast or LiDAR MCP
+      calibration before bankability.
+
+  pvgis_sarah:
+    display_name: PVGIS SARAH-3
+    provider: European Commission JRC
+    license_id: EU-JRC-Open-Reuse
+    commercial_safe: true
+    technologies:
+      - solar
+      - hybrid
+    spatial_resolution_desc: ~5 km (0.05 deg satellite)
+    temporal_resolution_desc: hourly
+    period_desc: 2005-2020+
+    lat_min: -65.0
+    lat_max: 65.0
+    lon_min: -65.0
+    lon_max: 135.0
+    uncertainty_band_pct: 4.5
+    limitations: >-
+      Satellite irradiance screening (~5 km) across Europe, Africa, and Asia;
+      on-site pyranometer validation required for financial close.
+
+  nsrdb:
+    display_name: NSRDB PSM
+    provider: US DOE / NREL
+    license_id: NREL-Open-Data
+    commercial_safe: true
+    technologies:
+      - solar
+      - hybrid
+    spatial_resolution_desc: ~4 km (PSM / Himawari)
+    temporal_resolution_desc: 30-min
+    period_desc: 1998-present (Americas) / 2016-2020 (Himawari Asia)
+    lat_min: -60.0
+    lat_max: 60.0
+    lon_min: -175.0
+    lon_max: 175.0
+    uncertainty_band_pct: 5.0
+    limitations: >-
+      Satellite irradiance screening; regional cadence depends on GOES/Himawari
+      footprint and requires on-site pyranometer validation.
+
+  gwa_250m:
+    display_name: Global Wind Atlas 250m
+    provider: DTU Wind Energy / World Bank
+    license_id: CC-BY-4.0
+    commercial_safe: true
+    technologies:
+      - wind
+      - hybrid
+    spatial_resolution_desc: 250 m microscale overlay
+    temporal_resolution_desc: climatology (mean / Weibull)
+    period_desc: 2008-2017
+    lat_min: -60.0
+    lat_max: 85.0
+    lon_min: -180.0
+    lon_max: 180.0
+    uncertainty_band_pct: 10.0
+    limitations: >-
+      Static microscale screening overlay (250 m); does not replace bankable
+      hub-height met mast or LiDAR time-series.
+
+  hydrosheds_glofas:
+    display_name: HydroSHEDS / GloFAS Basin Screening
+    provider: WWF / Copernicus EMS GloFAS
+    license_id: CC-BY-4.0 / Copernicus-Open
+    commercial_safe: true
+    technologies:
+      - mini_hydro
+      - hybrid
+    spatial_resolution_desc: ~90 m DEM / ~5 km GloFAS discharge
+    temporal_resolution_desc: daily
+    period_desc: 1979-present
+    lat_min: -60.0
+    lat_max: 85.0
+    lon_min: -180.0
+    lon_max: 180.0
+    uncertainty_band_pct: 20.0
+    limitations: >-
+      Zero GRDC ingestion; screening only — local DEM survey and authenticated
+      river gauge records required for bankability.
+
+measurement_qc:
+  min_completeness_ratio: 0.90
+  max_gap_hours: 24.0
+  flatline_run_length: 4
+  instruments:
+    met_mast:
+      unit: m/s
+      min_valid: 0.0
+      max_valid: 75.0
+      max_step_change: 15.0
+    lidar:
+      unit: m/s
+      min_valid: 0.0
+      max_valid: 75.0
+      max_step_change: 15.0
+    pyranometer:
+      unit: W/m2
+      min_valid: -10.0
+      max_valid: 1500.0
+      max_step_change: 600.0
+    river_gauge:
+      unit: m3/s
+      min_valid: 0.0
+      max_valid: 50000.0
+      max_step_change: 1000.0
