@@ -77,7 +77,7 @@ def _synthetic_case(kind: str, parameters: Dict[str, Any]) -> Dict[str, Any]:
 def test_the_three_committed_cases_exist_and_cover_every_kind() -> None:
     kinds = {load_what_if_case(p, repo_root=REPO_ROOT).kind for p in CASE_FILES}
     assert kinds == set(what_if.SUPPORTED_KINDS)
-    assert len(CASE_FILES) == 3
+    assert len(CASE_FILES) == 5
 
 
 @pytest.mark.parametrize("path", CASE_FILES, ids=lambda p: p.stem)

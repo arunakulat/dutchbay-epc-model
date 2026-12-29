@@ -280,6 +280,8 @@ def test_what_if_cases_run_with_1523_caveats_verbatim_and_zero_scenario_mutation
     # Every #1523 limitation, source, and parameter provenance is preserved verbatim.
     for path in sorted((REPO_ROOT / "scenarios" / "what_if").glob("*.yaml")):
         committed = load_what_if_case(path, repo_root=REPO_ROOT)
+        if committed.base_scenario.resolve() != LENDER_CFG.resolve():
+            continue
         matched = next(c for c in block.what_if_cases if c.case_id == committed.case_id)
         assert matched.canonical is False
         assert matched.source == committed.source
