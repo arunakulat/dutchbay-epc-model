@@ -236,6 +236,8 @@ LINE_BASIS: Dict[str, str] = {
     "opex_usd": TIME_ACCRUED,
     "opex_lkr": TIME_ACCRUED,
     "bess_standby_cost_lkr": TIME_ACCRUED,
+    "bess_charging_cost_lkr": TIME_ACCRUED,
+    "bess_warranty_draw_lkr": ALLOCATED,
     "senior_fee_lkr": TIME_ACCRUED,
     "ebitda_lkr": COMPUTED,
     "tax_lkr": ALLOCATED,
@@ -918,6 +920,8 @@ def _cascade_year(
         bess = _split(float(annual["bess_revenue_lkr"]), time_w)
         standby = _split(float(annual.get("bess_standby_cost_lkr", 0.0)), time_w)
         aug = _split(float(annual["bess_augmentation_capex_lkr"]), time_w)
+    charging = _split(float(annual.get("bess_charging_cost_lkr", 0.0)), time_w)
+    warranty = _split(float(annual.get("bess_warranty_draw_lkr", 0.0)), time_w)
     haircut_pct = float(annual["risk_haircut_pct"])
     # Under `year_sign` (dolphin 1 default), the year's adverse factor applies to every
     # month so mixed-sign months still sum back to the annual figure. Under
@@ -944,6 +948,10 @@ def _cascade_year(
             - standby[k]
             - fee[k]
         )
+        if charging[k]:
+            ebitda -= charging[k]
+        if warranty[k]:
+            ebitda -= warranty[k]
         posttax = ebitda - tax[k]
         if risk_haircut_rule == HAIRCUT_RULE_MONTH_ADVERSE:
             after_haircut = _apply_risk_haircut(posttax, haircut_pct)
@@ -969,6 +977,8 @@ def _cascade_year(
                 "opex_usd": opex_usd[k],
                 "opex_lkr": opex_lkr[k],
                 "bess_standby_cost_lkr": standby[k],
+                "bess_charging_cost_lkr": charging[k],
+                "bess_warranty_draw_lkr": warranty[k],
                 "senior_fee_lkr": fee[k],
                 "ebitda_lkr": ebitda,
                 "tax_lkr": tax[k],

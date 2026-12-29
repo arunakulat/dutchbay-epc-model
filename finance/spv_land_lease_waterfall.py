@@ -1046,6 +1046,10 @@ def _extract_spv_cashflow_series(
         stat_usd = float(row.get("total_statutory_deductions_lkr", _ZERO)) / fx
         sfee_usd = float(row.get("senior_fee_lkr", _ZERO)) / fx
         standby_usd = float(row.get("bess_standby_cost_lkr", _ZERO)) / fx
+        bess_fold_cost_usd = (
+            float(row.get("bess_charging_cost_lkr", _ZERO))
+            + float(row.get("bess_warranty_draw_lkr", _ZERO))
+        ) / fx
         baug_usd = float(row.get("bess_augmentation_capex_lkr", _ZERO)) / fx
 
         ds_usd = (
@@ -1079,7 +1083,12 @@ def _extract_spv_cashflow_series(
                 else haircut_adj / (_UNIT + h)
             )
             lev_tax_raw = (
-                rev_usd - opex_vat_usd - stat_usd - standby_usd - sfee_usd
+                rev_usd
+                - opex_vat_usd
+                - stat_usd
+                - standby_usd
+                - bess_fold_cost_usd
+                - sfee_usd
             ) - posttax_lev
             if lev_tax_raw < -tol:
                 raise SpvLandOwnershipWaterfallError(
@@ -1089,7 +1098,13 @@ def _extract_spv_cashflow_series(
             levered_tax_rows += 1
             if ed_row.get("cf_after_debt_usd") is not None:
                 raw_posttax_lev = (
-                    rev_usd - opex_vat_usd - stat_usd - standby_usd - sfee_usd - tax_usd
+                    rev_usd
+                    - opex_vat_usd
+                    - stat_usd
+                    - standby_usd
+                    - bess_fold_cost_usd
+                    - sfee_usd
+                    - tax_usd
                 )
                 haircut_lev = (
                     raw_posttax_lev * (_UNIT - h)
@@ -1132,7 +1147,13 @@ def _extract_spv_cashflow_series(
         balloon_series.append(balloon_usd)
         wht_cash_series.append(wht_usd)
         others.append(
-            stat_usd + sfee_usd + standby_usd + baug_usd + wht_usd + balloon_usd
+            stat_usd
+            + sfee_usd
+            + standby_usd
+            + bess_fold_cost_usd
+            + baug_usd
+            + wht_usd
+            + balloon_usd
         )
 
     if levered_tax_rows == len(annual_rows):

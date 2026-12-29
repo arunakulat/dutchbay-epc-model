@@ -1953,6 +1953,53 @@ def run_v14_pipeline_enhanced(
         debt_profile = _build_tranche_debt_profile(cfg, debt_result)
         debt_covenants = _build_debt_covenant_snapshot(cfg, debt_result)
 
+        from finance.bess_project_economics import resolve_bess_spv_cfads_fold_series
+        from finance.cashflow_v14_params import _extract_project_life_years
+
+        bess_spv_fold_summary: Optional[dict[str, Any]] = None
+        if isinstance(cfg.get("bess_economics"), Mapping):
+            fold_series = resolve_bess_spv_cfads_fold_series(
+                cfg,
+                project_years=_extract_project_life_years(cfg, log=False),
+            )
+            if fold_series is not None:
+                bess_spv_fold_summary = {
+                    "folded": True,
+                    "technology": fold_series.technology,
+                    "incremental_landed_capex_usd": (
+                        fold_series.incremental_landed_capex_usd
+                    ),
+                    "incremental_landed_capex_lkr": (
+                        fold_series.incremental_landed_capex_lkr
+                    ),
+                    "total_charging_cost_lkr": float(
+                        math.fsum(fold_series.charging_cost_lkr)
+                    ),
+                    "total_warranty_draws_lkr": float(
+                        math.fsum(fold_series.warranty_draw_lkr)
+                    ),
+                    "include_landed_capex_in_spv_capex": (
+                        fold_series.spec.include_landed_capex_in_spv_capex
+                    ),
+                    "include_charging_cost_in_spv_opex": (
+                        fold_series.spec.include_charging_cost_in_spv_opex
+                    ),
+                    "include_warranty_draws_in_spv_opex": (
+                        fold_series.spec.include_warranty_draws_in_spv_opex
+                    ),
+                    "double_counting_excluded": list(
+                        fold_series.double_counting_excluded
+                    ),
+                    "hold_union": list(HOLD_UNION),
+                    "bankable": False,
+                }
+
+        scenario_meta: dict[str, Any] = {
+            "equity_distribution_status": equity_distribution.get("status")
+        }
+        if bess_spv_fold_summary is not None:
+            scenario_meta["bess_spv_cfads_fold"] = bess_spv_fold_summary
+
         scenario_result = ScenarioResult(
             scenario_name=scenario_name,
             config_path=config_path_label,
@@ -1973,7 +2020,7 @@ def run_v14_pipeline_enhanced(
             debt_profile=debt_profile,
             debt_covenants=debt_covenants,
             equity_performance=equity_performance,
-            metadata={"equity_distribution_status": equity_distribution.get("status")},
+            metadata=scenario_meta,
             hold_union=HOLD_UNION,
             report_go=False,
         )
@@ -2068,11 +2115,13 @@ def run_v14_pipeline_enhanced(
         # pre-flight refuses a bad block before this point; on a run with validation off,
         # a bad block is listed with its reason and the scenario's own figures still return
         # (owner ruling 2026-11-16: write the figures, list the failure).
+        if bess_spv_fold_summary is not None:
+            result["bess_spv_cfads_fold"] = bess_spv_fold_summary
+
         from finance.bess_project_economics import (
             bess_economics_failure,
             bess_economics_result,
         )
-        from finance.cashflow_v14_params import _extract_project_life_years
 
         if isinstance(cfg.get("bess_economics"), Mapping):
             try:

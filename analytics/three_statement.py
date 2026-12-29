@@ -760,6 +760,7 @@ def _resolve_capex_usd(config: Mapping[str, Any]) -> Optional[float]:
     # stay byte-identical. This adds a call-time finance import (the CCCDIR-pure module
     # otherwise holds none) exactly as metrics._derive_capex_usd and
     # equity_distribution_v14_hydra already do.
+    from finance.bess_project_economics import has_folded_bess_capex
     from finance.capex_price_basis import refuse_unapplied_price_basis
     from finance.import_levies import has_taxes_indirect
 
@@ -768,7 +769,11 @@ def _resolve_capex_usd(config: Mapping[str, Any]) -> Optional[float]:
     derive_from_breakdown = isinstance(capex_section, Mapping) and bool(
         capex_section.get("derive_from_breakdown")
     )
-    if derive_from_breakdown or has_taxes_indirect(config):
+    if (
+        derive_from_breakdown
+        or has_taxes_indirect(config)
+        or has_folded_bess_capex(config)
+    ):
         from finance.debt_v14 import _extract_capex_usd
 
         resolved = float(_extract_capex_usd(dict(config)))

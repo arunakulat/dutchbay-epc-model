@@ -155,7 +155,9 @@ def run_capex_mc(
     stated_capex = stated_cfg.get("capex")
     if isinstance(stated_capex, dict):
         stated_capex.pop(PRICE_BASIS_KEY, None)
-    base = _extract_capex_usd(stated_cfg, include_import_levies=False)
+    base = _extract_capex_usd(
+        stated_cfg, include_import_levies=False, include_bess_fold=False
+    )
     if base <= 0:
         raise ValueError("base CAPEX must be > 0 for a probabilistic run")
 

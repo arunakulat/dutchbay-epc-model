@@ -82,12 +82,17 @@ from .bess_revenue import (
     mdsc_soh_for_year,
     resolve_bess_specs,
 )
-from .cashflow_v14_fx import _fx_curve
+from .cashflow_v14_fx import _financial_close_spot, _fx_curve
 from .cashflow_v14_utils import pct_to_decimal
 from .irr import irr, npv
 
 #: The opt-in flag key. Absent / not truthy => this analysis does not run (default-off).
 _ENABLED_KEY = "enabled"
+#: The strict default-off toggle folding incremental BESS economics into SPV CFADS/CAPEX.
+_FOLD_KEY = "fold_into_spv_cfads"
+_INCLUDE_LANDED_CAPEX_KEY = "include_landed_capex_in_spv_capex"
+_INCLUDE_CHARGING_KEY = "include_charging_cost_in_spv_opex"
+_INCLUDE_WARRANTY_KEY = "include_warranty_draws_in_spv_opex"
 #: The scenario block that carries the standalone-BESS economics inputs.
 _ECONOMICS_BLOCK = "bess_economics"
 _KWH_PER_MWH = 1000.0
@@ -174,12 +179,41 @@ def bess_economics_requested(config: Mapping[str, Any]) -> bool:
     raw_enabled = block.get(_ENABLED_KEY)
     if raw_enabled is None:
         return False
-    if not isinstance(raw_enabled, bool):
+    if type(raw_enabled) is not bool:
         raise ValueError(
             f"{_ECONOMICS_BLOCK}.{_ENABLED_KEY}={raw_enabled!r} must be a strict boolean "
             "(true or false)."
         )
     return raw_enabled
+
+
+def _strict_optional_bool(
+    block: Mapping[str, Any], key: str, *, path: str, default: bool
+) -> bool:
+    """Read an optional strict Python ``bool`` key; raise when present with non-bool type."""
+    if key not in block:
+        return default
+    raw = block[key]
+    if type(raw) is not bool:
+        raise ValueError(
+            f"{path}.{key}={raw!r} must be a strict boolean (true or false)."
+        )
+    return raw
+
+
+def _energy_per_cycle_mwh(config: Mapping[str, Any], spec: Mapping[str, Any]) -> float:
+    """Resolve nameplate energy per cycle (MWh) for one capacity-charge battery spec."""
+    name = str(spec["technology"])
+    block = _nested_get(config, "generation", "technologies", name)
+    block = block if isinstance(block, Mapping) else {}
+    energy_mwh = _as_float(block.get("energy_mwh"))
+    power_mw = _as_float(spec.get("power_mw"))
+    duration_h = _as_float(block.get("duration_h"))
+    if energy_mwh is not None and energy_mwh > 0.0:
+        return energy_mwh
+    if power_mw is not None and duration_h is not None and duration_h > 0.0:
+        return power_mw * duration_h
+    return 0.0
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -432,19 +466,7 @@ def capacity_charge_effective_cost_curve(
             continue
         have_capacity_charge = True
         name = str(spec["technology"])
-        # Nameplate energy per cycle: power_mw x 4h is not carried on the spec, so read the
-        # block's energy rating (the capacity-charge spec does not store energy_mwh).
-        block = _nested_get(config, "generation", "technologies", name)
-        block = block if isinstance(block, Mapping) else {}
-        energy_mwh = _as_float(block.get("energy_mwh"))
-        power_mw = _as_float(spec.get("power_mw"))
-        duration_h = _as_float(block.get("duration_h"))
-        if energy_mwh is not None and energy_mwh > 0:
-            energy_per_cycle = energy_mwh
-        elif power_mw is not None and duration_h is not None and duration_h > 0:
-            energy_per_cycle = power_mw * duration_h
-        else:
-            energy_per_cycle = 0.0
+        energy_per_cycle = _energy_per_cycle_mwh(config, spec)
 
         contract_years = spec.get("contract_years")
         for t in range(years):
@@ -720,18 +742,7 @@ def compute_bess_project_economics(
         if contract_years is not None:
             horizon = min(int(contract_years), project_years)
         horizon = max(1, horizon)
-
-        block = _nested_get(config, "generation", "technologies", name)
-        block = block if isinstance(block, Mapping) else {}
-        energy_mwh = _as_float(block.get("energy_mwh"))
-        power_mw = _as_float(spec.get("power_mw"))
-        duration_h = _as_float(block.get("duration_h"))
-        if energy_mwh is not None and energy_mwh > 0:
-            energy_per_cycle = energy_mwh
-        elif power_mw is not None and duration_h is not None and duration_h > 0:
-            energy_per_cycle = power_mw * duration_h
-        else:
-            energy_per_cycle = 0.0
+        energy_per_cycle = _energy_per_cycle_mwh(config, spec)
 
         revenue_series: List[float] = []
         opex_series: List[float] = []
@@ -939,6 +950,245 @@ def _resolve_warranty_draws(config: Mapping[str, Any]) -> Dict[int, float]:
 
 
 # ─────────────────────────────────────────────────────────────────────────────
+# 4b. Opt-in SPV CFADS & CAPEX fold without double-counting (#3057)
+# ─────────────────────────────────────────────────────────────────────────────
+
+
+@dataclass(frozen=True)
+class BessSpvCfadsFoldSpec:
+    """Resolved strict opt-in toggle state for folding BESS economics into SPV CFADS."""
+
+    fold_into_spv_cfads: bool = False
+    include_landed_capex_in_spv_capex: bool = True
+    include_charging_cost_in_spv_opex: bool = True
+    include_warranty_draws_in_spv_opex: bool = True
+
+
+@dataclass(frozen=True)
+class BessSpvCfadsFoldSeries:
+    """Incremental BESS CAPEX and annual cashflow lines folded into unified SPV CFADS.
+
+    Excludes ``bess_revenue_lkr`` and ``bess_augmentation_capex_lkr`` because the SPV
+    cashflow engine (:mod:`finance.cashflow_v14`) already accounts for both directly via
+    :mod:`finance.bess_revenue`. Project-level O&M remains governed by ``opex``.
+    """
+
+    technology: str
+    spec: BessSpvCfadsFoldSpec
+    landed_capex: LandedCapex
+    incremental_landed_capex_usd: float
+    incremental_landed_capex_lkr: float
+    charging_cost_lkr: Tuple[float, ...]
+    warranty_draw_lkr: Tuple[float, ...]
+    discharge_mwh: Tuple[float, ...]
+    double_counting_excluded: Tuple[str, ...] = (
+        "bess_revenue_lkr",
+        "bess_augmentation_capex_lkr",
+    )
+
+
+def _resolve_initial_fx_spot(config: Mapping[str, Any], *, project_years: int) -> float:
+    """Resolve the year-0 financial-close FX spot rate on the project FX basis."""
+    cfg_dict = dict(config)
+    close_spot = _financial_close_spot(cfg_dict)
+    if close_spot is not None:
+        return float(close_spot)
+    fx_curve = _fx_curve(cfg_dict, max(1, project_years))
+    return float(fx_curve[0])
+
+
+def resolve_bess_spv_cfads_fold_spec(
+    config: Mapping[str, Any] | None,
+) -> BessSpvCfadsFoldSpec:
+    """Resolve and strictly validate ``bess_economics.fold_into_spv_cfads`` and sub-flags.
+
+    Default-off: returns ``fold_into_spv_cfads=False`` when ``bess_economics`` or
+    ``fold_into_spv_cfads`` is omitted. Rejects non-bool values via ``type(val) is bool``
+    and fails closed when ``fold_into_spv_cfads`` is ``True`` while ``enabled`` is false
+    or absent, or when ``generation.technologies`` does not declare one capacity-charge
+    battery.
+    """
+    if not isinstance(config, Mapping) or _ECONOMICS_BLOCK not in config:
+        return BessSpvCfadsFoldSpec()
+    block = config.get(_ECONOMICS_BLOCK)
+    if block is None:
+        raise ValueError(f"{_ECONOMICS_BLOCK} must be a mapping (got NoneType).")
+    if not isinstance(block, Mapping):
+        raise ValueError(
+            f"{_ECONOMICS_BLOCK} must be a mapping (got {type(block).__name__})."
+        )
+    fold = _strict_optional_bool(block, _FOLD_KEY, path=_ECONOMICS_BLOCK, default=False)
+    inc_capex = _strict_optional_bool(
+        block, _INCLUDE_LANDED_CAPEX_KEY, path=_ECONOMICS_BLOCK, default=True
+    )
+    inc_charging = _strict_optional_bool(
+        block, _INCLUDE_CHARGING_KEY, path=_ECONOMICS_BLOCK, default=True
+    )
+    inc_warranty = _strict_optional_bool(
+        block, _INCLUDE_WARRANTY_KEY, path=_ECONOMICS_BLOCK, default=True
+    )
+    enabled = bess_economics_requested(config)
+    if fold and not enabled:
+        raise ValueError(
+            f"{_ECONOMICS_BLOCK}.{_FOLD_KEY}=true requires "
+            f"{_ECONOMICS_BLOCK}.{_ENABLED_KEY}: true."
+        )
+    if fold:
+        specs = resolve_bess_specs(config) or []
+        capacity_specs = [s for s in specs if s.get("model") == "capacity_charge"]
+        if not capacity_specs:
+            raise ValueError(
+                f"{_ECONOMICS_BLOCK}.{_FOLD_KEY}=true requires a type: bess technology "
+                "with revenue.model: capacity_charge in generation.technologies."
+            )
+        if len(capacity_specs) > 1:
+            raise ValueError(_MULTIPLE_BATTERIES_MESSAGE.format(n=len(capacity_specs)))
+    return BessSpvCfadsFoldSpec(
+        fold_into_spv_cfads=fold,
+        include_landed_capex_in_spv_capex=inc_capex,
+        include_charging_cost_in_spv_opex=inc_charging,
+        include_warranty_draws_in_spv_opex=inc_warranty,
+    )
+
+
+def bess_spv_cfads_fold_requested(config: Mapping[str, Any] | None) -> bool:
+    """Return True iff ``bess_economics.fold_into_spv_cfads: true`` is active."""
+    return resolve_bess_spv_cfads_fold_spec(config).fold_into_spv_cfads
+
+
+def has_folded_bess_capex(config: Mapping[str, Any] | None) -> bool:
+    """Return True iff incremental landed CIF BESS CAPEX is folded into SPV CAPEX."""
+    if not isinstance(config, Mapping) or _ECONOMICS_BLOCK not in config:
+        return False
+    spec = resolve_bess_spv_cfads_fold_spec(config)
+    return bool(spec.fold_into_spv_cfads and spec.include_landed_capex_in_spv_capex)
+
+
+def bess_folded_landed_capex(
+    config: Mapping[str, Any] | None,
+) -> Optional[LandedCapex]:
+    """Return the folded :class:`LandedCapex` when SPV CAPEX folding is active, else ``None``."""
+    if not isinstance(config, Mapping) or not has_folded_bess_capex(config):
+        return None
+    fx0 = _resolve_initial_fx_spot(config, project_years=1)
+    return resolve_landed_capex(config, fx_rate_lkr_per_usd=fx0)
+
+
+def bess_folded_landed_capex_usd(config: Mapping[str, Any] | None) -> float:
+    """Return incremental landed CIF BESS CAPEX in USD folded into SPV CAPEX (``0.0`` when off)."""
+    landed = bess_folded_landed_capex(config)
+    return float(landed.landed_capex_usd) if landed is not None else 0.0
+
+
+def _active_fold_horizon(spec: Mapping[str, Any], project_years: int) -> int:
+    """Return active battery horizon ``max(1, min(contract_years, project_years))``."""
+    contract_years = spec.get("contract_years")
+    horizon = project_years
+    if contract_years is not None:
+        horizon = min(int(contract_years), project_years)
+    return max(1, horizon)
+
+
+def resolve_bess_spv_cfads_fold_series(
+    config: Mapping[str, Any], *, project_years: int
+) -> Optional[BessSpvCfadsFoldSeries]:
+    """Build incremental per-year BESS charging and warranty series for SPV CFADS folding.
+
+    Returns ``None`` when ``bess_economics.fold_into_spv_cfads`` is ``False`` or omitted.
+    Reuses :func:`resolve_landed_capex`, :func:`_discharge_mwh_for_year`,
+    :func:`resolve_charging_cost_spec`, :func:`charging_cost_lkr_for_year`, and
+    :func:`_resolve_warranty_draws` without duplicating any formula or re-adding
+    ``bess_revenue_lkr`` / ``bess_augmentation_capex_lkr``.
+    """
+    fold_spec = resolve_bess_spv_cfads_fold_spec(config)
+    if not fold_spec.fold_into_spv_cfads:
+        return None
+    if type(project_years) is not int or project_years < 1:
+        raise ValueError(f"project_years={project_years!r} must be a positive integer.")
+
+    fx0 = _resolve_initial_fx_spot(config, project_years=project_years)
+    landed = resolve_landed_capex(config, fx_rate_lkr_per_usd=fx0)
+    charging = resolve_charging_cost_spec(config)
+    discharge_cycles = _required_cycles_per_year(config)
+    warranty_draws = _resolve_warranty_draws(config)
+
+    specs = resolve_bess_specs(config) or []
+    capacity_specs = [s for s in specs if s.get("model") == "capacity_charge"]
+    spec = capacity_specs[0]
+    name = str(spec["technology"])
+    horizon = _active_fold_horizon(spec, project_years)
+
+    if fold_spec.include_warranty_draws_in_spv_opex:
+        out_of_horizon = sorted(yr for yr in warranty_draws if yr > horizon)
+        if out_of_horizon:
+            raise ValueError(
+                f"{_ECONOMICS_BLOCK}.warranty_schedule declares operating year(s) "
+                f"{out_of_horizon} beyond active battery horizon ({horizon} years)."
+            )
+
+    energy_per_cycle = _energy_per_cycle_mwh(config, spec)
+    if (
+        fold_spec.include_charging_cost_in_spv_opex
+        and charging is not None
+        and energy_per_cycle <= 0.0
+    ):
+        raise ValueError(
+            f"generation.technologies['{name}'] must declare positive energy_mwh "
+            "(or power_mw and duration_h) when folding charging cost into SPV CFADS."
+        )
+
+    charging_series: List[float] = []
+    warranty_series: List[float] = []
+    discharge_series: List[float] = []
+    for t in range(project_years):
+        if t < horizon:
+            d_mwh = _discharge_mwh_for_year(
+                spec,
+                t,
+                energy_per_cycle_mwh=energy_per_cycle,
+                cycles_per_year=discharge_cycles,
+            )
+            chg_lkr = (
+                charging_cost_lkr_for_year(charging, d_mwh)
+                if fold_spec.include_charging_cost_in_spv_opex
+                else 0.0
+            )
+            warr_lkr = (
+                warranty_draws.get(t + 1, 0.0)
+                if fold_spec.include_warranty_draws_in_spv_opex
+                else 0.0
+            )
+        else:
+            d_mwh = 0.0
+            chg_lkr = 0.0
+            warr_lkr = 0.0
+        discharge_series.append(d_mwh)
+        charging_series.append(chg_lkr)
+        warranty_series.append(warr_lkr)
+
+    inc_capex_usd = (
+        float(landed.landed_capex_usd)
+        if fold_spec.include_landed_capex_in_spv_capex
+        else 0.0
+    )
+    inc_capex_lkr = (
+        float(landed.landed_capex_lkr)
+        if fold_spec.include_landed_capex_in_spv_capex
+        else 0.0
+    )
+    return BessSpvCfadsFoldSeries(
+        technology=name,
+        spec=fold_spec,
+        landed_capex=landed,
+        incremental_landed_capex_usd=inc_capex_usd,
+        incremental_landed_capex_lkr=inc_capex_lkr,
+        charging_cost_lkr=tuple(charging_series),
+        warranty_draw_lkr=tuple(warranty_series),
+        discharge_mwh=tuple(discharge_series),
+    )
+
+
+# ─────────────────────────────────────────────────────────────────────────────
 # 5. Pre-flight contract and the pipeline entry point (#1774)
 # ─────────────────────────────────────────────────────────────────────────────
 
@@ -946,6 +1196,10 @@ def _resolve_warranty_draws(config: Mapping[str, Any]) -> Dict[int, float]:
 #: module does not read, so pre-flight refuses it rather than ignoring it.
 _BLOCK_KEYS: Tuple[str, ...] = (
     "enabled",
+    "fold_into_spv_cfads",
+    "include_landed_capex_in_spv_capex",
+    "include_charging_cost_in_spv_opex",
+    "include_warranty_draws_in_spv_opex",
     "capex",
     "discharge_cycles_per_year",
     "charging",
@@ -1039,10 +1293,40 @@ def validate_bess_economics_block(config: Mapping[str, Any], errors: List[str]) 
         errors.append(f"{path}: must be a mapping (got {type(block).__name__})")
         return
     _check_keys(block, _BLOCK_KEYS, path, errors)
-    enabled = block.get(_ENABLED_KEY, False)
-    if not isinstance(enabled, bool):
-        errors.append(f"{path}.{_ENABLED_KEY}: must be true or false (got {enabled!r})")
+    raw_enabled = block.get(_ENABLED_KEY, False)
+    if type(raw_enabled) is not bool:
+        errors.append(
+            f"{path}.{_ENABLED_KEY}: must be true or false (got {raw_enabled!r})"
+        )
         enabled = False
+    else:
+        enabled = raw_enabled
+
+    fold_requested = False
+    include_warranty = True
+    for bool_key in (
+        _FOLD_KEY,
+        _INCLUDE_LANDED_CAPEX_KEY,
+        _INCLUDE_CHARGING_KEY,
+        _INCLUDE_WARRANTY_KEY,
+    ):
+        if bool_key in block:
+            raw_bool = block[bool_key]
+            if type(raw_bool) is not bool:
+                errors.append(
+                    f"{path}.{bool_key}: must be a strict boolean true or false "
+                    f"(got {raw_bool!r})"
+                )
+            elif bool_key == _FOLD_KEY:
+                fold_requested = raw_bool
+            elif bool_key == _INCLUDE_WARRANTY_KEY:
+                include_warranty = raw_bool
+
+    if fold_requested and not enabled:
+        errors.append(
+            f"{path}.{_FOLD_KEY}: requires {path}.{_ENABLED_KEY} to be true "
+            f"(got {block.get(_ENABLED_KEY)!r})"
+        )
 
     capex = block.get("capex")
     if capex is None:
@@ -1073,16 +1357,35 @@ def validate_bess_economics_block(config: Mapping[str, Any], errors: List[str]) 
     )
     _check_number(block, "opex_lkr_per_year", path, errors)
     _check_number(block, "opex_escalation_pct", path, errors, upper=100.0)
+    capacity_specs: List[Dict[str, Any]] = []
+    fold_horizon: Optional[int] = None
     if enabled:
         try:
             specs = resolve_bess_specs(config) or []
         except (ValueError, TypeError, KeyError):
             specs = []  # a malformed technology block is reported by its own check
-        n_capacity = sum(1 for s in specs if s.get("model") == "capacity_charge")
+        capacity_specs = [s for s in specs if s.get("model") == "capacity_charge"]
+        n_capacity = len(capacity_specs)
         if n_capacity > 1:
             errors.append(
                 f"{path}: " + _MULTIPLE_BATTERIES_MESSAGE.format(n=n_capacity)
             )
+        elif fold_requested and n_capacity == 0:
+            errors.append(
+                f"{path}.{_FOLD_KEY}: requires a type: bess technology with "
+                "revenue.model: capacity_charge in generation.technologies"
+            )
+        elif fold_requested and n_capacity == 1:
+            from .cashflow_v14_params import _extract_project_life_years
+
+            try:
+                life_years = _extract_project_life_years(dict(config), log=False)
+            except (ValueError, TypeError):
+                life_years = None
+            if life_years is not None:
+                fold_horizon = _active_fold_horizon(capacity_specs[0], life_years)
+            elif capacity_specs[0].get("contract_years") is not None:
+                fold_horizon = max(1, int(capacity_specs[0]["contract_years"]))
 
     charging = block.get("charging")
     if charging is not None:
@@ -1123,6 +1426,17 @@ def validate_bess_economics_block(config: Mapping[str, Any], errors: List[str]) 
                     errors.append(
                         f"{epath}.year: must be a positive whole operating year "
                         f"(got {event.get('year')!r})"
+                    )
+                elif (
+                    enabled
+                    and fold_requested
+                    and include_warranty
+                    and fold_horizon is not None
+                    and int(year) > fold_horizon
+                ):
+                    errors.append(
+                        f"{epath}.year: operating year {int(year)} exceeds active "
+                        f"battery horizon ({fold_horizon} years)"
                     )
                 if event.get("lkr") is None:
                     errors.append(f"{epath}.lkr: required")
@@ -1216,7 +1530,15 @@ __all__ = [
     "LandedCapex",
     "ChargingCostSpec",
     "BessProjectEconomics",
+    "BessSpvCfadsFoldSpec",
+    "BessSpvCfadsFoldSeries",
     "bess_economics_requested",
+    "resolve_bess_spv_cfads_fold_spec",
+    "bess_spv_cfads_fold_requested",
+    "has_folded_bess_capex",
+    "bess_folded_landed_capex",
+    "bess_folded_landed_capex_usd",
+    "resolve_bess_spv_cfads_fold_series",
     "resolve_landed_capex",
     "capacity_charge_effective_cost_curve",
     "validate_bess_economics_block",

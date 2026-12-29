@@ -881,6 +881,8 @@ for _path, _disposition in (
             "fx_rate",
             "opex_lkr",
             "bess_standby_cost_lkr",
+            "bess_charging_cost_lkr",
+            "bess_warranty_draw_lkr",
             "senior_fee_lkr",
             "ebitda_lkr",
             "pretax_cfads_lkr",
@@ -951,6 +953,7 @@ D3C_ARTIFACT_ONLY_PATHS: Final[Mapping[tuple[str, ...], tuple[str, ...]]] = (
             ("full_result", "debt_result", "debt_schedules"): (_S12,),
             ("full_result", "debt_result", "funding"): (_S12,),
             ("full_result", "bess_project_economics"): (_S20,),
+            ("full_result", "bess_spv_cfads_fold"): (_S20,),
             ("full_result", "epc_margin"): (_S20,),
         }
     )

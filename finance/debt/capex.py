@@ -174,7 +174,10 @@ def _extract_capex_base_usd(params: Dict[str, Any]) -> float:
 
 
 def _extract_capex_usd(
-    params: Dict[str, Any], *, include_import_levies: bool = True
+    params: Dict[str, Any],
+    *,
+    include_import_levies: bool = True,
+    include_bess_fold: bool = True,
 ) -> float:
     """Financed CAPEX in USD: the pre-levy base plus capitalized import levies (#738).
 
@@ -185,20 +188,34 @@ def _extract_capex_usd(
     capitalize on top of the base (single uplift source:
     ``finance.import_levies``), so debt sizing, IDC (financed duties attract IDC),
     gearing, equity and the depreciable base all gross the identical uplift.
-    ABSENT block => the base, byte-identical.
+    When ``bess_economics.fold_into_spv_cfads`` is ``True`` (with
+    ``include_landed_capex_in_spv_capex=True``), incremental landed CIF+duty+freight
+    BESS CAPEX is added without double-levying ``taxes_indirect``.
+    ABSENT blocks => the base, byte-identical.
 
     ``include_import_levies=False`` returns the PRE-LEVY base — used by the capex
     Monte Carlo (``analytics.cost.mc_capex``) so a trial perturbs the base and the
     pipeline re-applies levies on the perturbed base, instead of levying an
-    already-grossed total twice.
+    already-grossed total twice. ``include_bess_fold=False`` returns the pre-fold
+    plant base so MC perturbation does not double-add folded BESS CAPEX.
     """
+    from finance.bess_project_economics import (
+        bess_folded_landed_capex_usd,
+        has_folded_bess_capex,
+    )
     from finance.native_cost_inputs import normalize_native_capex
 
     params = normalize_native_capex(params)
     base = _extract_capex_base_usd(params)
+    bess_fold_usd = (
+        bess_folded_landed_capex_usd(params)
+        if include_bess_fold and has_folded_bess_capex(params)
+        else 0.0
+    )
     if not include_import_levies:
-        return base
+        return base + bess_fold_usd if bess_fold_usd else base
     indirect = resolve_indirect_taxes(params)
     if indirect is None or not indirect.has_capex_lines:
-        return base
-    return base + compute_capex_uplift_usd(base, indirect)
+        return base + bess_fold_usd if bess_fold_usd else base
+    total = base + compute_capex_uplift_usd(base, indirect)
+    return total + bess_fold_usd if bess_fold_usd else total

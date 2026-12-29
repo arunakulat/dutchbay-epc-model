@@ -414,6 +414,8 @@ def tax_finance_feedback(
             - float(raw["total_statutory_deductions_lkr"])
             - float(raw["opex_lkr"])
             - float(raw.get("bess_standby_cost_lkr", 0.0))
+            - float(raw.get("bess_charging_cost_lkr", 0.0))
+            - float(raw.get("bess_warranty_draw_lkr", 0.0))
             - float(raw["senior_fee_lkr"])
             - float(raw["tax_lkr"])
         )
