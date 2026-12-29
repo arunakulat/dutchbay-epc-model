@@ -38,6 +38,12 @@ modules:
   role_description: Deterministic qualification harness comparing headline KPIs to
     public-domain closed-form reference benchmarks and optional EYA back-test receipts.
   excel_representation: governance_metadata
+- module_path: analytics.bess_milp_dispatch
+  pipeline_stage: tech_hybrid_bess
+  role_description: Default-off deterministic HiGHS LP/MILP chronological BESS economic
+    dispatch optimizer with strict binary charge/discharge exclusion, reserve energy
+    backing, and active HOLD_UNION non-reliance invariants.
+  excel_representation: non_model_adapter
 - module_path: analytics.measurement_qc
   pipeline_stage: resource_yield
   role_description: Automated BYO field-measurement CSV QA/QC engine emitting SHA-256

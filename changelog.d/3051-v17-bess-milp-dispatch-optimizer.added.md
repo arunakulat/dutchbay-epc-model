@@ -1,0 +1,2 @@
+- Added default-off deterministic LP/MILP chronological BESS economic dispatch optimizer (``#3051``, ``V17-E3a``):
+  - Added ``analytics/bess_milp_dispatch.py`` using ``scipy.optimize.milp`` (HiGHS) with strict frozen Pydantic v2 contracts (``BessMilpDispatchInput``, ``BessMilpStep``, ``BessMilpResult``), shared conservative POC envelope, binary mutual exclusion of charging and discharging/reserve, exact SOC conservation, physical ancillary-reserve energy backing, optional throughput cap, and active ``HOLD_UNION`` (``#1110``, ``v15.6.1``) non-reliance invariants.
