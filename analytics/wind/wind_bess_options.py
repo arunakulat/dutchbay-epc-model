@@ -110,7 +110,9 @@ CONFIG_KEYS: Dict[str, Optional[Tuple[str, ...]]] = {
     "output": ("summary_json",),
 }
 #: Keys a config block may add to its :data:`CONFIG_KEYS`; absent means "not modelled".
-OPTIONAL_CONFIG_KEYS: Mapping[str, Tuple[str, ...]] = {"battery": ("standby",)}
+OPTIONAL_CONFIG_KEYS: Mapping[str, Tuple[str, ...]] = {
+    "battery": ("standby", "capacity_curve")
+}
 STANDBY_LOAD_KEYS = (
     "converter_no_load_loss_fraction",
     "auxiliary_load_kw_per_dc_mwh",
@@ -165,6 +167,11 @@ def validate_config(
     if "standby" in cfg["battery"]:
         # Building the load checks the block; the size is immaterial to the check.
         StandbyLoad.from_block(cfg["battery"]["standby"], power_mw=0.0, dc_mwh=0.0)
+    if "capacity_curve" in cfg["battery"]:
+        capacity_by_year(
+            cfg["battery"]["capacity_curve"],
+            contract_years=int(cfg["tariff"]["contract_years"]),
+        )
     bases = [cfg["revenue_bases"]["base"], *cfg["revenue_bases"]["sensitivities"]]
     if any(b not in PUCSL_REVENUE_BASES for b in bases) or len(set(bases)) != len(
         bases
@@ -641,6 +648,85 @@ class StandbyLoad:
         return out
 
 
+def _checked_shares(values: Sequence[Any], name: str) -> Tuple[float, ...]:
+    """Validate yearly shares: finite, in (0, 1] and never increasing."""
+    if isinstance(values, (str, bytes)) or not isinstance(values, Sequence):
+        raise ValueError(f"{name} must be a list of yearly shares")
+    out = tuple(
+        _require_finite_scalar(
+            v, f"{name}[{i}]", min_value=0.0, max_value=1.0, strict_min=True
+        )
+        for i, v in enumerate(values)
+    )
+    if not out:
+        raise ValueError(f"{name} must hold at least one year")
+    if any(later > earlier for earlier, later in zip(out, out[1:], strict=False)):
+        raise ValueError(f"{name} must never increase")
+    return out
+
+
+def capacity_by_year(
+    block: Mapping[str, Any], *, contract_years: int
+) -> Tuple[float, ...]:
+    """Share of the new battery's capacity left at the start of each contract year.
+
+    Args:
+        block: The scenario's ``storage_options.technology.battery.capacity_curve`` mapping:
+            ``soh_curve`` (one value per year, the first for the new battery) or
+            ``profile_path`` (a ``dutchbay.bess_profile.v1`` file, of which only the capacity
+            curve is read; efficiency and auxiliary load stay with the scenario's own keys).
+        contract_years: Years the curve must cover.
+
+    Returns:
+        ``contract_years`` shares, the first 1.0. A curve that starts below 1.0 is restated
+        against its own start, because the option's energy is already the usable energy when new.
+
+    Raises:
+        ValueError: On anything other than exactly one source, a value outside (0, 1], an
+            increase, or a curve shorter than the contract.
+    """
+    # Imported here, as the other battery modules do: the analytics layer takes only the
+    # engine's own profile reader from finance, so a file is validated in one place.
+    from finance.bess_revenue import load_bess_profile
+
+    if not isinstance(block, Mapping) or len(block) != 1:
+        raise ValueError(
+            "battery.capacity_curve: declare exactly one of soh_curve and profile_path"
+        )
+    if "soh_curve" in block:
+        raw = block["soh_curve"]
+    elif "profile_path" in block:
+        raw = load_bess_profile(block["profile_path"])["soh_curve"]
+    else:
+        raise ValueError(f"battery.capacity_curve: unknown {sorted(block)}")
+    shares = _checked_shares(raw, "battery.capacity_curve")
+    if len(shares) < contract_years:
+        raise ValueError(
+            f"battery.capacity_curve covers {len(shares)} years; the storage contract "
+            f"runs {contract_years}"
+        )
+    return tuple(s / shares[0] for s in shares[:contract_years])
+
+
+def delivered_share_by_year(delivered_mwh: Sequence[float]) -> Tuple[float, ...]:
+    """Each year's delivered energy as a share of the first year's.
+
+    ``delivered_mwh`` comes from one dispatch per year at that year's capacity. The share
+    falls faster than the capacity when a reserve is kept, since ageing eats only the energy
+    above the reserve. A battery that delivers nothing when new has nothing to scale.
+
+    Raises:
+        ValueError: The aged battery can no longer deliver anything.
+    """
+    first = float(delivered_mwh[0])
+    if first <= 0.0:
+        return tuple(1.0 for _ in delivered_mwh)
+    shares = np.minimum.accumulate(
+        np.asarray(delivered_mwh, dtype=np.float64) / first
+    )  # a smaller battery never delivers more; this drops rounding noise only
+    return _checked_shares([float(s) for s in shares], "delivered energy by year")
+
+
 def scenario_with_battery(
     scenario: Mapping[str, Any],
     *,
@@ -661,6 +747,7 @@ def scenario_with_battery(
     wind_yield_multiplier: float = 1.0,
     scenario_overrides: Optional[Mapping[str, Any]] = None,
     standby: Optional[StandbyLoad] = None,
+    delivered_share: Optional[Sequence[float]] = None,
 ) -> Dict[str, Any]:
     """The wind scenario carrying one battery, for ``evaluate_with_overrides``.
 
@@ -681,6 +768,11 @@ def scenario_with_battery(
 
     ``standby`` books that electricity as an operating cost in every operating year, held or
     cycled. Its hours must leave out any load the round-trip efficiency already contains.
+
+    ``delivered_share`` is each contract year's delivered energy as a share of the first
+    year's (:func:`delivered_share_by_year`); it replaces ``residual_fade``. Only the
+    battery's own energy ages: ``window_wind_mwh`` is the turbine's and keeps its full
+    premium. The round-trip loss stays at the first year's level, which is conservative.
 
     Raises:
         ValueError: On an unknown operation, a negative premium or inconsistent energy.
@@ -719,6 +811,10 @@ def scenario_with_battery(
     )
     if premium.total < 0:
         raise ValueError("the peak rate is below the wind tariff")
+    if delivered_share is not None and residual_fade:
+        raise ValueError(
+            "residual_fade and delivered_share both age the battery; give only one"
+        )
     paid = delivered_mwh + window_wind_mwh
     cycled = operation == "cycled" and paid > 0
     s["generation"]["technologies"]["bess_1"] = {
@@ -743,8 +839,21 @@ def scenario_with_battery(
             "mdsc_fade_pct_annual": residual_fade,
         },
     }
+    bess = s["generation"]["technologies"]["bess_1"]
     if standby is not None:
-        s["generation"]["technologies"]["bess_1"]["standby"] = standby.engine_block()
+        bess["standby"] = standby.engine_block()
+    if delivered_share is not None and cycled:
+        shares = _checked_shares(delivered_share, "delivered_share")
+        if len(shares) < contract_years:
+            raise ValueError("delivered_share must cover every contract year")
+        paid_shares = [(delivered_mwh * f + window_wind_mwh) / paid for f in shares]
+        del bess["revenue"]["mdsc_fade_pct_annual"]
+        bess["revenue"] |= {
+            "soh_model": "tabular_curve",
+            "soh_curve": paid_shares,
+            # The engine lifts a share below its floor; the curve is the figure to use.
+            "mdsc_floor_soh": min(paid_shares),
+        }
     return s
 
 
@@ -768,13 +877,16 @@ def battery_pretax(
     construction_years: int,
     discount_rate: float,
     standby: Optional[StandbyLoad] = None,
+    delivered_share: Optional[Sequence[float]] = None,
 ) -> Dict[str, Optional[float]]:
     """The battery's own pre-tax cash flow (USD): capex at the draw, then margin less O&M.
 
     Revenue in a contract year is delivered x peak rate - charged x wind tariff, each with its
     escalable part indexed at ``index_rate`` from the tariff base year; after the contract the
     delivered energy earns the wind tariff. No tax, debt or CFADS haircut. ``standby``
-    electricity, when given, is paid for in every year.
+    electricity, when given, is paid for in every year. ``delivered_share`` scales the premium
+    on the discharged energy in each contract year; the round-trip loss stays at the first
+    year's level, as in the engine.
 
     ``capex_price_factor`` is the engine's own price-year escalation of the capex
     (``capex.price_basis``), so the battery is priced at the same draw as in the engine.
@@ -792,6 +904,9 @@ def battery_pretax(
         revenue = (
             (delivered_mwh * peak_lkr - charged_mwh * wind_lkr) * 1000.0 / lkr_per_usd
         )
+        if delivered_share is not None and year <= contract_years:
+            lost_mwh = delivered_mwh * (1.0 - delivered_share[year - 1])
+            revenue -= lost_mwh * (peak_lkr - wind_lkr) * 1000.0 / lkr_per_usd
         om = (
             energy_mwh
             * 1000.0
@@ -947,6 +1062,8 @@ __all__ = [
     "bess_component",
     "bottom_up_price",
     "calibrate_cp",
+    "capacity_by_year",
+    "delivered_share_by_year",
     "derive_rates",
     "dispatch",
     "dispatch_commercial_lp",

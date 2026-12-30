@@ -120,6 +120,7 @@ def apply_headline_storage_option(config: Mapping[str, Any]) -> Dict[str, Any]:
     from analytics.wind.wind_bess_options import (
         PeakRate,
         StandbyLoad,
+        capacity_by_year,
         scenario_with_battery,
     )
 
@@ -242,6 +243,19 @@ def apply_headline_storage_option(config: Mapping[str, Any]) -> Dict[str, Any]:
     }
     if standby is not None:
         applied_block[APPLIED_KEY]["standby_kwh_per_year"] = standby.energy_kwh_per_year
+    if "capacity_curve" in battery:
+        # A held battery sells nothing, so its ageing moves no KPI; what matters is whether
+        # the aged battery still holds the energy the black-start function needs.
+        shares = capacity_by_year(
+            battery["capacity_curve"],
+            contract_years=int(block["tariff"]["contract_years"]),
+        )
+        left = energy_mwh * shares[-1]
+        reserve = float(battery["black_start_reserve_mwh"])
+        applied_block[APPLIED_KEY] |= {
+            "energy_left_in_last_contract_year_mwh": left,
+            "reserve_met_in_last_contract_year": left >= reserve,
+        }
     out[BLOCK] = applied_block
     return out
 

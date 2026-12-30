@@ -189,7 +189,15 @@ Simplifications, each stated rather than modelled:
   the hours a year, and one price (`tariff_lkr_per_kwh`, or `tariff_from_scenario_tariff:
   true`). The options analysis and the headline battery then both pay for that electricity.
 - The deterministic case has no battery fade; the Monte Carlo samples 0 to 2% a year. This
-  favours the battery.
+  favours the battery. A scenario can declare the battery's ageing instead, in
+  `storage_options.technology.battery.capacity_curve`: a yearly `soh_curve`, or the
+  `profile_path` of a battery profile file, covering every contract year. A cycled option is
+  then paid for what a dispatch at each year's capacity delivers, and the curve replaces the
+  Monte Carlo fade draw. Energy sold falls faster than capacity, because the black-start
+  reserve does not shrink: at 86% capacity, cycled 0.5 / 2 has 1.22 MWh a window to sell
+  instead of 1.5 (81%). An option that ages below its reserve is refused. A held option earns
+  nothing, so its KPIs do not move; it reports whether the reserve is still met in the last
+  contract year. The yearly round-trip loss stays at the first year's level (conservative).
 - The Monte Carlo wind-yield draw scales the engine's energy, not the hourly profile used for
   charging and headroom.
 - **Tariff duration.** PUCSL's methodology (s.5.1.1, s.5.2.1) assumes 4 hours at nominal

@@ -387,6 +387,21 @@ def _true_only(value: Any, path: str, errors: List[str]) -> None:
         errors.append(f"{path}: must be true when declared (got {value!r})")
 
 
+def _one_curve_source(block: Mapping[str, Any], path: str, errors: List[str]) -> None:
+    if ("soh_curve" in block) == ("profile_path" in block):
+        errors.append(f"{path}: declare exactly one of soh_curve and profile_path")
+
+
+def _non_increasing_shares(value: Any, path: str, errors: List[str]) -> None:
+    """A list of shares in (0, 1], none above the one before it."""
+    before = len(errors)
+    _list_of(_number(gt=0.0, le=1.0))(value, path, errors)
+    if len(errors) == before and any(
+        later > earlier for earlier, later in zip(value, value[1:], strict=False)
+    ):
+        errors.append(f"{path}: must never increase")
+
+
 def _any_mapping(value: Any, path: str, errors: List[str]) -> None:
     if not isinstance(value, Mapping):
         errors.append(f"{path}: must be a mapping (got {type(value).__name__})")
@@ -435,6 +450,14 @@ _BATTERY_STANDBY = _Mapping(
     rules=(_one_standby_tariff,),
 )
 
+_BATTERY_CAPACITY_CURVE = _Mapping(
+    {
+        "soh_curve": _opt(_non_increasing_shares),
+        "profile_path": _opt(_repo_file),
+    },
+    rules=(_one_curve_source,),
+)
+
 _STORAGE_OPTIONS = _block(
     {
         "technology": _req(
@@ -468,6 +491,9 @@ _STORAGE_OPTIONS = _block(
                                 # Electricity the battery draws while it stands ready.
                                 # Absent: no standby cost (the behaviour before the key).
                                 "standby": _opt(_BATTERY_STANDBY),
+                                # Capacity left at the start of each operating year.
+                                # Absent: the battery keeps its full capacity.
+                                "capacity_curve": _opt(_BATTERY_CAPACITY_CURVE),
                             }
                         )
                     ),
