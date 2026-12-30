@@ -192,6 +192,7 @@ def screen_grid_strength(
     use_pandapower: bool = True,
     provenance: str = _SCREENING_PROVENANCE,
     limits_note: str = "",
+    stated_min_fault_level_mva: float | None = None,
 ) -> GridStrengthResult:
     """Screen grid strength at the POC and return the advisory contract.
 
@@ -215,6 +216,9 @@ def screen_grid_strength(
             pandapower is absent) use the closed-form Thevenin fallback.
         limits_note: Says which limits were used and where they come from; added to
             the notes of the result.
+        stated_min_fault_level_mva: The lowest fault level at the POC that the scenario
+            states (``grid.thevenin.short_circuit_mva_min``). It governs when it is below
+            the calculated one; a stated level never raises the ratio.
 
     Returns:
         GridStrengthResult — advisory SCR/band/GFL-GFM/EMT screen (``bankable=False``).
@@ -250,6 +254,12 @@ def screen_grid_strength(
         emt_confirmation_scr, "emt_confirmation_scr", strictly_positive=True
     )
     resolved_f_hz = _resolve_frequency_hz(nominal_frequency_hz)
+    if stated_min_fault_level_mva is not None:
+        stated_min_fault_level_mva = _require_finite_number(
+            stated_min_fault_level_mva,
+            "stated_min_fault_level_mva",
+            strictly_positive=True,
+        )
 
     method = "closed_form"
     fault_min_mva: float
@@ -279,6 +289,7 @@ def screen_grid_strength(
                             "nominal_frequency_hz": resolved_f_hz,
                             "provenance": provenance,
                             "limits_note": limits_note,
+                            "stated_min_fault_level_mva": stated_min_fault_level_mva,
                         },
                     ),
                 )
@@ -324,6 +335,19 @@ def screen_grid_strength(
         )
         fault_max_mva = None
 
+    governing_note = ""
+    if stated_min_fault_level_mva is not None:
+        if stated_min_fault_level_mva < fault_min_mva:
+            governing_note = (
+                f" The stated lowest fault level, {stated_min_fault_level_mva:g} MVA, "
+                f"governs; the calculated one is {fault_min_mva:.1f} MVA."
+            )
+            fault_min_mva = stated_min_fault_level_mva
+        else:
+            governing_note = (
+                f" The calculated fault level governs; the stated lowest one, "
+                f"{stated_min_fault_level_mva:g} MVA, is not below it."
+            )
     scr_min = fault_min_mva / plant_rating_mva
 
     return GridStrengthResult.from_screen(
@@ -339,6 +363,7 @@ def screen_grid_strength(
         notes=(
             "SCR from the IEC 60909 MIN case (weakest credible grid). "
             "Design-stage screen — confirm the connection point with the TSO base case."
+            + governing_note
             + (f" {limits_note}" if limits_note else "")
         ),
     )

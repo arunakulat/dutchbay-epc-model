@@ -1,0 +1,1 @@
+- The grid strength screen now judges the lowest fault level at the connection point that a scenario states in `grid.thevenin.short_circuit_mva_min` when that is below the calculated one, and says which one governed. The schema already called it the governing case, but no code used it. No committed verdict and no financial result changes (#2697).

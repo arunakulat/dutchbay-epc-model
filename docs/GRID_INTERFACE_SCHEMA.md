@@ -96,6 +96,10 @@ grid:
 The shared figures stand in `config/grid/screening_defaults.yaml`. The grid report names the
 limits it used and each shared figure among them.
 
+The screen judges the lower of two fault levels at the connection point: the one calculated
+from `source_fault_level_mva` and the connection impedance, and the stated
+`thevenin.short_circuit_mva_min`. Its notes say which one governed.
+
 `gridcode.*` is the grid-code envelope.
 
 ### Ride-through limits and tender evidence (#2698)

@@ -98,8 +98,22 @@ def _run_strength_screen(
         scr_strong_above=limits.strong_above,
         emt_confirmation_scr=limits.emt_confirmation_below,
         limits_note=limits.note,
+        stated_min_fault_level_mva=_stated_min_fault_level_mva(grid),
         use_pandapower=use_pandapower,
     )
+
+
+def _stated_min_fault_level_mva(grid: Mapping[str, Any]) -> float | None:
+    """The lowest fault level at the POC that the scenario states, or ``None``."""
+    thevenin = grid.get("thevenin")
+    if not isinstance(thevenin, Mapping):
+        return None
+    if thevenin.get("short_circuit_mva_min") is None:
+        return None
+    try:
+        return _require_grid_float(thevenin, "short_circuit_mva_min")
+    except ValueError as exc:
+        raise ValueError(f"grid.thevenin: {exc}") from exc
 
 
 def _poc_bus_name(grid: Mapping[str, Any]) -> str | None:
