@@ -52,6 +52,11 @@ PROTECTED_BASE_REFS: frozenset[str] = frozenset(
     }
 )
 
+#: Last part of a ref that names an active base ref, or a pointer that can lead to one.
+_PROTECTED_LAST_PARTS: frozenset[str] = frozenset(
+    {"main", "master", "@", "head", "fetch_head", "orig_head", "merge_head"}
+)
+
 #: Canonical protected persistent venv (and its resolved volume form); always enforced
 #: in addition to any caller-supplied list, so an empty list is never a silent default.
 CANONICAL_PROTECTED_VENV_PATHS: Tuple[str, ...] = (
@@ -126,6 +131,22 @@ def _norm_branch_name(ref: str) -> str:
     if cleaned.startswith("refs/heads/"):
         return cleaned[len("refs/heads/") :]
     return cleaned
+
+
+def _is_protected_ref(ref: str) -> bool:
+    """Whether ``ref`` may name an active base ref in any spelling Git accepts.
+
+    Upper and lower case count as one, because a Mac file system treats them so. The last
+    part decides, so ``heads/main`` and any remote's ``main`` are protected. Revision
+    syntax (``main~0``, ``@``) names a commit and not a branch, so it is refused as well.
+    """
+    name = re.sub(r"/+", "/", ref.strip().replace("\\", "/")).strip("/").lower()
+    if not name or ".." in name or "@{" in name or name.endswith((".", ".lock")):
+        return True
+    if any(ch.isspace() or not ch.isprintable() or ch in "~^:?*[" for ch in name):
+        return True
+    last = name.rsplit("/", 1)[-1]
+    return last in _PROTECTED_LAST_PARTS
 
 
 @dataclass(frozen=True)
@@ -263,7 +284,8 @@ def evaluate_cleanup_retirement(
         reasons.append("target overlaps protected persistent virtual environment")
     if (
         isinstance(record.branch_ref, str)
-        and record.branch_ref.strip().lower() in PROTECTED_BASE_REFS
+        and record.branch_ref.strip()
+        and _is_protected_ref(record.branch_ref)
     ):
         reasons.append(f"active base ref '{record.branch_ref}' is protected")
 
@@ -527,10 +549,10 @@ def evaluate_superseded_writer_retirement(
         type(branch) is not str
         or not branch.strip()
         or branch != branch.strip()
-        or branch.startswith("refs/")
         or branch != evidence.pr_head_ref
         or record.pr_head_ref != branch
-        or branch.lower() in PROTECTED_BASE_REFS
+        or branch.lower().startswith(("refs/", "heads/", "remotes/"))
+        or _is_protected_ref(branch)
     ):
         reasons.append("exact non-protected same-PR local branch required")
     if evidence.repository != "arunakulat/dutchbay-epc-model":
@@ -564,7 +586,9 @@ def evaluate_superseded_writer_retirement(
         "squash_tree_sha",
         "protected_main_sha",
     ):
-        if not _is_hex_digest(getattr(evidence, name), 40):
+        value = getattr(evidence, name)
+        if not _is_hex_digest(value, 40) or value != value.lower():
+            # Git prints lower case. Another casing would pass one commit as several.
             reasons.append(f"invalid {name}")
     for name in (
         "original_premerge_receipt_sha256",

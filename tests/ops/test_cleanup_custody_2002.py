@@ -632,3 +632,84 @@ def test_superseded_independent_subject_binding():
     assert not evaluate_superseded_writer_retirement(
         rec, replace(ev, disposition_receipt_sha256="8" * 64), approvals, **live
     ).allowed
+
+
+@pytest.mark.parametrize(
+    "ref",
+    [
+        "heads/main",
+        "HEADS/MAIN",
+        "refs//heads//main",
+        "/main",
+        "main/",
+        "remotes/origin/main",
+        "refs/remotes/upstream/master",
+        "refs/remotes/origin/HEAD",
+        "origin/HEAD",
+        "HEAD",
+        "@",
+        "FETCH_HEAD",
+        "main~0",
+        "main^{commit}",
+        "main@{0}",
+        "main\u200b",
+        "ma in",
+        "heads\\main",
+    ],
+)
+def test_every_spelling_of_a_base_ref_is_refused(ref: str) -> None:
+    """Both routes refuse a base ref, however it is written."""
+    from app.ops.cleanup_custody import evaluate_superseded_writer_retirement
+
+    record = replace(_clean_merged_record(), branch_ref=ref, pr_head_ref=ref)
+    for action in ("retire_worktree", "retire_branch"):
+        decision = evaluate_cleanup_retirement(
+            record,
+            action=action,
+            current_head_sha=_HEAD,
+            current_tree_sha=_TREE,
+        )
+        assert not decision.allowed
+        assert any("active base ref" in reason for reason in decision.refusal_reasons)
+
+    rec, ev, _, live = _superseded_fixture()
+    decision = evaluate_superseded_writer_retirement(
+        replace(rec, branch_ref=ref, pr_head_ref=ref),
+        replace(ev, pr_head_ref=ref),
+        (),
+        **live,
+    )
+    assert "exact non-protected same-PR local branch required" in (
+        decision.refusal_reasons
+    )
+
+
+@pytest.mark.parametrize(
+    "ref", ["fix/main-page", "claude/domain", "refs/heads/feat/master-data", "heads-up"]
+)
+def test_a_working_branch_with_a_similar_name_still_passes(ref: str) -> None:
+    record = replace(_clean_merged_record(), branch_ref=ref, pr_head_ref=ref)
+    assert evaluate_cleanup_retirement(
+        record,
+        action="retire_branch",
+        current_head_sha=_HEAD,
+        current_tree_sha=_TREE,
+    ).allowed
+
+
+def test_one_commit_in_other_capitals_is_not_another_commit() -> None:
+    """The writer's, the final and the squash commit must be three commits."""
+    from app.ops.cleanup_custody import (
+        evaluate_superseded_writer_retirement,
+        superseded_writer_subject,
+    )
+
+    rec, ev, approvals, live = _superseded_fixture()
+    rec = replace(rec, pr_merged_head_sha="A" * 40)
+    ev = replace(ev, final_head_sha="A" * 40, squash_sha="Aa" * 20)
+    subject = superseded_writer_subject(rec, ev)
+    pair = tuple(replace(item, subject_sha256=subject) for item in approvals)
+    decision = evaluate_superseded_writer_retirement(rec, ev, pair, **live)
+    assert not decision.allowed
+    assert "invalid final_head_sha" in decision.refusal_reasons
+    assert "invalid squash_sha" in decision.refusal_reasons
