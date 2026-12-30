@@ -1,0 +1,1 @@
+Add config-first commercial organization plan tiers (`conf/commercial_plans.yaml`), atomic SQLite `BEGIN IMMEDIATE` and PostgreSQL pack-credit metering, SHA-256 hashed scoped API keys, SSRF-safe HMAC-SHA256 webhook subscriptions, and `HOLD_UNION`/`VERSION`-stamped batch export manifests under `/v1/workspaces/organizations/{org_id}` (`#3058`).

@@ -1541,6 +1541,15 @@ modules:
   optional_extras:
   - api
   extra_mode: required
+- module_path: app.api.commercial_router
+  pipeline_stage: reporting_delivery
+  role_description: FastAPI router exposing org-scoped commercial plan tiers, atomic
+    pack-credit ledger grants/debits, SHA-256 hashed API keys, SSRF-safe HMAC-SHA256
+    webhooks, and immutable batch export manifests under /v1/workspaces/organizations/{org_id}.
+  excel_representation: non_model_adapter
+  optional_extras:
+  - api
+  extra_mode: required
 - module_path: app.api.config
   pipeline_stage: reporting_delivery
   role_description: Environment-overridable operational configuration defaults for
@@ -2120,6 +2129,12 @@ modules:
 - module_path: app.web.wizard_lender_metadata
   pipeline_stage: reporting_delivery
   role_description: "Config-first #2295 lender-term help text, synthetic examples, and non-authoritative evidence-tier selector metadata for the HTMX web wizard."
+  excel_representation: non_model_adapter
+- module_path: app.workspace.billing
+  pipeline_stage: reporting_delivery
+  role_description: Config-first commercial plan catalog, SQLite BEGIN IMMEDIATE and
+    PostgreSQL pack-credit ledger store, SHA-256 hashed scoped API keys, SSRF-safe
+    HMAC-SHA256 webhook subscriptions, and HOLD_UNION-stamped batch export manifests.
   excel_representation: non_model_adapter
 - module_path: app.workspace.models
   pipeline_stage: reporting_delivery

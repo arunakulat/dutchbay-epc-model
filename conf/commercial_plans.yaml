@@ -1,0 +1,74 @@
+schema: dutchbay.commercial_plans.v1
+default_tier: screening_free
+sqlite_busy_timeout_ms: 5000
+
+api_keys:
+  key_namespace: dbay_live
+  prefix_hex_chars: 8
+  secret_token_bytes: 24
+  max_scopes_per_key: 16
+  max_label_length: 128
+  allowed_scopes:
+    - workspaces:read
+    - cases:read
+    - cases:write
+    - billing:read
+    - exports:write
+    - webhooks:manage
+
+webhooks:
+  secret_prefix: whsec
+  secret_token_bytes: 32
+  secret_preview_chars: 6
+  signature_version: v1
+  min_production_master_key_length: 32
+  max_timestamp_unix: 4102444800
+  max_test_payload_bytes: 65536
+  allowed_https_ports:
+    - 443
+  max_url_length: 512
+  max_description_length: 256
+  max_events_per_webhook: 8
+  allowed_events:
+    - case.revision.recorded
+    - batch.export.completed
+
+exports:
+  credits_per_case: 1
+  max_cases_per_export: 50
+  allowed_formats:
+    - json
+    - csv
+    - bundle_manifest
+
+ledger:
+  max_credit_delta: 1000000
+  max_reason_length: 256
+  max_idempotency_key_length: 128
+  default_list_limit: 100
+  max_list_limit: 500
+
+tiers:
+  screening_free:
+    display_name: Screening Free
+    default_credit_grant: 5
+    monthly_pack_credit_quota: 5
+    monthly_export_job_quota: 3
+    max_active_api_keys: 1
+    max_active_webhooks: 1
+
+  enterprise:
+    display_name: Enterprise
+    default_credit_grant: 50
+    monthly_pack_credit_quota: 250
+    monthly_export_job_quota: 100
+    max_active_api_keys: 10
+    max_active_webhooks: 5
+
+  institutional:
+    display_name: Institutional & DFI
+    default_credit_grant: 250
+    monthly_pack_credit_quota: 2000
+    monthly_export_job_quota: 1000
+    max_active_api_keys: 50
+    max_active_webhooks: 25

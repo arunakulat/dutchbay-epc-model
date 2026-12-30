@@ -67,6 +67,7 @@ from app.api.auth import (
     rate_limited_login_for_access_token,
     security_posture_booleans,
 )
+from app.api.commercial_router import router as commercial_router
 from app.api.config import SYNC_ROUTE_MAX_CONCURRENCY, SYNC_ROUTE_TIMEOUT_SECONDS
 from app.api.jobs_router import router as jobs_router
 from app.api.responses import API_CONTRACT_VERSION, CaseResult
@@ -141,6 +142,9 @@ app.include_router(
 app.include_router(
     workspaces_router, prefix=API_V1_PREFIX
 )  # multi-tenant workspace & token revocation routes (#3049)
+app.include_router(
+    commercial_router, prefix=API_V1_PREFIX
+)  # commercial org quotas, pack credits, API keys, webhooks & batch exports (#3058)
 app.include_router(
     screening_router, prefix=API_V1_PREFIX
 )  # open-data screening badges & measurement QC routes (#3056)
