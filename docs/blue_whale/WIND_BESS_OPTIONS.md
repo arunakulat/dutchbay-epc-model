@@ -182,8 +182,12 @@ Simplifications, each stated rather than modelled:
 - The round-trip loss is booked on the wind energy for the whole 20-year term, so a cycled
   battery keeps cycling after the 15-year contract, where an operator would hold it. This is
   conservative: a few thousand USD of project NPV for cycled 0.5 / 2.
-- Standby and auxiliary load (BMS, HVAC; a few kW) is excluded for every option. It would make
-  each option slightly worse.
+- Standby and auxiliary load (BMS, HVAC, idle converter; a few kW) is excluded for every
+  option, because this scenario declares none. It would make each option slightly worse. A
+  scenario can declare it in `storage_options.technology.battery.standby`: the converter's
+  no-load loss as a fraction of rated power, the auxiliary load in kW per installed DC MWh,
+  the hours a year, and one price (`tariff_lkr_per_kwh`, or `tariff_from_scenario_tariff:
+  true`). The options analysis and the headline battery then both pay for that electricity.
 - The deterministic case has no battery fade; the Monte Carlo samples 0 to 2% a year. This
   favours the battery.
 - The Monte Carlo wind-yield draw scales the engine's energy, not the hourly profile used for

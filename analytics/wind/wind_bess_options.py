@@ -109,6 +109,14 @@ CONFIG_KEYS: Dict[str, Optional[Tuple[str, ...]]] = {
     ),
     "output": ("summary_json",),
 }
+#: Keys a config block may add to its :data:`CONFIG_KEYS`; absent means "not modelled".
+OPTIONAL_CONFIG_KEYS: Mapping[str, Tuple[str, ...]] = {"battery": ("standby",)}
+STANDBY_LOAD_KEYS = (
+    "converter_no_load_loss_fraction",
+    "auxiliary_load_kw_per_dc_mwh",
+    "hours_per_year",
+)
+STANDBY_TARIFF_KEYS = ("tariff_lkr_per_kwh", "tariff_from_scenario_tariff")
 SUPPLIER_KEYS = (
     "offer_usd_per_dc_kwh",
     "dc_block_usd_per_dc_kwh",
@@ -146,11 +154,17 @@ def validate_config(
     if cfg["schema_version"] != schema_version:
         raise ValueError(f"schema_version must be {schema_version}")
     for block, expected in CONFIG_KEYS.items():
-        if expected is not None and set(cfg[block]) != set(expected):
+        if expected is None:
+            continue
+        given = set(cfg[block]) - set(OPTIONAL_CONFIG_KEYS.get(block, ()))
+        if given != set(expected):
             raise ValueError(
-                f"{block}: missing {sorted(set(expected) - set(cfg[block]))}, "
-                f"unknown {sorted(set(cfg[block]) - set(expected))}"
+                f"{block}: missing {sorted(set(expected) - given)}, "
+                f"unknown {sorted(given - set(expected))}"
             )
+    if "standby" in cfg["battery"]:
+        # Building the load checks the block; the size is immaterial to the check.
+        StandbyLoad.from_block(cfg["battery"]["standby"], power_mw=0.0, dc_mwh=0.0)
     bases = [cfg["revenue_bases"]["base"], *cfg["revenue_bases"]["sensitivities"]]
     if any(b not in PUCSL_REVENUE_BASES for b in bases) or len(set(bases)) != len(
         bases
@@ -515,6 +529,118 @@ def _set_dotted(scenario: Dict[str, Any], dotted: str, value: Any) -> None:
     node[parts[-1]] = value
 
 
+@dataclass(frozen=True)
+class StandbyLoad:
+    """Electricity one battery draws while it stands ready, and what that electricity costs.
+
+    Attributes:
+        converter_no_load_loss_fraction: Converter no-load loss as a share of rated power.
+        converter_loss_kw: That loss for this battery (kW).
+        auxiliary_load_kw: Cooling and control load for this battery (kW).
+        hours_per_year: Hours a year both loads run.
+        tariff_lkr_per_kwh: Price of the electricity, or ``None`` for the scenario's own
+            energy tariff (exports given up to feed the battery).
+    """
+
+    converter_no_load_loss_fraction: float
+    converter_loss_kw: float
+    auxiliary_load_kw: float
+    hours_per_year: float
+    tariff_lkr_per_kwh: Optional[float]
+
+    @classmethod
+    def from_block(
+        cls, block: Mapping[str, Any], *, power_mw: float, dc_mwh: float
+    ) -> StandbyLoad:
+        """Size a ``standby`` block for one battery.
+
+        The converter loss scales with rated power and the auxiliary load with installed DC
+        energy, so one block serves every option size.
+
+        Args:
+            block: The scenario's ``storage_options.technology.battery.standby`` mapping.
+            power_mw: The battery's rated power (MW).
+            dc_mwh: The battery's installed DC energy (MWh).
+
+        Raises:
+            ValueError: On a missing or unknown key, a value out of range, or anything other
+                than exactly one electricity price.
+        """
+        if not isinstance(block, Mapping):
+            raise ValueError("battery.standby must be a mapping")
+        loads = set(block) - set(STANDBY_TARIFF_KEYS)
+        if loads != set(STANDBY_LOAD_KEYS):
+            raise ValueError(
+                f"battery.standby: missing {sorted(set(STANDBY_LOAD_KEYS) - loads)}, "
+                f"unknown {sorted(loads - set(STANDBY_LOAD_KEYS))}"
+            )
+        if len(set(block) & set(STANDBY_TARIFF_KEYS)) != 1:
+            raise ValueError(
+                f"battery.standby: declare exactly one of {STANDBY_TARIFF_KEYS}"
+            )
+        if block.get("tariff_from_scenario_tariff", True) is not True:
+            raise ValueError(
+                "battery.standby.tariff_from_scenario_tariff must be true when declared"
+            )
+        fraction = _require_finite_scalar(
+            block["converter_no_load_loss_fraction"],
+            "battery.standby.converter_no_load_loss_fraction",
+            min_value=0.0,
+            max_value=1.0,
+        )
+        per_dc_mwh = _require_finite_scalar(
+            block["auxiliary_load_kw_per_dc_mwh"],
+            "battery.standby.auxiliary_load_kw_per_dc_mwh",
+            min_value=0.0,
+        )
+        hours = _require_finite_scalar(
+            block["hours_per_year"], "battery.standby.hours_per_year", min_value=0.0
+        )
+        tariff = (
+            _require_finite_scalar(
+                block["tariff_lkr_per_kwh"],
+                "battery.standby.tariff_lkr_per_kwh",
+                min_value=0.0,
+            )
+            if "tariff_lkr_per_kwh" in block
+            else None
+        )
+        return cls(
+            converter_no_load_loss_fraction=fraction,
+            converter_loss_kw=fraction * power_mw * 1000.0,
+            auxiliary_load_kw=per_dc_mwh * dc_mwh,
+            hours_per_year=hours,
+            tariff_lkr_per_kwh=tariff,
+        )
+
+    @property
+    def energy_kwh_per_year(self) -> float:
+        """Electricity drawn in a year (kWh)."""
+        return (self.converter_loss_kw + self.auxiliary_load_kw) * self.hours_per_year
+
+    def rate(self, scenario_rate: PeakRate) -> PeakRate:
+        """The price of the electricity: the stated flat rate, or ``scenario_rate``."""
+        if self.tariff_lkr_per_kwh is None:
+            return scenario_rate
+        return PeakRate(self.tariff_lkr_per_kwh, 0.0)
+
+    def engine_block(self) -> Dict[str, Any]:
+        """The technology's ``standby`` mapping that ``finance.bess_revenue`` prices.
+
+        The engine's ``converter_idle_loss_pct`` is a fraction of rated power despite its name.
+        """
+        out: Dict[str, Any] = {
+            "standby_load_kw": self.auxiliary_load_kw,
+            "converter_idle_loss_pct": self.converter_no_load_loss_fraction,
+            "standby_hours_per_year": self.hours_per_year,
+        }
+        if self.tariff_lkr_per_kwh is None:
+            out["standby_tariff_from_scenario_tariff"] = True
+        else:
+            out["standby_tariff_lkr_per_kwh"] = self.tariff_lkr_per_kwh
+        return out
+
+
 def scenario_with_battery(
     scenario: Mapping[str, Any],
     *,
@@ -534,6 +660,7 @@ def scenario_with_battery(
     residual_fade: float = 0.0,
     wind_yield_multiplier: float = 1.0,
     scenario_overrides: Optional[Mapping[str, Any]] = None,
+    standby: Optional[StandbyLoad] = None,
 ) -> Dict[str, Any]:
     """The wind scenario carrying one battery, for ``evaluate_with_overrides``.
 
@@ -549,8 +676,11 @@ def scenario_with_battery(
     ``availability_pct`` 97.0, which the energy-tariff revenue does not read.
 
     Conservative simplifications, stated rather than modelled: the battery keeps cycling (and
-    losing the round trip) after the contract, where an operator would hold it; standby and
-    auxiliary load (BMS, HVAC) is excluded for every option.
+    losing the round trip) after the contract, where an operator would hold it; without
+    ``standby``, the standby and auxiliary load (BMS, HVAC, idle converter) is excluded.
+
+    ``standby`` books that electricity as an operating cost in every operating year, held or
+    cycled. Its hours must leave out any load the round-trip efficiency already contains.
 
     Raises:
         ValueError: On an unknown operation, a negative premium or inconsistent energy.
@@ -613,6 +743,8 @@ def scenario_with_battery(
             "mdsc_fade_pct_annual": residual_fade,
         },
     }
+    if standby is not None:
+        s["generation"]["technologies"]["bess_1"]["standby"] = standby.engine_block()
     return s
 
 
@@ -635,12 +767,14 @@ def battery_pretax(
     capex_price_factor: float,
     construction_years: int,
     discount_rate: float,
+    standby: Optional[StandbyLoad] = None,
 ) -> Dict[str, Optional[float]]:
     """The battery's own pre-tax cash flow (USD): capex at the draw, then margin less O&M.
 
     Revenue in a contract year is delivered x peak rate - charged x wind tariff, each with its
     escalable part indexed at ``index_rate`` from the tariff base year; after the contract the
-    delivered energy earns the wind tariff. No tax, debt or CFADS haircut.
+    delivered energy earns the wind tariff. No tax, debt or CFADS haircut. ``standby``
+    electricity, when given, is paid for in every year.
 
     ``capex_price_factor`` is the engine's own price-year escalation of the capex
     (``capex.price_basis``), so the battery is priced at the same draw as in the engine.
@@ -665,7 +799,15 @@ def battery_pretax(
             * om_usd_per_dc_kwh_year
             * (1.0 + opex_escalation) ** (pre_operation_years + year - 1)
         )
-        flows.append(revenue - om)
+        standby_usd = 0.0
+        if standby is not None:
+            rate = standby.rate(wind_rate)
+            standby_usd = (
+                standby.energy_kwh_per_year
+                * (rate.non_escalable + rate.escalable * idx)
+                / lkr_per_usd
+            )
+        flows.append(revenue - om - standby_usd)
     rate_of_return = calculate_irr(flows)
     return {
         "npv_usd": calculate_npv(flows, discount_rate),
@@ -800,6 +942,7 @@ __all__ = [
     "PUCSL_REVENUE_BASES",
     "PeakRate",
     "REVENUE_BASES",
+    "StandbyLoad",
     "battery_pretax",
     "bess_component",
     "bottom_up_price",

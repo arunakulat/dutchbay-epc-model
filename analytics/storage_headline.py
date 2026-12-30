@@ -7,12 +7,13 @@ declares ``storage_options.headline_option: <option id>`` asks for that option t
 the project itself: its debt sizing, KPIs and reports then include the battery.
 
 Only a ``held`` option can be carried this way. A held battery is never cycled for revenue
-(capex and O&M only), so it needs no hourly dispatch. A ``cycled`` option's energy depends on
+(capex, O&M and any declared standby electricity), so it needs no hourly dispatch. A ``cycled`` option's energy depends on
 the hourly profile the options analysis builds, and is refused here with that reason.
 
 Nothing is copied: the size comes from the named option, and the price (the mode of
 ``technology.battery.usd_per_kwh``), the O&M basis, the DC-per-nominal ratio and the
-round-trip efficiency come from the same block the options summary reads. The scenario is
+round-trip efficiency come from the same block the options summary reads, as does the
+optional ``technology.battery.standby`` load (a yearly electricity cost). The scenario is
 built by the same :func:`analytics.wind.wind_bess_options.scenario_with_battery` the options
 analysis uses, so the headline KPIs equal that analysis's figures for the option.
 
@@ -116,7 +117,11 @@ def apply_headline_storage_option(config: Mapping[str, Any]) -> Dict[str, Any]:
         return dict(config)
     # Imported here: the options analysis is only needed by a scenario that asks for it.
     from analytics.site_analysis_blocks import resolve_site_analysis_block
-    from analytics.wind.wind_bess_options import PeakRate, scenario_with_battery
+    from analytics.wind.wind_bess_options import (
+        PeakRate,
+        StandbyLoad,
+        scenario_with_battery,
+    )
 
     block = resolve_site_analysis_block(config, BLOCK)
     assert block is not None  # declares_headline_option checked the block is present
@@ -193,6 +198,13 @@ def apply_headline_storage_option(config: Mapping[str, Any]) -> Dict[str, Any]:
     dc_per_nominal = _finite_num(
         battery["dc_per_nominal"], "technology.battery.dc_per_nominal"
     )
+    standby = (
+        StandbyLoad.from_block(
+            battery["standby"], power_mw=power_mw, dc_mwh=energy_mwh * dc_per_nominal
+        )
+        if "standby" in battery
+        else None
+    )
     no_premium = PeakRate(0.0, 0.0)
     out = scenario_with_battery(
         config,
@@ -208,6 +220,7 @@ def apply_headline_storage_option(config: Mapping[str, Any]) -> Dict[str, Any]:
         peak_rate=no_premium,
         wind_rate=no_premium,
         contract_years=int(block["tariff"]["contract_years"]),
+        standby=standby,
     )
     # scenario_with_battery restates the per-kW figures; a scenario that does not declare
     # them (a native-currency capex.input, for example) keeps them undeclared.
@@ -227,6 +240,8 @@ def apply_headline_storage_option(config: Mapping[str, Any]) -> Dict[str, Any]:
         "export_limit_mw": limit_mw,
         "tariff_basis": TARIFF_BASIS,
     }
+    if standby is not None:
+        applied_block[APPLIED_KEY]["standby_kwh_per_year"] = standby.energy_kwh_per_year
     out[BLOCK] = applied_block
     return out
 
