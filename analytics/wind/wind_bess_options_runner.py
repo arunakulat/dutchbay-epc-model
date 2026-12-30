@@ -324,6 +324,18 @@ def run_options(  # noqa: C901 - one linear report
 
     reserve = float(bcfg["black_start_reserve_mwh"])
 
+    def standby_load(power_mw: float, dc_mwh: float) -> Optional[wbo.StandbyLoad]:
+        block = bcfg.get("standby")
+        if block is None:
+            return None
+        return wbo.StandbyLoad.from_block(block, power_mw=power_mw, dc_mwh=dc_mwh)
+
+    def option_standby(opt: Mapping[str, Any]) -> Optional[wbo.StandbyLoad]:
+        return standby_load(
+            float(opt["power_mw"]),
+            float(opt["energy_mwh"]) * float(bcfg["dc_per_nominal"]),
+        )
+
     def run_dispatch(
         opts: List[Dict[str, Any]],
         rtes: Any,
@@ -392,6 +404,7 @@ def run_options(  # noqa: C901 - one linear report
             residual_fade=fade,
             wind_yield_multiplier=ym,
             scenario_overrides=overrides,
+            standby=option_standby(opt),
         )
 
     wind_only = kpis(scenario)
@@ -429,6 +442,7 @@ def run_options(  # noqa: C901 - one linear report
             capex_price_factor=capex_factor,
             construction_years=int(timeline["construction_years"]),
             discount_rate=rate,
+            standby=option_standby(opt),
         )
 
     base_basis = cfg["revenue_bases"]["base"]
@@ -741,6 +755,11 @@ def run_options(  # noqa: C901 - one linear report
                 peak_rate=peak_rates[base_basis],
                 wind_rate=wind_rate,
                 contract_years=int(tcfg["contract_years"]),
+                # The unit's DC energy, not its usable energy, sets its auxiliary load.
+                standby=standby_load(
+                    float(unit["power_mw"]),
+                    e_unit / float(dr["supplier"]["usable_per_dc"]),
+                ),
             )
         )
         k["delta_project_npv_vs_wind_only"] = (
@@ -898,7 +917,12 @@ def config_from_block(
             "dc_per_nominal": battery["dc_per_nominal"],
             "round_trip_efficiency": battery["round_trip_efficiency"],
             "black_start_reserve_mwh": battery["black_start_reserve_mwh"],
-        },
+        }
+        | (
+            {"standby": copy.deepcopy(dict(battery["standby"]))}
+            if "standby" in battery
+            else {}
+        ),
         "options": [
             {
                 "name": str(o["id"]),
