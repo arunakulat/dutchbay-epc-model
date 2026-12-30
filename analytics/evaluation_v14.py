@@ -18,7 +18,10 @@ from analytics.pipeline_v14_enhanced import (
 from analytics.random_seeds import checked_seed, scenario_seed
 from analytics.scenario_loader import load_scenario_config
 from finance.capex_price_basis import apply_capex_price_basis
-from finance.cashflow_v14_params import with_usd_opex_fx_reference
+from finance.cashflow_v14_params import (
+    with_overridden_names_replaced,
+    with_usd_opex_fx_reference,
+)
 from finance.cashflow_v14_tax import with_tax_pack_override_provenance
 from finance.cashflow_v14_utils import pct_to_decimal
 from finance.self_curtailment_v14 import (
@@ -505,7 +508,9 @@ def merge_evaluation_overrides(
     require_operating_scenario(base_config)
     expanded = expand_dotted_overrides(overrides or {})
     refuse_uncoupled_capacity_factor(base_config, expanded)
-    merged = deep_merge_config(base_config, expanded)
+    merged = with_overridden_names_replaced(
+        deep_merge_config(base_config, expanded), expanded
+    )
     merged = with_usd_opex_fx_reference(base_config, merged, expanded)
     merged = with_native_capex_fx_override_provenance(base_config, merged, expanded)
     merged = with_tax_pack_override_provenance(merged, expanded)

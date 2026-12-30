@@ -15,7 +15,11 @@ from typing import Any
 import pytest
 import yaml
 
-from analytics.evaluation_v14 import evaluate_with_overrides
+from analytics.evaluation_v14 import (
+    deep_merge_config,
+    evaluate_with_overrides,
+    expand_dotted_overrides,
+)
 from analytics.scenario_loader import ScenarioConfigError, load_scenario_config
 from finance.debt_v14 import resolve_dated_schedules, resolve_tranche_currency
 
@@ -109,6 +113,31 @@ def test_the_other_scenario_readers_refuse_it_too(tmp_path: Path) -> None:
         propose_scenario(text, LENDER, {})
 
 
+def test_the_battery_assessment_and_the_example_refuse_it_too(tmp_path: Path) -> None:
+    """The review of this change found these three; the first priced the second block."""
+    import importlib.util
+
+    from analytics.bess_synthetic_assessment import assess_synthetic_bess
+    from solar_resource.pv_bess_sizing_runner import _read
+    from tests.finance.test_bess_synthetic_integration import inputs
+
+    battery = "ceb_bess_10mw_capacity_charge.yaml"
+    path = _write(tmp_path, _text(battery) + "\nopex: {usd_per_year: 1000}\n")
+    _, spec = inputs()
+    spec = spec.model_copy(update={"trials": 1, "base_scenario": path.name})
+    with pytest.raises(ValueError, match="case.yaml: 'opex' is written twice"):
+        assess_synthetic_bess(spec, tmp_path)
+    with pytest.raises(ValueError, match="'opex' is written twice"):
+        _read(str(path))
+    example = ROOT / "examples" / "monte_carlo_lender_pack_example.py"
+    module_spec = importlib.util.spec_from_file_location("lender_pack_example", example)
+    assert module_spec is not None and module_spec.loader is not None
+    module = importlib.util.module_from_spec(module_spec)
+    module_spec.loader.exec_module(module)
+    with pytest.raises(ValueError, match="'opex' is written twice"):
+        module.load_config(path)
+
+
 def test_every_committed_scenario_reads_as_plain_yaml_does() -> None:
     from analytics.loader.unique_keys import load_unique_yaml
 
@@ -167,10 +196,9 @@ loop: &loop {self: *loop}
 def test_a_loan_term_in_two_spellings_is_refused(
     name: str, edit: dict[str, Any], message: str
 ) -> None:
+    config = deep_merge_config(_config(name), {"Financing_Terms": edit})
     with pytest.raises(Exception, match=rf"{message}.*written twice"):
-        evaluate_with_overrides(
-            raw_config=_config(name), overrides={"Financing_Terms": edit}
-        )
+        evaluate_with_overrides(raw_config=config)
 
 
 @pytest.mark.parametrize("name", PROJECTS)
@@ -181,6 +209,74 @@ def test_an_override_in_other_capitals_is_refused(name: str, section: str) -> No
     with pytest.raises(Exception, match="one setting written twice|case-variant"):
         evaluate_with_overrides(raw_config=config, overrides={section: {"x": 1}})
     assert config == before
+
+
+@pytest.mark.parametrize("name", [*PROJECTS, "bangladesh_solar_bess_screening.yaml"])
+@pytest.mark.parametrize(
+    "path",
+    [
+        "finance.capex_usd",
+        "finance.capex_total_usd",
+        "capex.epc_usd",
+        "costs.total_capex",
+        "capex_total_usd",
+    ],
+)
+def test_a_total_cost_under_two_names_is_refused(name: str, path: str) -> None:
+    """Half the cost under a second name lifted the lender case to +6.36% on main."""
+    config = _config(name)
+    second = expand_dotted_overrides({path: config["capex"]["usd_total"] / 2})
+    config = deep_merge_config(config, second)
+    with pytest.raises(Exception, match=r"one setting\s+written twice"):
+        evaluate_with_overrides(raw_config=config)
+
+
+@pytest.mark.parametrize("name", PROJECTS)
+@pytest.mark.parametrize(
+    ("path", "value"),
+    [
+        ("project.capacity_factor_pct", 47.5),
+        ("production.capacity_factor", 0.475),
+        ("project.capacity", 20),
+        ("opex.annual_opex_usd", 1000),
+        ("costs.opex_usd_per_year", 1000),
+    ],
+)
+def test_a_plant_figure_under_two_names_is_refused(
+    name: str, path: str, value: float
+) -> None:
+    config = _config(name)
+    project = config["project"]
+    project.setdefault("capacity_factor", project.pop("capacity_factor_pct", None))
+    section, key = path.split(".")
+    config.setdefault(section, {})[key] = value
+    with pytest.raises(Exception, match=r"one setting\s+written twice"):
+        evaluate_with_overrides(raw_config=config)
+
+
+@pytest.mark.parametrize("name", PROJECTS)
+def test_a_percentage_and_the_same_fraction_are_one_value(name: str) -> None:
+    config = _config(name)
+    base = evaluate_with_overrides(raw_config=config)
+    fraction = config["project"]["capacity_factor"]
+    config["project"]["capacity_factor_pct"] = 100.0 * fraction
+    both = evaluate_with_overrides(raw_config=config)
+    assert both["project_irr"] == pytest.approx(base["project_irr"], rel=1e-9)
+    config["project"]["capacity_factor_pct"] = 100.0 * fraction + 0.01
+    with pytest.raises(Exception, match=r"one setting\s+written twice"):
+        evaluate_with_overrides(raw_config=config)
+
+
+def test_two_names_that_state_the_same_amount_change_nothing() -> None:
+    config = _config(LENDER)
+    base = evaluate_with_overrides(raw_config=config)
+    config["finance"] = {
+        **(config.get("finance") or {}),
+        "capex_usd": config["capex"]["usd_total"],
+    }
+    assert evaluate_with_overrides(raw_config=config) == base
+    with pytest.raises(Exception, match="finance.capex_usd .* and capex.usd_total"):
+        evaluate_with_overrides(raw_config=config, overrides={"capex.usd_total": 1e8})
 
 
 def test_the_compact_debt_section_states_one_rate() -> None:

@@ -192,6 +192,7 @@ from finance.debt.terms import (  # noqa: F401
     _resolve_construction_periods,
     _resolve_first_operating_period,
     _warn_if_decorative_tranches,
+    debt_term_names,
     placeholder_construction_schedule,
     placeholder_debt_drawdown_pct,
     resolve_bridge_period_treatment,

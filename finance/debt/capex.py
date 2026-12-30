@@ -6,6 +6,7 @@ import logging
 import math
 from typing import Any, Dict, Mapping
 
+from finance.cashflow_v14_utils import CAPEX_TOTAL_PATHS, resolve_first
 from finance.cost_input_currency import validate_cost_input_currencies
 from finance.debt.helpers import (
     _derives_capex_from_breakdown,
@@ -56,6 +57,9 @@ def _extract_capex_base_usd(params: Dict[str, Any]) -> float:
     params = normalize_native_capex(params)
     validate_cost_input_currencies(params)
     refuse_unapplied_price_basis(params, "the debt capex resolver")
+    # The readers of the total take these names in different orders, so two different
+    # amounts could size the debt on one and the returns on the other.
+    resolve_first(params, *CAPEX_TOTAL_PATHS)
     capex_section = _section_case_insensitive(params, "capex")
     if capex_section and _derives_capex_from_breakdown(capex_section):
         breakdown = _lookup_case_insensitive(capex_section, "breakdown")

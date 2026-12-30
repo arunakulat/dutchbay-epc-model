@@ -2,8 +2,10 @@
 
 ``yaml.safe_load`` and ``json.loads`` keep the last of two equal keys and drop the first
 without a message, so a second, empty ``risk_adjustment:`` block removes the first one and
-changes the result. Every reader of a scenario file goes through this module instead. It
-imports nothing from the engine, so any layer can use it.
+changes the result. Every command that calculates a result from a scenario file reads it
+through this module instead, except the PySAM cross-check, whose record is tied to its exact
+code. Readers that only list, describe or label scenarios may still read plain YAML. The
+module imports nothing from the engine, so any layer can use it.
 
 Two keys of one mapping that differ only in capitals (``Tariff`` beside ``tariff``) are
 refused as well: the engine finds its sections without regard to capitals, so only one of

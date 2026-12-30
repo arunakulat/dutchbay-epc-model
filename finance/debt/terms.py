@@ -89,6 +89,19 @@ def _refuse_repeated_debt_terms(params: Mapping[str, Any]) -> None:
             _refuse_two_spellings(rates, (key, f"{key}_pct"), f"{prefix}rates.")
 
 
+def debt_term_names() -> List[Tuple[Tuple[str, ...], ...]]:
+    """The accepted names of each financing term, the one the engine reads first ahead."""
+    groups: List[Tuple[Tuple[str, ...], ...]] = []
+    for section in ("Financing_Terms", "financing", "debt"):
+        groups += [tuple((section, key) for key in names) for names in _ONE_DEBT_TERM]
+        groups += [
+            ((section, "rates", f"{key}_pct"), (section, "rates", key))
+            for key in _TRANCHE_RATE_KEYS
+        ]
+    groups.append(tuple(("debt", key) for key in _DEBT_SECTION_SCALAR_RATE_KEYS))
+    return groups
+
+
 def _is_boolean_scalar(value: Any) -> bool:
     """Return True for Python ``bool`` and NumPy ``bool`` / ``bool_`` scalars."""
     return isinstance(value, bool) or (

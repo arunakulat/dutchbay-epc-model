@@ -1129,6 +1129,7 @@ class MonteCarloEngine:
         from analytics.evaluation_v14 import deep_merge_config
         from analytics.schema_guard import validate_config_for_v14
         from finance.capex_price_basis import apply_capex_price_basis
+        from finance.cashflow_v14_params import with_overridden_names_replaced
         from finance.debt_v14 import _extract_capex_usd
         from finance.native_cost_inputs import (
             normalize_native_capex,
@@ -1160,7 +1161,9 @@ class MonteCarloEngine:
             else:
                 projected = with_native_capex_fx_override_provenance(
                     self._base_config,
-                    deep_merge_config(self._base_config, overrides),
+                    with_overridden_names_replaced(
+                        deep_merge_config(self._base_config, overrides), overrides
+                    ),
                     overrides,
                 )
             cfg = apply_capex_price_basis(normalize_native_capex(projected))

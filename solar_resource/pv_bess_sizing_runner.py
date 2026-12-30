@@ -24,6 +24,7 @@ from typing import Any, Dict, Iterable, Mapping, Optional, Sequence
 
 import yaml
 
+from analytics.loader.unique_keys import load_unique_json, load_unique_yaml
 from solar_resource.pv_bess_sizing import (
     PROJECT_SIZING_SCHEMA,
     run_project_sizing,
@@ -53,11 +54,8 @@ def _repo_path(rel: str) -> Path:
 def _read(rel: str) -> Any:
     """Read a repository JSON or YAML file."""
     text = _repo_path(rel).read_text()
-    return (
-        json.loads(text)
-        if rel.endswith((".json", ".geojson"))
-        else yaml.safe_load(text)
-    )
+    is_json = rel.endswith((".json", ".geojson"))
+    return load_unique_json(text, rel) if is_json else load_unique_yaml(text, rel)
 
 
 def _sha256(rel: str) -> str:

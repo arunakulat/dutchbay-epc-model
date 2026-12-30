@@ -11,7 +11,7 @@ from analytics.loader.unique_keys import key_case_insensitive, lookup_case_insen
 from finance.utils import as_float, get_nested
 
 #: The names of the gearing. A scenario states one of them.
-GEARING_KEYS = ("debt_ratio", "debt_ratio_pct", "debt_pct", "leverage_pct")
+GEARING_KEYS = ("debt_ratio", "debt_ratio_pct", "debt_pct", "leverage_pct", "gearing")
 
 
 def _lookup_case_insensitive(mapping: Mapping[str, Any], key: str) -> Any:

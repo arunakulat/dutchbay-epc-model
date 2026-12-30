@@ -9,16 +9,30 @@ from collections.abc import Sequence as Seq
 from dataclasses import asdict, dataclass
 from typing import Any, Dict, List, Optional, Tuple
 
+from analytics.loader.unique_keys import key_case_insensitive
+
 from .cashflow_v14_contracts import CashflowParams
 from .cashflow_v14_fx import _financial_close_spot
 from .cashflow_v14_utils import (
     CAPACITY_FACTOR_PATHS,
     CAPACITY_MW_PATHS,
+    CAPEX_TOTAL_PATHS,
+    CURTAILMENT_PATHS,
+    DEGRADATION_PATHS,
+    ENV_SURCHARGE_PATHS,
+    FX_START_PATHS,
+    GRID_LOSS_PATHS,
+    GRID_OUTAGE_PATHS,
+    OPEX_ESCALATION_PATHS,
+    RISK_HAIRCUT_PATHS,
+    SOCIAL_LEVY_PATHS,
+    SUCCESS_FEE_PATHS,
     _as_float_or_none,
     _pct_to_decimal,
     _resolve_first,
     as_int,
     as_int_or_none,
+    as_path_tuples,
     get_nested,
 )
 from .cost_input_currency import validate_cost_input_currencies
@@ -86,16 +100,7 @@ def _resolve_fx_start(raw: Dict[str, Any]) -> float:
     """
     from analytics.fx.fx_fetch import default_fx_lkr_per_usd
 
-    fx_start = _as_float_or_none(
-        _resolve_first(
-            raw,
-            ("fx", "start_lkr_per_usd"),
-            ("fx", "start"),
-            ("fx", "base"),
-            ("fx", "base_rate"),
-            "start_lkr_per_usd",
-        )
-    )
+    fx_start = _as_float_or_none(_resolve_first(raw, *FX_START_PATHS))
     if fx_start is not None and fx_start > 0:
         return fx_start
     return default_fx_lkr_per_usd()
@@ -179,17 +184,25 @@ def _resolve_tariff_lkr_per_kwh(raw: Dict[str, Any]) -> float | None:
     FX block exists.
     """
     tariff_lkr = _resolve_scalar_tariff_candidate(raw, TARIFF_LKR_PER_KWH_PATHS)
+    tariff_usd_mwh = _resolve_scalar_tariff_candidate(raw, TARIFF_USD_PER_MWH_PATHS)
+    tariff_usd_kwh = _resolve_scalar_tariff_candidate(raw, TARIFF_USD_PER_KWH_PATHS)
+    stated = {
+        "LKR per kWh": tariff_lkr,
+        "USD per MWh": tariff_usd_mwh,
+        "USD per kWh": tariff_usd_kwh,
+    }
+    units = [unit for unit, value in stated.items() if value is not None]
+    if len(units) > 1:
+        raise ValueError(
+            f"the tariff is stated in {' and in '.join(units)}: one setting written "
+            "twice; keep one."
+        )
     if tariff_lkr is not None:
         return tariff_lkr
-
-    tariff_usd_mwh = _resolve_scalar_tariff_candidate(raw, TARIFF_USD_PER_MWH_PATHS)
     if tariff_usd_mwh is not None:
         return tariff_usd_mwh * _resolve_fx_start(raw) / 1000.0
-
-    tariff_usd_kwh = _resolve_scalar_tariff_candidate(raw, TARIFF_USD_PER_KWH_PATHS)
     if tariff_usd_kwh is not None:
         return tariff_usd_kwh * _resolve_fx_start(raw)
-
     return None
 
 
@@ -583,15 +596,7 @@ def _resolve_opex_currency_split(raw: Mapping[str, Any]) -> OpexCurrencySplit | 
     # Every spelling the single-rate reader in _build_cashflow_params accepts, read
     # under that reader's own convention (pct_to_decimal), so the two cannot disagree
     # unseen.
-    legacy = _as_float_or_none(
-        _resolve_first(
-            dict(raw),
-            ("opex", "escalation_pct"),
-            ("opex", "annual_escalation_pct"),
-            ("opex", "inflation_pct"),
-            "opex_escalation_pct",
-        )
-    )
+    legacy = _as_float_or_none(_resolve_first(dict(raw), *OPEX_ESCALATION_PATHS))
     if legacy is not None:
         legacy_dec = _pct_to_decimal(legacy) or 0.0
         if not math.isclose(legacy_dec, lkr_escalation, rel_tol=0.0, abs_tol=1e-12):
@@ -756,6 +761,94 @@ def refuse_authored_usd_fx_reference(cfg: Mapping[str, Any], where: str) -> None
         )
 
 
+def _names_of_one_setting() -> list[tuple[tuple[str, ...], ...]]:
+    """The accepted names of each setting; the engine reads the first one that is stated."""
+    from finance.debt_v14 import debt_term_names
+
+    tariff = (
+        *TARIFF_LKR_PER_KWH_PATHS,
+        *TARIFF_USD_PER_MWH_PATHS,
+        *TARIFF_USD_PER_KWH_PATHS,
+    )
+    plant = (
+        CAPEX_TOTAL_PATHS,
+        CAPACITY_FACTOR_PATHS,
+        CAPACITY_MW_PATHS,
+        OPEX_USD_PER_YEAR_PATHS,
+        tariff,
+        FX_START_PATHS,
+        DEGRADATION_PATHS,
+        GRID_LOSS_PATHS,
+        CURTAILMENT_PATHS,
+        GRID_OUTAGE_PATHS,
+        OPEX_ESCALATION_PATHS,
+        SUCCESS_FEE_PATHS,
+        ENV_SURCHARGE_PATHS,
+        SOCIAL_LEVY_PATHS,
+        RISK_HAIRCUT_PATHS,
+    )
+    return [as_path_tuples(paths) for paths in plant] + debt_term_names()
+
+
+def _with_value(config: Dict[str, Any], path: tuple[str, ...], value: Any) -> Any:
+    """A copy of ``config`` with ``value`` at an existing ``path``; ``None`` removes it."""
+    key = key_case_insensitive(config, path[0])
+    copied = dict(config)
+    if len(path) > 1:
+        copied[key] = _with_value(config[key], path[1:], value)
+    elif value is None:
+        del copied[key]
+    else:
+        copied[key] = value
+    return copied
+
+
+def with_overridden_names_replaced(
+    merged: Dict[str, Any], overrides: Mapping[str, Any]
+) -> Dict[str, Any]:
+    """Let an override that names a setting differently replace the scenario's own figure.
+
+    ``finance.capex_usd`` over a scenario that states ``capex.usd_total`` worked, because
+    the engine reads the first name first. Both would now stand in the merged scenario and
+    be refused as one setting written twice (#3061), so the scenario's is replaced here. An
+    override under a name that the engine reads *after* the scenario's never took effect;
+    it stays in place and is refused.
+
+    The total cost and the capacity factor go under the name the scenario uses, because
+    other readers look for them there.
+    """
+    canonical = (
+        as_path_tuples(CAPEX_TOTAL_PATHS),
+        as_path_tuples(CAPACITY_FACTOR_PATHS),
+    )
+
+    def stated(config: Mapping[str, Any], path: tuple[str, ...]) -> Any:
+        value = get_nested(dict(config), path, None)
+        return None if isinstance(value, Mapping) else value
+
+    for paths in _names_of_one_setting():
+        named = [path for path in paths if stated(overrides, path) is not None]
+        if not named:
+            continue
+        others = [
+            path
+            for path in paths[paths.index(named[0]) + 1 :]
+            if path not in named and stated(merged, path) is not None
+        ]
+        if not others:
+            continue
+        if paths in canonical and len(named) == 1:
+            value = stated(overrides, named[0])
+            if paths == canonical[1]:
+                fraction = _as_float_or_none(value)
+                value = value if fraction is None else _pct_to_decimal(fraction)
+            merged = _with_value(merged, others[0], value)
+            others = [named[0], *others[1:]]
+        for path in others:
+            merged = _with_value(merged, path, None)
+    return merged
+
+
 def with_usd_opex_fx_reference(
     base: Mapping[str, Any],
     merged: Dict[str, Any],
@@ -889,17 +982,7 @@ def _build_cashflow_params(raw: Dict[str, Any]) -> CashflowParams:
     capacity_factor_raw = _as_float_or_none(_resolve_first(raw, *CAPACITY_FACTOR_PATHS))
     capacity_factor = _pct_to_decimal(capacity_factor_raw)
 
-    degradation_pct_raw = _as_float_or_none(
-        _resolve_first(
-            raw,
-            ("project", "degradation_pct"),
-            ("project", "degradation"),
-            ("parameters", "degradation_pct"),
-            ("parameters", "degradation"),
-            "degradation_pct",
-            "degradation",
-        )
-    )
+    degradation_pct_raw = _as_float_or_none(_resolve_first(raw, *DEGRADATION_PATHS))
     if degradation_pct_raw is None:
         # A1/#92/#109: a missing degradation input means NO turbine aging — the most
         # optimistic possible assumption. Keep the 0.0 default (byte-identical; every banked
@@ -925,27 +1008,13 @@ def _build_cashflow_params(raw: Dict[str, Any]) -> CashflowParams:
                 degradation,
             )
 
-    grid_loss_raw = _as_float_or_none(
-        _resolve_first(
-            raw,
-            ("project", "grid_loss_pct"),
-            ("parameters", "grid_loss_pct"),
-            "grid_loss_pct",
-        )
-    )
+    grid_loss_raw = _as_float_or_none(_resolve_first(raw, *GRID_LOSS_PATHS))
     grid_loss_pct = _pct_to_decimal(grid_loss_raw) or 0.0
 
     # Incremental financed grid-curtailment haircut (default 0.0 → byte-identical; the
     # physical/embedded curtailment is already in the bankable net AEP / capacity_factor).
     # First-class risk lever: stressed by the tornado + Monte-Carlo (see sensitivity_runner).
-    curtailment_raw = _as_float_or_none(
-        _resolve_first(
-            raw,
-            ("project", "curtailment_pct"),
-            ("parameters", "curtailment_pct"),
-            "curtailment_pct",
-        )
-    )
+    curtailment_raw = _as_float_or_none(_resolve_first(raw, *CURTAILMENT_PATHS))
     curtailment_pct = _pct_to_decimal(curtailment_raw) or 0.0
 
     # D6b (#885) — the SOLE KPI-mover of grid-epic #870, DEFAULT-OFF. ONLY when the explicit
@@ -963,14 +1032,7 @@ def _build_cashflow_params(raw: Dict[str, Any]) -> CashflowParams:
     # downtime, applied after curtailment. Distinct from curtailment_pct (economic dispatch
     # curtailment). Do not also declare resource.losses.grid_availability_pct for the same
     # downtime (that reduces the AEP summary) or the haircut double-counts.
-    grid_outage_raw = _as_float_or_none(
-        _resolve_first(
-            raw,
-            ("project", "grid_outage_pct"),
-            ("parameters", "grid_outage_pct"),
-            "grid_outage_pct",
-        )
-    )
+    grid_outage_raw = _as_float_or_none(_resolve_first(raw, *GRID_OUTAGE_PATHS))
     grid_outage_pct = _pct_to_decimal(grid_outage_raw) or 0.0
 
     # #1403: months of operating year 1 with no grid export (a sub-year grid-connection
@@ -989,54 +1051,17 @@ def _build_cashflow_params(raw: Dict[str, Any]) -> CashflowParams:
     # Optional; defaults to 0.0 (flat USD) so existing scenarios are unchanged. The LKR
     # opex then escalates further via the per-year FX curve (inflation AND FX effects).
     opex_escalation_pct = (
-        _pct_to_decimal(
-            _as_float_or_none(
-                _resolve_first(
-                    raw,
-                    ("opex", "escalation_pct"),
-                    ("opex", "annual_escalation_pct"),
-                    ("opex", "inflation_pct"),
-                    "opex_escalation_pct",
-                )
-            )
-        )
+        _pct_to_decimal(_as_float_or_none(_resolve_first(raw, *OPEX_ESCALATION_PATHS)))
         or 0.0
     )
 
-    success_fee_raw = _as_float_or_none(
-        _resolve_first(
-            raw,
-            ("statutory", "success_fee_pct"),
-            ("statutory", "success_fee"),
-            ("parameters", "success_fee_pct"),
-            "success_fee_pct",
-            "success_fee",
-        )
-    )
+    success_fee_raw = _as_float_or_none(_resolve_first(raw, *SUCCESS_FEE_PATHS))
     success_fee_pct = _pct_to_decimal(success_fee_raw) or 0.0
 
-    env_surcharge_raw = _as_float_or_none(
-        _resolve_first(
-            raw,
-            ("statutory", "env_surcharge_pct"),
-            ("statutory", "environmental_surcharge_pct"),
-            ("parameters", "env_surcharge_pct"),
-            "env_surcharge_pct",
-            "environmental_surcharge_pct",
-        )
-    )
+    env_surcharge_raw = _as_float_or_none(_resolve_first(raw, *ENV_SURCHARGE_PATHS))
     env_surcharge_pct = _pct_to_decimal(env_surcharge_raw) or 0.0
 
-    social_levy_raw = _as_float_or_none(
-        _resolve_first(
-            raw,
-            ("statutory", "social_levy_pct"),
-            ("statutory", "social_services_levy_pct"),
-            ("parameters", "social_levy_pct"),
-            "social_levy_pct",
-            "social_services_levy_pct",
-        )
-    )
+    social_levy_raw = _as_float_or_none(_resolve_first(raw, *SOCIAL_LEVY_PATHS))
     social_levy_pct = _pct_to_decimal(social_levy_raw) or 0.0
 
     # NOTE: the corporate tax RATE and the tax-detail inputs (enhanced_capital_allowance_multiple,
@@ -1048,17 +1073,7 @@ def _build_cashflow_params(raw: Dict[str, Any]) -> CashflowParams:
     # live TaxConfig — so they were removed (CCCDIR). The config KEY is still required + range-
     # validated for the whole config in validate_parameters() below.
 
-    risk_haircut_raw = _as_float_or_none(
-        _resolve_first(
-            raw,
-            ("risk_adjustment", "cfads_haircut_pct"),
-            ("risk_adjustment", "risk_haircut_pct"),
-            ("risk", "haircut_pct"),
-            ("parameters", "risk_haircut_pct"),
-            "risk_haircut_pct",
-            "risk_haircut",
-        )
-    )
+    risk_haircut_raw = _as_float_or_none(_resolve_first(raw, *RISK_HAIRCUT_PATHS))
     risk_haircut_pct = _pct_to_decimal(risk_haircut_raw) or 0.0
 
     # #738: unrecoverable input VAT on O&M — resolved via the single indirect-tax
@@ -1392,6 +1407,7 @@ __all__ = [
     "_extract_parameters",
     "validate_parameters",
     "refuse_authored_usd_fx_reference",
+    "with_overridden_names_replaced",
     "with_usd_opex_fx_reference",
     "FX_DRIFT_KEYS",
 ]
