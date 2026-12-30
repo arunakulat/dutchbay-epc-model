@@ -7,7 +7,7 @@ release, lender, Board, publication or HOLD authority.
 
 ## Canonical content
 
-The eight capability skills live in `.agents/skills/`. Claude's `.claude/skills/` aliases resolve to
+The nine capability skills live in `.agents/skills/`. Claude's `.claude/skills/` aliases resolve to
 the canonical files; they contain no forked text. File aliases preserve normal directory
 traversal for repository checks. Codex and compatible Gemini hosts
 can use project skill discovery. If a host does not support these paths or symlinks,
@@ -18,6 +18,7 @@ untracked copy or modify global host settings as part of login.
 |---|---|
 | [DOG issue-to-PR delivery](../../.agents/skills/dutchbay-dog/SKILL.md) | Mandatory seven-stage method and evidence index for all issue-to-PR work |
 | [Skill evaluation](../../.agents/skills/dutchbay-skill-evaluation/SKILL.md) | Baseline/candidate comparisons, held-out evaluation and source review |
+| [Python code review](../../.agents/skills/dutchbay-python-code-review/SKILL.md) | Read-only six-pass Python 3.12 review across architecture, types, numerics, security and oracles |
 | [Python verification and performance](../../.agents/skills/dutchbay-python-verification-performance/SKILL.md) | Property/stateful tests, mutation pilots and measured profiling |
 | [Finance reconciliation](../../.agents/skills/dutchbay-finance-reconciliation/SKILL.md) | Independent cash flow, debt and financial-output checks |
 | [Report parity](../../.agents/skills/dutchbay-report-parity/SKILL.md) | Run identity, units, provenance and reliance across outputs |
@@ -26,7 +27,10 @@ untracked copy or modify global host settings as part of login.
 | [Delivery and recovery](../../.agents/skills/dutchbay-delivery-recovery/SKILL.md) | Exact objects, interrupted work and truthful delivery evidence |
 
 The [source register](../../.agents/skills/dutchbay-skill-evaluation/references/sources.md)
-records the November 22 research, including vendor catalogs and scientific tools. It is a
+records the November 22 research, including vendor catalogs and scientific tools, and the
+[Python code-review source register](../../.agents/skills/dutchbay-python-code-review/references/sources.md)
+and [Python 3.12 code review playbook](python_code_review_playbook.md) record the December 30
+systems-provider and Python-craft synthesis. Each register is a
 dated research inventory, not a current-version certification or executable dependency lock.
 Recheck upstream revision, license and compatibility before acquiring code. No external
 skill body or installer is vendored; these procedures are original synthesis.
@@ -36,7 +40,7 @@ skill body or installer is vendored; these procedures are original synthesis.
 1. Complete the active checkout's normal startup, environment and ownership checks.
    Confirm the commit containing the skill pack. A draft checkout is a candidate; do not
    represent it as accepted on main or automatically deploy it to other hosts.
-2. Discover the eight names or explicitly read the canonical files. Confirm each Claude
+2. Discover the nine names or explicitly read the canonical files. Confirm each Claude
    alias resolves inside this same checkout. Report unsupported discovery honestly.
 3. Read skill evaluation and the skill relevant to the current task. Keep other reference
    material unloaded until needed. The same text and acceptance standard apply to all hosts;
