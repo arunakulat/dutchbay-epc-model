@@ -60,15 +60,25 @@ from analytics.run_manifest import build_run_manifest, engine_version
 from analytics.scenario_loader import load_scenario_config
 from analytics.schema_guard import validate_config_for_v14
 from finance.debt_v14 import (
+    _BALLOON_TOL,
+    _FORBID_TOY_FALLBACK_KEY,
+    _as_float,
+    _balloon_resolution_path,
     _build_dscr_periods,
     _clean_public_dscr_series,
+    _config_at_debt_ratio,
     _extract_capex_usd,
     _finite_dscr,
     _ft_tenor,
     _required_number,
     _revenue_guarantee_enabled,
     _section_case_insensitive,
+    apply_debt_layer,
+    load_post_fee_sizing_defaults,
     plan_debt,
+    resolve_balloon_treatment,
+    resolve_refinance_terms,
+    resolve_size_on_post_fee_cfads,
 )
 from finance.utils import get_nested
 from finance.wacc_v14 import compute_build_up_wacc, compute_wacc_from_config
@@ -573,6 +583,252 @@ def _record_covenant_sizing_interest(
 _CFADS_FIXED_POINT_MAX_ITERATIONS = 200
 
 
+def _size_debt_on_post_fee_levered_cfads(
+    cfg: dict[str, Any],
+    *,
+    build_annual_rows: Any,
+    forbid_toy_fallback: bool,
+    sweep_cash_usd: list[float | None] | None = None,
+) -> tuple[dict[str, Any], list[dict[str, Any]], int]:
+    """Converged post-fee levered-CFADS debt sizing when ``debt.size_on_post_fee_cfads`` is true.
+
+    Eliminates the ``RS-A8`` discrete ``0.0025`` 2-cycle oscillation by converging the
+    senior credit-support fee inside each trial gearing evaluation ``g`` and solving gearing
+    via continuous monotone bisection before iterating the outer levered-interest tax loop.
+    """
+    tax_block = cfg.get("tax", {}) or {}
+    if not isinstance(tax_block, Mapping):
+        raise PipelineValidationError("tax block must be a mapping")
+    raw_int_ded = tax_block.get("interest_deductibility", True)
+    if type(raw_int_ded) is not bool:
+        raise PipelineValidationError(
+            f"tax.interest_deductibility must be a boolean, got {raw_int_ded!r}"
+        )
+    interest_deductible = raw_int_ded
+    balloon_basis = _balloon_interest_tax_basis(cfg)
+    fixed_point_tol = _cfads_fixed_point_tolerance(cfg)
+    pf_defaults = load_post_fee_sizing_defaults()
+    treatment = resolve_balloon_treatment(cfg)
+    try:
+        refi_terms = resolve_refinance_terms(cfg)
+    except ValueError as exc:
+        raise PipelineValidationError(str(exc)) from exc
+    refi_tenor, refi_premium = refi_terms if refi_terms is not None else (0, 0.0)
+    trial_base_cfg: dict[str, Any] = (
+        {**cfg, _FORBID_TOY_FALLBACK_KEY: True} if forbid_toy_fallback else dict(cfg)
+    )
+
+    interest_lkr: list[float] | None = None
+    interest_paid_lkr: list[float] | None = None
+    previous_cfads: list[float] | None = None
+    gearing_hints: dict[str, tuple[float, float, float]] = {}
+
+    for iteration in range(1, _CFADS_FIXED_POINT_MAX_ITERATIONS + 1):
+        pre_fee_rows = _validate_annual_rows_structure(
+            build_annual_rows(
+                cfg,
+                interest_expense_series=interest_lkr,
+                interest_paid_series=interest_paid_lkr,
+            )
+        )
+        trial_cache: dict[float, list[dict[str, Any]]] = {}
+
+        def _trial_rows_for_gearing(
+            trial_ratio: float,
+            *,
+            _pre_rows: list[dict[str, Any]] = pre_fee_rows,
+            _int_lkr: list[float] | None = interest_lkr,
+            _int_paid_lkr: list[float] | None = interest_paid_lkr,
+            _cache: dict[float, list[dict[str, Any]]] = trial_cache,
+        ) -> list[dict[str, Any]]:
+            cache_key = round(float(trial_ratio), 12)
+            cached = _cache.get(cache_key)
+            if cached is not None:
+                return cached
+            if cache_key <= 0.0:
+                _cache[cache_key] = _pre_rows
+                return _pre_rows
+
+            cfg_at_ratio = _config_at_debt_ratio(trial_base_cfg, float(trial_ratio))
+            rows_curr = _pre_rows
+            prev_fee_lkr = [0.0] * len(_pre_rows)
+
+            for _inner in range(1, pf_defaults.post_fee_inner_max_passes + 1):
+                core = apply_debt_layer(params=cfg_at_ratio, annual_rows=rows_curr)
+                fee_usd = [float(v or 0.0) for v in (core.get("senior_fee_usd") or [])]
+                if not any(f > 0.0 for f in fee_usd):
+                    _cache[cache_key] = _pre_rows
+                    return _pre_rows
+
+                structural_balloon = _as_float(core.get("balloon_remaining"), 0.0)
+                if structural_balloon > _BALLOON_TOL and treatment != "amortize":
+                    core_cfads_ext = list(core.get("cfads_extended", []) or [])
+                    period_map = core.get("annual_row_debt_period_map", []) or []
+                    embedded_usd = [0.0] * max(len(core_cfads_ext), len(fee_usd))
+                    for mapping in period_map:
+                        if not isinstance(mapping, Mapping):
+                            continue
+                        r_idx = mapping.get("annual_row_index")
+                        p_idx = mapping.get("debt_period")
+                        if (
+                            type(r_idx) is int
+                            and type(p_idx) is int
+                            and 0 <= r_idx < len(_pre_rows)
+                            and 0 <= p_idx < len(embedded_usd)
+                        ):
+                            fx_v = float(_pre_rows[r_idx].get("fx_rate") or 0.0)
+                            if fx_v > 0.0:
+                                embedded_usd[p_idx] = prev_fee_lkr[r_idx] / fx_v
+                    balloon_cfads_ext = (
+                        [
+                            _as_float(cf_v, 0.0)
+                            + (embedded_usd[idx] if idx < len(embedded_usd) else 0.0)
+                            for idx, cf_v in enumerate(core_cfads_ext)
+                        ]
+                        if sweep_cash_usd is None
+                        else core_cfads_ext
+                    )
+                    b_path = _balloon_resolution_path(
+                        treatment=treatment,
+                        balloon=structural_balloon,
+                        senior_fee_rate=_as_float(core.get("senior_fee_rate"), 0.0),
+                        cfads_ext=balloon_cfads_ext,
+                        debt_service_total=core.get("debt_service_total", []) or [],
+                        construction_periods=int(
+                            core.get("construction_periods", 0) or 0
+                        ),
+                        timeline_periods=int(core.get("timeline_periods", 0) or 0),
+                        avg_rate=_as_float(core.get("avg_debt_rate"), 0.0),
+                        refi_tenor_years=refi_tenor,
+                        refi_rate_premium=refi_premium,
+                        sweep_cash=sweep_cash_usd,
+                    )
+                    for p_idx, opening in enumerate(b_path["outstanding"]):
+                        if opening is None:
+                            continue
+                        b_fee = b_path["senior_fee"][p_idx]
+                        if b_fee is not None and p_idx < len(fee_usd):
+                            fee_usd[p_idx] = float(b_fee)
+
+                next_fee_lkr = _senior_fee_lkr_series(
+                    {
+                        "senior_fee_usd": fee_usd,
+                        "annual_row_debt_period_map": core.get(
+                            "annual_row_debt_period_map"
+                        ),
+                    },
+                    _pre_rows,
+                )
+                if next_fee_lkr is None:
+                    _cache[cache_key] = _pre_rows
+                    return _pre_rows
+
+                max_fee_delta_usd = 0.0
+                for now_lkr, prev_lkr, row in zip(
+                    next_fee_lkr, prev_fee_lkr, _pre_rows, strict=True
+                ):
+                    row_fx = float(row["fx_rate"])
+                    if row_fx <= 0.0:
+                        raise PipelineValidationError(
+                            f"Operating row fx_rate must be positive, got {row_fx!r}"
+                        )
+                    delta_usd = abs(now_lkr - prev_lkr) / row_fx
+                    if delta_usd > max_fee_delta_usd:
+                        max_fee_delta_usd = delta_usd
+                rows_next = _validate_annual_rows_structure(
+                    build_annual_rows(
+                        cfg,
+                        interest_expense_series=_int_lkr,
+                        interest_paid_series=_int_paid_lkr,
+                        senior_fee_lkr_series=next_fee_lkr,
+                    )
+                )
+                if max_fee_delta_usd <= pf_defaults.post_fee_inner_fee_tol_usd:
+                    _cache[cache_key] = rows_next
+                    return rows_next
+                prev_fee_lkr = next_fee_lkr
+                rows_curr = rows_next
+
+            raise PipelineValidationError(
+                "Post-fee trial CFADS inner senior-fee loop did not converge within "
+                f"{pf_defaults.post_fee_inner_max_passes} passes at trial gearing "
+                f"{trial_ratio:.8f} (tolerance USD {pf_defaults.post_fee_inner_fee_tol_usd})."
+            )
+
+        debt_result = _validate_debt_result_structure(
+            plan_debt(
+                annual_rows=pre_fee_rows,
+                config=cfg,
+                forbid_toy_fallback=forbid_toy_fallback,
+                gearing_hints=gearing_hints,
+                sweep_cash_usd=sweep_cash_usd,
+                trial_rows_builder=_trial_rows_for_gearing,
+            )
+        )
+        settled_fee_lkr = _senior_fee_lkr_series(debt_result, pre_fee_rows)
+        final_sizing_rows = (
+            pre_fee_rows
+            if settled_fee_lkr is None
+            else _validate_annual_rows_structure(
+                build_annual_rows(
+                    cfg,
+                    interest_expense_series=interest_lkr,
+                    interest_paid_series=interest_paid_lkr,
+                    senior_fee_lkr_series=settled_fee_lkr,
+                )
+            )
+        )
+        enriched = _enrich_annual_rows_with_debt(
+            final_sizing_rows, debt_result, config=cfg
+        )
+        cfads = [float(row.get("cfads_usd") or 0.0) for row in enriched]
+
+        if (
+            previous_cfads is not None
+            and len(previous_cfads) == len(cfads)
+            and max(
+                (
+                    abs(now - before)
+                    for now, before in zip(cfads, previous_cfads, strict=True)
+                ),
+                default=0.0,
+            )
+            <= fixed_point_tol
+        ):
+            logger.debug(
+                "Debt sized on post-fee levered CFADS: converged in %d iteration(s)",
+                iteration,
+            )
+            _record_covenant_sizing_interest(
+                cfg,
+                debt_result,
+                enriched,
+                interest_paid_lkr,
+                iteration,
+                fixed_point_tol,
+            )
+            debt_result["post_fee_cfads_sizing"] = {
+                "schema": "dutchbay.post_fee_cfads_sizing.v1",
+                "size_on_post_fee_cfads": True,
+                "fixed_point_iterations": iteration,
+                "convergence_tolerance_usd": fixed_point_tol,
+            }
+            return debt_result, enriched, iteration
+
+        previous_cfads = cfads
+        if interest_deductible:
+            interest_lkr = _operating_interest_lkr_series(
+                enriched, balloon_basis=balloon_basis
+            )
+            interest_paid_lkr = _interest_paid_lkr_series(enriched, balloon_basis)
+
+    raise PipelineValidationError(
+        "Debt sizing did not converge on a post-fee levered-tax CFADS basis within "
+        f"{_CFADS_FIXED_POINT_MAX_ITERATIONS} iterations: the largest per-row CFADS "
+        f"movement in the last pass stayed above USD {fixed_point_tol}."
+    )
+
+
 def _size_debt_on_levered_cfads(
     cfg: dict[str, Any],
     *,
@@ -614,6 +870,18 @@ def _size_debt_on_levered_cfads(
         PipelineValidationError: If the schedule has not converged within
             ``_CFADS_FIXED_POINT_MAX_ITERATIONS``.
     """
+    try:
+        post_fee_mode = resolve_size_on_post_fee_cfads(cfg)
+    except ValueError as exc:
+        raise PipelineValidationError(str(exc)) from exc
+    if post_fee_mode:
+        return _size_debt_on_post_fee_levered_cfads(
+            cfg,
+            build_annual_rows=build_annual_rows,
+            forbid_toy_fallback=forbid_toy_fallback,
+            sweep_cash_usd=sweep_cash_usd,
+        )
+
     tax_block = cfg.get("tax", {}) or {}
     if not isinstance(tax_block, Mapping):
         raise PipelineValidationError("tax block must be a mapping")

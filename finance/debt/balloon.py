@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import copy
 import logging
-from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from finance.debt.constants import (
     _BALLOON_DEFAULT_TREATMENT,
@@ -505,3 +505,46 @@ def _resize_for_amortization(
             lo = mid
     resized_cfg = _config_at_debt_ratio(copy.deepcopy(config), lo)
     return resized_cfg, apply_debt_layer(params=resized_cfg, annual_rows=rows)
+
+
+def _resize_for_amortization_with_trial_rows(
+    config: Dict[str, Any],
+    rows: List[Dict[str, Any]],
+    core: Dict[str, Any],
+    trial_rows_builder: Callable[[float], List[Dict[str, Any]]],
+) -> Tuple[Dict[str, Any], Dict[str, Any], List[Dict[str, Any]]]:
+    """Post-fee counterpart of :func:`_resize_for_amortization`.
+
+    Rebuilds the post-fee ``annual_rows`` at every candidate bisection midpoint so
+    the amortization-horizon resize sees the true senior credit-support fee induced
+    by each candidate gearing.
+    """
+    if _as_float(core.get("balloon_remaining"), 0.0) <= _BALLOON_TOL:
+        return config, core, rows
+
+    fin = _section_case_insensitive(config, "Financing_Terms")
+    if fin is not None:
+        hi_raw = _extract_financing_terms(config).get("debt_ratio")
+        hi_path = "Financing_Terms.debt_ratio (or debt_pct / leverage_pct)"
+    else:
+        hi_raw, hi_path = config.get("debt_ratio"), "debt_ratio"
+    lo, hi = 0.0, _required_number(hi_raw, hi_path)
+
+    base = copy.deepcopy(config)
+    for _ in range(40):
+        mid = (lo + hi) / 2.0
+        mid_rows = list(trial_rows_builder(mid))
+        trial = apply_debt_layer(
+            params=_config_at_debt_ratio(base, mid), annual_rows=mid_rows
+        )
+        if _as_float(trial.get("balloon_remaining"), 0.0) > _BALLOON_TOL:
+            hi = mid
+        else:
+            lo = mid
+    resized_cfg = _config_at_debt_ratio(copy.deepcopy(config), lo)
+    final_rows = list(trial_rows_builder(lo))
+    return (
+        resized_cfg,
+        apply_debt_layer(params=resized_cfg, annual_rows=final_rows),
+        final_rows,
+    )

@@ -291,6 +291,7 @@ def build_quarterly_sculpted_schedule(
     amortization_style: str = "auto",
     quarterly_cfads_scale: float = 1.0,
     cascade_source: Optional[Callable[[], MonthlyCascade]] = None,
+    rows_already_net_of_fee: bool = False,
 ) -> QuarterlySculptingResult:
     """Build a quarterly sculpted debt schedule on the monthly CFADS cascade.
 
@@ -319,8 +320,10 @@ def build_quarterly_sculpted_schedule(
             f"Quarterly debt sculpting requires a sculpted amortization_style; "
             f"got {amortization_style!r}."
         )
-    if senior_fee_rate > 0.0 and any(
-        abs(float(row.get("senior_fee_lkr", 0.0))) > 0.0 for row in annual_rows
+    if (
+        not rows_already_net_of_fee
+        and senior_fee_rate > 0.0
+        and any(abs(float(row.get("senior_fee_lkr", 0.0))) > 0.0 for row in annual_rows)
     ):
         raise ValueError(
             "annual_rows already carry non-zero senior_fee_lkr while senior_fee_rate "
@@ -429,7 +432,7 @@ def build_quarterly_sculpted_schedule(
 
             accrued_q = {k: obals[k] * tr.rate * dt_q for k, tr in tranches.items()}
             window_cfads += cf_q
-            window_fee += fee_q
+            window_fee += 0.0 if rows_already_net_of_fee else fee_q
             for k in tranches:
                 window_interest[k] += accrued_q[k]
             window_quarters += 1
@@ -531,7 +534,7 @@ def build_quarterly_sculpted_schedule(
             annual_covenant_dscr_by_year[year_key] = None
             continue
         y_cfads = math.fsum(quarter_cfads[y])
-        y_fee = annual_fee_by_year_idx[y]
+        y_fee = 0.0 if rows_already_net_of_fee else annual_fee_by_year_idx[y]
         y_svc = annual_service_by_year_idx[y]
         denom = y_svc + (bridge_service if y == 0 else 0.0)
         annual_covenant_dscr_by_year[year_key] = (

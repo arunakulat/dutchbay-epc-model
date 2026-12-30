@@ -5,7 +5,7 @@ from __future__ import annotations
 import copy
 import functools
 import logging
-from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from finance.debt.capex import _extract_capex_usd
 from finance.debt.dscr_contract import _clean_public_dscr_series
@@ -18,11 +18,139 @@ from finance.debt.helpers import (
     _truthy_flag,
 )
 from finance.debt.layer import apply_debt_layer
-from finance.debt.terms import resolve_sizing_dscr_basis
+from finance.debt.terms import (
+    load_post_fee_sizing_defaults,
+    resolve_sizing_dscr_basis,
+)
 
 # The engine logged as ``finance.debt_v14`` before the split; keep that name so
 # log filters and caplog assertions still see these records.
 logger = logging.getLogger("finance.debt_v14")
+
+
+def _extract_solver_min_dscr(core: Mapping[str, Any], *, covenant_basis: bool) -> float:
+    """Extract the minimum period/covenant DSCR used by :func:`_solve_gearing_for_dscr`."""
+    qs_detail = core.get("quarterly_sculpting")
+    if isinstance(qs_detail, Mapping):
+        public = [
+            float(q["dscr"])
+            for q in qs_detail.get("operating_quarters", [])
+            if q.get("dscr") is not None
+        ]
+        bridge = qs_detail.get("bridge_period")
+        if isinstance(bridge, Mapping) and bridge.get("dscr") is not None:
+            public.append(float(bridge["dscr"]))
+    else:
+        public = _clean_public_dscr_series(core.get("dscr_series", []) or [])
+    if covenant_basis:
+        public = public + [
+            float(v) for v in (core.get("dscr_by_year") or {}).values() if v is not None
+        ]
+    return min(public) if public else float(core.get("dscr_min", 0.0))
+
+
+def _solve_gearing_post_fee_bisection(
+    base: Dict[str, Any],
+    target_dscr: float,
+    max_ratio: float,
+    *,
+    step: float,
+    fp_eps: float,
+    start_hint: Optional[float],
+    quarterly_cfads_scale: float,
+    covenant_basis: bool,
+    sculpts_quarterly: bool,
+    trial_rows_builder: Callable[[float], List[Dict[str, Any]]],
+    bisection_tol: float,
+) -> float:
+    """Continuous monotone bracket + bisection solver on post-fee trial CFADS rows."""
+    from finance.quarterly_sculpting_v14 import sculpting_cascade
+
+    def _min_dscr_at(ratio: float) -> float:
+        cfg = _config_at_debt_ratio(base, ratio)
+        rows_at_ratio = trial_rows_builder(ratio)
+        if sculpts_quarterly:
+            core = apply_debt_layer(
+                params=cfg,
+                annual_rows=rows_at_ratio,
+                quarterly_cfads_scale=quarterly_cfads_scale,
+                cascade_source=lambda: sculpting_cascade(cfg, rows_at_ratio),
+            )
+        elif quarterly_cfads_scale != 1.0:
+            core = apply_debt_layer(
+                params=cfg,
+                annual_rows=rows_at_ratio,
+                quarterly_cfads_scale=quarterly_cfads_scale,
+            )
+        else:
+            core = apply_debt_layer(params=cfg, annual_rows=rows_at_ratio)
+        return _extract_solver_min_dscr(core, covenant_basis=covenant_basis)
+
+    plateau_eps = min(fp_eps, 1e-11)
+
+    def _meets_ratio(ratio: float) -> bool:
+        return _min_dscr_at(ratio) >= target_dscr - plateau_eps
+
+    if max_ratio <= 0.0:
+        return 0.0
+    if _meets_ratio(max_ratio):
+        return float(max_ratio)
+
+    grid: List[float] = []
+    cur = max_ratio
+    while cur > 0.0:
+        grid.append(cur)
+        cur -= step
+
+    lo: Optional[float] = None
+    hi: float = max_ratio
+
+    if start_hint is not None and grid:
+        start_idx = min(range(len(grid)), key=lambda i: abs(grid[i] - start_hint))
+        if _meets_ratio(grid[start_idx]):
+            idx = start_idx
+            while idx > 0 and _meets_ratio(grid[idx - 1]):
+                idx -= 1
+            lo = grid[idx]
+            hi = grid[idx - 1] if idx > 0 else max_ratio
+        else:
+            hi = grid[start_idx]
+            for idx in range(start_idx + 1, len(grid)):
+                if _meets_ratio(grid[idx]):
+                    lo = grid[idx]
+                    break
+                hi = grid[idx]
+    else:
+        for idx in range(1, len(grid)):
+            if _meets_ratio(grid[idx]):
+                lo = grid[idx]
+                hi = grid[idx - 1]
+                break
+            hi = grid[idx]
+
+    if lo is None:
+        floor_probe = min(bisection_tol, hi / 2.0)
+        if floor_probe > 0.0 and _meets_ratio(floor_probe):
+            lo = floor_probe
+        else:
+            logger.warning(
+                "Gearing solver did not converge: no gearing in (0, %.4f] holds min DSCR >= "
+                "target %.3f. Falling back to the conservative floor %.4f (least debt).",
+                max_ratio,
+                target_dscr,
+                step,
+            )
+            return round(step, 6)
+
+    while (hi - lo) > bisection_tol:
+        mid = (lo + hi) / 2.0
+        if mid <= lo or mid >= hi:
+            break
+        if _meets_ratio(mid):
+            lo = mid
+        else:
+            hi = mid
+    return float(lo)
 
 
 def _solve_gearing_for_dscr(
@@ -35,6 +163,7 @@ def _solve_gearing_for_dscr(
     fp_eps: float = 1e-6,
     start_hint: Optional[float] = None,
     quarterly_cfads_scale: float = 1.0,
+    trial_rows_builder: Optional[Callable[[float], List[Dict[str, Any]]]] = None,
 ) -> float:
     """Largest gearing whose REAL-schedule min DSCR still meets ``target_dscr``.
 
@@ -62,6 +191,21 @@ def _solve_gearing_for_dscr(
     # trial. The first trial that needs it builds it; plan_debt still builds its own for
     # the schedule it publishes.
     sculpts_quarterly = is_quarterly_sculpting_enabled(base)
+    if trial_rows_builder is not None:
+        bisection_tol = load_post_fee_sizing_defaults().post_fee_gearing_bisection_tol
+        return _solve_gearing_post_fee_bisection(
+            base,
+            target_dscr,
+            max_ratio,
+            step=step,
+            fp_eps=fp_eps,
+            start_hint=start_hint,
+            quarterly_cfads_scale=quarterly_cfads_scale,
+            covenant_basis=covenant_basis,
+            sculpts_quarterly=sculpts_quarterly,
+            trial_rows_builder=trial_rows_builder,
+            bisection_tol=bisection_tol,
+        )
     cascade_source = functools.cache(lambda: sculpting_cascade(base, annual_rows))
 
     def _min_dscr_at(ratio: float) -> float:
@@ -370,6 +514,8 @@ def _maybe_autosolve_dscr(
     config: Dict[str, Any],
     annual_rows: List[Dict[str, Any]],
     gearing_hints: Optional[Dict[str, Tuple[float, float, float]]] = None,
+    *,
+    trial_rows_builder: Optional[Callable[[float], List[Dict[str, Any]]]] = None,
 ) -> Tuple[Dict[str, Any], Optional[Dict[str, Any]]]:
     """Opt-in DSCR-based debt sizing (``Financing_Terms.debt_sizing: dual_dscr``).
 
@@ -397,12 +543,24 @@ def _maybe_autosolve_dscr(
 
     target = _required_number(fin.get("target_dscr"), "Financing_Terms.target_dscr")
     max_ratio = _required_number(fin.get("debt_ratio"), "Financing_Terms.debt_ratio")
-    solved = _solve_gearing_for_dscr(
-        config,
-        annual_rows,
-        target,
-        max_ratio,
-        start_hint=_gearing_hint(gearing_hints, "P50", max_ratio, target),
+    p50_hint = _gearing_hint(gearing_hints, "P50", max_ratio, target)
+    solved = (
+        _solve_gearing_for_dscr(
+            config,
+            annual_rows,
+            target,
+            max_ratio,
+            start_hint=p50_hint,
+        )
+        if trial_rows_builder is None
+        else _solve_gearing_for_dscr(
+            config,
+            annual_rows,
+            target,
+            max_ratio,
+            start_hint=p50_hint,
+            trial_rows_builder=trial_rows_builder,
+        )
     )
     if gearing_hints is not None:
         gearing_hints["P50"] = (max_ratio, target, solved)
@@ -419,31 +577,62 @@ def _maybe_autosolve_dscr(
 
         downside_ratio, downside_source = _resolve_downside_ratio(config, fin)
         target_p90 = _as_float(fin.get("target_dscr_p90"), target)
+        p90_hint = _gearing_hint(gearing_hints, "P90", max_ratio, target_p90)
         if is_quarterly_sculpting_enabled(config):
             # Pass unscaled annual_rows so build_monthly_cascade_from_annual_rows
             # reconciles against the full cascade lines and scales quarterly CFADS
             # once by downside_ratio (avoiding p90_rows reconciliation conflict or
             # downside_ratio**2 double-scaling).
-            solved_p90 = _solve_gearing_for_dscr(
-                config,
-                annual_rows,
-                target_p90,
-                max_ratio,
-                start_hint=_gearing_hint(gearing_hints, "P90", max_ratio, target_p90),
-                quarterly_cfads_scale=downside_ratio,
+            solved_p90 = (
+                _solve_gearing_for_dscr(
+                    config,
+                    annual_rows,
+                    target_p90,
+                    max_ratio,
+                    start_hint=p90_hint,
+                    quarterly_cfads_scale=downside_ratio,
+                )
+                if trial_rows_builder is None
+                else _solve_gearing_for_dscr(
+                    config,
+                    annual_rows,
+                    target_p90,
+                    max_ratio,
+                    start_hint=p90_hint,
+                    quarterly_cfads_scale=downside_ratio,
+                    trial_rows_builder=trial_rows_builder,
+                )
             )
         else:
             p90_rows = [
                 {**r, "cfads_usd": _as_float(r.get("cfads_usd"), 0.0) * downside_ratio}
                 for r in annual_rows
             ]
-            solved_p90 = _solve_gearing_for_dscr(
-                config,
-                p90_rows,
-                target_p90,
-                max_ratio,
-                start_hint=_gearing_hint(gearing_hints, "P90", max_ratio, target_p90),
-            )
+            if trial_rows_builder is None:
+                solved_p90 = _solve_gearing_for_dscr(
+                    config,
+                    p90_rows,
+                    target_p90,
+                    max_ratio,
+                    start_hint=p90_hint,
+                )
+            else:
+                tb = trial_rows_builder
+                solved_p90 = _solve_gearing_for_dscr(
+                    config,
+                    p90_rows,
+                    target_p90,
+                    max_ratio,
+                    start_hint=p90_hint,
+                    trial_rows_builder=lambda ratio: [
+                        {
+                            **r,
+                            "cfads_usd": _as_float(r.get("cfads_usd"), 0.0)
+                            * downside_ratio,
+                        }
+                        for r in tb(ratio)
+                    ],
+                )
         if gearing_hints is not None:
             gearing_hints["P90"] = (max_ratio, target_p90, solved_p90)
         if solved_p90 < binding_gearing:
@@ -461,7 +650,12 @@ def _maybe_autosolve_dscr(
     if isinstance(fin_resized, dict):
         fin_resized["debt_ratio"] = binding_gearing
 
-    cfads = [_as_float(r.get("cfads_usd"), 0.0) for r in annual_rows]
+    capacity_rows = (
+        trial_rows_builder(binding_gearing)
+        if trial_rows_builder is not None
+        else annual_rows
+    )
+    cfads = [_as_float(r.get("cfads_usd"), 0.0) for r in capacity_rows]
     tenor = max(
         1,
         int(_required_number(_ft_tenor(fin), "Financing_Terms.tenor_years")),

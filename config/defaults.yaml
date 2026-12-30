@@ -35,6 +35,7 @@
 #                                 -> analytics.core.exceedance.shared_sigma_defaults
 #   grid_screening                -> analytics.grid.{reactive_screen,capabilities.wind}
 #   analysis_ranges               -> analytics.analysis_ranges
+#   debt                          -> finance.debt.terms.load_post_fee_sizing_defaults
 
 defaults:
   # ═══════════════════════════════════════════════════════════════════
@@ -422,6 +423,18 @@ defaults:
   grid_screening:
     p_steps: 5
     dfig_qmin_fraction_at_zero_p: 0.10
+
+  # ═══════════════════════════════════════════════════════════════════
+  # DEBT SIZING DEFAULTS (RES-RS-A8, ARCH-01)
+  # ═══════════════════════════════════════════════════════════════════
+  # Default-off converged post-fee CFADS debt sizing toggle and continuous
+  # bisection / inner-fee convergence parameters. Consumed by
+  # finance.debt.terms.load_post_fee_sizing_defaults.
+  debt:
+    size_on_post_fee_cfads: false
+    post_fee_gearing_bisection_tol: 1.0e-8
+    post_fee_inner_fee_tol_usd: 1.0e-6
+    post_fee_inner_max_passes: 25
 
   # ═══════════════════════════════════════════════════════════════════
   # ANALYSIS & SENSITIVITY RANGES (#2697 Slice 2, ARCH-01)

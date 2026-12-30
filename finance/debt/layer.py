@@ -39,6 +39,7 @@ from finance.debt.terms import (
     placeholder_construction_schedule,
     placeholder_debt_drawdown_pct,
     resolve_sizing_dscr_basis,
+    rows_carry_post_fee_cfads,
 )
 from finance.debt.tranche_currency import (
     fx_by_debt_period,
@@ -131,6 +132,7 @@ def apply_debt_layer(
             f"must be non-negative decimals well below 1.0 (got {guarantee_fee_rate!r} "
             f"and {pri_premium_rate!r}); e.g. 75 bps -> 0.0075."
         )
+    post_fee_rows = rows_carry_post_fee_cfads(params, annual_rows)
 
     capex = _extract_capex_usd(params)
     debt_total = capex * debt_ratio
@@ -213,6 +215,7 @@ def apply_debt_layer(
             amortization_style=amortization,
             quarterly_cfads_scale=quarterly_cfads_scale,
             cascade_source=cascade_source,
+            rows_already_net_of_fee=post_fee_rows,
         )
         has_bridge = qs_result.bridge_period is not None
         bridge_debt_period = construction_periods if has_bridge else None
@@ -254,7 +257,7 @@ def apply_debt_layer(
                 amort_years,
                 cfads_ext[construction_periods:],
                 target_dscr,
-                senior_fee_rate=senior_fee_rate,
+                senior_fee_rate=0.0 if post_fee_rows else senior_fee_rate,
                 # #1845: on the annual-covenant basis the bridge's service, which
                 # dscr_by_year folds into operating year 1, comes out of year 1's sculpt.
                 folded_index=(
@@ -376,7 +379,7 @@ def apply_debt_layer(
         debt_service_total.append(svc)
         interest_total.append(intr)
         cf = cfads_ext[period] if period < len(cfads_ext) else 0.0
-        cf_net = cf - fee_period
+        cf_net = cf if post_fee_rows else (cf - fee_period)
 
         if period < construction_periods:
             dscr_series.append(None)
@@ -416,7 +419,8 @@ def apply_debt_layer(
                 else 0.0
             )
             svc = float(debt_service_total[debt_period]) + bridge_extra_service
-            dscr_by_year[year_key] = ((cf - fee) / svc) if svc > 0 else None
+            cf_y1_net = cf if post_fee_rows else (cf - fee)
+            dscr_by_year[year_key] = (cf_y1_net / svc) if svc > 0 else None
         else:
             dscr_by_year[year_key] = dscr_series[debt_period]
 
@@ -487,7 +491,9 @@ def apply_debt_layer(
     # (fee-netted) CFADS rows and the DSCR series. 0.0 fees -> byte-identical.
     llcr, plcr = _coverage_ratios(
         cfads=cfads,
-        senior_fee_schedule=senior_fee_schedule,
+        senior_fee_schedule=(
+            [0.0] * len(senior_fee_schedule) if post_fee_rows else senior_fee_schedule
+        ),
         annual_row_debt_period_map=annual_row_debt_period_map,
         tenor=tenor,
         debt_principal_total=debt_principal_total,

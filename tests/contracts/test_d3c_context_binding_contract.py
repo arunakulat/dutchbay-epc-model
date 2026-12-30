@@ -77,6 +77,7 @@ _MODULE = Path(
     )
 ).resolve()
 _UTC = timezone.utc
+# 16.2.0 (#3061 RES-RS-A8 default-off converged post-fee CFADS debt sizing, DOC-02: only VERSION moved): repinned for the engine identity.
 # 16.1.0 (#3057 V17-E3b default-off BESS SPV CFADS integration toggle, DOC-02): repinned for the engine identity and default-zero BESS fold row columns.
 # 16.0.0 (#3007 v16.0.0 release cut, DOC-02: only VERSION moved): repinned for the engine identity.
 # 15.39.7 (#2960 REM-05 statutory 10% CIF uplift & gross/net terminal-value dividend WHT, DOC-02): repinned for the engine identity.
@@ -152,7 +153,7 @@ _UTC = timezone.utc
 # #1510 (post-maturity balloon carry, 15.9.0: the engine identity moved) and by #1396
 # part B (refinance canon, 15.8.0).
 _KNOWN_D3B_SUCCESS_DIGEST = (
-    "7db9d9e5d014f3e58afe2945c98a7a458670f5553b8519f8ccbed881d755b114"
+    "4ceb94c37e0d5ccf8262e24b0cb8f97c6a53f268ea66b44fdb45ff7d3adbecf9"
 )
 _FX_RATE_INPUT_ID = (
     "input:project_case.currency_conversion.fx:lkr-to-usd:2026-08-29.rate"

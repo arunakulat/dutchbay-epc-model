@@ -1206,6 +1206,25 @@ def _validate_tax_interest_deductibility(
         )
 
 
+def _validate_post_fee_cfads_sizing_flag(
+    raw_config: Mapping[str, Any], errors: list[str]
+) -> None:
+    """Validate optional ``debt.size_on_post_fee_cfads`` strictly as ``bool`` (RES-RS-A8)."""
+    if not isinstance(raw_config, Mapping):
+        return
+    if not any(
+        isinstance(k, str) and k.lower() in ("debt", "financing_terms", "financing")
+        for k in raw_config
+    ):
+        return
+    from finance.debt_v14 import resolve_size_on_post_fee_cfads
+
+    try:
+        resolve_size_on_post_fee_cfads(raw_config)
+    except ValueError as exc:
+        errors.append(str(exc))
+
+
 def validate_config_for_v14(
     raw_config: Mapping[str, Any],
     config_path: str | None,
@@ -1287,6 +1306,7 @@ def validate_config_for_v14(
     # 1h. Validate any declared Financing_Terms.bridge_period_treatment (#1564).
     # Opt-in: absent defaults to "historical_fold" (byte-identical baseline).
     _validate_bridge_period_treatment(raw_config, errors)
+    _validate_post_fee_cfads_sizing_flag(raw_config, errors)
 
     # 1i. Validate any declared site-analysis block (#1754): storage options, solar
     # storage sizing, financing screening and equipment cost parity. Present-only, so a

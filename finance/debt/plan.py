@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import logging
 import math
-from typing import Any, Dict, Mapping, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from finance.debt.balloon import (
     _balloon_resolution_path,
     _refinance_disclosure,
     _resize_for_amortization,
+    _resize_for_amortization_with_trial_rows,
     resolve_balloon_treatment,
     resolve_refinance_terms,
 )
@@ -29,8 +30,10 @@ from finance.debt.layer import _coverage_ratios, apply_debt_layer
 from finance.debt.placeholders import _FORBID_TOY_FALLBACK_KEY
 from finance.debt.sizing import _maybe_autosolve_dscr
 from finance.debt.terms import (
+    _extract_financing_terms,
     _resolve_first_operating_period,
     _warn_if_decorative_tranches,
+    rows_carry_post_fee_cfads,
 )
 
 # The engine logged as ``finance.debt_v14`` before the split; keep that name so log
@@ -69,6 +72,7 @@ def plan_debt(
     forbid_toy_fallback: bool = False,
     gearing_hints: Optional[Dict[str, Tuple[float, float, float]]] = None,
     sweep_cash_usd: Optional[Sequence[Optional[float]]] = None,
+    trial_rows_builder: Optional[Callable[[float], List[Dict[str, Any]]]] = None,
 ) -> Dict[str, Any]:
     """Plan debt for the project using the v14 engine.
 
@@ -174,7 +178,18 @@ def plan_debt(
     if forbid_toy_fallback:
         config = {**config, _FORBID_TOY_FALLBACK_KEY: True}
     _warn_if_decorative_tranches(config)
-    config, dual_dscr_detail = _maybe_autosolve_dscr(config, rows, gearing_hints)
+    config, dual_dscr_detail = _maybe_autosolve_dscr(
+        config,
+        rows,
+        gearing_hints,
+        trial_rows_builder=trial_rows_builder,
+    )
+    if trial_rows_builder is not None:
+        resolved_ratio = _as_float(
+            _extract_financing_terms(config).get("debt_ratio"), None
+        )
+        if resolved_ratio is not None:
+            rows = list(trial_rows_builder(float(resolved_ratio)))
     core = apply_debt_layer(params=config, annual_rows=rows)
 
     # ── Balloon treatment ──────────────────────────────────────────────────
@@ -183,14 +198,17 @@ def plan_debt(
 
     if treatment == "amortize":
         pre_amort_debt = _as_float(core.get("debt_total"), 0.0)
-        config, core = _resize_for_amortization(config, rows, core)
+        if trial_rows_builder is not None:
+            config, core, rows = _resize_for_amortization_with_trial_rows(
+                config, rows, core, trial_rows_builder
+            )
+        else:
+            config, core = _resize_for_amortization(config, rows, core)
         post_amort_debt = _as_float(core.get("debt_total"), 0.0)
         if (
             isinstance(dual_dscr_detail, Mapping)
             and post_amort_debt < pre_amort_debt - 1e-9
         ):
-            from finance.debt.terms import _extract_financing_terms
-
             resized_ratio = _as_float(
                 _extract_financing_terms(config).get("debt_ratio"),
                 dual_dscr_detail.get("solved_gearing", 0.0),
@@ -218,12 +236,42 @@ def plan_debt(
         )
     # Non-refinance treatments never read the terms; 0/0.0 here is a placeholder the
     # stream ignores, not a refinance default.
+    post_fee_rows = rows_carry_post_fee_cfads(config, rows)
+    core_cfads_ext = list(core.get("cfads_extended", []) or [])
+    core_fee_usd = list(core.get("senior_fee_usd", []) or [])
+    period_row_map_for_fee = core.get("annual_row_debt_period_map", []) or []
+    embedded_fee_usd = [0.0] * max(len(core_cfads_ext), len(core_fee_usd))
+    if post_fee_rows:
+        for mapping in period_row_map_for_fee:
+            if not isinstance(mapping, Mapping):
+                continue
+            r_idx = mapping.get("annual_row_index")
+            p_idx = mapping.get("debt_period")
+            if (
+                type(r_idx) is int
+                and type(p_idx) is int
+                and 0 <= r_idx < len(rows)
+                and 0 <= p_idx < len(embedded_fee_usd)
+            ):
+                fx_val = _as_float(rows[r_idx].get("fx_rate"), 0.0)
+                fee_lkr_val = _as_float(rows[r_idx].get("senior_fee_lkr"), 0.0)
+                if fx_val > 0.0:
+                    embedded_fee_usd[p_idx] = fee_lkr_val / fx_val
+    balloon_cfads_ext = (
+        [
+            _as_float(cf_val, 0.0)
+            + (embedded_fee_usd[idx] if idx < len(embedded_fee_usd) else 0.0)
+            for idx, cf_val in enumerate(core_cfads_ext)
+        ]
+        if (post_fee_rows and sweep_cash_usd is None)
+        else core_cfads_ext
+    )
     refi_tenor, refi_premium = refi_terms if refi_terms is not None else (0, 0.0)
     balloon_path = _balloon_resolution_path(
         treatment=treatment,
         balloon=structural_balloon,
         senior_fee_rate=_as_float(core.get("senior_fee_rate"), 0.0),
-        cfads_ext=core.get("cfads_extended", []) or [],
+        cfads_ext=balloon_cfads_ext,
         debt_service_total=core.get("debt_service_total", []) or [],
         construction_periods=int(core.get("construction_periods", 0) or 0),
         timeline_periods=int(core.get("timeline_periods", 0) or 0),
@@ -265,11 +313,22 @@ def plan_debt(
             senior_fee_usd[period] = fee
     llcr = _as_float(core.get("llcr"), 0.0)
     plcr = _as_float(core.get("plcr"), 0.0)
-    if senior_fee_usd != list(core.get("senior_fee_usd", []) or []):
-        period_row_map_for_fee = core.get("annual_row_debt_period_map", []) or []
+    if senior_fee_usd != core_fee_usd:
+        effective_cov_fees = (
+            [
+                max(
+                    0.0,
+                    _as_float(senior_fee_usd[idx], 0.0)
+                    - (embedded_fee_usd[idx] if idx < len(embedded_fee_usd) else 0.0),
+                )
+                for idx in range(len(senior_fee_usd))
+            ]
+            if post_fee_rows
+            else senior_fee_usd
+        )
         llcr, plcr = _coverage_ratios(
             cfads=[_as_float(m.get("cfads_usd"), 0.0) for m in period_row_map_for_fee],
-            senior_fee_schedule=senior_fee_usd,
+            senior_fee_schedule=effective_cov_fees,
             annual_row_debt_period_map=period_row_map_for_fee,
             tenor=int(core.get("tenor_years", 0) or 0),
             debt_principal_total=sum(
@@ -286,8 +345,10 @@ def plan_debt(
             terms=refi_terms,
             balloon=structural_balloon,
             resolution=balloon_resolution,
-            cfads_ext=core.get("cfads_extended", []) or [],
-            senior_fee_usd=senior_fee_usd,
+            cfads_ext=core_cfads_ext,
+            senior_fee_usd=(
+                [0.0] * len(senior_fee_usd) if post_fee_rows else senior_fee_usd
+            ),
             avg_rate=_as_float(core.get("avg_debt_rate"), 0.0),
         )
         if refi_terms is not None and structural_balloon > _BALLOON_TOL

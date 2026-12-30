@@ -187,16 +187,20 @@ from finance.debt.sizing import (  # noqa: F401
     size_debt_with_dual_dscr,
 )
 from finance.debt.terms import (  # noqa: F401
+    PostFeeSizingDefaults,
     _build_cfads_timeline,
     _extract_financing_terms,
     _resolve_construction_periods,
     _resolve_first_operating_period,
     _warn_if_decorative_tranches,
+    load_post_fee_sizing_defaults,
     placeholder_construction_schedule,
     placeholder_debt_drawdown_pct,
     resolve_bridge_period_treatment,
     resolve_funded_debt_tranche_rates,
+    resolve_size_on_post_fee_cfads,
     resolve_sizing_dscr_basis,
+    rows_carry_post_fee_cfads,
 )
 from finance.debt.tranche_currency import (  # noqa: F401
     TrancheCurrency,

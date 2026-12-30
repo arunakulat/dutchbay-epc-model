@@ -5,7 +5,12 @@ from __future__ import annotations
 import logging
 import math
 import numbers
+from functools import lru_cache
+from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
+
+import yaml
+from pydantic import BaseModel, ConfigDict, StrictBool, StrictInt, field_validator
 
 from finance.debt.constants import (
     _BRIDGE_DEFAULT_TREATMENT,
@@ -633,6 +638,176 @@ def resolve_bridge_period_treatment(config: Mapping[str, Any]) -> str:
 
 #: Values of ``Financing_Terms.sizing_dscr_basis`` (#1845).
 SIZING_DSCR_BASES = ("period", "annual_covenant")
+
+_DEFAULTS_YAML_PATH = Path(__file__).resolve().parents[2] / "config" / "defaults.yaml"
+_MAX_DEFAULTS_YAML_BYTES = 1_000_000  # arch01: 1 MB defaults.yaml file-size safety cap
+_POST_FEE_FLAG_KEY = "size_on_post_fee_cfads"
+_POST_FEE_SECTIONS = ("debt", "Financing_Terms", "financing")
+
+
+def _reject_yaml_anchors_and_aliases(raw_text: str, source: Path) -> None:
+    """Scan YAML token stream in O(1) memory and refuse anchors or aliases."""
+    for token in yaml.scan(raw_text, Loader=yaml.SafeLoader):
+        if isinstance(token, yaml.AnchorToken):
+            raise ValueError(f"{source}: YAML anchors (&{token.value}) are forbidden")
+        if isinstance(token, yaml.AliasToken):
+            raise ValueError(f"{source}: YAML aliases (*{token.value}) are forbidden")
+
+
+class PostFeeSizingDefaults(BaseModel):
+    """Config-first defaults for RES-RS-A8 converged post-fee CFADS debt sizing."""
+
+    model_config = ConfigDict(strict=True, extra="forbid", frozen=True)
+
+    size_on_post_fee_cfads: StrictBool
+    post_fee_gearing_bisection_tol: float
+    post_fee_inner_fee_tol_usd: float
+    post_fee_inner_max_passes: StrictInt
+
+    @field_validator(
+        "post_fee_gearing_bisection_tol",
+        "post_fee_inner_fee_tol_usd",
+        mode="before",
+    )
+    @classmethod
+    def _validate_positive_finite(cls, value: Any, info: Any) -> float:
+        if _is_boolean_scalar(value) or not isinstance(value, (int, float)):
+            raise ValueError(
+                f"defaults.debt.{info.field_name} must be a finite positive float, "
+                f"got {value!r}"
+            )
+        num = float(value)
+        if not math.isfinite(num) or num <= 0.0:
+            raise ValueError(
+                f"defaults.debt.{info.field_name} must be > 0 and finite, got {value!r}"
+            )
+        return num
+
+    @field_validator("post_fee_inner_max_passes")
+    @classmethod
+    def _validate_max_passes(cls, value: int) -> int:
+        if value < 1:
+            raise ValueError("defaults.debt.post_fee_inner_max_passes must be >= 1")
+        return value
+
+
+@lru_cache(maxsize=8)
+def _load_post_fee_sizing_defaults_cached(resolved_path: Path) -> PostFeeSizingDefaults:
+    """Load and validate ``defaults.debt`` from ``config/defaults.yaml``."""
+    if not resolved_path.is_file():
+        raise ValueError(f"Missing defaults configuration file at {resolved_path}")
+    file_size = resolved_path.stat().st_size
+    if file_size > _MAX_DEFAULTS_YAML_BYTES:
+        raise ValueError(
+            f"{resolved_path}: size {file_size} exceeds {_MAX_DEFAULTS_YAML_BYTES} bytes"
+        )
+    raw_bytes = resolved_path.read_bytes()
+    if len(raw_bytes) > _MAX_DEFAULTS_YAML_BYTES:
+        raise ValueError(
+            f"{resolved_path}: payload {len(raw_bytes)} exceeds {_MAX_DEFAULTS_YAML_BYTES} bytes"
+        )
+    raw_text = raw_bytes.decode("utf-8")
+    _reject_yaml_anchors_and_aliases(raw_text, resolved_path)
+    parsed = yaml.safe_load(raw_text)
+    if not isinstance(parsed, Mapping):
+        raise ValueError(f"{resolved_path}: top-level YAML must be a mapping")
+    defaults_block = parsed.get("defaults")
+    if not isinstance(defaults_block, Mapping):
+        raise ValueError(f"{resolved_path}: missing 'defaults' mapping")
+    debt_block = defaults_block.get("debt")
+    if not isinstance(debt_block, Mapping):
+        raise ValueError(f"{resolved_path}: missing 'defaults.debt' mapping")
+    return PostFeeSizingDefaults.model_validate(dict(debt_block))
+
+
+def load_post_fee_sizing_defaults(
+    defaults_path: Optional[Path] = None,
+) -> PostFeeSizingDefaults:
+    """Return validated ``defaults.debt`` parameters from ``config/defaults.yaml``."""
+    target = (
+        _DEFAULTS_YAML_PATH if defaults_path is None else Path(defaults_path).resolve()
+    )
+    return _load_post_fee_sizing_defaults_cached(target)
+
+
+def resolve_size_on_post_fee_cfads(
+    config: Mapping[str, Any],
+    *,
+    defaults_path: Optional[Path] = None,
+) -> bool:
+    """Resolve ``debt.size_on_post_fee_cfads`` strictly as a Python ``bool`` (RES-RS-A8).
+
+    Checks ``debt``, ``Financing_Terms``, and ``financing`` sections case-insensitively.
+    Rejects non-boolean values (``1``, ``0``, ``"true"``, ``"false"``, ``None``,
+    ``np.bool_``), duplicate case-variant section/field names, and conflicting values
+    across sections. Falls back to ``config/defaults.yaml`` (``false``) when omitted.
+    """
+    if not isinstance(config, Mapping):
+        raise ValueError(f"config must be a mapping, got {type(config).__name__}")
+    defaults = load_post_fee_sizing_defaults(defaults_path)
+    declared_values: List[Tuple[str, bool]] = []
+
+    for canonical_section in _POST_FEE_SECTIONS:
+        sec_keys = [
+            k
+            for k in config
+            if isinstance(k, str) and k.lower() == canonical_section.lower()
+        ]
+        if len(sec_keys) > 1:
+            raise ValueError(
+                f"Conflicting case-variant {canonical_section!r} sections: {sorted(sec_keys)}"
+            )
+        if not sec_keys:
+            continue
+        sec_key = sec_keys[0]
+        sec_val = config[sec_key]
+        if sec_val is None:
+            continue
+        if not isinstance(sec_val, Mapping):
+            raise ValueError(
+                f"{sec_key} section must be a mapping, got {type(sec_val).__name__}"
+            )
+        flag_keys = [
+            k for k in sec_val if isinstance(k, str) and k.lower() == _POST_FEE_FLAG_KEY
+        ]
+        if len(flag_keys) > 1:
+            raise ValueError(
+                f"Conflicting case-variant {_POST_FEE_FLAG_KEY!r} keys under {sec_key}: "
+                f"{sorted(flag_keys)}"
+            )
+        if not flag_keys:
+            continue
+        flag_key = flag_keys[0]
+        raw_flag = sec_val[flag_key]
+        if type(raw_flag) is not bool:
+            raise ValueError(
+                f"{sec_key}.{flag_key} must be a strict boolean (true or false), "
+                f"got {raw_flag!r} ({type(raw_flag).__name__})"
+            )
+        declared_values.append((f"{sec_key}.{flag_key}", raw_flag))
+
+    if not declared_values:
+        return bool(defaults.size_on_post_fee_cfads)
+
+    distinct_bools = {val for _, val in declared_values}
+    if len(distinct_bools) > 1:
+        details = ", ".join(f"{path}={val!r}" for path, val in declared_values)
+        raise ValueError(
+            f"Conflicting {_POST_FEE_FLAG_KEY} declarations across sections: {details}"
+        )
+    return declared_values[0][1]
+
+
+def rows_carry_post_fee_cfads(
+    params: Mapping[str, Any],
+    annual_rows: Sequence[Mapping[str, Any]],
+) -> bool:
+    """Return True when post-fee sizing is active and ``annual_rows`` already netted ``senior_fee_lkr``."""
+    if not resolve_size_on_post_fee_cfads(params):
+        return False
+    return any(
+        abs(_as_float(row.get("senior_fee_lkr"), 0.0)) > 0.0 for row in annual_rows
+    )
 
 
 def resolve_sizing_dscr_basis(config: Mapping[str, Any]) -> str:
