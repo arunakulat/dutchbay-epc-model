@@ -1,0 +1,1 @@
+Added clean-room closed-form MV collector cable loss, N-1 substation transformer thermal loading, and IEC 60909 POI SCR/fault-level synthetic screening engine (`analytics.grid.collector_and_fault_screen` and `conf/grid_collector_synthetic_fixture.yaml`) stamped `LABELLED_SYNTHETIC_FIXTURE` and `SCREENING_ONLY` with `HOLD_UNION` non-reliance invariants intact (`GEO-SYN-2`).

@@ -769,6 +769,14 @@ modules:
   extra_mode: casper_fallback
   notes: Static PQ envelope and default run_dynamics=False run on base dependencies;
     run_dynamics=True uses [grid] (andes) via analytics.grid.ride_through.
+- module_path: analytics.grid.collector_and_fault_screen
+  pipeline_stage: grid_qsts
+  role_description: Clean-room closed-form MV collector cable loss, N-1 substation
+    transformer thermal loading, and IEC 60909 POI SCR/fault-level synthetic screening
+    engine with active HOLD_UNION non-reliance invariants (GEO-SYN-2).
+  excel_representation: non_model_adapter
+  optional_extras: []
+  extra_mode: none
 - module_path: analytics.grid.curtailment_qsts
   pipeline_stage: grid_qsts
   role_description: OpenDSSDirect QSTS annual feeder curtailment engine splitting

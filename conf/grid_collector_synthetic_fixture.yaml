@@ -1,0 +1,74 @@
+schema: dutchbay.grid_collector_fault_fixture.v1
+fixture_id: geo_syn_2_generic_100mw_220kv_33kv_reference
+data_classification: LABELLED_SYNTHETIC_FIXTURE
+synthetic_fixture: true
+screening_tier: SCREENING_ONLY
+bankable: false
+release_authorized: false
+description: >-
+  Clean-room, public-standard IEC 60909 / IEEE generic 100 MW / 220 kV / 33 kV
+  medium-voltage collector, main substation transformer N-1, and POI fault-level
+  synthetic screening reference fixture. Contains zero utility base-case or
+  site-specific network parameters.
+
+thresholds:
+  min_scr_weak_grid_threshold: 3.0
+  min_scr_strong_grid_threshold: 5.0
+  max_voltage_step_pct: 3.0
+  max_collector_loss_pct: 2.5
+  max_feeder_ampacity_loading_pct: 100.0
+  max_n1_transformer_loading_pct: 100.0
+  nominal_pf: 0.95
+  c_factor_max: 1.1
+  c_factor_min: 0.95
+  emergency_overload_factor: 1.0
+
+plant:
+  plant_rated_mw: 100.0
+  plant_rated_mva: 105.26315789473684
+  power_factor: 0.95
+  reactive_mode: unity_or_inductive
+
+poi:
+  poi_voltage_kv: 220.0
+  poi_short_circuit_mva: 1000.0
+  poi_x_over_r_ratio: 10.0
+
+substation_transformers:
+  transformer_count: 2
+  transformer_rating_mva: 120.0
+  emergency_overload_factor: 1.0
+
+collector_feeders:
+  - feeder_id: mv_feeder_north_01
+    string_power_mw: 25.0
+    collector_voltage_kv: 33.0
+    power_factor: 0.95
+    cable_length_km: 4.5
+    cable_r_ohm_per_km: 0.125
+    cable_ampacity_a: 630.0
+    parallel_circuits: 1
+  - feeder_id: mv_feeder_north_02
+    string_power_mw: 25.0
+    collector_voltage_kv: 33.0
+    power_factor: 0.95
+    cable_length_km: 5.0
+    cable_r_ohm_per_km: 0.125
+    cable_ampacity_a: 630.0
+    parallel_circuits: 1
+  - feeder_id: mv_feeder_south_01
+    string_power_mw: 25.0
+    collector_voltage_kv: 33.0
+    power_factor: 0.95
+    cable_length_km: 5.5
+    cable_r_ohm_per_km: 0.125
+    cable_ampacity_a: 630.0
+    parallel_circuits: 1
+  - feeder_id: mv_feeder_south_02
+    string_power_mw: 25.0
+    collector_voltage_kv: 33.0
+    power_factor: 0.95
+    cable_length_km: 6.0
+    cable_r_ohm_per_km: 0.125
+    cable_ampacity_a: 630.0
+    parallel_circuits: 1

@@ -153,6 +153,15 @@ entries:
     optional_dependencies: [rasterio]
     output_contract: Ruggedness index (RIX) terrain complexity summary
     private_output_required: false
+  - id: grid_collector_and_fault_screen
+    module: analytics.grid.collector_and_fault_screen
+    entrypoint: analytics.grid.collector_and_fault_screen
+    family: synthetic_grid_qsts
+    applicable_technologies: [wind, solar, bess]
+    required_inputs: [conf/grid_collector_synthetic_fixture.yaml]
+    optional_dependencies: []
+    output_contract: GridCollectorFaultScreenReport JSON receipt stamped LABELLED_SYNTHETIC_FIXTURE with active HOLD_UNION notice
+    private_output_required: false
   - id: grid_synthetic_aep_qsts_output_records
     module: analytics.grid.synthetic_aep_qsts_output_records
     entrypoint: scripts.run_synthetic_qsts_output_records_v14
