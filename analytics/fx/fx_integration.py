@@ -40,6 +40,7 @@ from analytics.fx.fx_builder import (
     compute_fx_risk_profile,
     compute_fx_structured_block,
 )
+from analytics.fx.fx_fetch import default_var_shock_fraction
 
 
 def integrate_fx_into_scenario_result(
@@ -127,21 +128,23 @@ def integrate_fx_into_scenario_result(
             degraded=degraded_out,
         )
         # Source the VaR shock from the scenario's declared FX volatility
-        # (fx.uncertainty_pct) instead of a hardcoded 5%; default 0.05 when absent.
+        # (fx.uncertainty_pct). None takes the shared default of config/defaults.yaml
+        # (fx_risk).
         fx_cfg = config.get("FX") or config.get("fx") or {}
-        shock = 0.05
+        shock: Optional[float] = None
         if isinstance(fx_cfg, Mapping):
             raw_shock = fx_cfg.get("uncertainty_pct")
             if raw_shock is not None and float(raw_shock) > 0.0:
                 shock = float(raw_shock)
             elif raw_shock is not None:
                 # #785: a declared-but-non-positive fx.uncertainty_pct silently
-                # replaced by the 0.05 default MOVES the reported VaR/CVaR vs
+                # replaced by the shared default MOVES the reported VaR/CVaR vs
                 # the declared config — disclose the substitution.
+                shock = default_var_shock_fraction()
                 if degraded_out is not None:
                     degraded_out.append(
                         f"fx.uncertainty_pct declared as {raw_shock!r} "
-                        "(non-positive); VaR shock replaced by the 0.05 default"
+                        f"(non-positive); VaR shock replaced by the {shock:g} default"
                     )
         fx_risk_profile = compute_fx_risk_profile(
             fx_block=fx_block,

@@ -548,7 +548,7 @@ def compute_fx_risk_profile(
     *,
     fx_block: FXStructuredBlock,
     fx_curve: FXCurveOutput,
-    var_shock_pct: float = 0.05,
+    var_shock_pct: Optional[float] = None,
     degraded: Optional[List[str]] = None,
 ) -> FXRiskProfile:
     """Calculate FX risk metrics (VaR, CVaR, concentration).
@@ -556,6 +556,8 @@ def compute_fx_risk_profile(
     Args:
         fx_block: FXStructuredBlock with volumetry.
         fx_curve: FXCurveOutput with rate projections.
+        var_shock_pct: The exchange-rate shock as a fraction (``fx.uncertainty_pct``).
+            ``None`` uses the shared default of ``config/defaults.yaml``.
 
     Returns:
         FXRiskProfile with lender-grade risk summary.
@@ -563,6 +565,10 @@ def compute_fx_risk_profile(
     Raises:
         ValueError: If inputs are inconsistent (e.g., mismatched periods).
     """
+    if var_shock_pct is None:
+        from analytics.fx.fx_fetch import default_var_shock_fraction
+
+        var_shock_pct = default_var_shock_fraction()
     if (
         isinstance(var_shock_pct, bool)
         or not isinstance(var_shock_pct, (int, float))
