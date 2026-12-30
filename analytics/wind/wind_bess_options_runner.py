@@ -27,7 +27,7 @@ import json
 import math
 import os
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
+from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
 import numpy as np
 import yaml
@@ -324,6 +324,18 @@ def run_options(  # noqa: C901 - one linear report
 
     reserve = float(bcfg["black_start_reserve_mwh"])
 
+    def standby_load(power_mw: float, dc_mwh: float) -> Optional[wbo.StandbyLoad]:
+        block = bcfg.get("standby")
+        if block is None:
+            return None
+        return wbo.StandbyLoad.from_block(block, power_mw=power_mw, dc_mwh=dc_mwh)
+
+    def option_standby(opt: Mapping[str, Any]) -> Optional[wbo.StandbyLoad]:
+        return standby_load(
+            float(opt["power_mw"]),
+            float(opt["energy_mwh"]) * float(bcfg["dc_per_nominal"]),
+        )
+
     def run_dispatch(
         opts: List[Dict[str, Any]],
         rtes: Any,
@@ -346,6 +358,43 @@ def run_options(  # noqa: C901 - one linear report
     disp = {r: run_dispatch(cycled, rte, cap) for r, cap in readings.items()}
     disp_free = {r: run_dispatch(cycled, rte, cap, 0.0) for r, cap in readings.items()}
 
+    curve_block = bcfg.get("capacity_curve")
+    capacity = (
+        None
+        if curve_block is None
+        else wbo.capacity_by_year(
+            curve_block, contract_years=int(tcfg["contract_years"])
+        )
+    )
+
+    def aged_share(
+        opt: Mapping[str, Any], cap: Optional[float], floor: float
+    ) -> Optional[Tuple[float, ...]]:
+        """Delivered energy by contract year, from one dispatch per year's capacity."""
+        if capacity is None:
+            return None
+        sizes = [float(opt["energy_mwh"]) * share for share in capacity]
+        if sizes[-1] < floor:
+            raise ValueError(
+                f"option {opt['name']}: the aged battery holds {sizes[-1]:g} MWh, below "
+                f"its {floor:g} MWh reserve before the contract ends"
+            )
+        aged = [{"power_mw": opt["power_mw"], "energy_mwh": e} for e in sizes]
+        return wbo.delivered_share_by_year(
+            run_dispatch(aged, rte, cap, floor).delivered_mwh.tolist()
+        )
+
+    # The share is taken at the base round-trip efficiency and reused by the RTE grid and
+    # the Monte Carlo, whose own dispatches set the first year's energy.
+    aged = {
+        r: {str(o["name"]): aged_share(o, cap, reserve) for o in cycled}
+        for r, cap in readings.items()
+    }
+    aged_free = {
+        r: {str(o["name"]): aged_share(o, cap, 0.0) for o in cycled}
+        for r, cap in readings.items()
+    }
+
     def energy(opt: Mapping[str, Any], reading: str) -> Tuple[float, float, float]:
         if opt["operation"] != "cycled":
             return 0.0, 0.0, 0.0
@@ -362,6 +411,7 @@ def run_options(  # noqa: C901 - one linear report
         *,
         delivered: float,
         charged: float,
+        share: Optional[Sequence[float]],
         basis: str,
         peak: Optional[wbo.PeakRate] = None,
         usd_per_kwh: Optional[float] = None,
@@ -389,9 +439,12 @@ def run_options(  # noqa: C901 - one linear report
                 if basis == "whole_wind_peak_rate_on_all_window_exports"
                 else 0.0
             ),
-            residual_fade=fade,
+            # A declared curve is the battery's ageing; the method's fade stands in for none.
+            residual_fade=fade if capacity is None else 0.0,
+            delivered_share=share,
             wind_yield_multiplier=ym,
             scenario_overrides=overrides,
+            standby=option_standby(opt),
         )
 
     wind_only = kpis(scenario)
@@ -406,7 +459,11 @@ def run_options(  # noqa: C901 - one linear report
     capex_factor = 1.0 if basis is None else float(basis["factor"])
 
     def pretax(
-        opt: Mapping[str, Any], delivered: float, charged: float, peak: wbo.PeakRate
+        opt: Mapping[str, Any],
+        delivered: float,
+        charged: float,
+        peak: wbo.PeakRate,
+        share: Optional[Sequence[float]],
     ) -> Dict[str, Any]:
         return wbo.battery_pretax(
             energy_mwh=float(opt["energy_mwh"]),
@@ -429,6 +486,8 @@ def run_options(  # noqa: C901 - one linear report
             capex_price_factor=capex_factor,
             construction_years=int(timeline["construction_years"]),
             discount_rate=rate,
+            standby=option_standby(opt),
+            delivered_share=share,
         )
 
     base_basis = cfg["revenue_bases"]["base"]
@@ -455,8 +514,13 @@ def run_options(  # noqa: C901 - one linear report
             "bottom_up_price": bottom_up,
             "readings": {},
         }
+        if capacity is not None:
+            left = float(opt["energy_mwh"]) * capacity[-1]
+            row["energy_left_in_last_contract_year_mwh"] = left
+            row["reserve_met_in_last_contract_year"] = left >= reserve
         for reading in readings:
             d, c, dmin = energy(opt, reading)
+            sh = aged[reading].get(str(opt["name"]))
             rr: Dict[str, Any] = {
                 "delivered_mwh_per_year": d,
                 "charged_mwh_per_year": c,
@@ -464,11 +528,21 @@ def run_options(  # noqa: C901 - one linear report
                 "equivalent_full_cycles_per_year": d / float(opt["energy_mwh"]),
                 "bases": {},
             }
+            if sh is not None:
+                rr["delivered_share_by_contract_year"] = list(sh)
             if opt["operation"] == "cycled":
                 i_free = [o["name"] for o in cycled].index(opt["name"])
                 d0 = float(disp_free[reading].delivered_mwh[i_free])
                 c0 = float(disp_free[reading].charged_mwh[i_free])
-                k0 = kpis(scen(opt, delivered=d0, charged=c0, basis=base_basis))
+                k0 = kpis(
+                    scen(
+                        opt,
+                        delivered=d0,
+                        charged=c0,
+                        share=aged_free[reading][str(opt["name"])],
+                        basis=base_basis,
+                    )
+                )
                 rr["black_start_reserve_mwh"] = reserve
                 rr["without_reserve_base_basis"] = {
                     "delivered_mwh_per_year": d0,
@@ -476,13 +550,20 @@ def run_options(  # noqa: C901 - one linear report
                     - wind_only["project_npv"],
                 }
             kp = kpis(
-                scen(opt, delivered=d, charged=c, basis=base_basis, overrides=pinned)
+                scen(
+                    opt,
+                    delivered=d,
+                    charged=c,
+                    share=sh,
+                    basis=base_basis,
+                    overrides=pinned,
+                )
             )
             rr["pinned_discount_rate_delta_project_npv_base_basis"] = (
                 kp["project_npv"] - wind_only["project_npv"]
             )
             for basis in bases:
-                k = kpis(scen(opt, delivered=d, charged=c, basis=basis))
+                k = kpis(scen(opt, delivered=d, charged=c, share=sh, basis=basis))
                 k["delta_project_npv_vs_wind_only"] = (
                     k["project_npv"] - wind_only["project_npv"]
                 )
@@ -490,12 +571,15 @@ def run_options(  # noqa: C901 - one linear report
                     k["equity_npv"] - wind_only["equity_npv"]
                 )
                 rr["bases"][basis] = k
-            rr["battery_pretax_base_basis"] = pretax(opt, d, c, peak_rates[base_basis])
+            rr["battery_pretax_base_basis"] = pretax(
+                opt, d, c, peak_rates[base_basis], sh
+            )
             kb = kpis(
                 scen(
                     opt,
                     delivered=d,
                     charged=c,
+                    share=sh,
                     basis=base_basis,
                     usd_per_kwh=bottom_up["all_in_usd_per_kwh"],
                 )
@@ -506,7 +590,14 @@ def run_options(  # noqa: C901 - one linear report
                 "equity_irr": kb["equity_irr"],
             }
             adj_k = kpis(
-                scen(opt, delivered=d, charged=c, basis=base_basis, peak=adjusted_whole)
+                scen(
+                    opt,
+                    delivered=d,
+                    charged=c,
+                    share=sh,
+                    basis=base_basis,
+                    peak=adjusted_whole,
+                )
             )
             rr["one_time_adjustment_base_basis"] = {
                 "delta_project_npv_vs_wind_only": adj_k["project_npv"]
@@ -515,10 +606,21 @@ def run_options(  # noqa: C901 - one linear report
             }
 
             def gap_price(
-                p: float, o: Mapping[str, Any] = opt, d_: float = d, c_: float = c
+                p: float,
+                o: Mapping[str, Any] = opt,
+                d_: float = d,
+                c_: float = c,
+                sh_: Optional[Sequence[float]] = sh,
             ) -> float:
                 k_ = kpis(
-                    scen(o, delivered=d_, charged=c_, basis=base_basis, usd_per_kwh=p)
+                    scen(
+                        o,
+                        delivered=d_,
+                        charged=c_,
+                        share=sh_,
+                        basis=base_basis,
+                        usd_per_kwh=p,
+                    )
                 )
                 return k_["project_npv"] - wind_only["project_npv"]
 
@@ -528,11 +630,22 @@ def run_options(  # noqa: C901 - one linear report
             if opt["operation"] == "cycled":
 
                 def gap_rate(
-                    x: float, o: Mapping[str, Any] = opt, d_: float = d, c_: float = c
+                    x: float,
+                    o: Mapping[str, Any] = opt,
+                    d_: float = d,
+                    c_: float = c,
+                    sh_: Optional[Sequence[float]] = sh,
                 ) -> float:
                     pk = wbo.PeakRate(base_peak.non_escalable + x, base_peak.escalable)
                     k_ = kpis(
-                        scen(o, delivered=d_, charged=c_, basis=base_basis, peak=pk)
+                        scen(
+                            o,
+                            delivered=d_,
+                            charged=c_,
+                            share=sh_,
+                            basis=base_basis,
+                            peak=pk,
+                        )
                     )
                     return k_["project_npv"] - wind_only["project_npv"]
 
@@ -565,6 +678,7 @@ def run_options(  # noqa: C901 - one linear report
                         opt,
                         delivered=float(dg.delivered_mwh[i]),
                         charged=float(dg.charged_mwh[i]),
+                        share=aged[reading][str(opt["name"])],
                         basis=base_basis,
                         rte_=float(r_),
                     )
@@ -660,6 +774,7 @@ def run_options(  # noqa: C901 - one linear report
                             opt,
                             delivered=d,
                             charged=c,
+                            share=aged[reading].get(str(opt["name"])),
                             basis=base_basis,
                             usd_per_kwh=float(draws["usd_per_kwh"][j]),
                             rte_=float(draws["rte"][j]),
@@ -713,6 +828,7 @@ def run_options(  # noqa: C901 - one linear report
     ) -> Dict[str, Any]:
         e_unit = float(unit["energy_mwh"])
         d = c = 0.0
+        share = None
         if operation == "cycled" and reading is not None:
             res = wbo.dispatch(
                 prof["poi_mw"],
@@ -725,6 +841,11 @@ def run_options(  # noqa: C901 - one linear report
                 reserve_mwh=firming_reserve,
             )
             d, c = float(res.delivered_mwh[0]), float(res.charged_mwh[0])
+            share = aged_share(
+                {"name": "firming unit"} | dict(unit),
+                readings[reading],
+                firming_reserve,
+            )
         k = kpis(
             wbo.scenario_with_battery(
                 scenario,
@@ -741,6 +862,12 @@ def run_options(  # noqa: C901 - one linear report
                 peak_rate=peak_rates[base_basis],
                 wind_rate=wind_rate,
                 contract_years=int(tcfg["contract_years"]),
+                # The unit's DC energy, not its usable energy, sets its auxiliary load.
+                standby=standby_load(
+                    float(unit["power_mw"]),
+                    e_unit / float(dr["supplier"]["usable_per_dc"]),
+                ),
+                delivered_share=share,
             )
         )
         k["delta_project_npv_vs_wind_only"] = (
@@ -898,6 +1025,11 @@ def config_from_block(
             "dc_per_nominal": battery["dc_per_nominal"],
             "round_trip_efficiency": battery["round_trip_efficiency"],
             "black_start_reserve_mwh": battery["black_start_reserve_mwh"],
+        }
+        | {
+            key: copy.deepcopy(dict(battery[key]))
+            for key in wbo.OPTIONAL_CONFIG_KEYS["battery"]
+            if key in battery
         },
         "options": [
             {
