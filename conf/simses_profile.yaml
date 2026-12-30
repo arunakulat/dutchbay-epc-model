@@ -1,0 +1,61 @@
+# Run SimSES for one battery of one scenario and write a dutchbay.bess_profile.v1 file.
+#
+# Read by scripts/run_simses_profile_v14.py (Hydra; CLI-01, CLI-03) through
+# analytics.storage_simses_runner. Power, energy, operation, contract years and the discharge
+# window come from the scenario's storage_options block. SimSES is optional and is not
+# installed by this repository; without it the command reports that and writes nothing.
+#
+# Usage:
+#   .venv/bin/python scripts/run_simses_profile_v14.py scenario=scenarios/<file>.yaml \
+#       option=<storage_options.sizes.options id> output=config/bess_profiles/<name>.yaml
+
+# Required.
+scenario: null
+option: null
+output: null
+
+settings:
+  # The only version accepted. This string is upstream commit d8bb7906e
+  # (github.com/tum-ees/simses, BSD-3-Clause); PyPI 2.1.1 lacks the gasper ageing laws.
+  simses_version: 0.1.dev1+gd8bb7906e
+
+  # SCREENING CHOICES, not the project's cell: no supplier has been selected, and a supplier's
+  # warranty curve outranks this output. The Sony cell is a published 2019 laboratory cell.
+  cell: sony_lfp                    # sony_lfp | samsung_94ah_nmc
+  ageing: gasper_lfp_gr             # naumann_sony_lfp | gasper_lfp_gr | gasper_nmc_gr_b1
+  converter: sungrow_sc1000tl
+  series_cells: 416
+  converter_rating_per_power: 1.0001  # converter rating over battery power, at least 1
+  soc_window: [0.045, 0.955]        # 91% of the installed energy is used
+  cell_temperature_c: 25.0          # held constant: cooled containers
+
+  # Hourly steps give a round-trip efficiency above 100% in SimSES; the adapter refuses more
+  # than 60 s. Steps at rest carry no energy and may be longer.
+  timestep_seconds: 60.0
+  rest_timestep_seconds: 3600.0
+
+  charge_start_hour: 2.0            # UTC
+  charge_hours: 8.0
+  held_test_every_days: 30          # full test cycle of a held battery; screening value
+
+  # Zero here: the scenario prices these loads itself, in
+  # storage_options.technology.battery.standby. Setting both would count them twice.
+  converter_idle_loss_pct: 0.0      # percentage points of rated power
+  idle_hours_per_year: 0.0
+  hvac_aux_load_kw: 0.0
+  aux_hours_per_year: 0.0
+
+defaults:
+  - _self_
+  - override hydra/job_logging: disabled
+  - override hydra/hydra_logging: disabled
+
+hydra:
+  run:
+    dir: .
+  sweep:
+    dir: .
+    subdir: .
+  job:
+    chdir: false
+  output_subdir: null

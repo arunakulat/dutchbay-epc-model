@@ -270,6 +270,15 @@ entries:
     optional_dependencies: [simses, blast-lite]
     output_contract: Optional BESS physics/degradation screening profile YAML and availability receipt JSON
     private_output_required: false
+  - id: storage_simses_runner
+    module: analytics.storage_simses_runner
+    entrypoint: scripts.run_simses_profile_v14
+    family: runtime_qualification
+    applicable_technologies: [bess]
+    required_inputs: [scenario_config, simses_profile_yaml]
+    optional_dependencies: [simses]
+    output_contract: Screening dutchbay.bess_profile.v1 YAML from a pinned SimSES run
+    private_output_required: false
   - id: synthetic_qsts_finance_counterfactual
     module: analytics.synthetic_qsts_finance_counterfactual
     entrypoint: scripts.run_synthetic_qsts_finance_report_v14

@@ -191,7 +191,9 @@ Simplifications, each stated rather than modelled:
 - The deterministic case has no battery fade; the Monte Carlo samples 0 to 2% a year. This
   favours the battery. A scenario can declare the battery's ageing instead, in
   `storage_options.technology.battery.capacity_curve`: a yearly `soh_curve`, or the
-  `profile_path` of a battery profile file, covering every contract year. A cycled option is
+  `profile_path` of a battery profile file, covering every contract year.
+  `scripts/run_simses_profile_v14.py` writes such a file from a SimSES run (a screening curve
+  for a published laboratory cell, not a supplier's warranty). A cycled option is
   then paid for what a dispatch at each year's capacity delivers, and the curve replaces the
   Monte Carlo fade draw. Energy sold falls faster than capacity, because the black-start
   reserve does not shrink: at 86% capacity, cycled 0.5 / 2 has 1.22 MWh a window to sell
