@@ -1,0 +1,1 @@
+Added clean-room config-first 5-volume synthetic feasibility study skeleton emitter (`app.reports.synthetic_five_volume_skeleton` and `conf/synthetic_five_volume_skeleton.yaml`) producing deterministic `FiveVolumeSkeletonManifest` JSON, Markdown, and HTML binder drafts stamped `LABELLED_SYNTHETIC_DRAFT` with active `HOLD_UNION` non-reliance invariants (`V7-INT-SYN`, `#3061`).

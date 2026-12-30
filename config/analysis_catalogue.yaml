@@ -342,6 +342,15 @@ entries:
     optional_dependencies: [pvlib, weasyprint]
     output_contract: Solar resource assessment HTML/PDF report
     private_output_required: false
+  - id: report_synthetic_five_volume_skeleton
+    module: app.reports.synthetic_five_volume_skeleton
+    entrypoint: app.reports.synthetic_five_volume_skeleton
+    family: standalone_cli_ui_ci
+    applicable_technologies: [all]
+    required_inputs: [conf/synthetic_five_volume_skeleton.yaml]
+    optional_dependencies: []
+    output_contract: FiveVolumeSkeletonManifest JSON receipt plus Markdown/HTML binder draft stamped LABELLED_SYNTHETIC_DRAFT with active HOLD_UNION notice
+    private_output_required: false
   - id: report_synthetic_qsts_finance_report
     module: app.reports.synthetic_qsts_finance_report
     entrypoint: scripts.run_synthetic_qsts_finance_report_v14

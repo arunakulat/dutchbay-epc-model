@@ -1,0 +1,186 @@
+schema: dutchbay.synthetic_five_volume_skeleton.v1
+fixture_id: v7_int_syn_generic_100mw_five_volume_binder
+data_classification: LABELLED_SYNTHETIC_FIXTURE
+synthetic_fixture: true
+document_tier: LABELLED_SYNTHETIC_DRAFT
+bankable: false
+release_authorized: false
+binder_title: Generic 100 MW Renewable Energy Facility — Five-Volume Synthetic Feasibility Study Skeleton
+description: >-
+  Clean-room, jurisdiction-agnostic five-volume institutional feasibility study
+  skeleton stamped LABELLED_SYNTHETIC_DRAFT. Contains purely synthetic placeholder
+  screening metrics for structural and pipeline integration testing with zero
+  site-specific, utility, or contractual reliance authority.
+
+facility_profile:
+  facility_label: Generic Reference Hybrid Facility Alpha
+  nameplate_ac_mw: 100.0
+  interconnection_voltage_kv: 220.0
+  collector_voltage_kv: 33.0
+  indicative_evaluation_horizon_years: 20
+
+volumes:
+  - volume_id: vol_01_executive_summary
+    volume_number: 1
+    roman_numeral: I
+    title: Executive Summary & Screening Economics
+    scope_summary: >-
+      Synthesizes indicative capacity, non-reliance screening returns, and key
+      open conditions required prior to any non-bankable feasibility exit review.
+    sections:
+      - section_id: v1_s01_mandate_and_non_reliance
+        title: Screening Mandate, Scope & Non-Reliance Posture
+        evidence_status: synthetic_placeholder
+        required_evidence_tags:
+          - scope_charter_placeholder
+          - non_reliance_attestation
+        placeholder_metric_label: Indicative Nameplate AC Capacity
+        placeholder_metric_value: 100.0
+        placeholder_metric_unit: mw
+        summary_note: >-
+          Establishes clean-room screening scope; all figures remain non-bankable
+          synthetic placeholders pending primary site and commercial inputs.
+      - section_id: v1_s02_screening_economics_overview
+        title: Indicative Screening Economics & Sensitivity Envelope
+        evidence_status: evidence_gap
+        required_evidence_tags:
+          - tariff_schedule_executed
+          - audited_epc_quote
+        placeholder_metric_label: Synthetic Screening Horizon
+        placeholder_metric_value: 20.0
+        placeholder_metric_unit: years
+        summary_note: >-
+          Records structural KPI table slots and highlights unexecuted commercial
+          inputs as open evidence gaps.
+
+  - volume_id: vol_02_resource_and_yield
+    volume_number: 2
+    roman_numeral: II
+    title: Wind/Solar Resource & Energy Yield Screening
+    scope_summary: >-
+      Documents sovereign open-data reanalysis screening inputs, measurement QA/QC
+      intake slots, and exceedance uncertainty structure.
+    sections:
+      - section_id: v2_s01_open_reanalysis_baseline
+        title: Sovereign Open-Data Reanalysis Screening Baseline
+        evidence_status: synthetic_placeholder
+        required_evidence_tags:
+          - open_reanalysis_series
+          - spatial_bias_note
+        placeholder_metric_label: Synthetic Reference Mean Wind Speed
+        placeholder_metric_value: 7.5
+        placeholder_metric_unit: m_per_s
+        summary_note: >-
+          Uses synthetic open-data screening placeholders; zero proprietary or
+          unlicensed upstream meteorological feeds are referenced.
+      - section_id: v2_s02_measurement_campaign_qc
+        title: On-Site Measurement Campaign QA/QC & MCP Transfer Slot
+        evidence_status: evidence_gap
+        required_evidence_tags:
+          - calibrated_sensor_campaign_12m
+          - independent_eya_audit
+        placeholder_metric_label: Synthetic Gross Screening Yield
+        placeholder_metric_value: 285.0
+        placeholder_metric_unit: gwh_per_year
+        summary_note: >-
+          Holds the intake slot for verified field telemetry and long-term
+          correlation receipts; outputs remain non-bankable with no lender reliance.
+
+  - volume_id: vol_03_site_gis_civil_esg
+    volume_number: 3
+    roman_numeral: III
+    title: Site GIS, Civil & Environmental Screening
+    scope_summary: >-
+      Covers generic terrain suitability, setback buffers, civil bill-of-quantities
+      placeholders, and environmental/social screening checklists.
+    sections:
+      - section_id: v3_s01_spatial_constraints_and_terrain
+        title: Terrain Complexity, Setbacks & Buildable Envelope
+        evidence_status: synthetic_placeholder
+        required_evidence_tags:
+          - public_dem_surface
+          - exclusion_buffer_mask
+        placeholder_metric_label: Synthetic Buildable Envelope Area
+        placeholder_metric_value: 12.4
+        placeholder_metric_unit: km2
+        summary_note: >-
+          Summarizes generic synthetic polygon constraints and terrain slope
+          screening without real cadastral or site coordinates.
+      - section_id: v3_s02_civil_geotech_and_esg
+        title: Geotechnical Investigation & Environmental Screening Slot
+        evidence_status: evidence_gap
+        required_evidence_tags:
+          - borehole_geotech_campaign
+          - esia_regulatory_clearance
+        placeholder_metric_label: Synthetic Access Road Allowance
+        placeholder_metric_value: 8.5
+        placeholder_metric_unit: km
+        summary_note: >-
+          Flags intrusive geotechnical surveys and statutory environmental
+          approvals as mandatory pre-close evidence gates.
+
+  - volume_id: vol_04_grid_collector_fault
+    volume_number: 4
+    roman_numeral: IV
+    title: Grid Interconnection, Collector & Fault-Level Screening
+    scope_summary: >-
+      Summarizes public-standard IEC 60909 POI short-circuit ratio, MV collector
+      ohmic loss screening, and substation N-1 transformer thermal sizing.
+    sections:
+      - section_id: v4_s01_mv_collector_and_substation_n1
+        title: Medium-Voltage Collector Topology & N-1 Step-Up Transformer Screen
+        evidence_status: synthetic_placeholder
+        required_evidence_tags:
+          - synthetic_collector_schedule
+          - n1_transformer_thermal_screen
+        placeholder_metric_label: Synthetic MV Collector Ohmic Loss
+        placeholder_metric_value: 1.12
+        placeholder_metric_unit: pct
+        summary_note: >-
+          Reports closed-form 33 kV collector I2R loss and 2x120 MVA step-up
+          transformer N-1 loading on synthetic reference parameters.
+      - section_id: v4_s02_poi_short_circuit_and_utility_study
+        title: POI Fault-Level Screen & Utility System Impact Study Slot
+        evidence_status: evidence_gap
+        required_evidence_tags:
+          - utility_approved_grid_study
+          - protection_coordination_signoff
+        placeholder_metric_label: Synthetic Screening Short-Circuit Ratio
+        placeholder_metric_value: 9.5
+        placeholder_metric_unit: ratio
+        summary_note: >-
+          Distinguishes closed-form design-stage SCR screening from formal
+          transmission operator load-flow and dynamic stability sign-off.
+
+  - volume_id: vol_05_finance_risk_compliance
+    volume_number: 5
+    roman_numeral: V
+    title: Financial Structure, Risk Register & Compliance Matrix
+    scope_summary: >-
+      Integrates indicative capital structure placeholders, quantitative risk
+      register slots, and conditions-precedent compliance tracking.
+    sections:
+      - section_id: v5_s01_capital_structure_and_debt_sizing
+        title: Indicative Capital Structure & Debt Sizing Envelope
+        evidence_status: synthetic_placeholder
+        required_evidence_tags:
+          - synthetic_financing_terms
+          - covenant_stress_template
+        placeholder_metric_label: Synthetic Target DSCR Floor
+        placeholder_metric_value: 1.30
+        placeholder_metric_unit: multiple
+        summary_note: >-
+          Provides structural debt-sculpting and DSCR sensitivity placeholders
+          strictly barred from credit or investment committee reliance.
+      - section_id: v5_s02_risk_register_and_cp_matrix
+        title: Quantitative Risk Allocation & Conditions-Precedent Matrix
+        evidence_status: evidence_gap
+        required_evidence_tags:
+          - lender_term_sheet_signed
+          - legal_due_diligence_report
+        placeholder_metric_label: Open Pre-Close Evidence Workstreams
+        placeholder_metric_value: 5.0
+        placeholder_metric_unit: count
+        summary_note: >-
+          Tracks unresolved legal, technical, and financing conditions precedent;
+          remains non-bankable with release authorization strictly withheld.
