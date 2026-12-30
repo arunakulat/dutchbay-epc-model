@@ -35,7 +35,6 @@ from scipy.stats import norm, qmc
 
 from analytics.aep_reconciliation import study_figures
 from analytics.evaluation_v14 import evaluate_with_overrides, evaluated_scenario_config
-from analytics.loader.unique_keys import load_unique_yaml
 from analytics.storage_headline import strip_headline_option
 from analytics.wind import wind_bess_options as wbo
 
@@ -271,9 +270,7 @@ def run_options(  # noqa: C901 - one linear report
     scen_path = repo_path(cfg["scenario"])
     # #1823: every option is measured against the wind-only case, so a scenario that carries
     # one held option in its headline KPIs is read here without that request.
-    scenario = strip_headline_option(
-        load_unique_yaml(scen_path.read_text(encoding="utf-8"), scen_path)
-    )
+    scenario = strip_headline_option(yaml.safe_load(scen_path.read_text()))
     tcfg = cfg["tariff"]
     if float(scenario["tariff"]["lkr_per_kwh"]) != float(tcfg["wind_lkr_per_kwh"]):
         raise ValueError("tariff.wind_lkr_per_kwh differs from the scenario's tariff")
