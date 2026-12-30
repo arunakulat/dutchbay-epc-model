@@ -870,23 +870,28 @@ def _eval_subperiod_coverage(
                 entry.get("debt_period"),
                 label=f"annual_row_debt_period_map[{map_idx}].debt_period",
             )
-            if 0 <= debt_period < len(service_total):
-                raw_want_ds = service_total[debt_period]
-                want_ds = (
-                    0.0
-                    if raw_want_ds is None
-                    else _require_real_float(
-                        raw_want_ds, label=f"debt_service_total[{debt_period}]"
-                    )
+            if not 0 <= debt_period < len(service_total):
+                raise BankabilityPackError(
+                    f"annual_row_debt_period_map[{map_idx}].debt_period={debt_period} is "
+                    f"outside debt_service_total (length {len(service_total)}), so its "
+                    "debt service cannot be checked"
                 )
-                ds_err = abs(ds_by_year[yr] - want_ds)
-                ds_tol = _subperiod_tol_usd(want_ds)
-                if not math.isfinite(ds_err) or ds_err >= ds_tol:
-                    raise BankabilityPackError(
-                        "subperiod_coverage annual debt-service conservation failed "
-                        f"for year {yr} (err={ds_err:.3e}, tol={ds_tol:.3e})"
-                    )
-                max_ds_err = max(max_ds_err, ds_err)
+            raw_want_ds = service_total[debt_period]
+            want_ds = (
+                0.0
+                if raw_want_ds is None
+                else _require_real_float(
+                    raw_want_ds, label=f"debt_service_total[{debt_period}]"
+                )
+            )
+            ds_err = abs(ds_by_year[yr] - want_ds)
+            ds_tol = _subperiod_tol_usd(want_ds)
+            if not math.isfinite(ds_err) or ds_err >= ds_tol:
+                raise BankabilityPackError(
+                    "subperiod_coverage annual debt-service conservation failed "
+                    f"for year {yr} (err={ds_err:.3e}, tol={ds_tol:.3e})"
+                )
+            max_ds_err = max(max_ds_err, ds_err)
 
         uncovered = sorted(set(cfads_by_year) - covered_years)
         if uncovered:

@@ -277,3 +277,37 @@ def test_standalone_unwaked_basis_yaml_labelled_and_kpi_unchanged() -> None:
     assert cfg["generation"]["technologies"]["wind"][
         "capacity_factor"
     ] == pytest.approx(0.48756, rel=1e-12)
+
+
+@pytest.mark.parametrize(
+    "scenario", ["dutchbay_lendercase_2025Q4.yaml", "dutchbay_basecase_2025Q4.yaml"]
+)
+def test_debt_service_outside_the_schedule_is_refused(scenario: str) -> None:
+    """A period with no debt service to compare must not count as checked."""
+    cfg = dict(load_scenario_config(str(REPO_ROOT / "scenarios" / scenario)))
+    result = run_v14_pipeline(config=copy.deepcopy(cfg))["scenario_result"]
+    rows = _sizing_coverage_rows(cfg, result["debt_result"])
+
+    def build(debt: dict[str, Any]) -> Any:
+        block = {
+            "enabled": True,
+            "resolution": "quarterly",
+            "coverage_rows": rows,
+            "debt_result": debt,
+        }
+        return build_bankability_pack(
+            scenario_config=cfg,
+            pack_config={"subperiod_coverage": block},
+            pipeline_result=result,
+        )
+
+    assert "subperiod_coverage" in build(result["debt_result"]).sections
+    for period in (99, -1):
+        debt = copy.deepcopy(result["debt_result"])
+        debt["annual_row_debt_period_map"][0]["debt_period"] = period
+        with pytest.raises(BankabilityPackError, match="outside debt_service_total"):
+            build(debt)
+    empty = copy.deepcopy(result["debt_result"])
+    empty["debt_service_total"] = []
+    with pytest.raises(BankabilityPackError, match="outside debt_service_total"):
+        build(empty)

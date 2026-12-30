@@ -205,6 +205,32 @@ def _parse_period_row(
     )
 
 
+def _require_funded_distributions(
+    rows: list[RealizedPeriodRow], *, abs_tol: float, rel_tol: float
+) -> None:
+    """Refuse a payout larger than the cash the ledger shows up to that period.
+
+    The cash is all CFADS less debt service so far, less earlier payouts and less what was
+    added to the reserve. The ledger states no opening reserve, so the first period's closing
+    balance is taken as the opening one: cash released before the ledger begins does not count.
+    """
+    cash = 0.0
+    turnover = 0.0
+    for row in rows:
+        cash += row.cfads_usd - row.debt_service_usd
+        turnover += abs(row.cfads_usd) + row.debt_service_usd
+        available = cash - (row.reserve_balance_usd - rows[0].reserve_balance_usd)
+        if row.distribution_usd > abs_tol and row.distribution_usd > available + max(
+            abs_tol, rel_tol * turnover
+        ):
+            raise CovenantReplayError(
+                f"periods[{row.period_index - 1}].distribution_usd "
+                f"({row.distribution_usd}) is more than the cash available "
+                f"({available}) after debt service, the reserve and earlier distributions"
+            )
+        cash -= row.distribution_usd
+
+
 def verify_covenant_replay_ledger(
     payload: Mapping[str, object],
     *,
@@ -257,6 +283,8 @@ def verify_covenant_replay_ledger(
                 rel_tol=checked_rel,
             )
         )
+
+    _require_funded_distributions(rows, abs_tol=checked_abs, rel_tol=checked_rel)
 
     dscrs = [row.dscr for row in rows if row.dscr is not None]
     min_dscr: float | None = min(dscrs) if dscrs else None
