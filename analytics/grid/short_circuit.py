@@ -22,12 +22,7 @@ from __future__ import annotations
 import math
 from typing import Any, cast
 
-from analytics.contracts_v14 import (
-    GRID_EMT_CONFIRMATION_SCR,
-    GRID_SCR_STRONG_ABOVE,
-    GRID_SCR_WEAK_BELOW,
-    GridStrengthResult,
-)
+from analytics.contracts_v14 import GridStrengthResult
 from analytics.grid.pandapower_screening import in_screening_worker, run_screening
 from analytics.grid.screening_defaults import SCREENING_DEFAULTS
 
@@ -190,12 +185,13 @@ def screen_grid_strength(
     connection_r_ohm: float,
     connection_x_ohm: float,
     plant_rating_mva: float,
-    scr_weak_below: float = GRID_SCR_WEAK_BELOW,
-    scr_strong_above: float = GRID_SCR_STRONG_ABOVE,
-    emt_confirmation_scr: float = GRID_EMT_CONFIRMATION_SCR,
+    scr_weak_below: float = SCREENING_DEFAULTS["scr_weak_below"],
+    scr_strong_above: float = SCREENING_DEFAULTS["scr_strong_above"],
+    emt_confirmation_scr: float = SCREENING_DEFAULTS["scr_emt_confirmation_below"],
     nominal_frequency_hz: float | None = None,
     use_pandapower: bool = True,
     provenance: str = _SCREENING_PROVENANCE,
+    limits_note: str = "",
 ) -> GridStrengthResult:
     """Screen grid strength at the POC and return the advisory contract.
 
@@ -217,6 +213,8 @@ def screen_grid_strength(
             ``screening_defaults.yaml`` value when omitted.
         use_pandapower: When True (default) use pandapower IEC 60909; when False (or when
             pandapower is absent) use the closed-form Thevenin fallback.
+        limits_note: Says which limits were used and where they come from; added to
+            the notes of the result.
 
     Returns:
         GridStrengthResult — advisory SCR/band/GFL-GFM/EMT screen (``bankable=False``).
@@ -280,6 +278,7 @@ def screen_grid_strength(
                             "emt_confirmation_scr": emt_confirmation_scr,
                             "nominal_frequency_hz": resolved_f_hz,
                             "provenance": provenance,
+                            "limits_note": limits_note,
                         },
                     ),
                 )
@@ -340,6 +339,7 @@ def screen_grid_strength(
         notes=(
             "SCR from the IEC 60909 MIN case (weakest credible grid). "
             "Design-stage screen — confirm the connection point with the TSO base case."
+            + (f" {limits_note}" if limits_note else "")
         ),
     )
 

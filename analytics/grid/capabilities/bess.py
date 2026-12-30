@@ -45,13 +45,11 @@ from dataclasses import dataclass
 from typing import Any, Mapping, TypeGuard
 
 from analytics.contracts_v14 import (
-    GRID_EMT_CONFIRMATION_SCR,
-    GRID_SCR_STRONG_ABOVE,
-    GRID_SCR_WEAK_BELOW,
     GridStrengthResult,
     ReactiveCapabilityResult,
 )
 from analytics.grid.reactive_screen import _required_mvar_at_p, pf_to_qp_ratio
+from analytics.grid.screening_defaults import grid_strength_limits
 from analytics.grid.short_circuit import screen_grid_strength
 from finance.tech_types import is_storage_type
 
@@ -299,9 +297,6 @@ def screen_bess_capability(
     *,
     reference_year: int | None = None,
     use_pandapower: bool = True,
-    scr_weak_below: float = GRID_SCR_WEAK_BELOW,
-    scr_strong_above: float = GRID_SCR_STRONG_ABOVE,
-    emt_confirmation_scr: float = GRID_EMT_CONFIRMATION_SCR,
     provenance: str = _BESS_CAPABILITY_PROVENANCE,
 ) -> tuple[GridStrengthResult, ReactiveCapabilityResult]:
     """Screen a BESS site's grid capability: SCR (with PCS contribution) + SoH reactive PQ.
@@ -316,7 +311,8 @@ def screen_bess_capability(
             ``rated_mva`` (or ``rated_mw``) — the SCR denominator + converter base;
             ``sc_contribution_pu`` (STRICT — the manual PCS fault-current contribution);
             the reactive rating (``q_rated_mvar`` or ``pf_range``); the grid-code reactive
-            demand (``pf_range`` / ``gridcode.pf_range``); and ``soh_curve``.
+            demand (``pf_range`` / ``gridcode.pf_range``); and ``soh_curve``. ``scr`` is
+            optional: the project's own grid strength limits.
         reference_year: the operating year to evaluate SoH degradation at; ``None``
             (default) uses the curve's end-of-life (last) year — the binding case.
         use_pandapower: forwarded to the SCR screen; when False (or the extra is absent)
@@ -359,6 +355,7 @@ def screen_bess_capability(
         + pcs_sc_mva
     )
 
+    limits = grid_strength_limits(grid)
     strength = screen_grid_strength(
         poc_voltage_kv=poc_kv,
         source_fault_level_mva=source_fault_mva,
@@ -377,9 +374,10 @@ def screen_bess_capability(
             grid.get("connection_x_ohm"), "grid.connection_x_ohm"
         ),
         plant_rating_mva=rated.rated_mva_bol,
-        scr_weak_below=scr_weak_below,
-        scr_strong_above=scr_strong_above,
-        emt_confirmation_scr=emt_confirmation_scr,
+        scr_weak_below=limits.weak_below,
+        scr_strong_above=limits.strong_above,
+        emt_confirmation_scr=limits.emt_confirmation_below,
+        limits_note=limits.note,
         use_pandapower=use_pandapower,
         provenance=provenance,
     )

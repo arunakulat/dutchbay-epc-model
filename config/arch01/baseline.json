@@ -2,7 +2,7 @@
  "schema": "dutchbay.arch01.baseline.v1",
  "rule": "ARCH-01",
  "note": "Hardcoded numeric literals in production code that predate the ARCH-01 guard (17 Dec 2026) or its wider scan (24 Dec 2026, #2697). Each must move to YAML config or be marked '# arch01: <reason>' as a technical constant. Counts may only fall.",
- "total": 512,
+ "total": 509,
  "entries": {
   "analytics/aep_reconciliation.py": {
    "constant:_GWH_PER_MW_AT_CF1=8.76": 1
@@ -36,9 +36,6 @@
    "constant:PAGE_BOUND_TOLERANCE_PT=0.5": 1
   },
   "analytics/contracts_v14.py": {
-   "constant:GRID_EMT_CONFIRMATION_SCR=3.0": 1,
-   "constant:GRID_SCR_STRONG_ABOVE=5.0": 1,
-   "constant:GRID_SCR_WEAK_BELOW=2.0": 1,
    "constant:_D3B_MAX_AUTHORED_VALUES_PER_RECEIPT=2": 1,
    "constant:_D3B_MAX_NUMERIC_PROJECTION_RECEIPTS=1024": 1,
    "constant:_D3B_MAX_RESULT_DEPTH=128": 1,
