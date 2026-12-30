@@ -3,7 +3,7 @@ from __future__ import annotations
 import math
 from typing import Any, Dict, Optional, Sequence, Union
 
-from finance.utils import lookup_case_insensitive
+from analytics.loader.unique_keys import lookup_case_insensitive
 
 
 def as_float(

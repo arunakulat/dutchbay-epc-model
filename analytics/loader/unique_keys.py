@@ -68,6 +68,8 @@ class _UniqueKeyLoader(yaml.SafeLoader):
 def refuse_case_variants(data: Any, path: str = "") -> None:
     """Refuse a mapping, at any depth, with two keys that differ only in capitals.
 
+    A key without a value states nothing, as in :func:`key_case_insensitive`.
+
     Raises:
         DuplicateKeyError: If there is one; the message names both keys.
     """
@@ -84,14 +86,43 @@ def _refuse_case_variants(data: Any, path: str, seen: set[int]) -> None:
         return
     spellings: dict[str, str] = {}
     for key, value in data.items():
-        if isinstance(key, str):
+        if isinstance(key, str) and value is not None:
             other = spellings.setdefault(key.casefold(), key)
             if other != key:
                 raise DuplicateKeyError(
                     f"'{_child(path, other)}' and '{_child(path, key)}' are one setting "
-                    "in two spellings; keep one."
+                    "written twice; keep one."
                 )
         _refuse_case_variants(value, _child(path, key), seen)
+
+
+def key_case_insensitive(mapping: Mapping[str, Any], key: str) -> Any:
+    """Return the key of ``mapping`` that spells ``key`` in any capitals, or ``None``.
+
+    This is the engine's one lookup for a section or term. A spelling without a value
+    (an empty YAML block) states nothing, so it does not compete with one that has.
+
+    Raises:
+        DuplicateKeyError: If two spellings hold a value. Only one of them could count, so
+            choosing one would drop the other without a message.
+    """
+    key_lower = key.lower()
+    matches = [name for name in mapping if str(name).lower() == key_lower]
+    if len(matches) < 2:
+        return matches[0] if matches else None
+    stated = [name for name in matches if mapping[name] is not None]
+    if len(stated) > 1:
+        raise DuplicateKeyError(
+            f"{' and '.join(repr(str(name)) for name in stated)} are one setting written "
+            "twice; keep one."
+        )
+    return stated[0] if stated else matches[0]
+
+
+def lookup_case_insensitive(mapping: Mapping[str, Any], key: str) -> Any:
+    """Return the value under the key that :func:`key_case_insensitive` finds."""
+    name = key_case_insensitive(mapping, key)
+    return None if name is None else mapping[name]
 
 
 def _unique_pairs(pairs: list[tuple[str, Any]]) -> dict[str, Any]:

@@ -293,6 +293,11 @@ def test_mc_refuses_sweeps_every_native_trial_would_reject(
                 MonteCarloConfigError, match=r"refused before sampling \(#1793\)"
             ):
                 MonteCarloEngine(usd)
+        elif param["name"] != param["name"].strip().lower():
+            # A sweep in other capitals wrote a second section that no trial read, so it
+            # ran without effect. The trial now refuses the second spelling (#3061).
+            with pytest.raises(MonteCarloConfigError, match="written twice"):
+                MonteCarloEngine(usd)
         else:
             MonteCarloEngine(usd)
     native["monte_carlo"] = {

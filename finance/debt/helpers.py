@@ -7,12 +7,11 @@ import math
 import numbers
 from typing import Any, Dict, List, Mapping, Optional, Sequence
 
-from finance.utils import (
-    as_float,
-    get_nested,
-    key_case_insensitive,
-    lookup_case_insensitive,
-)
+from analytics.loader.unique_keys import key_case_insensitive, lookup_case_insensitive
+from finance.utils import as_float, get_nested
+
+#: The names of the gearing. A scenario states one of them.
+GEARING_KEYS = ("debt_ratio", "debt_ratio_pct", "debt_pct", "leverage_pct")
 
 
 def _lookup_case_insensitive(mapping: Mapping[str, Any], key: str) -> Any:
@@ -238,6 +237,8 @@ def _config_at_debt_ratio(config: Dict[str, Any], ratio: float) -> Dict[str, Any
     fin = cfg.get(fin_key) if fin_key is not None else None
     if isinstance(fin, dict):
         fin = copy.copy(fin)
+        for alias in GEARING_KEYS:  # the trial ratio replaces the stated one
+            fin.pop(alias, None)
         fin["debt_ratio"] = ratio
         cfg[fin_key] = fin
     else:

@@ -141,13 +141,16 @@ def test_case_colliding_sections_cannot_mask_consumed_costs(
     scenario[section][key] = 123456789.0
     variant = {section.upper(): {}}
     cfg = {**variant, **scenario} if variant_first else {**scenario, **variant}
-    with pytest.raises(ValueError, match=rf"{section}\.{key}"):
+    # The section is named by whichever check meets it first: the cost check, or since
+    # #3061 the lookup that refuses one setting in two spellings.
+    message = rf"{section}\.{key}|one setting written twice"
+    with pytest.raises(ValueError, match=message):
         _build_cashflow_params(cfg)
-    with pytest.raises(ValueError, match=rf"{section}\.{key}"):
+    with pytest.raises(ValueError, match=message):
         _extract_capex_base_usd(cfg)
-    with pytest.raises(ValueError, match=rf"{section}\.{key}"):
+    with pytest.raises(ValueError, match=message):
         build_annual_rows(cfg)
-    with pytest.raises(ConfigValidationError, match=rf"{section}\.{key}"):
+    with pytest.raises(ConfigValidationError, match=message):
         validate_config_for_v14(
             cfg, config_path="case-collision", modules=["cashflow", "debt"]
         )
@@ -184,7 +187,8 @@ def test_native_cost_in_case_variant_cannot_disappear(
     name = section.upper() if spelling == "upper" else section.title()
     variant = {name: {key: 123456789.0}}
     cfg = {**variant, **scenario} if variant_first else {**scenario, **variant}
-    with pytest.raises(ConfigValidationError, match=rf"{name}\.{key}"):
+    message = rf"{name}\.{key}|one setting written twice"
+    with pytest.raises(ConfigValidationError, match=message):
         validate_config_for_v14(
             cfg, config_path="inverse-collision", modules=["cashflow", "debt"]
         )
@@ -193,7 +197,7 @@ def test_native_cost_in_case_variant_cannot_disappear(
         _extract_capex_base_usd,
         build_annual_rows,
     ):
-        with pytest.raises(ValueError, match=rf"{name}\.{key}"):
+        with pytest.raises(ValueError, match=message):
             resolver(cfg)
 
 

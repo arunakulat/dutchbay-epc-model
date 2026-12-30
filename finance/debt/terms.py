@@ -12,6 +12,7 @@ from finance.debt.constants import (
     _BRIDGE_VALID_TREATMENTS,
 )
 from finance.debt.helpers import (
+    GEARING_KEYS,
     _as_float,
     _rate_decimal,
     _refuse_two_spellings,
@@ -58,7 +59,7 @@ _FUNDED_GEARING_KEYS: Dict[str, Tuple[str, ...]] = {
 
 #: Names of one financing term, of which the engine reads only the first it finds.
 _ONE_DEBT_TERM: Tuple[Tuple[str, ...], ...] = (
-    ("debt_ratio", "debt_ratio_pct", "debt_pct", "leverage_pct"),
+    GEARING_KEYS,
     ("tenor_years", "term_years"),
     ("debt_drawdown_pct", "drawdown_pct"),
 )

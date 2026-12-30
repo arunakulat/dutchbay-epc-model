@@ -32,6 +32,7 @@ from typing import Any, Dict, List, Mapping, Optional, Sequence
 
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, field_validator
 
+from analytics.loader.unique_keys import lookup_case_insensitive
 from finance.cashflow_v14_tax import (
     declared_project_jurisdiction,
     resolve_direct_tax_from_pack,
@@ -58,7 +59,6 @@ from finance.equity_v14 import (
     count_cashflow_sign_changes,
     equity_irr_ranks_reliably,
 )
-from finance.utils import lookup_case_insensitive
 
 logger = logging.getLogger(__name__)
 

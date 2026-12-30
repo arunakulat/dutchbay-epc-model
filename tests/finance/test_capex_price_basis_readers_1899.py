@@ -114,7 +114,6 @@ READERS: Dict[str, str] = {
     "finance/cost_input_currency.py": "not_a_read",
     "finance/trade_finance_procurement.py": "guarded",
     "finance/debt/capex.py": "guarded",
-    "finance/debt/funding.py": "not_a_read",
     "finance/debt/upfront_fee.py": "guarded",
     "finance/epc_helper_v14.py": "guarded",
     "finance/equity_distribution_v14_hydra.py": "guarded",

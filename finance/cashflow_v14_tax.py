@@ -48,7 +48,7 @@ from analytics.jurisdiction_packs.scenario_binding import (
     ScenarioBindingRegistry,
     scenario_jurisdiction_bindings,
 )
-from finance.utils import lookup_case_insensitive
+from analytics.loader.unique_keys import lookup_case_insensitive
 
 #: A tax-loss carry-forward ledger: an immutable tuple of (origin_year, amount)
 #: vintages. Tracking vintages (not a single scalar) lets losses EXPIRE after the

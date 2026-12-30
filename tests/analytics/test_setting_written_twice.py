@@ -197,6 +197,7 @@ def test_the_compact_debt_section_states_one_rate() -> None:
 def test_an_unset_spelling_is_not_a_second_statement() -> None:
     config = _config(LENDER)
     base = evaluate_with_overrides(raw_config=config)
+    config["CAPEX"] = None
     config["Financing_Terms"]["rates"]["usd_nominal_pct"] = None
     assert evaluate_with_overrides(raw_config=config) == base
 

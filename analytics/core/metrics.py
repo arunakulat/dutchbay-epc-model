@@ -21,8 +21,8 @@ import numbers
 from statistics import median
 from typing import Any, Dict, Iterable, Mapping, Optional, Sequence
 
+from analytics.loader.unique_keys import lookup_case_insensitive
 from finance.irr import approx_project_irr, project_npv_from_cfads
-from finance.utils import lookup_case_insensitive
 
 logger = logging.getLogger(__name__)
 

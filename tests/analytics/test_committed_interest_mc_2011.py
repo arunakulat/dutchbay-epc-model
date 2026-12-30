@@ -531,7 +531,10 @@ def test_non_bool_fixed_debt_stress_and_monte_carlo_case_alignment(
     conflict["Monte_Carlo"] = copy.deepcopy(conflict["monte_carlo"])
     with pytest.raises(engine.MonteCarloConfigError, match="conflicting monte_carlo"):
         engine.MonteCarloEngine(conflict)
-    with pytest.raises(PipelineValidationError, match="conflicting monte_carlo"):
+    with pytest.raises(
+        PipelineValidationError,
+        match="conflicting monte_carlo|one setting written twice",
+    ):
         evaluate_with_overrides(raw_config=conflict, return_full_result=True)
     with pytest.raises(ValueError, match="conflicting monte_carlo"):
         ar._without_fixed_debt_stress(conflict)
