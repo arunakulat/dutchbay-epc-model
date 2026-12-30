@@ -971,6 +971,11 @@ modules:
   role_description: Loads approved EPC annual energy production summaries with manifest
     provenance validation.
   excel_representation: non_model_adapter
+- module_path: analytics.loader.unique_keys
+  pipeline_stage: governance
+  role_description: Reads scenario and settings files and refuses a setting that is
+    written twice.
+  excel_representation: non_model_adapter
 - module_path: analytics.mc.fixed_debt_coverage
   pipeline_stage: core_finance
   role_description: Computes per-year coverage of a case's CFADS against the base
