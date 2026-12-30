@@ -230,6 +230,8 @@ class JurisdictionPack(StrictFrozenModel):
         fx_basis_note: Optional currency and exchange-rate basis note.
         bankable: Always ``False`` in v1 reference packs.
         release_authorized: Always ``False`` in v1 reference packs.
+        local_counsel_signoff_required: Always ``True`` in v1 reference packs until
+            independent local legal/tax counsel sign-off is archived.
         limitations: Known limitations a user must read.
         prohibited_substitutions: Things the pack must never be used to do.
         parameters: The parameters.
@@ -249,6 +251,7 @@ class JurisdictionPack(StrictFrozenModel):
     fx_basis_note: Optional[NonEmptyText] = None
     bankable: StrictBool = False
     release_authorized: StrictBool = False
+    local_counsel_signoff_required: StrictBool = True
     limitations: tuple[NonEmptyText, ...] = Field(min_length=1)
     prohibited_substitutions: tuple[NonEmptyText, ...] = Field(min_length=1)
     parameters: tuple[PackParameter, ...] = Field(min_length=1)
@@ -269,6 +272,11 @@ class JurisdictionPack(StrictFrozenModel):
             raise ValueError(
                 f"pack {self.pack_id}: release_authorized must remain False pending "
                 f"owner release authorization"
+            )
+        if not self.local_counsel_signoff_required:
+            raise ValueError(
+                f"pack {self.pack_id}: local_counsel_signoff_required must remain True "
+                f"pending archived independent local counsel sign-off"
             )
         if self.review_date <= self.effective_date:
             raise ValueError(

@@ -1,0 +1,67 @@
+# Indonesia Corporate Tax reference pack (opt-in exact-rational reference pack, #3059).
+# Records statutory reference values under Law No. 7/2021 on Harmonization of Tax
+# Regulations (UU HPP), Income Tax Law (UU PPh), PMK 130/PMK.010/2020 & PMK 69/2024
+# (pioneer-industry CIT holiday), PP 78/2019, and PMK 72/2023:
+#   - UU PPh Art. 17(1)(b) (as amended by UU HPP): 22% ("11/50") statutory CIT rate
+#   - PMK 130/2020 & PMK 69/2024: opt-in 5-year 100% pioneer CIT holiday ("0" rate for
+#     years 1-5 on IDR 500B-<1T renewable investments when holiday_enabled=true; 2-yr
+#     50% post-holiday transition and alternative PP 78/2019 30% investment allowance
+#     documented in limitations)
+#   - UU PPh Art. 11(6) Group 3: 16-year straight-line plant depreciation ("1/16" per yr)
+#   - UU PPh Art. 6(2): 5-year fiscal tax-loss carry-forward
+#   - UU PPh Art. 26(1): 20% ("1/5") statutory non-resident interest, dividend & service WHT
+# NOT a legal or tax opinion; grants NO bankability or release authority.
+schema_id: dutchbay.tax_regime_pack.v1
+regime_id: id_reference_v1
+engine_kind: parametric_corporate_tax
+jurisdiction_code: ID
+jurisdiction_name: Indonesia (UU HPP 22% CIT & PMK 130/2020-69/2024 Pioneer Renewable Reference)
+regime_version: "2026.1.0"
+effective_date: "2025-01-01"
+functional_currency: IDR
+assessment_year_start_month: 1
+assurance_status: as_recorded_reference
+bankable: false
+wht_rates:
+  interest_wht_rate: "1/5"
+  dividend_wht_rate: "1/5"
+  service_wht_rate: "1/5"
+parametric_rules:
+  statutory_cit_rate: "11/50"
+  holiday_cit_rate: "0"
+  holiday_years: 5
+  ebitda_interest_cap_fraction: null
+  disallowed_interest_carryforward_years: null
+  depreciation_method: straight_line
+  straight_line_life_years: 16
+  writing_down_rate: null
+  depreciation_table_fractions: null
+  loss_carryforward_years: 5
+  loss_offset_annual_allowance: "0"
+  loss_offset_cap_fraction_above_allowance: "1"
+  wht_gross_up_enabled: false
+  indirect_non_recoverable_levy_rate_on_capex: "0"
+  credits_enabled: false
+  ptc_base_per_mwh: "0"
+  ptc_window_years: 0
+  ptc_inflation_index_enabled: false
+  itc_rate: "0"
+  itc_depreciable_basis_reduction_fraction: "0"
+  credit_monetization_mode: offset_only
+  transferability_price_per_credit_unit: "1"
+  credit_carryforward_years: null
+primary_source_refs:
+  - instrument: Law No. 7 of 2021 on Harmonization of Tax Regulations (UU HPP), Income Tax Law (UU PPh), PMK 130/PMK.010/2020, PMK 69/2024, PP 78/2019, and Perpres 112/2022 (Indonesia)
+    clause: UU PPh Art. 17(1)(b) (22% CIT), Art. 6(2) (5-yr loss carry-forward), Art. 11(6) Group 3 (16-yr straight-line plant depreciation), Art. 26(1) (20% non-resident WHT), PMK 130/2020 & PMK 69/2024 Arts. 2-3 (opt-in 5-yr 100% pioneer holiday tranche for IDR >=500B)
+    repository_record: public_statutory_reference_not_locally_archived
+    document_sha256: null
+limitations: >-
+  Screening-only Indonesia statutory reference pack (#3059); not a legal or tax opinion.
+  Active repository HOLD_UNION (#1110, v15.6.1) remains in force. Models the standard 22%
+  CIT rate under UU HPP Art. 17(1)(b) with an opt-in 5-year 100% pioneer-industry CIT
+  holiday (IDR 500B-<1T investment tier under PMK 130/2020 & PMK 69/2024) when
+  holiday_enabled=true, transitioning directly to 22% CIT in year 6 (omitting the 2-year
+  50% transition slab; PP 78/2019 30% net-income investment allowance is mutually
+  exclusive and not combined). Excludes PMK 169/2015 4:1 thin-capitalization DER limits,
+  PMK 136/2024 Pillar Two GloBE minimum tax, and bilateral DTA WHT reductions. Local
+  counsel sign-off required; bankable=false and release_authorized=false.

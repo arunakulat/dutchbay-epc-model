@@ -1,0 +1,188 @@
+# Indonesia reference jurisdiction pack, version 1.0.0 (#3059, Wave Global-1a).
+#
+# Statutory direct-tax and supply reference parameters for renewable energy IPPs in
+# Indonesia (PT PLN [Persero] / Presidential Regulation No. 112/2022 [Perpres 112/2022]
+# regulatory context) under Law No. 7 of 2021 on Harmonization of Tax Regulations (UU HPP),
+# Income Tax Law No. 7 of 1983 as amended (UU PPh), Minister of Finance Regulations
+# PMK 130/PMK.010/2020 & PMK 69/2024 (pioneer-industry corporate tax holiday), Government
+# Regulation PP 78/2019 (renewable investment tax allowance), PMK 72/2023 (depreciation),
+# and PMK 131/2024 (PPN/VAT effective tax-base mechanics).
+# Schema: analytics/jurisdiction_packs/schema.py.
+#
+# Direct-tax parameters (subject: tax) are resolved live from this pack by
+# finance/cashflow_v14_tax.py (TaxConfig.from_yaml) when project.jurisdiction binds ID
+# (#1841, #3059). Companion exact-rational TaxRegime pack:
+# config/tax_regimes/id_reference_v1.yaml.
+#
+# Screening-only reference record: bankable=false, release_authorized=false,
+# local_counsel_signoff_required=true; active repository HOLD_UNION (#1110, v15.6.1)
+# remains in force. Not a legal or tax opinion.
+
+schema_id: dutchbay.jurisdiction_pack.v1
+pack_id: dutchbay.jurisdiction.id
+kind: jurisdiction
+version: 1.0.0
+jurisdiction_code: ID
+jurisdiction_name: Indonesia
+status: supported
+owner: DutchBay model product owner
+effective_date: 2026-12-29
+review_date: 2027-06-29
+functional_currency: IDR
+fx_basis_note: "Statutory tax accounting is denominated in Indonesian Rupiah (IDR) unless USD bookkeeping approval is granted by the Directorate General of Taxes (DGT); Bank Indonesia JISDOR USD/IDR reference basis with Perpres 112/2022 PLN ceiling-tariff USD-linked structure and FX trajectory declared in scenario fx and tariff blocks."
+bankable: false
+release_authorized: false
+local_counsel_signoff_required: true
+
+limitations:
+  - "Screening-only statutory reference pack (status as_recorded, bankable=false, release_authorized=false, local_counsel_signoff_required=true); active repository HOLD_UNION (#1110, v15.6.1) remains in force with zero lender, tax-counsel, or Board reliance."
+  - "Records the 22% statutory corporate income tax rate under Law No. 7/2021 on Harmonization of Tax Regulations (UU HPP) Art. 17(1)(b) (publicly listed IDX companies meeting >=40% free-float requirements may qualify for 19% under Art. 17(2b), not assumed here)."
+  - "Under PMK 130/PMK.010/2020 as extended by PMK 69/2024 (read with Perpres 112/2022 Art. 22), qualifying new renewable-energy pioneer-industry investments >= IDR 500 billion may obtain a 5-to-20-year 100% CIT holiday (+ 2-year 50% transition; or 5-year 50% holiday for IDR 100B–<500B), or alternatively a 30% net-income investment allowance (5%/yr over 6 years) + accelerated depreciation + up-to-10-year loss carry-forward under PP 78/2019 (mutually exclusive with tax holiday). The 5-year 100% pioneer holiday tranche (IDR 500B–<1T) is modeled as opt-in (holiday_years=5 in config/tax_regimes/id_reference_v1.yaml) omitting the 2-year 50% post-holiday transition."
+  - "Thin-capitalization 4:1 debt-to-equity ratio limit under PMK 169/PMK.010/2015 (with exemption carve-outs for qualifying infrastructure taxpayers subject to DGT verification) and PMK 136/2024 Pillar Two GloBE minimum tax rules are not folded into the headline CIT scalar."
+  - "Statutory Group 3 tangible non-building depreciation (16-year straight-line at 6.25%/yr or 12.5% double-declining balance under UU PPh Art. 11(6) & PMK 72/2023) is recorded on the 16-year straight-line basis; permanent civil/building structures use the statutory 20-year straight-line (5%/yr) rate."
+  - "PPN (VAT) is recorded at the 11% effective rate for non-luxury goods/equipment under UU HPP Art. 7(1) read with PMK 131/2024 (which implements the 12% headline statutory rate from 1 January 2025 on an 11/12 tax base for non-luxury goods, yielding 11% effective PPN; qualifying strategic renewable capital machinery may obtain import PPN exemption under PP 49/2022)."
+
+prohibited_substitutions:
+  - "Never apply this pack to a project outside Indonesia, or to a project whose jurisdiction is undeclared or ambiguous."
+  - "Never treat an as_recorded parameter in this pack as a legal opinion, Directorate General of Taxes (DGT) ruling, or lender-grade reliance artifact."
+  - "Never apply Sri Lanka indirect import-levy cascades (PAL/SSCL) to an Indonesia project; finance/import_levies.py refuses non-LK jurisdictions."
+  - "Never combine PMK 130/2020 & PMK 69/2024 pioneer tax holiday with PP 78/2019 30% investment allowance on the same taxpayer, or assume BKPM/OSS pioneer approval without formal Ministry of Finance determination and Indonesian counsel sign-off."
+
+parameters:
+  # --- Direct tax (UU HPP Law No. 7/2021 & UU PPh) --------------------------------
+  - parameter_id: id.cit.standard_corporate_rate
+    subject: tax
+    scenario_key: tax.corporate_tax_rate
+    value: 0.22
+    unit: fraction
+    conditions:
+      - "Standard corporate income tax rate of 22% (11/50) from fiscal year 2022 onward under Law No. 7/2021 (UU HPP) amending UU PPh Art. 17(1)(b). Qualifying IDR >= 500B pioneer renewable projects declare their opt-in 5-year 100% CIT holiday under PMK 130/2020 & PMK 69/2024 in tax.tax_holiday_years."
+    effective_from: 2025-01-01
+    effective_from_basis: in_force_by
+    effective_to: 2055-01-01
+    recorded_at: 2026-12-29
+    status: as_recorded
+    sources:
+      - instrument: "Law No. 7 of 2021 on Harmonization of Tax Regulations (UU HPP, Indonesia), PMK 130/PMK.010/2020, PMK 69/2024, and PP 78/2019"
+        clause: "UU HPP Chapter III amending UU PPh Article 17(1)(b) (22% corporate income tax rate); PMK 130/2020 & PMK 69/2024 Articles 2–3 (5–20 year pioneer CIT holiday tiers); PP 78/2019 Article 2 (alternative 30% investment allowance)"
+        repository_record: "Wave Global-1a Indonesia statutory reference pack (#3059); config/tax_regimes/id_reference_v1.yaml"
+
+  - parameter_id: id.tax_loss.carryforward_years
+    subject: tax
+    scenario_key: tax.loss_carryforward_years
+    value: 5
+    unit: years
+    conditions:
+      - "Standard 5-year fiscal tax-loss carry-forward window under UU PPh Art. 6(2) (extensions up to 10 years under PP 78/2019 apply only when an investment-allowance decree is formally granted)."
+    effective_from: 2025-01-01
+    effective_from_basis: in_force_by
+    effective_to: 2055-01-01
+    recorded_at: 2026-12-29
+    status: as_recorded
+    sources:
+      - instrument: "Income Tax Law No. 7 of 1983 as amended through Law No. 7 of 2021 (UU PPh / UU HPP, Indonesia)"
+        clause: "Article 6(2) (5 consecutive fiscal years carry-forward of unabsorbed fiscal losses)"
+        repository_record: "Wave Global-1a Indonesia statutory reference pack (#3059); config/tax_regimes/id_reference_v1.yaml"
+
+  - parameter_id: id.depreciation.plant_machinery_years
+    subject: tax
+    scenario_key: tax.plant_depreciation_years
+    value: 16
+    unit: years
+    conditions:
+      - "16-year straight-line depreciation life (6.25%/yr) for Group 3 tangible non-building power-generation machinery and equipment under UU PPh Art. 11(6) & PMK 72/2023 (Group 4 heavy infrastructure is 20 years)."
+    effective_from: 2025-01-01
+    effective_from_basis: in_force_by
+    effective_to: 2055-01-01
+    recorded_at: 2026-12-29
+    status: as_recorded
+    sources:
+      - instrument: "Income Tax Law (UU PPh, Indonesia) and Minister of Finance Regulation PMK 72/2023"
+        clause: "Article 11(6) Group 3 non-building tangible assets (16-year useful life, 6.25% straight-line rate)"
+        repository_record: "Wave Global-1a Indonesia statutory reference pack (#3059); config/tax_regimes/id_reference_v1.yaml"
+
+  - parameter_id: id.depreciation.buildings_civils_years
+    subject: tax
+    scenario_key: tax.civil_depreciation_years
+    value: 20
+    unit: years
+    conditions:
+      - "20-year statutory straight-line depreciation life (5%/yr) for permanent buildings and civil structures under UU PPh Art. 11(6)."
+    effective_from: 2025-01-01
+    effective_from_basis: in_force_by
+    effective_to: 2055-01-01
+    recorded_at: 2026-12-29
+    status: as_recorded
+    sources:
+      - instrument: "Income Tax Law (UU PPh, Indonesia) and Minister of Finance Regulation PMK 72/2023"
+        clause: "Article 11(6) Permanent buildings category (20-year useful life, 5.0% straight-line only)"
+        repository_record: "Wave Global-1a Indonesia statutory reference pack (#3059); config/tax_regimes/id_reference_v1.yaml"
+
+  - parameter_id: id.wht.interest_nonresident_rate
+    subject: tax
+    scenario_key: tax.wht_on_interest_to_nonresidents
+    value: 0.20
+    unit: fraction
+    conditions:
+      - "Statutory 20% Article 26 withholding tax on offshore loan interest paid to non-resident lenders under UU PPh Art. 26(1)(b), before bilateral DTA relief (commonly 10% subject to DGT Form submission)."
+    effective_from: 2025-01-01
+    effective_from_basis: in_force_by
+    effective_to: 2055-01-01
+    recorded_at: 2026-12-29
+    status: as_recorded
+    sources:
+      - instrument: "Income Tax Law (UU PPh, Indonesia) as amended through Law No. 7 of 2021 (UU HPP)"
+        clause: "Article 26(1)(b) (20% statutory withholding tax on gross interest paid to non-residents)"
+        repository_record: "Wave Global-1a Indonesia statutory reference pack (#3059); config/tax_regimes/id_reference_v1.yaml"
+
+  - parameter_id: id.wht.dividend_nonresident_rate
+    subject: tax
+    scenario_key: tax.wht_on_dividends
+    value: 0.20
+    unit: fraction
+    conditions:
+      - "Statutory 20% Article 26 withholding tax on dividends paid to non-resident corporate shareholders under UU PPh Art. 26(1)(a), before bilateral DTA relief (typically 10%–15%)."
+    effective_from: 2025-01-01
+    effective_from_basis: in_force_by
+    effective_to: 2055-01-01
+    recorded_at: 2026-12-29
+    status: as_recorded
+    sources:
+      - instrument: "Income Tax Law (UU PPh, Indonesia) as amended through Law No. 7 of 2021 (UU HPP)"
+        clause: "Article 26(1)(a) (20% statutory withholding tax on dividends paid to non-resident taxpayers)"
+        repository_record: "Wave Global-1a Indonesia statutory reference pack (#3059); config/tax_regimes/id_reference_v1.yaml"
+
+  # --- Supply & indirect tax reference benchmarks ---------------------------------
+  - parameter_id: id.vat.ppn_effective_nonluxury_rate
+    subject: supply
+    scenario_key: supply.ppn_effective_pct
+    value: 0.11
+    unit: fraction
+    conditions:
+      - "11% effective PPN (VAT) burden on non-luxury equipment and services from 1 January 2025 under UU HPP Art. 7(1) (12% statutory headline rate) read with PMK 131/2024 (11/12 Nilai Lain tax-base factor on non-luxury goods/services => 12% x 11/12 = 11%; strategic capital machinery import PPN exemption available upon PP 49/2022 qualification)."
+    effective_from: 2025-01-01
+    effective_from_basis: in_force_by
+    effective_to: 2055-01-01
+    recorded_at: 2026-12-29
+    status: as_recorded
+    sources:
+      - instrument: "Law No. 7 of 2021 (UU HPP), Government Regulation PP 49/2022, and Minister of Finance Regulation PMK 131/2024 (Indonesia)"
+        clause: "UU HPP Chapter IV amending VAT Law Article 7(1) (11%/12% statutory PPN) and PMK 131/2024 Articles 2–3 (11/12 tax base yielding 11% effective PPN on non-luxury goods)"
+        repository_record: "Wave Global-1a Indonesia statutory reference pack (#3059)"
+
+  - parameter_id: id.customs.renewable_machinery_facility_rate
+    subject: supply
+    scenario_key: supply.customs_renewable_machinery_pct
+    value: 0.0
+    unit: fraction
+    conditions:
+      - "0% import-duty exemption facility on qualifying imported renewable-energy generation machinery under PMK 66/PMK.010/2015 & BKPM masterlist facility read with Presidential Regulation No. 112/2022 Art. 22."
+    effective_from: 2025-01-01
+    effective_from_basis: in_force_by
+    effective_to: 2055-01-01
+    recorded_at: 2026-12-29
+    status: as_recorded
+    sources:
+      - instrument: "Presidential Regulation No. 112 of 2022 (Perpres 112/2022) and Minister of Finance Regulation PMK 66/PMK.010/2015 (Indonesia)"
+        clause: "Perpres 112/2022 Article 22 (fiscal incentives for renewable power development) and PMK 66/2015 (import-duty exemption on power-generation capital machinery)"
+        repository_record: "Wave Global-1a Indonesia statutory reference pack (#3059)"

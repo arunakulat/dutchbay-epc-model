@@ -1,0 +1,69 @@
+# Philippines Corporate Tax reference pack (opt-in exact-rational reference pack, #3059).
+# Records statutory reference values for DOE-registered Renewable Energy Developers under
+# Republic Act No. 9513 (Renewable Energy Act of 2008) and the National Internal Revenue
+# Code (NIRC) as amended by RA 11534 (CREATE) and RA 12066 (CREATE MORE):
+#   - RA 9513 s. 15(a) & (c): 7-year Income Tax Holiday ("0" rate for years 1-7 when
+#     holiday_enabled=true) followed by 10% ("1/10") special RE corporate tax rate
+#     thereafter (general non-RE NIRC s. 27(A) CREATE / CREATE MORE 25% = "1/4" RCIT
+#     documented in limitations)
+#   - NIRC s. 34(F): 15-year straight-line RE power-generation plant depreciation
+#   - RA 9513 s. 15(d): 7-year Net Operating Loss Carry-Over (NOLCO; vs 3-yr general NIRC)
+#   - NIRC s. 28(B): 20% ("1/5") foreign-loan interest WHT, 25% ("1/4") standard
+#     non-resident corporate dividend WHT (15% tax-sparing noted), 25% ("1/4") non-resident
+#     cross-border technical service WHT
+# NOT a legal or tax opinion; grants NO bankability or release authority.
+schema_id: dutchbay.tax_regime_pack.v1
+regime_id: ph_reference_v1
+engine_kind: parametric_corporate_tax
+jurisdiction_code: PH
+jurisdiction_name: Philippines (RA 9513 Renewable Energy Act 7-Yr ITH + 10% Special CIT Reference)
+regime_version: "2026.1.0"
+effective_date: "2025-01-01"
+functional_currency: PHP
+assessment_year_start_month: 1
+assurance_status: as_recorded_reference
+bankable: false
+wht_rates:
+  interest_wht_rate: "1/5"
+  dividend_wht_rate: "1/4"
+  service_wht_rate: "1/4"
+parametric_rules:
+  statutory_cit_rate: "1/10"
+  holiday_cit_rate: "0"
+  holiday_years: 7
+  ebitda_interest_cap_fraction: null
+  disallowed_interest_carryforward_years: null
+  depreciation_method: straight_line
+  straight_line_life_years: 15
+  writing_down_rate: null
+  depreciation_table_fractions: null
+  loss_carryforward_years: 7
+  loss_offset_annual_allowance: "0"
+  loss_offset_cap_fraction_above_allowance: "1"
+  wht_gross_up_enabled: false
+  indirect_non_recoverable_levy_rate_on_capex: "0"
+  credits_enabled: false
+  ptc_base_per_mwh: "0"
+  ptc_window_years: 0
+  ptc_inflation_index_enabled: false
+  itc_rate: "0"
+  itc_depreciable_basis_reduction_fraction: "0"
+  credit_monetization_mode: offset_only
+  transferability_price_per_credit_unit: "1"
+  credit_carryforward_years: null
+primary_source_refs:
+  - instrument: Republic Act No. 9513 (Renewable Energy Act of 2008, Philippines), BIR RR No. 7-2022, and NIRC as amended by RA 11534 (CREATE) & RA 12066 (CREATE MORE)
+    clause: RA 9513 s. 15(a) (7-yr 0% ITH), s. 15(b) (duty-free RE imports), s. 15(c) (10% post-ITH special RE CIT; cf. NIRC s. 27(A) 25% general RCIT), s. 15(d) (7-yr RE NOLCO), s. 15(g) (0% VAT on RE generation sales), NIRC s. 34(F) (15-yr straight-line plant life), s. 28(B)(5) (20% foreign-loan interest WHT & 25% non-resident dividend/service WHT)
+    repository_record: public_statutory_reference_not_locally_archived
+    document_sha256: null
+limitations: >-
+  Screening-only Philippines statutory reference pack (#3059); not a legal or tax opinion.
+  Active repository HOLD_UNION (#1110, v15.6.1) remains in force. Models DOE/BOI-registered
+  Renewable Energy Developers under RA 9513 s. 15(a) & (c): 7-year 0% Income Tax Holiday
+  when holiday_enabled=true followed by 10% special RE CIT from year 8 (non-RE corporations
+  or unregistered income streams face the 25% general NIRC s. 27(A) CREATE / CREATE MORE
+  RCIT and 2% MCIT). Records the 7-year RA 9513 s. 15(d) NOLCO window (statutorily tied to
+  losses incurred in the first 3 commercial years; general NIRC NOLCO is 3 years). Excludes
+  RA 9513 s. 15(e) 1.5% RPT cap, EPIRA ER 1-94 PHP 0.01/kWh host-community levy, 15%
+  tax-sparing dividend WHT proviso, and bilateral DTA reductions. Local counsel sign-off
+  required; bankable=false and release_authorized=false.
