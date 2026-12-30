@@ -1,0 +1,38 @@
+{#
+  Public offline fallback shell (#788 / #925 P2-1).
+
+  Served by ``GET /offline`` and precached by ``/sw.js``. Strictly read-only and
+  unauthenticated: contains zero PII, zero project figures, and zero client-side
+  financial or resource model logic.
+#}
+{% extends "base.html.j2" %}
+
+{% block title %}Offline — DutchBay EPC Model{% endblock %}
+
+{% block content %}
+<section class="auth offline-shell" data-testid="offline-shell">
+  <div class="auth__card offline-card">
+    <h1 class="auth__title">Connection Required</h1>
+    <p class="auth__intro">
+      DutchBay Renewable Energy Platform executes all site screening, measurement
+      QA/QC, and project finance evaluations server-side under governed validation
+      controls. Zero financial or resource model logic runs on-device, and no
+      authenticated workspace data is cached offline.
+    </p>
+    <p class="field__hint">
+      Restore network connectivity to continue working in Site Screening or the
+      Finance Wizard.
+    </p>
+    <div class="auth__actions offline-card__actions">
+      <a
+        class="btn btn--primary"
+        href="/screening"
+        onclick="window.location.reload(); return false;"
+      >
+        Retry Connection
+      </a>
+      <a class="btn btn--secondary" href="/">Open Finance Wizard</a>
+    </div>
+  </div>
+</section>
+{% endblock %}

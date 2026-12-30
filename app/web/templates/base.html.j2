@@ -14,16 +14,31 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, viewport-fit=cover"
+    />
+    <meta name="theme-color" content="#1f3a5f" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta
+      name="apple-mobile-web-app-status-bar-style"
+      content="black-translucent"
+    />
+    <meta name="apple-mobile-web-app-title" content="DutchBay" />
     <title>{% block title %}DutchBay EPC Model{% endblock %}</title>
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="icon" href="/static/icons/icon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="/static/icons/icon-192.png" />
     <link rel="stylesheet" href="/static/app.css" />
     <script src="/static/vendor/htmx.min.js" defer></script>
   </head>
   <body>
     <header class="site-header">
       <div class="site-header__inner">
-        <span class="site-header__brand">DutchBay EPC Model</span>
-        <span class="site-header__tagline">Multi-technology project finance (Wind · Solar · BESS · Mini-Hydro · Hybrid)</span>
+        <div class="site-header__identity">
+          <span class="site-header__brand">DutchBay EPC Model</span>
+          <span class="site-header__tagline">Multi-technology project finance (Wind · Solar · BESS · Mini-Hydro · Hybrid)</span>
+        </div>
         {% block header_actions %}{% endblock %}
       </div>
     </header>
@@ -38,6 +53,10 @@
         >
       </div>
     </footer>
+    <nav class="mobile-bottom-nav" aria-label="Primary workspace navigation">
+      <a class="mobile-bottom-nav__link" href="/screening">Site Screening</a>
+      <a class="mobile-bottom-nav__link" href="/">Finance Wizard</a>
+    </nav>
     <script>
       // htmx swaps only 2xx/3xx responses by default. The wizard's validation /
       // engine-rejection / payload-cap errors come back as 400/413/422 (honest
@@ -52,6 +71,12 @@
           event.detail.isError = false;
         }
       });
+
+      if ("serviceWorker" in navigator) {
+        navigator.serviceWorker
+          .register("/sw.js", { scope: "/" })
+          .catch(function () {});
+      }
     </script>
   </body>
 </html>

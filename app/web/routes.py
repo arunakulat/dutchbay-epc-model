@@ -44,6 +44,7 @@ gap). User-supplied fields — the site name and location — are therefore alwa
 from __future__ import annotations
 
 import csv
+import json
 from pathlib import Path
 from typing import Any, Callable, Dict, Optional, TypeVar, cast
 from urllib.parse import parse_qsl
@@ -131,6 +132,58 @@ def _case_runners() -> Any:
 #: Directory of the wizard's Jinja2 templates, resolved relative to this file so it is
 #: independent of the process working directory.
 _TEMPLATE_DIR = Path(__file__).resolve().parent / "templates"
+_STATIC_DIR = Path(__file__).resolve().parent / "static"
+
+_PWA_MANIFEST: Dict[str, Any] = {
+    "id": "/screening?source=pwa",
+    "name": "DutchBay Renewable Energy Platform",
+    "short_name": "DutchBay",
+    "description": (
+        "Sovereign open-data screening, measurement QA/QC, and project finance workspace."
+    ),
+    "start_url": "/screening?source=pwa",
+    "scope": "/",
+    "display": "standalone",
+    "orientation": "any",
+    "background_color": "#f4f5f7",
+    "theme_color": "#1f3a5f",
+    "icons": [
+        {
+            "src": "/static/icons/icon.svg",
+            "sizes": "any",
+            "type": "image/svg+xml",
+            "purpose": "any maskable",
+        },
+        {
+            "src": "/static/icons/icon-192.png",
+            "sizes": "192x192",
+            "type": "image/png",
+            "purpose": "any",
+        },
+        {
+            "src": "/static/icons/icon-512.png",
+            "sizes": "512x512",
+            "type": "image/png",
+            "purpose": "any maskable",
+        },
+    ],
+    "shortcuts": [
+        {
+            "name": "Site Screening",
+            "short_name": "Screening",
+            "description": "Open map-first site screening and measurement QA/QC.",
+            "url": "/screening",
+            "icons": [{"src": "/static/icons/icon-192.png", "sizes": "192x192"}],
+        },
+        {
+            "name": "Finance Wizard",
+            "short_name": "Wizard",
+            "description": "Run a multi-technology project finance case.",
+            "url": "/",
+            "icons": [{"src": "/static/icons/icon-192.png", "sizes": "192x192"}],
+        },
+    ],
+}
 
 #: The Jinja2 template registry. Constructed as :class:`fastapi.templating.Jinja2Templates`
 #: (per the #843 design) with autoescaping *explicitly* enabled on the underlying
@@ -349,6 +402,42 @@ async def _inputs_or_error(
             _normalise_validation_error(exc),
             status_code=_HTTP_422_UNPROCESSABLE,
         )
+
+
+# --------------------------------------------------------------------------- #
+# Installable PWA shell routes (#788 / #925 P2-1 — strictly static & public).
+# --------------------------------------------------------------------------- #
+@router.get("/manifest.webmanifest", include_in_schema=False)
+def pwa_manifest() -> Response:
+    """Serve the W3C Web App Manifest for iOS/Android home-screen installation."""
+    return Response(
+        content=json.dumps(_PWA_MANIFEST, indent=2) + "\n",
+        media_type="application/manifest+json",
+        headers={"Cache-Control": "public, max-age=3600"},
+    )
+
+
+@router.get("/sw.js", include_in_schema=False)
+def pwa_service_worker() -> Response:
+    """Serve the static-asset-only root-scoped Service Worker with strict no-cache headers."""
+    sw_source = (_STATIC_DIR / "sw.js").read_text(encoding="utf-8")
+    return Response(
+        content=sw_source,
+        media_type="application/javascript; charset=utf-8",
+        headers={
+            "Service-Worker-Allowed": "/",
+            "Cache-Control": "no-cache, no-store, must-revalidate",
+        },
+    )
+
+
+@router.get("/offline", response_class=HTMLResponse, include_in_schema=False)
+def pwa_offline_fallback() -> HTMLResponse:
+    """Serve the public offline fallback page (zero PII, zero client-side model logic)."""
+    return HTMLResponse(
+        content=_render("offline.html.j2"),
+        headers={"Cache-Control": "public, max-age=3600"},
+    )
 
 
 # --------------------------------------------------------------------------- #

@@ -151,6 +151,11 @@ ALLOWED: Dict[Tuple[str, str, str], str] = {
         "site-path",
         "dutchbay_lendercase_2025Q4.yaml",
     ): "the reproduction kit re-runs one published study, on that study's own case",
+    (
+        "app/web/routes.py",
+        "site-location",
+        "DutchBay",
+    ): "the product's own W3C PWA short_name title (#788), not a site location",
 }
 
 #: Files waived whole, each with its pinned count of site literals and the reason they stay.
