@@ -1,0 +1,1 @@
+Upgraded `pyarrow` (`24.0.0` -> `26.0.1`) and `nbconvert` (`7.17.2` -> `7.18.0`, replacing unmaintained `bleach==6.4.0` with `turbohtml==1.19.0`) in `requirements.txt` to resolve `PYSEC-2026-4322` / `GHSA-9v8h-qqgm-4m35` and `GHSA-g75f-g53v-794x` on merit under `SECDEP-01` (`#3061`).
