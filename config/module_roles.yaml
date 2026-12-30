@@ -616,6 +616,13 @@ modules:
   role_description: Runs real FX depreciation and rate-shock sensitivity sweeps across
     scenario KPIs.
   excel_representation: engine_table_plus_rollup
+- module_path: analytics.geo_site_screening
+  pipeline_stage: site_gis
+  role_description: Clean-room pure-Python GeoJSON polygon containment, IEC 61400
+    boundary-setback, exclusion-buffer, directional wake-ellipse spacing, and terrain-slope
+    site screening engine on labelled synthetic fixtures with active HOLD_UNION non-reliance
+    invariants.
+  excel_representation: non_model_adapter
 - module_path: analytics.gis.boundary_clip
   pipeline_stage: site_gis
   role_description: Clips wind-speed and AEP GeoTIFF rasters to a project site boundary

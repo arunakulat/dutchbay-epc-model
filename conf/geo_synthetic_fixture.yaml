@@ -1,0 +1,89 @@
+# Clean-room synthetic geospatial site-screening fixture (GEO-SYN-1).
+# Purely public-standard IEC 61400 setback/wake-spacing geometry on a neutral
+# equatorial test rectangle around (0.0 deg E, 0.0 deg N). Carries zero real-world
+# parcel, utility, or project data and confers zero bankability or release authority.
+
+schema: "dutchbay.geo_site_screening_fixture.v1"
+fixture_id: "geo-syn-1-neutral-equatorial-box-6wtg"
+description: >-
+  Labelled synthetic 6-turbine wind layout inside a generic 5.0 km x 4.0 km neutral
+  equatorial rectangle with one generic exclusion zone for IEC 61400 setback and
+  directional wake-spacing screening verification.
+data_classification: "LABELLED_SYNTHETIC_FIXTURE"
+reliance_tier: "SCREENING_ONLY"
+synthetic_fixture: true
+bankable: false
+release_authorized: false
+
+screening_rules:
+  min_crosswind_spacing_rotor_d: 3.0
+  min_downwind_spacing_rotor_d: 5.0
+  boundary_setback_rotor_d: 1.5
+  exclusion_buffer_m: 150.0
+  max_terrain_slope_deg: 15.0
+  max_polygon_vertices: 5000
+  max_turbines: 500
+  max_abs_latitude_deg: 85.0
+  max_projection_span_deg: 2.0
+  earth_radius_m: 6371008.8
+
+prevailing_wind_from_deg: 270.0
+
+site_boundary:
+  type: "Polygon"
+  coordinates:
+    - - [0.000, 0.000]
+      - [0.045, 0.000]
+      - [0.045, 0.036]
+      - [0.000, 0.036]
+      - [0.000, 0.000]
+
+exclusion_zones:
+  - zone_id: "SYN-EXCL-01"
+    category: "synthetic_exclusion_box"
+    geometry:
+      type: "Polygon"
+      coordinates:
+        - - [0.034, 0.026]
+          - [0.041, 0.026]
+          - [0.041, 0.032]
+          - [0.034, 0.032]
+          - [0.034, 0.026]
+
+turbines:
+  - turbine_id: "SYN-WTG-01"
+    lon_deg: 0.010
+    lat_deg: 0.008
+    rotor_diameter_m: 160.0
+    hub_height_m: 110.0
+    slope_deg: 2.5
+  - turbine_id: "SYN-WTG-02"
+    lon_deg: 0.010
+    lat_deg: 0.018
+    rotor_diameter_m: 160.0
+    hub_height_m: 110.0
+    slope_deg: 3.0
+  - turbine_id: "SYN-WTG-03"
+    lon_deg: 0.010
+    lat_deg: 0.028
+    rotor_diameter_m: 160.0
+    hub_height_m: 110.0
+    slope_deg: 4.0
+  - turbine_id: "SYN-WTG-04"
+    lon_deg: 0.022
+    lat_deg: 0.008
+    rotor_diameter_m: 160.0
+    hub_height_m: 110.0
+    slope_deg: 3.5
+  - turbine_id: "SYN-WTG-05"
+    lon_deg: 0.022
+    lat_deg: 0.018
+    rotor_diameter_m: 160.0
+    hub_height_m: 110.0
+    slope_deg: 5.0
+  - turbine_id: "SYN-WTG-06"
+    lon_deg: 0.022
+    lat_deg: 0.028
+    rotor_diameter_m: 160.0
+    hub_height_m: 110.0
+    slope_deg: 4.5

@@ -90,6 +90,15 @@ entries:
     optional_dependencies: []
     output_contract: Exit evidence pack JSON (dutchbay.f5_exit_evidence)
     private_output_required: false
+  - id: geo_site_screening
+    module: analytics.geo_site_screening
+    entrypoint: analytics.geo_site_screening
+    family: gis_terrain
+    applicable_technologies: [wind, solar, hybrid]
+    required_inputs: [conf/geo_synthetic_fixture.yaml]
+    optional_dependencies: []
+    output_contract: GeoSiteScreeningReport JSON receipt with active HOLD_UNION notice (SCREENING_ONLY, non-reliance)
+    private_output_required: false
   - id: gis_boundary_clip
     module: analytics.gis.boundary_clip
     entrypoint: scripts.geo_native_ann_b
