@@ -559,7 +559,14 @@ def wizard_page(
     selected_country = jurisdiction or "LK"
     if not scenario_variant and (technology or jurisdiction):
         selected_technology = technology or "wind"
-        resolved_variant = default_variant_for(selected_technology, selected_country)
+        try:
+            resolved_variant = default_variant_for(
+                selected_technology, selected_country
+            )
+        except ValueError as exc:
+            return _message_error_fragment(
+                str(exc), status_code=_HTTP_422_UNPROCESSABLE
+            )
     else:
         resolved_variant = scenario_variant
         selected_technology = technology or (
