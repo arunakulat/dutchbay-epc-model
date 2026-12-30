@@ -1,6 +1,7 @@
 {#
-  Map-first open-data screening & BYO measurement QA/QC page (#3056).
-  Self-contained SVG coordinate picker + HTMX forms; zero external CDN dependencies.
+  Map-first open-data screening, BYO measurement QA/QC, & 1-tap workspace scenario
+  creator (#3056, #788 / #925 P2-2).
+  Self-contained SVG coordinate picker + GPS geolocation + HTMX forms; zero external CDNs.
 #}
 {% extends "base.html.j2" %}
 
@@ -19,42 +20,93 @@
 <section class="screening">
   <div class="screening__hold-banner" role="alert" data-testid="screening-hold-banner">
     <strong>Screening Only &mdash; Non-Bankable</strong>
-    (Active HOLDs: {{ hold_union | join(', ') }}) &mdash;
+    (<code>SCREENING_ONLY</code> &middot; Active HOLDs: {{ hold_union | join(', ') }}) &mdash;
     {{ non_reliance_notice }}
   </div>
 
   <div class="wizard__intro">
     <h1 class="wizard__title">Map-first Open-Data Site Screening &amp; BYO Measurement QA/QC</h1>
     <p class="wizard__lede">
-      Click any coordinate on the equirectangular SVG map or pick a South Asia country pin
-      to evaluate commercial-safe sovereign open-data coverage (<code>known</code> /
-      <code>modelled</code> / <code>missing</code>; zero Solargis, zero GRDC), or upload
-      inline CSV measurements for SHA-256 verified QA/QC.
+      Tap or click any coordinate on the self-hosted equirectangular map, use browser GPS
+      geolocation, or pick a South Asia / Southeast Asia country pin to evaluate
+      commercial-safe sovereign open-data coverage (<code>known</code> /
+      <code>modelled</code> / <code>missing</code>), run SHA-256 verified BYO measurement
+      QA/QC, and create a non-bankable draft workspace scenario in one tap.
     </p>
   </div>
 
   <div class="screening__map-card">
+    <div class="screening__map-toolbar">
+      <div class="screening__coord-readout" id="pin-coord-readout" aria-live="polite">
+        <strong>Active Pin:</strong>
+        <code id="pin-coord-text">{{ "%.2f"|format(default_latitude) }}&deg;N, {{ "%.2f"|format(default_longitude) }}&deg;E</code>
+        <span class="badge badge--modelled" id="pin-jurisdiction-badge">LK</span>
+      </div>
+      <div class="screening__gps-actions">
+        <button
+          type="button"
+          class="btn btn--ghost"
+          id="use-gps-btn"
+          data-testid="use-gps-btn"
+        >
+          Use My GPS Location
+        </button>
+        <button
+          type="button"
+          class="btn btn--primary"
+          id="one-tap-screen-btn"
+          data-testid="one-tap-screen-btn"
+        >
+          Run Open-Data Screening
+        </button>
+      </div>
+    </div>
+
+    <div
+      id="gps-status-banner"
+      class="screening__gps-banner"
+      role="status"
+      aria-live="polite"
+      hidden
+    ></div>
+
     <div class="screening__presets" aria-label="South Asia quick site pins">
       <span>South Asia pins:</span>
-      <button type="button" class="btn btn--ghost js-pin" data-lat="8.16" data-lon="79.82">Sri Lanka (LK)</button>
-      <button type="button" class="btn btn--ghost js-pin" data-lat="23.02" data-lon="72.57">India (IN)</button>
-      <button type="button" class="btn btn--ghost js-pin" data-lat="23.81" data-lon="90.41">Bangladesh (BD)</button>
-      <button type="button" class="btn btn--ghost js-pin" data-lat="27.72" data-lon="85.32">Nepal (NP)</button>
-      <button type="button" class="btn btn--ghost js-pin" data-lat="24.86" data-lon="67.01">Pakistan (PK)</button>
-      <button type="button" class="btn btn--ghost js-pin" data-lat="27.47" data-lon="89.64">Bhutan (BT)</button>
-      <button type="button" class="btn btn--ghost js-pin" data-lat="4.18" data-lon="73.51">Maldives (MV)</button>
+      <button type="button" class="btn btn--ghost js-pin" data-code="LK" data-lat="8.16" data-lon="79.82">Sri Lanka (LK)</button>
+      <button type="button" class="btn btn--ghost js-pin" data-code="IN" data-lat="23.02" data-lon="72.57">India (IN)</button>
+      <button type="button" class="btn btn--ghost js-pin" data-code="BD" data-lat="23.81" data-lon="90.41">Bangladesh (BD)</button>
+      <button type="button" class="btn btn--ghost js-pin" data-code="NP" data-lat="27.72" data-lon="85.32">Nepal (NP)</button>
+      <button type="button" class="btn btn--ghost js-pin" data-code="PK" data-lat="24.86" data-lon="67.01">Pakistan (PK)</button>
+      <button type="button" class="btn btn--ghost js-pin" data-code="BT" data-lat="27.47" data-lon="89.64">Bhutan (BT)</button>
+      <button type="button" class="btn btn--ghost js-pin" data-code="MV" data-lat="4.18" data-lon="73.51">Maldives (MV)</button>
+    </div>
+
+    <div class="screening__presets" aria-label="Southeast Asia and global quick site pins">
+      <span>Southeast Asia &amp; Global-1a pins:</span>
+      <button type="button" class="btn btn--ghost js-pin" data-code="VN" data-lat="11.56" data-lon="108.99">Vietnam (VN)</button>
+      <button type="button" class="btn btn--ghost js-pin" data-code="ID" data-lat="-6.97" data-lon="110.42">Indonesia (ID)</button>
+      <button type="button" class="btn btn--ghost js-pin" data-code="PH" data-lat="18.51" data-lon="120.75">Philippines (PH)</button>
+      <button type="button" class="btn btn--ghost js-pin" data-code="GLOBAL" data-lat="15.00" data-lon="25.00">Global Custom (GLOBAL)</button>
     </div>
 
     <svg
       id="screening-map"
+      class="screening__map-svg"
       viewBox="0 0 720 360"
       role="img"
       aria-label="Interactive equirectangular world site pin selector"
-      style="width: 100%; max-width: 720px; height: auto; border: 1px solid #cbd5e1; background: #eff6ff; cursor: crosshair;"
     >
       <!-- Equirectangular graticule: x=(lon+180)*2, y=(90-lat)*2 -->
+      <line x1="0" y1="60" x2="720" y2="60" stroke="#cbd5e1" stroke-dasharray="2 4" />
+      <line x1="0" y1="120" x2="720" y2="120" stroke="#cbd5e1" stroke-dasharray="2 4" />
       <line x1="0" y1="180" x2="720" y2="180" stroke="#94a3b8" stroke-dasharray="4 4" />
+      <line x1="0" y1="240" x2="720" y2="240" stroke="#cbd5e1" stroke-dasharray="2 4" />
+      <line x1="0" y1="300" x2="720" y2="300" stroke="#cbd5e1" stroke-dasharray="2 4" />
+      <line x1="120" y1="0" x2="120" y2="360" stroke="#cbd5e1" stroke-dasharray="2 4" />
+      <line x1="240" y1="0" x2="240" y2="360" stroke="#cbd5e1" stroke-dasharray="2 4" />
       <line x1="360" y1="0" x2="360" y2="360" stroke="#94a3b8" stroke-dasharray="4 4" />
+      <line x1="480" y1="0" x2="480" y2="360" stroke="#cbd5e1" stroke-dasharray="2 4" />
+      <line x1="600" y1="0" x2="600" y2="360" stroke="#cbd5e1" stroke-dasharray="2 4" />
       <!-- Simplified continental bounds -->
       <rect x="60" y="55" width="170" height="95" rx="8" fill="#cbd5e1" opacity="0.55" />
       <rect x="200" y="160" width="90" height="140" rx="8" fill="#cbd5e1" opacity="0.55" />
@@ -64,11 +116,16 @@
       <rect x="580" y="210" width="110" height="80" rx="8" fill="#cbd5e1" opacity="0.55" />
       <!-- South Asia focus box (lon 60..98 -> x 480..556, lat 4..38 -> y 104..172) -->
       <rect x="480" y="104" width="76" height="68" fill="#fde68a" opacity="0.45" stroke="#d97706" />
-      <!-- Clickable South Asia preset markers -->
+      <!-- Southeast Asia focus box (lon 98..130 -> x 556..620, lat -11..22 -> y 136..202) -->
+      <rect x="556" y="136" width="64" height="66" fill="#bae6fd" opacity="0.45" stroke="#0284c7" />
+      <!-- Regional preset markers -->
       <circle cx="519.6" cy="163.7" r="3" fill="#0f766e" />
       <circle cx="505.1" cy="134.0" r="3" fill="#0f766e" />
       <circle cx="540.8" cy="132.4" r="3" fill="#0f766e" />
       <circle cx="530.6" cy="124.6" r="3" fill="#0f766e" />
+      <circle cx="578.0" cy="156.9" r="3" fill="#0369a1" />
+      <circle cx="580.8" cy="193.9" r="3" fill="#0369a1" />
+      <circle cx="601.5" cy="143.0" r="3" fill="#0369a1" />
       <!-- Active site pin -->
       <circle
         id="site-pin"
@@ -95,11 +152,27 @@
     <div class="field-row">
       <div class="field">
         <label class="field__label" for="lat-input">Latitude (&deg;N)</label>
-        <input class="field__input" id="lat-input" name="latitude" type="text" value="{{ default_latitude }}" required />
+        <input
+          class="field__input"
+          id="lat-input"
+          name="latitude"
+          type="text"
+          inputmode="decimal"
+          value="{{ default_latitude }}"
+          required
+        />
       </div>
       <div class="field">
         <label class="field__label" for="lon-input">Longitude (&deg;E)</label>
-        <input class="field__input" id="lon-input" name="longitude" type="text" value="{{ default_longitude }}" required />
+        <input
+          class="field__input"
+          id="lon-input"
+          name="longitude"
+          type="text"
+          inputmode="decimal"
+          value="{{ default_longitude }}"
+          required
+        />
       </div>
       <div class="field">
         <label class="field__label" for="tech-input">Technology</label>
@@ -134,7 +207,32 @@
     hx-target="#qc-results"
     hx-swap="innerHTML"
   >
-    <h2>2. BYO Measurement CSV QA/QC Preview</h2>
+    <h2>2. 1-Tap BYO Measurement CSV QA/QC Preview</h2>
+    <div
+      id="qc-dropzone"
+      class="screening__dropzone"
+      data-testid="qc-dropzone"
+    >
+      <label class="screening__dropzone-label" for="qc-file-picker">
+        <strong>Tap to choose a local <code>.csv</code> file</strong> or drag &amp; drop a measurement series here
+      </label>
+      <input
+        class="screening__file-input"
+        id="qc-file-picker"
+        type="file"
+        accept=".csv,text/csv"
+      />
+      <div class="screening__dropzone-actions">
+        <button
+          type="button"
+          class="btn btn--ghost"
+          id="load-sample-qc-btn"
+          data-testid="load-sample-qc-btn"
+        >
+          Load Sample Measurement CSV
+        </button>
+      </div>
+    </div>
     <div class="field-row">
       <div class="field">
         <label class="field__label" for="qc-filename">Filename (basename only)</label>
@@ -171,6 +269,113 @@
   </form>
 
   <div id="qc-results"></div>
+
+  <hr />
+
+  <form
+    id="create-scenario-form"
+    class="wizard__form"
+    method="post"
+    action="/screening/create-scenario"
+    hx-post="/screening/create-scenario"
+    hx-target="#create-scenario-results"
+    hx-swap="innerHTML"
+  >
+    <h2>3. 1-Tap Create Workspace Scenario from Pin</h2>
+    <p class="field__hint">
+      Persists an immutable, SHA-256 hashed <code>SCREENING_ONLY</code> draft case revision in
+      your authenticated workspace (<code>bankable=False</code>,
+      <code>release_authorized=False</code>) and provides a direct link into the Finance Wizard.
+    </p>
+    <div class="field-row">
+      <div class="field">
+        <label class="field__label" for="scenario-name-input">Draft Scenario Name</label>
+        <input
+          class="field__input"
+          id="scenario-name-input"
+          name="scenario_name"
+          type="text"
+          maxlength="120"
+          value="Pinned Site Screening Draft"
+          required
+        />
+      </div>
+      <div class="field">
+        <label class="field__label" for="scenario-jurisdiction-input">Jurisdiction</label>
+        <select class="field__input" id="scenario-jurisdiction-input" name="jurisdiction">
+          {% for code, label in screening_jurisdictions.items() %}
+          <option value="{{ code }}"{% if code == "LK" %} selected{% endif %}>{{ label }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="field">
+        <label class="field__label" for="scenario-tech-input">Technology</label>
+        <select class="field__input" id="scenario-tech-input" name="technology">
+          {% for slug, info in technologies.items() %}
+          <option value="{{ slug }}"{% if slug == default_technology %} selected{% endif %}>{{ info.label }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="field">
+        <label class="field__label" for="scenario-capacity-input">Capacity (MW)</label>
+        <input
+          class="field__input"
+          id="scenario-capacity-input"
+          name="capacity_mw"
+          type="text"
+          inputmode="decimal"
+          value="{{ default_capacity_mw }}"
+          required
+        />
+      </div>
+    </div>
+    <div class="field-row">
+      <div class="field">
+        <label class="field__label" for="scenario-lat-input">Pinned Latitude (&deg;N)</label>
+        <input
+          class="field__input"
+          id="scenario-lat-input"
+          name="latitude_deg"
+          type="text"
+          inputmode="decimal"
+          value="{{ default_latitude }}"
+          required
+        />
+      </div>
+      <div class="field">
+        <label class="field__label" for="scenario-lon-input">Pinned Longitude (&deg;E)</label>
+        <input
+          class="field__input"
+          id="scenario-lon-input"
+          name="longitude_deg"
+          type="text"
+          inputmode="decimal"
+          value="{{ default_longitude }}"
+          required
+        />
+      </div>
+      <div class="field">
+        <label class="field__label" for="scenario-summary-input">Screening Notes (optional)</label>
+        <input
+          class="field__input"
+          id="scenario-summary-input"
+          name="screening_summary"
+          type="text"
+          maxlength="500"
+          placeholder="Optional open-data screening notes"
+        />
+      </div>
+    </div>
+    <button
+      class="btn btn--primary"
+      type="submit"
+      data-testid="create-scenario-submit-btn"
+    >
+      Create Workspace Scenario from Pin
+    </button>
+  </form>
+
+  <div id="create-scenario-results"></div>
 </section>
 
 <script>
@@ -179,13 +384,47 @@
     var pin = document.getElementById("site-pin");
     var latInput = document.getElementById("lat-input");
     var lonInput = document.getElementById("lon-input");
+    var techInput = document.getElementById("tech-input");
+    var coordText = document.getElementById("pin-coord-text");
+    var jurBadge = document.getElementById("pin-jurisdiction-badge");
+    var gpsBtn = document.getElementById("use-gps-btn");
+    var gpsBanner = document.getElementById("gps-status-banner");
+    var oneTapScreenBtn = document.getElementById("one-tap-screen-btn");
+    var badgesForm = document.getElementById("screening-badges-form");
 
-    function movePin(lat, lon) {
-      if (!pin) return;
-      var x = (lon + 180.0) * 2.0;
-      var y = (90.0 - lat) * 2.0;
-      pin.setAttribute("cx", x.toFixed(2));
-      pin.setAttribute("cy", y.toFixed(2));
+    var scenLat = document.getElementById("scenario-lat-input");
+    var scenLon = document.getElementById("scenario-lon-input");
+    var scenJur = document.getElementById("scenario-jurisdiction-input");
+    var scenTech = document.getElementById("scenario-tech-input");
+
+    function clamp(val, lo, hi) {
+      return Math.max(lo, Math.min(hi, val));
+    }
+
+    function updateCoordinateState(lat, lon, code, decimals) {
+      if (!isFinite(lat) || !isFinite(lon)) return;
+      var clampedLat = clamp(lat, -85.0, 85.0);
+      var clampedLon = clamp(lon, -180.0, 180.0);
+      var prec = typeof decimals === "number" ? decimals : 4;
+      var latStr = clampedLat.toFixed(prec);
+      var lonStr = clampedLon.toFixed(prec);
+      if (latInput) latInput.value = latStr;
+      if (lonInput) lonInput.value = lonStr;
+      if (scenLat) scenLat.value = latStr;
+      if (scenLon) scenLon.value = lonStr;
+      if (coordText) {
+        coordText.textContent = latStr + "\u00b0N, " + lonStr + "\u00b0E";
+      }
+      if (code) {
+        if (jurBadge) jurBadge.textContent = code;
+        if (scenJur) scenJur.value = code;
+      }
+      if (pin) {
+        var x = (clampedLon + 180.0) * 2.0;
+        var y = (90.0 - clampedLat) * 2.0;
+        pin.setAttribute("cx", x.toFixed(2));
+        pin.setAttribute("cy", y.toFixed(2));
+      }
     }
 
     if (svg) {
@@ -194,11 +433,35 @@
         if (!rect.width || !rect.height) return;
         var svgX = ((ev.clientX - rect.left) / rect.width) * 720.0;
         var svgY = ((ev.clientY - rect.top) / rect.height) * 360.0;
-        var lon = Math.max(-180.0, Math.min(180.0, svgX / 2.0 - 180.0));
-        var lat = Math.max(-90.0, Math.min(90.0, 90.0 - svgY / 2.0));
-        if (latInput) latInput.value = lat.toFixed(4);
-        if (lonInput) lonInput.value = lon.toFixed(4);
-        movePin(lat, lon);
+        var lon = clamp(svgX / 2.0 - 180.0, -180.0, 180.0);
+        var lat = clamp(90.0 - svgY / 2.0, -85.0, 85.0);
+        updateCoordinateState(lat, lon, null, 4);
+      });
+    }
+
+    function syncFromManualInputs() {
+      var lat = parseFloat(latInput ? latInput.value : "");
+      var lon = parseFloat(lonInput ? lonInput.value : "");
+      if (!isFinite(lat) || !isFinite(lon)) return;
+      var clampedLat = clamp(lat, -90.0, 90.0);
+      var clampedLon = clamp(lon, -180.0, 180.0);
+      if (scenLat) scenLat.value = String(clampedLat);
+      if (scenLon) scenLon.value = String(clampedLon);
+      if (coordText) {
+        coordText.textContent =
+          clampedLat.toFixed(4) + "\u00b0N, " + clampedLon.toFixed(4) + "\u00b0E";
+      }
+      if (pin) {
+        pin.setAttribute("cx", ((clampedLon + 180.0) * 2.0).toFixed(2));
+        pin.setAttribute("cy", ((90.0 - clampedLat) * 2.0).toFixed(2));
+      }
+    }
+
+    if (latInput) latInput.addEventListener("change", syncFromManualInputs);
+    if (lonInput) lonInput.addEventListener("change", syncFromManualInputs);
+    if (techInput && scenTech) {
+      techInput.addEventListener("change", function () {
+        scenTech.value = techInput.value;
       });
     }
 
@@ -207,9 +470,119 @@
       buttons[i].addEventListener("click", function () {
         var lat = parseFloat(this.getAttribute("data-lat") || "0");
         var lon = parseFloat(this.getAttribute("data-lon") || "0");
-        if (latInput) latInput.value = lat.toFixed(4);
-        if (lonInput) lonInput.value = lon.toFixed(4);
-        movePin(lat, lon);
+        var code = this.getAttribute("data-code") || "GLOBAL";
+        updateCoordinateState(lat, lon, code, 2);
+      });
+    }
+
+    function setGpsBanner(message, isError) {
+      if (!gpsBanner) return;
+      gpsBanner.hidden = false;
+      gpsBanner.textContent = message;
+      gpsBanner.className = isError
+        ? "screening__gps-banner screening__gps-banner--error"
+        : "screening__gps-banner";
+    }
+
+    if (gpsBtn) {
+      gpsBtn.addEventListener("click", function () {
+        if (!navigator.geolocation || typeof navigator.geolocation.getCurrentPosition !== "function") {
+          setGpsBanner(
+            "Geolocation is unavailable in this browser; tap the map or enter decimal degrees manually.",
+            true
+          );
+          return;
+        }
+        setGpsBanner("Requesting device GPS coordinates...", false);
+        navigator.geolocation.getCurrentPosition(
+          function (pos) {
+            updateCoordinateState(pos.coords.latitude, pos.coords.longitude, "GLOBAL", 4);
+            setGpsBanner("Pinned to current GPS coordinates.", false);
+          },
+          function (err) {
+            var reason = err && err.code === 1
+              ? "GPS location permission was denied; tap the map or choose a regional pin."
+              : "Unable to acquire GPS fix; tap the map or enter coordinates manually.";
+            setGpsBanner(reason, true);
+          },
+          { enableHighAccuracy: false, timeout: 8000, maximumAge: 60000 }
+        );
+      });
+    }
+
+    if (oneTapScreenBtn && badgesForm) {
+      oneTapScreenBtn.addEventListener("click", function () {
+        if (typeof badgesForm.requestSubmit === "function") {
+          badgesForm.requestSubmit();
+        } else {
+          badgesForm.submit();
+        }
+      });
+    }
+
+    var filePicker = document.getElementById("qc-file-picker");
+    var dropzone = document.getElementById("qc-dropzone");
+    var qcFilename = document.getElementById("qc-filename");
+    var qcTextarea = document.getElementById("qc-csv-text");
+    var qcInstrument = document.getElementById("qc-instrument");
+    var sampleBtn = document.getElementById("load-sample-qc-btn");
+    var qcForm = document.getElementById("screening-qc-form");
+
+    function loadLocalCsvFile(file) {
+      if (!file || typeof FileReader === "undefined") return;
+      var cleanName = String(file.name || "site_measurement.csv").split(/[\\/]/).pop();
+      if (qcFilename && cleanName) qcFilename.value = cleanName;
+      var reader = new FileReader();
+      reader.onload = function () {
+        if (qcTextarea && typeof reader.result === "string") {
+          qcTextarea.value = reader.result;
+        }
+      };
+      reader.readAsText(file);
+    }
+
+    if (filePicker) {
+      filePicker.addEventListener("change", function () {
+        if (filePicker.files && filePicker.files[0]) {
+          loadLocalCsvFile(filePicker.files[0]);
+        }
+      });
+    }
+
+    if (dropzone) {
+      dropzone.addEventListener("dragover", function (ev) {
+        ev.preventDefault();
+        dropzone.classList.add("is-dragover");
+      });
+      dropzone.addEventListener("dragleave", function () {
+        dropzone.classList.remove("is-dragover");
+      });
+      dropzone.addEventListener("drop", function (ev) {
+        ev.preventDefault();
+        dropzone.classList.remove("is-dragover");
+        if (ev.dataTransfer && ev.dataTransfer.files && ev.dataTransfer.files[0]) {
+          loadLocalCsvFile(ev.dataTransfer.files[0]);
+        }
+      });
+    }
+
+    if (sampleBtn) {
+      sampleBtn.addEventListener("click", function () {
+        var inst = qcInstrument ? qcInstrument.value : "met_mast";
+        var sampleValA = inst === "pyranometer" ? "640.0" : "7.6";
+        var sampleValB = inst === "pyranometer" ? "715.0" : "8.1";
+        var sampleValC = inst === "pyranometer" ? "690.0" : "7.9";
+        if (qcFilename) qcFilename.value = "sample_" + inst + "_series.csv";
+        if (qcTextarea) {
+          qcTextarea.value =
+            "timestamp_utc,value\n" +
+            "2026-01-01T00:00:00Z," + sampleValA + "\n" +
+            "2026-01-01T01:00:00Z," + sampleValB + "\n" +
+            "2026-01-01T02:00:00Z," + sampleValC + "\n";
+        }
+        if (qcForm && typeof qcForm.requestSubmit === "function") {
+          qcForm.requestSubmit();
+        }
       });
     }
   })();

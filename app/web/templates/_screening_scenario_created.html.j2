@@ -1,0 +1,55 @@
+{#
+  1-tap workspace scenario creation receipt fragment (#788 / #925 P2-2).
+  Swapped into ``#create-scenario-results`` on ``POST /screening/create-scenario``.
+  Autoescaping is enabled globally across the Jinja2 environment.
+#}
+<article
+  class="screening-scenario-receipt"
+  data-testid="screening-scenario-created"
+  role="status"
+>
+  <header class="screening-scenario-receipt__header">
+    <h3>
+      Workspace Draft Scenario Saved:
+      <code>{{ receipt.scenario_name }}</code>
+    </h3>
+    <span class="badge badge--modelled">{{ receipt.screening_tier }}</span>
+  </header>
+
+  <p>
+    <strong>Coordinates:</strong> {{ "%.4f"|format(receipt.latitude_deg) }}&deg;N,
+    {{ "%.4f"|format(receipt.longitude_deg) }}&deg;E
+    &middot; <strong>Jurisdiction:</strong> <code>{{ receipt.jurisdiction }}</code>
+    &middot; <strong>Technology:</strong> <code>{{ receipt.technology }}</code>
+    &middot; <strong>Capacity:</strong> {{ "%.2f"|format(receipt.capacity_mw) }} MW
+  </p>
+
+  <p>
+    <strong>Organization:</strong> <code>{{ receipt.org_id }}</code>
+    &middot; <strong>Project:</strong> <code>{{ receipt.project_id }}</code>
+    &middot; <strong>Site:</strong> <code>{{ receipt.site_id }}</code>
+    &middot; <strong>Revision:</strong> <code>{{ receipt.revision_id }}</code>
+  </p>
+
+  <p>
+    <strong>Immutable Config SHA-256:</strong>
+    <code>{{ receipt.config_sha256 }}</code>
+    &middot; <strong>Engine:</strong> <code>{{ receipt.engine_version }}</code>
+  </p>
+
+  <p class="screening-governance-flags">
+    <strong>Bankable:</strong> {{ receipt.bankable }}
+    &middot; <strong>Release authorized:</strong> {{ receipt.release_authorized }}
+    &middot; <strong>Active HOLDs:</strong> {{ receipt.hold_union | join(', ') }}
+  </p>
+  <p class="screening-notice">{{ receipt.non_reliance_notice }}</p>
+
+  <div class="screening-scenario-receipt__actions">
+    <a
+      class="btn btn--primary"
+      href="{{ receipt.wizard_url }}"
+      data-testid="open-in-wizard-link"
+      >Open in Finance Wizard &rarr;</a
+    >
+  </div>
+</article>

@@ -44,15 +44,27 @@ gap). User-supplied fields — the site name and location — are therefore alwa
 from __future__ import annotations
 
 import csv
+import hashlib
 import json
+import math
+import re
+import uuid
+from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Callable, Dict, Optional, TypeVar, cast
-from urllib.parse import parse_qsl
+from typing import Annotated, Any, Callable, Dict, Literal, Optional, TypeVar, cast
+from urllib.parse import parse_qsl, urlencode
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
-from pydantic import ValidationError
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationError,
+    field_validator,
+    model_validator,
+)
 
 from analytics.aep_provenance import AepProvenanceError
 from analytics.aep_reconciliation import AepReconciliationError
@@ -62,7 +74,11 @@ from analytics.open_data_screening import (
     evaluate_site_screening_badges,
     load_open_data_registry,
 )
-from analytics.run_identity import F5_NON_RELIANCE_NOTICE, HOLD_UNION
+from analytics.run_identity import (
+    F5_NON_RELIANCE_NOTICE,
+    HOLD_UNION,
+    check_no_hold_withdrawal,
+)
 from analytics.schema_guard import ConfigValidationError
 from app.api.auth import (
     AuthError,
@@ -73,6 +89,7 @@ from app.api.screening_router import (
     MeasurementQcRequest,
     ScreeningBadgesRequest,
 )
+from app.api.workspaces_router import get_workspace_store
 from app.models.inputs import (
     CaseRequestInputs,
     ProjectInputs,
@@ -96,6 +113,18 @@ from app.web.wizard_lender_metadata import (
     parse_wizard_evidence_tiers,
     split_wizard_evidence_form,
 )
+from app.workspace.models import (
+    CaseRevision,
+    Organization,
+    Project,
+    Site,
+    WorkspaceMembership,
+    WorkspaceRole,
+    WorkspaceUser,
+    canonical_config_digest,
+    role_allows,
+)
+from app.workspace.store import WorkspaceStore
 
 # NOTE on the deliberately *lazy* import of the case-run functions
 # (``build_case_surface`` / ``run_case_report_html`` / ``run_case_report_pdf`` /
@@ -535,6 +564,8 @@ def wizard_page(
     scenario_variant: str = "",
     technology: str = "",
     jurisdiction: str = "",
+    site_name: str = "",
+    capacity_mw: str = "",
     subject: str = Depends(require_web_user),
 ) -> HTMLResponse:
     """Render the multi-step wizard, filled with the chosen scenario or preset figures."""
@@ -568,6 +599,25 @@ def wizard_page(
             else "wind"
         )
 
+    prefilled_values: Dict[str, Any] = (
+        dict(scenario_form_values(resolved_variant)) if resolved_variant else {}
+    )
+    cleaned_site_name = site_name.strip(" ")
+    if (
+        cleaned_site_name
+        and len(cleaned_site_name) <= _MAX_SCENARIO_NAME_LEN
+        and not _contains_control_chars(cleaned_site_name)
+    ):
+        prefilled_values["site_name"] = cleaned_site_name
+    cleaned_capacity = capacity_mw.strip(" ")
+    if cleaned_capacity:
+        try:
+            parsed_cap = float(cleaned_capacity)
+        except ValueError:
+            parsed_cap = 0.0
+        if math.isfinite(parsed_cap) and 0.0 < parsed_cap <= _MAX_PIN_CAPACITY_MW:
+            prefilled_values["capacity_mw"] = parsed_cap
+
     return HTMLResponse(
         content=_render(
             "wizard.html.j2",
@@ -580,7 +630,7 @@ def wizard_page(
             country_info=countries[selected_country],
             hold_union=HOLD_UNION,
             variant=resolved_variant,
-            values=scenario_form_values(resolved_variant) if resolved_variant else {},
+            values=prefilled_values,
         )
     )
 
@@ -758,10 +808,433 @@ async def wizard_report_xlsx(
 
 
 # --------------------------------------------------------------------------- #
-# Map-first open-data screening & BYO measurement QA/QC UI (#3056).
+# Map-first open-data screening, BYO measurement QA/QC, & 1-tap workspace
+# scenario creation UI (#3056, #788 / #925 P2-2).
 # --------------------------------------------------------------------------- #
-_DEFAULT_SCREENING_LAT = 8.16  # arch01: Sri Lanka Mannar UI reference latitude
-_DEFAULT_SCREENING_LON = 79.82  # arch01: Sri Lanka Mannar UI reference longitude
+_DEFAULT_SCREENING_LAT = 8.16  # arch01: Sri Lanka UI reference latitude
+_DEFAULT_SCREENING_LON = 79.82  # arch01: Sri Lanka UI reference longitude
+_DEFAULT_SCREENING_CAPACITY_MW = 50.0  # arch01: UI screening form placeholder MW
+_MIN_PIN_LAT_DEG = -90.0  # arch01: WGS-84 south pole latitude bound
+_MAX_PIN_LAT_DEG = 90.0  # arch01: WGS-84 north pole latitude bound
+_MIN_PIN_LON_DEG = -180.0  # arch01: WGS-84 west antimeridian bound
+_MAX_PIN_LON_DEG = 180.0  # arch01: WGS-84 east antimeridian bound
+_MAX_PIN_CAPACITY_MW = 10_000.0  # arch01: API upper guard for screening plant MW
+_MAX_SCENARIO_NAME_LEN = 120  # arch01: API max character length for draft scenario name
+_MAX_SCREENING_SUMMARY_LEN = 500  # arch01: API max character length for screening notes
+_MAX_WORKSPACE_ID_LEN = 96  # arch01: API max character length for workspace entity IDs
+_PERSONAL_SLUG_DIGEST_LEN = (
+    12  # arch01: SHA-256 prefix characters for personal org slug
+)
+_ASCII_SPACE_CODE = 0x20  # arch01: ASCII printable floor codepoint
+_ASCII_DEL_CODE = 0x7F  # arch01: ASCII DEL control codepoint
+_C1_CONTROL_MAX_CODE = 0x9F  # arch01: Unicode C1 control ceiling codepoint
+_HTTP_201_CREATED = 201  # arch01: HTTP Created status code
+_HTTP_401_UNAUTHORIZED = 401  # arch01: HTTP Unauthorized status code
+_HTTP_403_FORBIDDEN = 403  # arch01: HTTP Forbidden status code
+_HTTP_404_NOT_FOUND = 404  # arch01: HTTP Not Found status code
+_HTTP_413_PAYLOAD_TOO_LARGE = 413  # arch01: HTTP Payload Too Large status code
+
+_VERSION_FILE = Path(__file__).resolve().parents[2] / "VERSION"
+_WORKSPACE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,95}$")
+_PROHIBITED_SCREENING_TOKENS: tuple[str, ...] = ("solargis", "grdc")
+
+_SCREENING_JURISDICTIONS: Dict[str, str] = {
+    "LK": "Sri Lanka (LK)",
+    "IN": "India (IN)",
+    "BD": "Bangladesh (BD)",
+    "PK": "Pakistan (PK)",
+    "NP": "Nepal (NP)",
+    "BT": "Bhutan (BT)",
+    "MV": "Maldives (MV)",
+    "VN": "Vietnam (VN)",
+    "ID": "Indonesia (ID)",
+    "PH": "Philippines (PH)",
+    "GLOBAL": "Global Custom (GLOBAL)",
+}
+
+ScreeningJurisdictionCode = Literal[
+    "LK",
+    "IN",
+    "BD",
+    "PK",
+    "NP",
+    "BT",
+    "MV",
+    "VN",
+    "ID",
+    "PH",
+    "GLOBAL",
+]
+
+
+def _engine_version() -> str:
+    """Read the canonical engine version string from ``VERSION``."""
+    return _VERSION_FILE.read_text(encoding="utf-8").strip()
+
+
+def _contains_control_chars(text: str) -> bool:
+    """Return True if ``text`` contains C0 controls, CR/LF, ASCII DEL, or Unicode C1 controls."""
+    for ch in text:
+        code = ord(ch)
+        if code < _ASCII_SPACE_CODE or (
+            _ASCII_DEL_CODE <= code <= _C1_CONTROL_MAX_CODE
+        ):
+            return True
+    return False
+
+
+def _sanitize_single_line_screening_text(
+    raw: str, *, field_name: str, max_len: int
+) -> str:
+    """Validate single-line screening text without silently stripping C1 control chars."""
+    if _contains_control_chars(raw):
+        raise ValueError(
+            f"{field_name} must be single-line printable text without control characters"
+        )
+    cleaned = raw.strip(" ")
+    if not cleaned:
+        raise ValueError(f"{field_name} must be non-empty")
+    if len(cleaned) > max_len:
+        raise ValueError(f"{field_name} must not exceed {max_len} characters")
+    lowered = cleaned.casefold()
+    for banned in _PROHIBITED_SCREENING_TOKENS:
+        if banned in lowered:
+            raise ValueError(
+                f"{field_name} references prohibited upstream source {banned!r}"
+            )
+    check_no_hold_withdrawal(cleaned, field_name)
+    return cleaned
+
+
+def _reject_json_non_finite_constant(token: str) -> Any:
+    raise ValueError(f"JSON payload must not contain non-finite constant {token!r}")
+
+
+class CreatePinScenarioRequest(BaseModel):
+    """Strict request contract for ``POST /screening/create-scenario`` (#788 P2-2)."""
+
+    model_config = ConfigDict(strict=True, extra="forbid", frozen=True)
+
+    latitude_deg: float
+    longitude_deg: float
+    jurisdiction: ScreeningJurisdictionCode
+    technology: TechnologyKind
+    capacity_mw: float
+    scenario_name: str
+    org_id: Optional[str] = None
+    project_id: Optional[str] = None
+    screening_summary: Optional[str] = None
+
+    @field_validator("latitude_deg", "longitude_deg", "capacity_mw", mode="before")
+    @classmethod
+    def _reject_bool_numeric(cls, value: Any, info: Any) -> Any:
+        if isinstance(value, bool):
+            raise ValueError(f"{info.field_name} must be numeric, not bool")
+        return value
+
+    @field_validator("scenario_name")
+    @classmethod
+    def _validate_scenario_name(cls, value: str) -> str:
+        return _sanitize_single_line_screening_text(
+            value,
+            field_name="scenario_name",
+            max_len=_MAX_SCENARIO_NAME_LEN,
+        )
+
+    @field_validator("screening_summary")
+    @classmethod
+    def _validate_screening_summary(cls, value: Optional[str]) -> Optional[str]:
+        if value is None:
+            return None
+        return _sanitize_single_line_screening_text(
+            value,
+            field_name="screening_summary",
+            max_len=_MAX_SCREENING_SUMMARY_LEN,
+        )
+
+    @field_validator("org_id", "project_id")
+    @classmethod
+    def _validate_workspace_ids(cls, value: Optional[str], info: Any) -> Optional[str]:
+        if value is None:
+            return None
+        if (
+            _contains_control_chars(value)
+            or len(value) > _MAX_WORKSPACE_ID_LEN
+            or not _WORKSPACE_ID_RE.fullmatch(value)
+        ):
+            raise ValueError(f"{info.field_name} is not a valid workspace identifier")
+        return value
+
+    @model_validator(mode="after")
+    def _validate_physical_bounds(self) -> CreatePinScenarioRequest:
+        if (
+            not math.isfinite(self.latitude_deg)
+            or self.latitude_deg < _MIN_PIN_LAT_DEG
+            or self.latitude_deg > _MAX_PIN_LAT_DEG
+        ):
+            raise ValueError("latitude_deg must be finite within [-90, 90]")
+        if (
+            not math.isfinite(self.longitude_deg)
+            or self.longitude_deg < _MIN_PIN_LON_DEG
+            or self.longitude_deg > _MAX_PIN_LON_DEG
+        ):
+            raise ValueError("longitude_deg must be finite within [-180, 180]")
+        if (
+            not math.isfinite(self.capacity_mw)
+            or self.capacity_mw <= 0.0
+            or self.capacity_mw > _MAX_PIN_CAPACITY_MW
+        ):
+            raise ValueError("capacity_mw must be finite within (0, 10000]")
+        if self.project_id is not None and self.org_id is None:
+            raise ValueError("org_id is required when project_id is supplied")
+        return self
+
+
+class CreatedPinScenarioReceipt(BaseModel):
+    """Immutable receipt returned when a pinned site scenario is saved to WorkspaceStore."""
+
+    model_config = ConfigDict(strict=True, extra="forbid", frozen=True)
+
+    org_id: str
+    project_id: str
+    site_id: str
+    revision_id: str
+    config_sha256: str
+    engine_version: str
+    scenario_name: str
+    jurisdiction: ScreeningJurisdictionCode
+    technology: TechnologyKind
+    capacity_mw: float
+    latitude_deg: float
+    longitude_deg: float
+    wizard_url: str
+    screening_tier: Literal["SCREENING_ONLY"] = "SCREENING_ONLY"
+    data_classification: Literal["OPEN_DATA_SCREENING_DRAFT"] = (
+        "OPEN_DATA_SCREENING_DRAFT"
+    )
+    bankable: Literal[False] = False
+    release_authorized: Literal[False] = False
+    hold_union: tuple[str, ...] = Field(default_factory=lambda: HOLD_UNION)
+    non_reliance_notice: str = F5_NON_RELIANCE_NOTICE
+
+
+def _require_web_user_401(request: Request) -> str:
+    """Authenticate web session cookie and fail closed with HTTP 401 (never 303) on POST actions."""
+    try:
+        return require_web_user(request)
+    except HTTPException as exc:
+        if exc.status_code in (
+            status.HTTP_303_SEE_OTHER,
+            status.HTTP_401_UNAUTHORIZED,
+        ):
+            raise HTTPException(
+                status_code=_HTTP_401_UNAUTHORIZED,
+                detail="Not authenticated",
+                headers={"HX-Redirect": "/login"},
+            ) from exc
+        raise
+
+
+def _parse_strict_form_float(raw: str, field_name: str) -> float:
+    if _contains_control_chars(raw):
+        raise ValueError(f"{field_name} contains invalid control characters")
+    token = raw.strip(" ")
+    if not token or token.casefold() in {
+        "true",
+        "false",
+        "nan",
+        "inf",
+        "+inf",
+        "-inf",
+        "infinity",
+        "+infinity",
+        "-infinity",
+    }:
+        raise ValueError(f"{field_name} must be a finite decimal number")
+    value = float(token)
+    if not math.isfinite(value):
+        raise ValueError(f"{field_name} must be finite")
+    return value
+
+
+_CREATE_SCENARIO_FORM_KEYS = frozenset(
+    {
+        "latitude_deg",
+        "longitude_deg",
+        "jurisdiction",
+        "technology",
+        "capacity_mw",
+        "scenario_name",
+        "org_id",
+        "project_id",
+        "screening_summary",
+    }
+)
+
+
+async def _parse_create_scenario_payload(
+    request: Request,
+) -> tuple[CreatePinScenarioRequest, bool]:
+    """Parse strict JSON or URL-encoded form body into :class:`CreatePinScenarioRequest`."""
+    content_type = (request.headers.get("content-type") or "").casefold()
+    accept = (request.headers.get("accept") or "").casefold()
+    is_json = "application/json" in content_type
+    wants_json = is_json or (
+        "application/json" in accept and "HX-Request" not in request.headers
+    )
+
+    content_length = request.headers.get("content-length")
+    if content_length is not None:
+        try:
+            declared_size = int(content_length)
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Invalid Content-Length header.",
+            ) from exc
+        if declared_size > _MAX_FORM_BODY_BYTES:
+            raise HTTPException(
+                status_code=_HTTP_413_PAYLOAD_TOO_LARGE,
+                detail="Request body exceeds maximum allowed size.",
+            )
+
+    raw = await request.body()
+    if len(raw) > _MAX_FORM_BODY_BYTES:
+        raise HTTPException(
+            status_code=_HTTP_413_PAYLOAD_TOO_LARGE,
+            detail="Request body exceeds maximum allowed size.",
+        )
+    try:
+        decoded = raw.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Request body must be valid UTF-8.",
+        ) from exc
+
+    if is_json:
+        try:
+            parsed_json = json.loads(
+                decoded, parse_constant=_reject_json_non_finite_constant
+            )
+        except ValueError as exc:
+            raise ValueError(f"Malformed JSON payload: {exc}") from exc
+        if not isinstance(parsed_json, dict):
+            raise ValueError("JSON payload must be an object")
+        return CreatePinScenarioRequest.model_validate(parsed_json), wants_json
+
+    pairs = parse_qsl(decoded, keep_blank_values=True)
+    raw_map: Dict[str, Any] = {}
+    for key, val in pairs:
+        if key not in _CREATE_SCENARIO_FORM_KEYS:
+            # Preserve unknown keys so strict extra='forbid' rejects them fail-closed.
+            raw_map[key] = val
+            continue
+        if val == "":
+            continue
+        raw_map[key] = val
+
+    for num_field in ("latitude_deg", "longitude_deg", "capacity_mw"):
+        if num_field in raw_map and isinstance(raw_map[num_field], str):
+            raw_map[num_field] = _parse_strict_form_float(raw_map[num_field], num_field)
+
+    return CreatePinScenarioRequest.model_validate(raw_map), wants_json
+
+
+def _resolve_or_provision_org_for_subject(
+    store: WorkspaceStore,
+    *,
+    subject: str,
+    requested_org_id: Optional[str],
+    now_iso: str,
+) -> Organization:
+    """Enforce RBAC on ``requested_org_id`` or idempotently provision a personal org."""
+    if requested_org_id is not None:
+        user = store.get_user_by_subject(subject)
+        if user is None:
+            raise HTTPException(
+                status_code=_HTTP_403_FORBIDDEN,
+                detail="Insufficient workspace permissions for organization.",
+            )
+        membership = store.get_membership(requested_org_id, user.user_id)
+        if membership is None or not role_allows(
+            membership.role, WorkspaceRole.ANALYST
+        ):
+            raise HTTPException(
+                status_code=_HTTP_403_FORBIDDEN,
+                detail="Insufficient workspace permissions for organization.",
+            )
+        org = store.get_organization(requested_org_id)
+        if org is None:
+            raise HTTPException(
+                status_code=_HTTP_404_NOT_FOUND,
+                detail="Workspace organization not found.",
+            )
+        return org
+
+    existing_user = store.get_user_by_subject(subject)
+    user = store.upsert_user(
+        WorkspaceUser(
+            user_id=(
+                existing_user.user_id
+                if existing_user is not None
+                else f"usr-{uuid.uuid4().hex}"
+            ),
+            subject=subject,
+            display_name=(
+                existing_user.display_name if existing_user is not None else subject
+            ),
+            email=existing_user.email if existing_user is not None else None,
+            created_at=(
+                existing_user.created_at if existing_user is not None else now_iso
+            ),
+        )
+    )
+    for candidate_org in store.list_organizations_for_subject(subject):
+        mem = store.get_membership(candidate_org.org_id, user.user_id)
+        if mem is not None and role_allows(mem.role, WorkspaceRole.ANALYST):
+            return candidate_org
+
+    digest_prefix = hashlib.sha256(subject.encode("utf-8")).hexdigest()[
+        :_PERSONAL_SLUG_DIGEST_LEN
+    ]
+    personal_slug = f"personal-{digest_prefix}"
+    existing_slug_org = store.get_organization_by_slug(personal_slug)
+    if existing_slug_org is not None:
+        mem = store.get_membership(existing_slug_org.org_id, user.user_id)
+        if mem is not None and role_allows(mem.role, WorkspaceRole.ANALYST):
+            return existing_slug_org
+        personal_slug = f"personal-{uuid.uuid4().hex[:_PERSONAL_SLUG_DIGEST_LEN]}"
+
+    created_org = store.create_organization(
+        Organization(
+            org_id=f"org-{uuid.uuid4().hex}",
+            slug=personal_slug,
+            name=f"{subject} Screening Workspace",
+            created_at=now_iso,
+        )
+    )
+    store.set_membership(
+        WorkspaceMembership(
+            org_id=created_org.org_id,
+            user_id=user.user_id,
+            role=WorkspaceRole.OWNER,
+            created_at=now_iso,
+        )
+    )
+    return created_org
+
+
+def _build_wizard_prefill_url(req: CreatePinScenarioRequest) -> str:
+    """Build a clean ``/wizard`` query URL pre-populated from the pinned site draft."""
+    params: Dict[str, str] = {
+        "technology": req.technology,
+        "site_name": req.scenario_name,
+        "capacity_mw": f"{req.capacity_mw:g}",
+    }
+    if req.jurisdiction in south_asia_countries():
+        params["jurisdiction"] = req.jurisdiction
+    return f"/wizard?{urlencode(params)}"
 
 
 @router.get("/screening", response_class=HTMLResponse, include_in_schema=False)
@@ -788,6 +1261,8 @@ def screening_page(
             default_latitude=_DEFAULT_SCREENING_LAT,
             default_longitude=_DEFAULT_SCREENING_LON,
             default_technology=default_tech,
+            default_capacity_mw=_DEFAULT_SCREENING_CAPACITY_MW,
+            screening_jurisdictions=_SCREENING_JURISDICTIONS,
             technologies=technology_catalog(),
             instruments=[kind.value for kind in InstrumentKind],
         )
@@ -896,6 +1371,190 @@ async def screening_qc_submit(
     except ValueError as exc:
         return _message_error_fragment(str(exc), status_code=_HTTP_422_UNPROCESSABLE)
     return HTMLResponse(content=_render("_screening_qc.html", receipt=receipt))
+
+
+@router.post(
+    "/screening/create-scenario",
+    include_in_schema=False,
+    dependencies=[Depends(require_same_origin)],
+)
+async def screening_create_scenario_submit(
+    request: Request,
+    subject: Annotated[str, Depends(_require_web_user_401)],
+    store: Annotated[WorkspaceStore, Depends(get_workspace_store)],
+) -> Response:
+    """Persist an immutable ``SCREENING_ONLY`` workspace draft scenario from a map pin."""
+    wants_json = (
+        "application/json"
+        in (
+            (request.headers.get("content-type") or "")
+            + " "
+            + (request.headers.get("accept") or "")
+        ).casefold()
+    )
+    try:
+        req, wants_json = await _parse_create_scenario_payload(request)
+    except HTTPException as exc:
+        if wants_json:
+            raise
+        return _http_error_fragment(exc)
+    except ValidationError as exc:
+        if wants_json:
+            return JSONResponse(
+                status_code=_HTTP_422_UNPROCESSABLE,
+                content={"detail": _normalise_validation_error(exc)},
+            )
+        return _field_error_fragment(
+            _normalise_validation_error(exc),
+            status_code=_HTTP_422_UNPROCESSABLE,
+        )
+    except ValueError as exc:
+        if wants_json:
+            return JSONResponse(
+                status_code=_HTTP_422_UNPROCESSABLE,
+                content={"detail": str(exc)},
+            )
+        return _message_error_fragment(str(exc), status_code=_HTTP_422_UNPROCESSABLE)
+
+    now_iso = datetime.now(timezone.utc).isoformat()
+    try:
+        org = _resolve_or_provision_org_for_subject(
+            store,
+            subject=subject,
+            requested_org_id=req.org_id,
+            now_iso=now_iso,
+        )
+
+        if req.project_id is not None:
+            existing_project = store.get_project(org.org_id, req.project_id)
+            if existing_project is None:
+                raise HTTPException(
+                    status_code=_HTTP_404_NOT_FOUND,
+                    detail="Workspace project not found.",
+                )
+            project = existing_project
+        else:
+            country_code = "GL" if req.jurisdiction == "GLOBAL" else req.jurisdiction
+            project = store.create_project(
+                Project(
+                    project_id=f"prj-{uuid.uuid4().hex}",
+                    org_id=org.org_id,
+                    name=req.scenario_name,
+                    country_code=country_code,
+                    technology=req.technology,
+                    created_by=subject,
+                    created_at=now_iso,
+                )
+            )
+    except HTTPException as exc:
+        if wants_json:
+            raise
+        return _http_error_fragment(exc)
+
+    portfolio = evaluate_site_screening_badges(
+        latitude=req.latitude_deg,
+        longitude=req.longitude_deg,
+        technology=req.technology,
+    )
+    existing_site: Optional[Site] = None
+    for candidate_site in store.list_sites(org.org_id, project.project_id):
+        if (
+            candidate_site.latitude == req.latitude_deg
+            and candidate_site.longitude == req.longitude_deg
+            and candidate_site.name == req.scenario_name
+        ):
+            existing_site = candidate_site
+            break
+    site = (
+        existing_site
+        if existing_site is not None
+        else store.create_site(
+            Site(
+                site_id=f"sit-{uuid.uuid4().hex}",
+                org_id=org.org_id,
+                project_id=project.project_id,
+                name=req.scenario_name,
+                latitude=req.latitude_deg,
+                longitude=req.longitude_deg,
+                created_at=now_iso,
+            )
+        )
+    )
+
+    draft_config: Dict[str, Any] = {
+        "schema": "dutchbay.pinned_screening_scenario_draft.v1",
+        "screening_tier": "SCREENING_ONLY",
+        "data_classification": "OPEN_DATA_SCREENING_DRAFT",
+        "bankable": False,
+        "release_authorized": False,
+        "hold_union": list(HOLD_UNION),
+        "non_reliance_notice": F5_NON_RELIANCE_NOTICE,
+        "scenario_name": req.scenario_name,
+        "jurisdiction": req.jurisdiction,
+        "technology": req.technology,
+        "capacity_mw": req.capacity_mw,
+        "coordinates": {
+            "latitude_deg": req.latitude_deg,
+            "longitude_deg": req.longitude_deg,
+        },
+        "open_data_badges": {
+            "known_count": portfolio.known_count,
+            "modelled_count": portfolio.modelled_count,
+            "missing_count": portfolio.missing_count,
+            "source_ids": [badge.source_id for badge in portfolio.badges],
+        },
+    }
+    if req.screening_summary is not None:
+        draft_config["screening_summary"] = req.screening_summary
+
+    canonical_json, config_sha256 = canonical_config_digest(draft_config)
+    engine_ver = _engine_version()
+    existing_rev = store.get_case_revision_by_sha256(
+        org.org_id, project.project_id, config_sha256
+    )
+    revision = (
+        existing_rev
+        if existing_rev is not None
+        else store.record_case_revision(
+            CaseRevision(
+                revision_id=f"rev-{uuid.uuid4().hex}",
+                org_id=org.org_id,
+                project_id=project.project_id,
+                site_id=site.site_id,
+                config_sha256=config_sha256,
+                engine_version=engine_ver,
+                canonical_config_json=canonical_json,
+                created_by=subject,
+                created_at=now_iso,
+            )
+        )
+    )
+
+    wizard_url = _build_wizard_prefill_url(req)
+    receipt = CreatedPinScenarioReceipt(
+        org_id=org.org_id,
+        project_id=project.project_id,
+        site_id=revision.site_id or site.site_id,
+        revision_id=revision.revision_id,
+        config_sha256=revision.config_sha256,
+        engine_version=revision.engine_version,
+        scenario_name=req.scenario_name,
+        jurisdiction=req.jurisdiction,
+        technology=req.technology,
+        capacity_mw=req.capacity_mw,
+        latitude_deg=req.latitude_deg,
+        longitude_deg=req.longitude_deg,
+        wizard_url=wizard_url,
+    )
+    if wants_json:
+        return JSONResponse(
+            status_code=_HTTP_201_CREATED,
+            content=receipt.model_dump(mode="json"),
+        )
+    return HTMLResponse(
+        status_code=_HTTP_201_CREATED,
+        content=_render("_screening_scenario_created.html.j2", receipt=receipt),
+    )
 
 
 # --------------------------------------------------------------------------- #

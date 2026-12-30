@@ -29,6 +29,8 @@ const PRECACHE_ASSETS = [
 
 const NEVER_CACHE_PREFIXES = [
   "/v1/",
+  "/sw.js",
+  "/static/sw.js",
   "/login",
   "/logout",
   "/run",
@@ -37,6 +39,7 @@ const NEVER_CACHE_PREFIXES = [
   "/wizard/report.",
   "/screening/badges",
   "/screening/qc",
+  "/screening/create-scenario",
 ];
 
 function isBypassedPath(pathname) {
@@ -51,6 +54,9 @@ function isBypassedPath(pathname) {
 
 function isCacheableStaticResponse(request, response, pathname) {
   if (!response || response.status !== 200 || response.type !== "basic") {
+    return false;
+  }
+  if (pathname === "/sw.js" || pathname === "/static/sw.js") {
     return false;
   }
   if (request.headers.has("Authorization")) {

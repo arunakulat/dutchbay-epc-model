@@ -62,11 +62,10 @@
       // engine-rejection / payload-cap errors come back as 400/413/422 (honest
       // client-error status) with the _error fragment as the body; opt those into
       // the swap so the error renders in #results instead of being silently
-      // discarded (#843, #3056). These are expected client errors, not system
-      // errors, so clear isError to keep htmx from logging them as failures.
+      // discarded (#843, #3056, #788). Also surface 403/404 fragments cleanly.
       document.body.addEventListener("htmx:beforeSwap", function (event) {
         var status = event.detail.xhr.status;
-        if (status === 400 || status === 413 || status === 422) {
+        if (status === 400 || status === 413 || status === 422 || status === 403 || status === 404) {
           event.detail.shouldSwap = true;
           event.detail.isError = false;
         }

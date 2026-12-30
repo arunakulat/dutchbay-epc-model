@@ -1,13 +1,26 @@
 {#
-  BYO Measurement QA/QC receipt fragment (#3056). Autoescaping is enabled globally.
+  BYO Measurement QA/QC receipt fragment (#3056, #788 P2-2). Autoescaping is enabled globally.
 #}
 <div class="screening-qc-receipt" data-testid="screening-qc-result">
   <h3>QA/QC Receipt: <code>{{ receipt.source_filename }}</code></h3>
   <p>
-    <strong>Status:</strong> <strong>{{ receipt.qc_status }}</strong>
+    <strong>Status:</strong>
+    <span
+      class="badge {% if receipt.qc_status == 'PASS_SCREENING' %}badge--known{% elif receipt.qc_status == 'WARN_SCREENING' %}badge--warn{% else %}badge--fail{% endif %}"
+      >{{ receipt.qc_status }}</span
+    >
+    <strong>{{ receipt.qc_status }}</strong>
     &middot; <strong>Instrument:</strong> {{ receipt.instrument.value }} ({{ receipt.unit }})
     &middot; <strong>Completeness:</strong> {{ "%.2f"|format(receipt.completeness_ratio * 100) }}%
     &middot; <strong>Rows (valid / total):</strong> {{ receipt.valid_rows }} / {{ receipt.total_rows }}
+  </p>
+  <p>
+    <strong>Diagnostics:</strong>
+    Missing gaps: {{ receipt.missing_rows }}
+    &middot; Out-of-range: {{ receipt.out_of_range_count }}
+    &middot; Spikes: {{ receipt.spike_count }}
+    &middot; Flatline points: {{ receipt.flatline_point_count }}
+    &middot; Duplicate timestamps: {{ receipt.duplicate_timestamps }}
   </p>
   <p>
     <strong>Raw SHA-256:</strong> <code>{{ receipt.sha256 }}</code>
