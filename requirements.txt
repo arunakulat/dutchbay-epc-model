@@ -240,7 +240,7 @@ pure_eval==0.2.3
 pvlib==0.16.1
 py-cpuinfo==9.0.0
 py-serializable==2.1.0
-pyarrow==26.0.1
+pyarrow==27.0.0
 pycparser==3.12
 pydantic==2.13.4
 pydantic_core==2.46.4
