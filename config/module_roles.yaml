@@ -1381,6 +1381,11 @@ modules:
   role_description: Import-safe SimSES physics guardrail, idle/HVAC overlay, BLAST-Lite
     SoH comparator, and dutchbay.bess_profile.v1 YAML exporter (#2880).
   excel_representation: non_model_adapter
+- module_path: analytics.storage_simses_runner
+  pipeline_stage: tech_hybrid_bess
+  role_description: Runs a pinned optional SimSES for a scenario's declared battery and
+    returns its yearly capacity curve and efficiency.
+  excel_representation: non_model_adapter
 - module_path: analytics.synthetic_qsts_finance_counterfactual
   pipeline_stage: grid_qsts
   role_description: Evaluates authenticated synthetic-QSTS finance counterfactual
