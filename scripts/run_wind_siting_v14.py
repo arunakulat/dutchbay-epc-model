@@ -35,7 +35,6 @@ from typing import Any, Dict, Mapping, Optional, Tuple
 
 import hydra
 import numpy as np
-import yaml
 from omegaconf import DictConfig, OmegaConf
 from omegaconf.errors import OmegaConfBaseException
 
@@ -60,6 +59,7 @@ from analytics.gis.shadow_flicker import (
     sunny_steps,
     tip_height_setback,
 )
+from analytics.loader.unique_keys import load_unique_yaml
 from analytics.wind.losses_model import HOURS_PER_YEAR, apply_losses
 from wind_resource.aep_integral import gross_aep_farm_gwh
 from wind_resource.bankable_aep import density_velocity_factor, gross_aep_weibull
@@ -366,7 +366,11 @@ def resource_basis(resource_cfg: Mapping[str, Any]) -> Dict[str, Any]:
         loss stack with the configured overrides applied.
     """
     scenario_path = str(resource_cfg["source_scenario"])
-    scen = with_study_figures(yaml.safe_load(_repo_path(scenario_path).read_text()))
+    scen = with_study_figures(
+        load_unique_yaml(
+            _repo_path(scenario_path).read_text(encoding="utf-8"), scenario_path
+        )
+    )
     wind = scen["wind_resource"]
     losses = dict(scen["resource"]["losses"])
     losses.update(dict(resource_cfg["loss_overrides"]))
@@ -743,7 +747,9 @@ def run_for_scenario(raw: Mapping[str, Any]) -> Dict[str, Any]:
     label = raw.get("scenario")
     if not label:
         raise ValueError("scenario=<path> is required")
-    scenario = yaml.safe_load(_repo_path(str(label)).read_text())
+    scenario = load_unique_yaml(
+        _repo_path(str(label)).read_text(encoding="utf-8"), label
+    )
     siting = scenario_siting(scenario)
     if siting is None:
         return {

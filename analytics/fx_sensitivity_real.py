@@ -9,12 +9,12 @@ from pathlib import Path
 from typing import Any, Optional, Sequence, cast
 
 import numpy as np
-import yaml
 
 from analytics.analysis_ranges import (
     load_analysis_ranges_defaults,
     resolve_fx_sensitivity_ranges,
 )
+from analytics.loader.unique_keys import load_unique_yaml
 
 logger = logging.getLogger(__name__)
 
@@ -248,7 +248,9 @@ class FXSensitivityAnalyzer:
         self.config_path = Path(resolved)
         self.base_config: dict[str, Any] = {}
         if self.config_path.exists():
-            loaded = yaml.safe_load(self.config_path.read_text())
+            loaded = load_unique_yaml(
+                self.config_path.read_text(encoding="utf-8"), self.config_path
+            )
             if isinstance(loaded, dict):
                 self.base_config = loaded
         if config is not None:

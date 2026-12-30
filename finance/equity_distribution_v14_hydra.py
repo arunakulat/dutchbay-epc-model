@@ -58,6 +58,7 @@ from finance.equity_v14 import (
     count_cashflow_sign_changes,
     equity_irr_ranks_reliably,
 )
+from finance.utils import lookup_case_insensitive
 
 logger = logging.getLogger(__name__)
 
@@ -220,14 +221,8 @@ class EquityDistributionConfig(BaseModel):
 
 
 def _lookup_case_insensitive(mapping: Mapping[str, Any], key: str) -> Any:
-    """Return a mapping value by exact or case-insensitive key."""
-    if key in mapping:
-        return mapping[key]
-    key_lower = key.lower()
-    for existing_key, value in mapping.items():
-        if str(existing_key).lower() == key_lower:
-            return value
-    return None
+    """The value under ``key`` in any capitals; two spellings of it are refused."""
+    return lookup_case_insensitive(mapping, key)
 
 
 def _section_case_insensitive(

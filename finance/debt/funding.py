@@ -16,7 +16,7 @@ from finance.debt.helpers import (
     _required_number,
     _revenue_guarantee_enabled,
 )
-from finance.debt.upfront_fee import upfront_fee_cash
+from finance.debt.upfront_fee import _fees_in_capex_usd, upfront_fee_cash
 from finance.import_levies import compute_capex_uplift_usd, resolve_indirect_taxes
 
 
@@ -148,10 +148,7 @@ def _build_funding(config: Dict[str, Any], core: Dict[str, Any]) -> Dict[str, An
         else 0.0
     )
 
-    financing_fees = 0.0
-    cap = config.get("capex")
-    if isinstance(cap, Mapping) and isinstance(cap.get("breakdown"), Mapping):
-        financing_fees = _as_float(cap["breakdown"].get("financing_fees_usd"), 0.0)
+    financing_fees = _fees_in_capex_usd(config)
 
     uses_total = capex + total_idc + initial_dsra + fee_from_equity
     sources_total = senior_debt + equity_total

@@ -7,6 +7,7 @@ from typing import Any, Dict, Mapping, Optional, Sequence, Union, cast
 from analytics.contracts_v14 import CasperResult
 from analytics.contracts_v14 import ScenarioResult as ScenarioResultContract
 from analytics.contracts_v14 import SensitivitySuite
+from analytics.loader.unique_keys import load_unique_yaml
 
 # Canonical lender-grade pipeline (analytics.pipeline_v14_enhanced).
 from analytics.pipeline_v14_enhanced import (
@@ -739,12 +740,10 @@ def evaluate_with_casper_tail_risk(
     tail_risk_snapshots: dict[str, Any] = {}
 
     if monte_carlo_config_path:
-        import yaml as _yaml
-
         mc_path = Path(monte_carlo_config_path)
         if not mc_path.is_file():
             raise FileNotFoundError(f"Monte Carlo config not found: {mc_path}")
-        mc_raw = _yaml.safe_load(mc_path.read_text(encoding="utf-8"))
+        mc_raw = load_unique_yaml(mc_path.read_text(encoding="utf-8"), mc_path)
         if not isinstance(mc_raw, Mapping):
             raise ValueError(
                 f"Monte Carlo config '{mc_path}' must parse to a YAML mapping, "

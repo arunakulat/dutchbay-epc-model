@@ -58,6 +58,7 @@ import yaml
 from omegaconf import DictConfig, OmegaConf
 from scipy.constants import g as STANDARD_GRAVITY
 
+from analytics.loader.unique_keys import load_unique_yaml
 from analytics.wind import met_mast_transfer as mmt
 from analytics.wind.losses_model import HOURS_PER_YEAR, apply_losses
 from wind_resource.bankable_aep import (
@@ -1895,7 +1896,9 @@ def run_for_scenario(raw: Mapping[str, Any]) -> Dict[str, Any]:
     label = raw.get("scenario")
     if not label:
         raise ValueError("scenario=<path> is required")
-    scenario = yaml.safe_load(_repo_path(str(label)).read_text(encoding="utf-8"))
+    scenario = load_unique_yaml(
+        _repo_path(str(label)).read_text(encoding="utf-8"), label
+    )
     found = scenario_transfer(scenario, str(label))
     if found is None:
         return {

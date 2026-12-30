@@ -32,10 +32,10 @@ from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 import hydra
 import numpy as np
-import yaml
 from omegaconf import DictConfig, OmegaConf
 
 from analytics.gis.shadow_flicker import LocalFrame
+from analytics.loader.unique_keys import load_unique_yaml
 from analytics.power_curves.oem_parser import (
     IEC_REFERENCE_AIR_DENSITY_KGM3,
     parse_power_curve,
@@ -65,7 +65,7 @@ def load_mapping(label: str) -> Dict[str, Any]:
     Raises:
         ValueError: If it does not.
     """
-    raw: Any = yaml.safe_load(repo_path(label).read_text(encoding="utf-8"))
+    raw: Any = load_unique_yaml(repo_path(label).read_text(encoding="utf-8"), label)
     if not isinstance(raw, dict):
         raise ValueError(f"{label} is not a YAML mapping")
     return raw

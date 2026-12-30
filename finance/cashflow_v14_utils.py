@@ -3,6 +3,8 @@ from __future__ import annotations
 import math
 from typing import Any, Dict, Optional, Sequence, Union
 
+from finance.utils import lookup_case_insensitive
+
 
 def as_float(
     value: Any, default: Optional[float] = None, *, key: Optional[str] = None
@@ -79,14 +81,8 @@ def as_int_or_none(value: Any) -> Optional[int]:
 
 
 def _resolve_key_case_insensitive(d: Dict[str, Any], key: str) -> Any:
-    """Resolve a mapping key exactly first, then case-insensitively."""
-    if key in d:
-        return d[key]
-    key_lower = key.lower()
-    for existing_key, value in d.items():
-        if str(existing_key).lower() == key_lower:
-            return value
-    return None
+    """The value under ``key`` in any capitals; two spellings of it are refused."""
+    return lookup_case_insensitive(d, key)
 
 
 def get_nested(

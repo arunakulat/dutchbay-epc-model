@@ -48,6 +48,7 @@ from analytics.jurisdiction_packs.scenario_binding import (
     ScenarioBindingRegistry,
     scenario_jurisdiction_bindings,
 )
+from finance.utils import lookup_case_insensitive
 
 #: A tax-loss carry-forward ledger: an immutable tuple of (origin_year, amount)
 #: vintages. Tracking vintages (not a single scalar) lets losses EXPIRE after the
@@ -57,14 +58,8 @@ LossVintages = Tuple[Tuple[int, float], ...]
 
 
 def _lookup_case_insensitive(section: Mapping[str, Any], key: str) -> Any:
-    """Return exact key first, then case-insensitive key, else None."""
-    if key in section:
-        return section[key]
-    key_lower = key.lower()
-    for existing_key, value in section.items():
-        if str(existing_key).lower() == key_lower:
-            return value
-    return None
+    """The value under ``key`` in any capitals; two spellings of it are refused."""
+    return lookup_case_insensitive(section, key)
 
 
 #: The spellings of the one jurisdiction this tax and levy code implements (#1882). Compared

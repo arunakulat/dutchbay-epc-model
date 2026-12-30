@@ -33,7 +33,6 @@ from pathlib import Path
 from typing import Any, Dict, Mapping, Optional
 
 import hydra
-import yaml
 from omegaconf import DictConfig, OmegaConf
 
 from analytics.gis.pv_array_layout import (
@@ -55,6 +54,7 @@ from analytics.gis.pv_array_layout import (
     size_array,
 )
 from analytics.gis.shadow_flicker import CoastalSetbackConfig, LocalFrame
+from analytics.loader.unique_keys import load_unique_yaml
 from solar_resource.pv_array_turbine_shading import shading_source_from_unit
 from solar_resource.pv_bess_dispatch import (
     BessConfig,
@@ -90,7 +90,7 @@ def _repo_path(rel: str) -> Path:
 
 def _load_yaml(rel: str) -> Dict[str, Any]:
     """Read a YAML mapping from the repository."""
-    data = yaml.safe_load(_repo_path(rel).read_text())
+    data = load_unique_yaml(_repo_path(rel).read_text(encoding="utf-8"), rel)
     if not isinstance(data, dict):
         raise TypeError(f"{rel} is not a YAML mapping")
     return data

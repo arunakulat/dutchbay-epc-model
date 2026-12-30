@@ -14,6 +14,7 @@ from finance.debt.constants import (
 from finance.debt.helpers import (
     _as_float,
     _rate_decimal,
+    _refuse_two_spellings,
     _required_number,
     _section_case_insensitive,
 )
@@ -55,6 +56,38 @@ _FUNDED_GEARING_KEYS: Dict[str, Tuple[str, ...]] = {
 }
 
 
+#: Names of one financing term, of which the engine reads only the first it finds.
+_ONE_DEBT_TERM: Tuple[Tuple[str, ...], ...] = (
+    ("debt_ratio", "debt_ratio_pct", "debt_pct", "leverage_pct"),
+    ("tenor_years", "term_years"),
+    ("debt_drawdown_pct", "drawdown_pct"),
+)
+
+
+def _refuse_repeated_debt_terms(params: Mapping[str, Any]) -> None:
+    """Refuse a gearing, tenor, draw schedule or interest rate stated in two spellings.
+
+    ``usd_nominal: 0.075`` beside ``usd_nominal_pct: 12`` used to run at 12% without a
+    message. ``usd_nominal`` beside ``usd_commercial_min`` is not such a pair: the second
+    is the rate to use when the first is zero, and scenarios state both.
+
+    Raises:
+        ValueError: If the section the engine reads states one of them twice.
+    """
+    prefix = _financing_key_prefix(params)
+    section = _section_case_insensitive(params, prefix[:-1]) if prefix else params
+    if section is None:
+        return
+    for names in _ONE_DEBT_TERM:
+        _refuse_two_spellings(section, names, prefix)
+    if prefix == "debt.":
+        _refuse_two_spellings(section, _DEBT_SECTION_SCALAR_RATE_KEYS, prefix)
+    rates = section.get("rates")
+    if isinstance(rates, Mapping):
+        for key in _TRANCHE_RATE_KEYS:
+            _refuse_two_spellings(rates, (key, f"{key}_pct"), f"{prefix}rates.")
+
+
 def _is_boolean_scalar(value: Any) -> bool:
     """Return True for Python ``bool`` and NumPy ``bool`` / ``bool_`` scalars."""
     return isinstance(value, bool) or (
@@ -82,6 +115,7 @@ def _financing_key_prefix(params: Mapping[str, Any]) -> str:
 def _extract_financing_terms(params: Dict[str, Any]) -> Dict[str, Any]:
     """Return canonical financing terms from v14 or simple test schemas."""
     financing_terms = _section_case_insensitive(params, "Financing_Terms")
+    _refuse_repeated_debt_terms(params)
     if financing_terms:
         adapted = dict(financing_terms)
         periods = _resolve_construction_periods(params)
@@ -771,6 +805,8 @@ def resolve_funded_debt_tranche_rates(config: Mapping[str, Any]) -> Dict[str, fl
     section: Mapping[str, Any] = (
         (_section_case_insensitive(config, prefix[:-1]) or {}) if prefix else config
     )
+
+    _refuse_repeated_debt_terms(config)
 
     if "mix" in section:
         mix_raw = section["mix"]

@@ -79,6 +79,7 @@ from analytics.lender_terms import (
     band_text,
     evidence_text,
 )
+from analytics.loader.unique_keys import load_unique_yaml
 from analytics.run_intake_evidence_guards import (
     evaluate_step2_evidence_guards,
     render_step2_evidence_guards_html,
@@ -1448,7 +1449,9 @@ def persist_intake_submission(
             scenario_dir=scen_dir,
             bundle_dir=bdir if bdir.is_dir() else None,
         )
-        loaded = yaml.safe_load(scenario_path.read_text(encoding="utf-8"))
+        loaded = load_unique_yaml(
+            scenario_path.read_text(encoding="utf-8"), scenario_path
+        )
         scenario_config = (
             with_study_figures(loaded) if isinstance(loaded, Mapping) else {}
         )

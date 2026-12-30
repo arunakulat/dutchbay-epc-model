@@ -1193,6 +1193,7 @@ def evaluate_spv_land_lease_waterfall_for_scenario(
 ) -> dict[str, Any]:
     """Evaluate a scenario via ``evaluate_with_overrides`` and apply the SPV waterfall."""
     from analytics.evaluation_v14 import evaluate_with_overrides
+    from analytics.loader.unique_keys import load_unique_yaml
 
     if isinstance(scenario_path_or_cfg, (str, Path)):
         raw_path = Path(scenario_path_or_cfg)
@@ -1201,7 +1202,9 @@ def evaluate_spv_land_lease_waterfall_for_scenario(
             if raw_path.is_absolute()
             else Path(repo_root or _REPO_ROOT) / raw_path
         )
-        scen_cfg = yaml.safe_load(resolved_scen.read_text(encoding="utf-8"))
+        scen_cfg = load_unique_yaml(
+            resolved_scen.read_text(encoding="utf-8"), resolved_scen
+        )
         if not isinstance(scen_cfg, Mapping):
             raise SpvLandOwnershipWaterfallError(
                 f"Scenario {scenario_path_or_cfg} must parse to a YAML mapping."

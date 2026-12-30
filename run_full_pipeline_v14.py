@@ -135,7 +135,6 @@ import hydra
 import yaml
 from omegaconf import DictConfig, OmegaConf
 
-# Canonical lender-grade pipeline (analytics.pipeline_v14_enhanced).
 from analytics.emit_selection import (
     STATUS_FAILED,
     STATUS_NOT_RUN,
@@ -149,6 +148,9 @@ from analytics.emit_selection import (
     validate_emitter_config_placement,
 )
 from analytics.executive_workbook import emit_executive_workbook_from_pipeline
+
+# Canonical lender-grade pipeline (analytics.pipeline_v14_enhanced).
+from analytics.loader.unique_keys import load_unique_yaml
 from analytics.output_paths import DEFAULT_PIPELINE_OUTPUT_ROOT, resolve_output_dir
 from analytics.pipeline_v14_enhanced import run_v14_pipeline
 from analytics.run_manifest import build_run_manifest
@@ -951,8 +953,7 @@ def _load_yaml_scenario(scenario_path: str | Path) -> dict[str, Any]:
     PyYAML parses JSON-shaped YAML correctly. Pure read — no side effects.
     """
     p = Path(scenario_path)
-    with p.open("r", encoding="utf-8") as f:
-        data = yaml.safe_load(f)
+    data = load_unique_yaml(p.read_text(encoding="utf-8"), p)
     if not isinstance(data, dict):
         raise ValueError(
             f"Scenario {scenario_path!r} did not parse to a dict "

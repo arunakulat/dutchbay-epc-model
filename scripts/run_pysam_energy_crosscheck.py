@@ -56,6 +56,8 @@ import numpy as np
 import yaml
 from omegaconf import DictConfig, OmegaConf
 
+from analytics.loader.unique_keys import load_unique_yaml
+
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SCRIPT_PATH = "scripts/run_pysam_energy_crosscheck.py"
 CONFIG_PATH = "conf/pysam_energy_crosscheck_1888.yaml"
@@ -161,7 +163,9 @@ def declared_inputs(
         KeyError: If a declared input is missing.
         ValueError: If an input is malformed or a loss is not mapped.
     """
-    scenario = yaml.safe_load((root / scenario_rel).read_text(encoding="utf-8"))
+    scenario = load_unique_yaml(
+        (root / scenario_rel).read_text(encoding="utf-8"), scenario_rel
+    )
     store = yaml.safe_load((root / store_rel).read_text(encoding="utf-8"))
     curve_key = str(_get(scenario, "resource.power_curve.curve_key"))
     entry = _get(store, curve_key)

@@ -41,6 +41,7 @@ import hydra
 import yaml
 from omegaconf import DictConfig, OmegaConf
 
+from analytics.loader.unique_keys import load_unique_yaml
 from solar_resource.pv_producer import (
     SolarResourceConfig,
     _load_tmy,
@@ -551,7 +552,9 @@ def run_for_scenario(raw: Mapping[str, Any]) -> Dict[str, Any]:
     label = raw.get("scenario")
     if not label:
         raise ValueError("scenario=<path> is required")
-    scenario = yaml.safe_load(_repo_path(str(label)).read_text(encoding="utf-8"))
+    scenario = load_unique_yaml(
+        _repo_path(str(label)).read_text(encoding="utf-8"), label
+    )
     inputs = scenario_inputs(scenario)
     if inputs is None:
         return {

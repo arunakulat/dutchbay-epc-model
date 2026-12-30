@@ -19,9 +19,9 @@ from pathlib import Path
 from typing import Any, Dict
 
 import hydra
-import yaml
 from omegaconf import DictConfig, OmegaConf
 
+from analytics.loader.unique_keys import load_unique_yaml
 from analytics.wind.equipment_parity import run_equipment_parity_for_scenario
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -38,7 +38,9 @@ def run(raw: Dict[str, Any]) -> Dict[str, Any]:
     scenario_path = Path(str(scenario_arg))
     if not scenario_path.is_absolute():
         scenario_path = REPO_ROOT / scenario_path
-    scenario = yaml.safe_load(scenario_path.read_text(encoding="utf-8"))
+    scenario = load_unique_yaml(
+        scenario_path.read_text(encoding="utf-8"), scenario_path
+    )
     if not isinstance(scenario, dict):
         raise ValueError(f"scenario {scenario_arg} must be a YAML mapping")
     out = run_equipment_parity_for_scenario(

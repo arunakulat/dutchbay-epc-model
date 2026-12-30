@@ -22,6 +22,7 @@ from statistics import median
 from typing import Any, Dict, Iterable, Mapping, Optional, Sequence
 
 from finance.irr import approx_project_irr, project_npv_from_cfads
+from finance.utils import lookup_case_insensitive
 
 logger = logging.getLogger(__name__)
 
@@ -180,13 +181,7 @@ def _clean_dscr_series(raw: Optional[Sequence[Any]]) -> Sequence[float]:
 
 
 def _lookup_case_insensitive(mapping: Mapping[str, Any], key: str) -> Any:
-    if key in mapping:
-        return mapping[key]
-    key_lower = key.lower()
-    for existing_key, value in mapping.items():
-        if str(existing_key).lower() == key_lower:
-            return value
-    return None
+    return lookup_case_insensitive(mapping, key)
 
 
 def _section_case_insensitive(
