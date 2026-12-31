@@ -26,6 +26,7 @@ Usage:
 
 from __future__ import annotations
 
+import math
 from typing import TYPE_CHECKING, Any, List, Mapping, Optional, Sequence
 
 # TYPE_CHECKING: Import ScenarioResult for type hints only (breaks circular import)
@@ -134,7 +135,15 @@ def integrate_fx_into_scenario_result(
         shock: Optional[float] = None
         if isinstance(fx_cfg, Mapping):
             raw_shock = fx_cfg.get("uncertainty_pct")
-            if raw_shock is not None and float(raw_shock) > 0.0:
+            if raw_shock is not None and (
+                isinstance(raw_shock, bool)
+                or not isinstance(raw_shock, (int, float))
+                or not math.isfinite(raw_shock)
+            ):
+                raise ValueError(
+                    f"fx.uncertainty_pct must be a finite number, got {raw_shock!r}"
+                )
+            if raw_shock is not None and raw_shock > 0.0:
                 shock = float(raw_shock)
             elif raw_shock is not None:
                 # #785: a declared-but-non-positive fx.uncertainty_pct silently

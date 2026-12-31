@@ -90,7 +90,12 @@ def test_capital_cost_in_its_own_currency_follows_the_stated_band() -> None:
         ({"bands": {}}, "bands"),
         ({"bands_pct": {"capex.usd_total": [5, 5]}}, "low < high"),
         ({"bands_pct": {"capex.usd_total": [True, 5]}}, "capex.usd_total"),
+        ({"bands_pct": {"capex.usd_total": [float("nan"), 5]}}, "capex.usd_total"),
+        ({"bands_pct": {"capex.usd_total": [-5, "5"]}}, "capex.usd_total"),
+        ({"bands_absolute": {"project.curtailment_pct": [0, True]}}, "curtailment"),
         ({"bands_pct": [1, 2]}, "bands_pct"),
+        ({"bands_pct": []}, "bands_pct"),
+        ({"bands_absolute": False}, "bands_absolute"),
     ],
 )
 def test_bands_that_cannot_be_used_are_refused(ranges: Any, message: str) -> None:
@@ -121,7 +126,9 @@ def test_the_fx_shock_is_the_stated_one_or_the_shared_one(
     assert "shared default 0.05" in caplog.text
 
 
-@pytest.mark.parametrize("value", [None, True, "0.05", 0, -0.1, float("inf")])
+@pytest.mark.parametrize(
+    "value", [None, True, "0.05", 0, -0.1, float("inf"), float("nan")]
+)
 def test_a_shared_shock_that_cannot_be_used_is_refused(
     tmp_path: Path, value: Any
 ) -> None:

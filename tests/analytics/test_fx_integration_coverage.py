@@ -244,3 +244,15 @@ def test_live_pipeline_populates_fx_block_curve_risk() -> None:
     # #790: headline = fold-corrected covenant minimum; per-period floor 1.30.
     assert k["min_dscr"] == pytest.approx(LENDER_MIN_DSCR, abs=1e-6)
     assert k["min_dscr_period"] == pytest.approx(LENDER_MIN_DSCR_PERIOD, abs=1e-6)
+
+
+@pytest.mark.parametrize("stated", [float("nan"), float("inf"), True, "0.05", [0.05]])
+def test_a_stated_fx_shock_that_is_not_a_number_is_refused(stated: Any) -> None:
+    """It must not become a 100% shock, or the shared one under a wrong reason."""
+    with pytest.raises(ValueError, match="uncertainty_pct must be a finite number"):
+        integrate_fx_into_scenario_result(
+            scenario_result=_base_result(),
+            config={"fx": {"start_lkr_per_usd": 300.0, "uncertainty_pct": stated}},
+            debt_result={},
+            annual_rows=_annual_rows(),
+        )

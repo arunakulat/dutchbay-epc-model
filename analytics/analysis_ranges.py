@@ -953,7 +953,10 @@ def resolve_one_way_sensitivity_ranges(
     not_stated: list[str] = []
     for name in names:
         base = getattr(shared, name)
-        own = _require_mapping(stated.get(name) or {}, source=f"{source}.{name}")
+        block = stated.get(name)
+        own = _require_mapping(
+            {} if block is None else block, source=f"{source}.{name}"
+        )
         merged[name] = _merge_section_dict(
             base, own, allowed_keys=frozenset(base), source=f"{source}.{name}"
         )
