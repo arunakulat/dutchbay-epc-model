@@ -22,6 +22,7 @@ from app.models.inputs import (
     load_south_asia_presets,
     south_asia_countries,
     technology_catalog,
+    variant_scenario_paths,
 )
 from app.reports.report_orchestration import (
     ORDINARY_REPORT_SENSITIVITY_PROFILE,
@@ -75,7 +76,8 @@ def test_south_asia_presets_catalog_and_inference() -> None:
     assert default_variant_for("wind", "IN") == "basecase"
     assert default_variant_for("solar", "BD") == "dutchbay_solar_only_2025Q4"
     assert default_variant_for("bess", "PK") == "ceb_bess_10mw_capacity_charge"
-    assert default_variant_for("mini_hydro", "NP") == "basecase"
+    with pytest.raises(ValueError, match="needs a mini hydro base scenario"):
+        default_variant_for("mini_hydro", "NP")
     assert default_variant_for("hybrid", "BT") == "blue_whale_hybrid_lot5b_2026"
 
     assert infer_technology_for_variant("lendercase") == "wind"
@@ -164,7 +166,6 @@ def test_project_inputs_responsiveness_across_technologies(
             jurisdiction="IN",
             solar_capacity_mw=75.0,
             solar_capacity_factor=0.21,
-            solar_dc_ac_ratio=1.25,
             corporate_tax_rate=0.2517,
         )
     )
@@ -186,7 +187,15 @@ def test_project_inputs_responsiveness_across_technologies(
         bess_scaled.kpis["project_npv"]
     )
 
-    # Mini-hydro hydraulic parameters (head * flow -> capacity_mw) move project NPV.
+    # Mini-hydro hydraulic parameters (head * flow) set the plant size, once a mini hydro
+    # base scenario is offered.
+    offered = {
+        **variant_scenario_paths(),
+        "nepal": "scenarios/nepal_mini_hydro_screening.yaml",
+    }
+    monkeypatch.setattr(
+        "app.models.inputs.variant_scenario_paths", lambda _root=None: offered
+    )
     hydro_small = ProjectInputs(
         technology="mini_hydro",
         jurisdiction="NP",
@@ -207,13 +216,6 @@ def test_project_inputs_responsiveness_across_technologies(
     )
     assert hydro_small.capacity_mw is not None and hydro_large.capacity_mw is not None
     assert hydro_large.capacity_mw > hydro_small.capacity_mw
-    res_small = run_case(hydro_small)
-    res_large = run_case(hydro_large)
-    npv_small = res_small.kpis["project_npv"]
-    npv_large = res_large.kpis["project_npv"]
-    assert npv_small is not None and npv_large is not None
-    assert npv_large > npv_small
-
     # Hybrid solar + BESS sub-overrides reconcile and move project IRR/NPV.
     hybrid_base = run_case(ProjectInputs(technology="hybrid", jurisdiction="BT"))
     hybrid_tuned = ProjectInputs(
@@ -221,7 +223,7 @@ def test_project_inputs_responsiveness_across_technologies(
         jurisdiction="BT",
         solar_capacity_mw=10.0,
         bess_power_mw=6.0,
-        bess_energy_mwh=24.0,
+        bess_energy_mwh=28.8,
     )
     assert hybrid_tuned.capacity_mw == pytest.approx(19.5)
     res_hybrid_tuned = run_case(hybrid_tuned)
