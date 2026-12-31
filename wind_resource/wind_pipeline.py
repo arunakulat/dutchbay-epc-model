@@ -704,10 +704,7 @@ class WindPipeline:
         }
 
         # Save export
-        export_file = (
-            self.output_dir
-            / f"{self.location['name'].lower()}_cashflow_export_{scenario}.json"
-        )
+        export_file = self.output_dir / f"{slug}_cashflow_export_{scenario}.json"
         with open(export_file, "w") as f:
             json.dump(cashflow_export, f, indent=2)
 

@@ -72,7 +72,12 @@ from analytics.run_identity import F5_NON_RELIANCE_NOTICE, HOLD_UNION
 from analytics.run_manifest import build_run_manifest
 from analytics.scenario_loader import _assert_fx_spot_consistency, load_scenario_config
 from analytics.schema_guard import ConfigValidationError
-from api.path_safety import UnsafePathError, confined_path, scenario_file
+from api.path_safety import (
+    UnsafePathError,
+    confine_scenario_files,
+    confined_path,
+    scenario_file,
+)
 from app.api.responses import extract_hold_governance_fields
 from app.api.scenario_access import owner_only_file_named_in
 from finance.cashflow_v14_params import (
@@ -772,6 +777,11 @@ def run_pipeline(payload: RunPipelineRequest) -> RunPipelineResponse:
         )
 
     authored = cfg
+    try:
+        for part in (payload.config, payload.overrides):
+            confine_scenario_files(part, authored, payload.overrides)
+    except UnsafePathError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     try:
         # Asked on the scenario as authored, so an override is not blamed on it (#2698).
         require_operating_scenario(authored)

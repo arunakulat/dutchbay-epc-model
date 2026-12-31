@@ -10,6 +10,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from analytics.run_identity import F5_NON_RELIANCE_NOTICE, HOLD_UNION
+from api.path_safety import scenario_file_names
 from app.api import auth, jobs_router, workspaces_router
 from app.api.auth import (
     AuthError,
@@ -118,10 +119,16 @@ def test_full_workspace_lifecycle_and_hold_invariants(tmp_path: Path) -> None:
     assert sites.status_code == 200
     assert [s["site_id"] for s in sites.json()] == [site_id]
 
+    # A saved scenario adds no file name to those that a web run may open (#3061).
+    named_before = scenario_file_names.__wrapped__()
     rev_resp = client.post(
         f"/v1/workspaces/organizations/{org_id}/projects/{project_id}/revisions",
         json={
-            "config": {"capacity_mw": 100, "turbine_count": 14},
+            "config": {
+                "capacity_mw": 100,
+                "turbine_count": 14,
+                "summary_path": "docs/new/x.json",
+            },
             "engine_version": "16.0.0",
             "site_id": site_id,
             "kpi_summary": {"min_dscr": 1.31},
@@ -129,6 +136,7 @@ def test_full_workspace_lifecycle_and_hold_invariants(tmp_path: Path) -> None:
         headers=alice_hdr,
     )
     assert rev_resp.status_code == 201
+    assert scenario_file_names.__wrapped__() == named_before
     rev = rev_resp.json()
     assert rev["bankable"] is False
     assert rev["release_authorized"] is False
