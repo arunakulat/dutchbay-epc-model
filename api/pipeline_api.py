@@ -78,6 +78,7 @@ from api.path_safety import (
     confined_path,
     scenario_file,
 )
+from api.request_limits import LimitedSettings
 from app.api.responses import extract_hold_governance_fields
 from app.api.scenario_access import owner_only_file_named_in
 from finance.cashflow_v14_params import (
@@ -111,10 +112,10 @@ class RunPipelineRequest(BaseModel):
     config_path: Optional[str] = Field(
         default=None, description="Path to a committed scenario YAML to run."
     )
-    config: Optional[Dict[str, Any]] = Field(
+    config: Optional[LimitedSettings] = Field(
         default=None, description="Full inline scenario config (YAML fields as JSON)."
     )
-    overrides: Optional[Dict[str, Any]] = Field(
+    overrides: Optional[LimitedSettings] = Field(
         default=None,
         description="Dotted-key overrides applied on top, e.g. {'capex.usd_total': 2.075e8}.",
     )

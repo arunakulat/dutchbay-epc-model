@@ -8,12 +8,16 @@ from pathlib import Path
 
 import pytest
 
+from analytics.pipeline_v14_enhanced import run_v14_pipeline
+from analytics.scenario_loader import load_scenario_config
 from finance.covenant_replay_verify import (
     EXPECTED_SCHEMA_VERSION,
     CovenantReplayError,
     verify_covenant_replay_file,
     verify_covenant_replay_ledger,
 )
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
 def _valid_ledger() -> dict[str, object]:
@@ -22,6 +26,7 @@ def _valid_ledger() -> dict[str, object]:
         "scenario_id": "dutchbay_lendercase_2025Q4",
         "lockup_dscr_threshold": 1.20,
         "default_dscr_threshold": 1.05,
+        "opening_reserve_balance_usd": 50.0,
         "periods": [
             {
                 "period_index": 1,
@@ -282,6 +287,127 @@ def test_verify_period_numeric_and_zero_debt_service_boundaries() -> None:
     zero_ds["summary"]["min_dscr"] = None  # type: ignore[index]
     receipt = verify_covenant_replay_ledger(zero_ds)
     assert receipt.min_dscr is None
+
+
+def _ledger(scenario_id: str, *rows: tuple[float, float, float, float]) -> dict:
+    """A ledger of (CFADS, debt service, reserve balance, distribution) rows."""
+    periods = [
+        {
+            "period_index": index,
+            "cfads_usd": cfads,
+            "debt_service_usd": service,
+            "dscr": cfads / service if service else None,
+            "covenant_locked": bool(service) and cfads / service < 1.2,
+            "reserve_balance_usd": reserve,
+            "distribution_usd": paid,
+        }
+        for index, (cfads, service, reserve, paid) in enumerate(rows, start=1)
+    ]
+    dscrs = [p["dscr"] for p in periods if p["dscr"] is not None]
+    return {
+        "schema_version": EXPECTED_SCHEMA_VERSION,
+        "scenario_id": scenario_id,
+        "lockup_dscr_threshold": 1.20,
+        "default_dscr_threshold": 1.05,
+        "periods": periods,
+        "summary": {
+            "period_count": len(periods),
+            "min_dscr": min(dscrs) if dscrs else None,
+            "lockup_period_count": sum(p["covenant_locked"] for p in periods),
+            "default_breach_count": sum(d < 1.05 for d in dscrs),
+        },
+    }
+
+
+@pytest.mark.parametrize(
+    ("scenario_id", "rows"),
+    [
+        # Far more than the cash of the only period.
+        ("dutchbay_lendercase_2025Q4", [(200.0, 100.0, 0.0, 1e9)]),
+        # One dollar more than the cash after debt service.
+        ("blue_whale_wind_lot5b_2026", [(200.0, 100.0, 0.0, 101.0)]),
+        # The same cash paid out twice.
+        ("solar", [(200.0, 100.0, 0.0, 100.0), (150.0, 100.0, 0.0, 51.0)]),
+        # Cash that went into the reserve is not there to pay out.
+        ("wind", [(200.0, 100.0, 50.0, 100.0), (200.0, 100.0, 90.0, 61.0)]),
+        # An earlier shortfall is made good first.
+        ("hydro", [(80.0, 100.0, 0.0, 0.0), (200.0, 100.0, 0.0, 81.0)]),
+        # The first period's reserve was filled from its own cash.
+        ("bess", [(200.0, 100.0, 50.0, 51.0)]),
+        ("hybrid", [(200.0, 100.0, 50.0, 0.0), (200.0, 100.0, 0.0, 201.0)]),
+        # A reserve that nothing explains is no proof of cash.
+        ("rooftop", [(0.0, 0.0, 500.0, 1.0)]),
+    ],
+)
+def test_a_distribution_larger_than_the_cash_is_refused(
+    scenario_id: str, rows: list[tuple[float, float, float, float]]
+) -> None:
+    with pytest.raises(CovenantReplayError, match="more than the cash available"):
+        verify_covenant_replay_ledger(_ledger(scenario_id, *rows))
+
+
+@pytest.mark.parametrize(
+    "rows",
+    [
+        # Everything paid out.
+        [(200.0, 100.0, 0.0, 100.0)],
+        # Cash held back in one period and paid in the next.
+        [(200.0, 100.0, 0.0, 40.0), (150.0, 100.0, 0.0, 110.0)],
+        # The reserve is released at the end.
+        [(200.0, 100.0, 50.0, 50.0), (150.0, 0.0, 0.0, 200.0)],
+        # New equity (a negative distribution) covers a shortfall.
+        [(80.0, 100.0, 0.0, -20.0), (200.0, 100.0, 0.0, 100.0)],
+        # Rounding in real amounts.
+        [(33_333_333.33, 0.1 + 0.2, 0.0, 33_333_333.33 - 0.3)] * 3,
+    ],
+)
+def test_a_funded_distribution_is_accepted(
+    rows: list[tuple[float, float, float, float]],
+) -> None:
+    receipt = verify_covenant_replay_ledger(_ledger("any_project", *rows))
+    assert receipt.period_count == len(rows)
+
+
+def test_an_opening_reserve_counts_only_when_the_ledger_states_it() -> None:
+    rows = [(200.0, 100.0, 50.0, 100.0), (150.0, 0.0, 0.0, 200.0)]
+    ledger = _ledger("dutchbay_lendercase_2025Q4", *rows)
+    with pytest.raises(CovenantReplayError, match="opening_reserve_balance_usd"):
+        verify_covenant_replay_ledger(ledger)
+    stated = {**ledger, "opening_reserve_balance_usd": 50.0}
+    assert verify_covenant_replay_ledger(stated).period_count == 2
+    for wrong in (49.0, -1.0, True, "50", None, float("nan")):
+        with pytest.raises(CovenantReplayError):
+            verify_covenant_replay_ledger(
+                {**ledger, "opening_reserve_balance_usd": wrong}
+            )
+
+
+@pytest.mark.parametrize(
+    "scenario",
+    ["dutchbay_lendercase_2025Q4", "nepal_mini_hydro_screening", "example_b"],
+)
+def test_a_payout_raised_by_the_first_years_reserve_is_refused(scenario: str) -> None:
+    config = load_scenario_config(str(REPO_ROOT / "scenarios" / f"{scenario}.yaml"))
+    result = run_v14_pipeline(config=dict(config))["equity_distribution"]
+    rows = [
+        (
+            year["cf_pre_debt_usd"],
+            year["debt_service_usd"],
+            year["reserve_balance_usd"],
+            year["equity_distribution_usd"],
+        )
+        for year in result["annual_distributions"]
+    ]
+    ledger = _ledger(scenario, *rows)
+    assert verify_covenant_replay_ledger(ledger).period_count == len(rows)
+
+    first_reserve = rows[0][2]
+    assert first_reserve > 1e5
+    paying = next(i for i, row in enumerate(rows) if row[3] > 0)
+    cfads, service, reserve, paid = rows[paying]
+    rows[paying] = (cfads, service, reserve, paid + 0.999 * first_reserve)
+    with pytest.raises(CovenantReplayError, match="more than the cash available"):
+        verify_covenant_replay_ledger(_ledger(scenario, *rows))
 
 
 def test_verify_file_rejects_directory_oversize_malformed_and_non_object(

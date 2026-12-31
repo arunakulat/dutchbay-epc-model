@@ -81,9 +81,12 @@ def _answer(**request: Any) -> str:
 def _no_replacement_stays_behind() -> Iterator[None]:
     """The lists are kept for the whole process, so a test must not fill one with its own."""
     yield
-    kept = (*path_safety.allowed_roots(), *scenario_file_roots())
-    kept += tuple(path_safety.scenario_file_names())
-    assert all(place.is_relative_to(REPO_ROOT) for place in kept)
+    for kept in (
+        path_safety.allowed_roots(),
+        scenario_file_roots(),
+        path_safety.scenario_file_names(),
+    ):
+        assert kept and all(place.is_relative_to(REPO_ROOT) for place in kept)
 
 
 @pytest.fixture()
@@ -686,6 +689,24 @@ def test_each_reader_of_a_setting_that_is_not_checked_is_known() -> None:
     )
 
 
+def test_the_hydro_reader_takes_its_source_in_known_places() -> None:
+    """A new place must open it for an authenticated gauge only; see READERS."""
+    found = set()
+    for path in (REPO_ROOT / "hydro_resource").rglob("*.py"):
+        for part in ast.walk(ast.parse(path.read_text("utf-8"))):
+            if isinstance(part, ast.FunctionDef) and any(
+                "source_locator" in (getattr(n, "attr", ""), getattr(n, "id", ""))
+                for n in ast.walk(part)
+            ):
+                found.add(part.name)
+    assert found == {
+        "compute_hydro_assessment",
+        "_verify_authenticated_gauge_bytes",
+        "resolve_gauge_source_path",
+        "verify_hydro_assessment_export",
+    }
+
+
 def test_a_very_long_name_is_refused_before_it_is_looked_up(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -699,6 +720,18 @@ def test_a_very_long_name_is_refused_before_it_is_looked_up(
         confine_scenario_files({"summary_path": name})
     with pytest.raises(UnsafePathError):
         path_safety.confined_path(name)
+
+
+def test_a_text_that_cannot_be_written_is_refused() -> None:
+    half = "\ud800"  # valid in JSON, but no text can hold it
+    for config, named in (
+        ({"summary_path": f"scenarios/{half}"}, "summary_path"),
+        ({f"{half}_path": "a"}, "?_path"),
+    ):
+        answer = _answer(config=config)
+        assert answer.startswith(f"{named}: ") and answer.encode("utf-8")
+    with pytest.raises(UnsafePathError, match="can't be the name"):
+        path_safety.confined_path(half)
 
 
 def test_a_home_folder_is_never_looked_up(monkeypatch: pytest.MonkeyPatch) -> None:
