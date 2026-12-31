@@ -66,7 +66,6 @@ from api.request_limits import RequestSizeMiddleware
 from api.sensitivity_api import SensitivityInput, SensitivityTornadoRow, run_tornado
 from app.api.auth import (
     extract_client_ip,
-    get_current_subject,
     rate_limited_login_for_access_token,
     security_posture_booleans,
 )
@@ -74,6 +73,7 @@ from app.api.commercial_router import router as commercial_router
 from app.api.config import SYNC_ROUTE_MAX_CONCURRENCY, SYNC_ROUTE_TIMEOUT_SECONDS
 from app.api.jobs_router import router as jobs_router
 from app.api.responses import API_CONTRACT_VERSION, CaseResult
+from app.api.scenario_access import ScenarioAccountMiddleware, scenario_account
 from app.api.screening_router import router as screening_router
 from app.api.security import SecurityHeadersMiddleware
 from app.api.surface import CaseSurface
@@ -118,6 +118,7 @@ app.add_middleware(
     RequestSizeMiddleware,
     measurement_paths=frozenset({f"{API_V1_PREFIX}/measurements/qc"}),
 )
+app.add_middleware(ScenarioAccountMiddleware)
 
 # Production hardening (#944): stamp security headers on every response and, in the #858
 # production posture, take the interactive docs (/docs, /redoc, /openapi.json) offline.
@@ -143,7 +144,7 @@ app.include_router(
     pipeline_router,
     prefix=API_V1_PREFIX,
     tags=["pipeline"],
-    dependencies=[Depends(get_current_subject)],
+    dependencies=[Depends(scenario_account)],
 )
 app.include_router(
     jobs_router, prefix=API_V1_PREFIX
@@ -591,7 +592,7 @@ def run_case_report_pdf(inputs: CaseRequestInputs) -> Response:
     operation_id="run_case",
 )
 async def run_case_endpoint(
-    inputs: CaseRequestInputs, subject: str = Depends(get_current_subject)
+    inputs: CaseRequestInputs, subject: str = Depends(scenario_account)
 ) -> CaseResult:
     """Run a lender case (auth-gated; bounded by the sync-route timeout)."""
     return await _run_with_timeout(run_case, inputs)
@@ -604,7 +605,7 @@ async def run_case_endpoint(
     operation_id="run_case_report_html",
 )
 async def run_case_report_html_endpoint(
-    inputs: CaseRequestInputs, subject: str = Depends(get_current_subject)
+    inputs: CaseRequestInputs, subject: str = Depends(scenario_account)
 ) -> HTMLResponse:
     """Run a lender case and return an HTML report (auth-gated; timeout-bounded)."""
     return await _run_with_timeout(run_case_report_html, inputs)
@@ -616,7 +617,7 @@ async def run_case_report_html_endpoint(
     operation_id="run_case_report_pdf",
 )
 async def run_case_report_pdf_endpoint(
-    inputs: CaseRequestInputs, subject: str = Depends(get_current_subject)
+    inputs: CaseRequestInputs, subject: str = Depends(scenario_account)
 ) -> Response:
     """Run a lender case and return a PDF report (auth-gated; timeout-bounded)."""
     return await _run_with_timeout(run_case_report_pdf, inputs)
@@ -629,7 +630,7 @@ async def run_case_report_pdf_endpoint(
     operation_id="run_case_surface",
 )
 async def run_case_surface_endpoint(
-    inputs: CaseRequestInputs, subject: str = Depends(get_current_subject)
+    inputs: CaseRequestInputs, subject: str = Depends(scenario_account)
 ) -> CaseSurface:
     """Run a lender case and return the wizard result surface (#844; auth-gated, bounded).
 
@@ -646,7 +647,7 @@ async def run_case_surface_endpoint(
     operation_id="run_case_workbook",
 )
 async def run_case_workbook_endpoint(
-    inputs: CaseRequestInputs, subject: str = Depends(get_current_subject)
+    inputs: CaseRequestInputs, subject: str = Depends(scenario_account)
 ) -> Response:
     """Run a lender case and return the executive workbook (.xlsx; auth-gated, bounded)."""
     return await _run_with_timeout(run_case_workbook, inputs)
@@ -659,7 +660,7 @@ async def run_case_workbook_endpoint(
     operation_id="run_sensitivity_tornado",
 )
 async def run_sensitivity_tornado_endpoint(
-    payload: SensitivityInput, subject: str = Depends(get_current_subject)
+    payload: SensitivityInput, subject: str = Depends(scenario_account)
 ) -> list[SensitivityTornadoRow]:
     """Single-metric tornado sensitivity (auth-gated; sync-route timeout-bounded).
 

@@ -127,6 +127,7 @@ def sign_in(monkeypatch: pytest.MonkeyPatch) -> Callable[[str], TestClient]:
     monkeypatch.setenv(
         "DUTCHBAY_API_USERS", ",".join(f"{n}:{h}" for n, h in _HASHES.items())
     )
+    monkeypatch.setenv("DUTCHBAY_SCENARIO_OWNER", "owner")
 
     def _quick(scenario: Dict[str, Any]) -> ReportSensitivityBundle:
         return compute_report_sensitivity(

@@ -42,6 +42,7 @@ def client(monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClient]:
 
     monkeypatch.chdir(ROOT)
     monkeypatch.setenv("DUTCHBAY_JWT_SECRET", SECRET)
+    monkeypatch.setenv("DUTCHBAY_SCENARIO_OWNER", "alice")
     monkeypatch.setattr(api_main, "compute_report_sensitivity", quick)
     token = create_access_token("alice", secret=SECRET)
     yield TestClient(api_main.app, headers={"Authorization": f"Bearer {token}"})

@@ -93,6 +93,7 @@ def test_b05_01_redis_enqueue_failure_rolls_back_quota_and_marks_failed(
 
     monkeypatch.setattr(jobs_router, "_enqueue_to_arq", _failing_arq)
     monkeypatch.setattr(jobs_router, "_enqueue_analysis_to_arq", _failing_arq)
+    monkeypatch.setenv("DUTCHBAY_SCENARIO_OWNER", "alice")
 
     api_main.app.dependency_overrides[jobs_router.get_store] = lambda: store
     api_main.app.dependency_overrides[api_auth.get_current_subject] = lambda: "alice"

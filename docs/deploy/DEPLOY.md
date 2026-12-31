@@ -279,6 +279,7 @@ posture.
 | `DUTCHBAY_ENV` | Deployment posture selector; `production`/`prod` engages the hardened auth posture. Unset/`development` is permissive local. Set to `production` on Fly. | unset (permissive) | No |
 | `DUTCHBAY_JWT_SECRET` | HMAC signing secret for the HS256 JWTs. Required; in production a known placeholder or a secret shorter than 32 chars is rejected (500). | none (required) | Yes |
 | `DUTCHBAY_API_USERS` | `user:<pbkdf2-hash>,user2:<hash>` credential map. Hashes come from `app.api.auth.hash_password`. Absent means every login is rejected. | none (empty map) | Yes |
+| `DUTCHBAY_SCENARIO_OWNER` | The account that owns the scenarios that come with the program. Every other account sees only the scenarios it saved itself. With one account it is not needed; with several accounts and no value, nobody sees them. | unset (the only account) | No |
 | `DUTCHBAY_JWT_ISSUER` | `iss` binding. Mandatory in production (unset means 500); opt-in off-production. | unset | No |
 | `DUTCHBAY_JWT_AUDIENCE` | `aud` binding. Mandatory in production (unset means 500); opt-in off-production. | unset | No |
 | `DUTCHBAY_JOBS_BACKEND` | Job backend selector: `memory` (in-process) or `redis` (durable, cross-process). Deploy uses `redis`. | `memory` | No |

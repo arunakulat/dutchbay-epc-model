@@ -329,13 +329,11 @@ def test_path_based_api_request_with_project_manifest_runs(
     scenario = tmp_path / "project_scenario.yaml"
     scenario.write_text(yaml.safe_dump(base))
 
-    # confined_path resolves config_path under the repo sandbox; point it at tmp_path so the
+    # scenario_file resolves config_path under the repo sandbox; point it at tmp_path so the
     # authored scenario + its sibling manifest are reachable for this test.
     import api.pipeline_api as api_mod
 
-    monkeypatch.setattr(
-        api_mod, "confined_path", lambda p, must_exist=True: Path(p), raising=True
-    )
+    monkeypatch.setattr(api_mod, "scenario_file", lambda p: Path(p), raising=True)
 
     from api.pipeline_api import RunPipelineResponse
 

@@ -432,6 +432,7 @@ def test_jobs_http_lifecycle_quota_and_artifacts_contract(
         "DUTCHBAY_API_USERS",
         f"alice:{hash_password('pw-a')},bob:{hash_password('pw-b')}",
     )
+    monkeypatch.setenv("DUTCHBAY_SCENARIO_OWNER", "alice")
     monkeypatch.setenv("DUTCHBAY_MAX_ACTIVE_JOBS_PER_SUBJECT", "2")
     monkeypatch.setattr(jobs_router, "JOBS_BACKEND", "memory")
     monkeypatch.setattr(jobs_router, "run_wind_job", lambda *_a, **_kw: None)

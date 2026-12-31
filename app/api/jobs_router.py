@@ -53,6 +53,7 @@ from app.api.localization import (
     YieldCertificateResponse,
     load_default_localization_spec,
 )
+from app.api.scenario_access import scenario_account
 from app.jobs.analysis_runner import ANALYSIS_TOTAL_STEPS, run_analysis_job
 from app.jobs.audit_ledger import AuditingJobStore, JobAuditLedger, with_audit_ledger
 from app.jobs.config import (
@@ -293,7 +294,7 @@ def enqueue_job(
     background: BackgroundTasks,
     http_request: Request,
     store: Annotated[JobStore, Depends(get_store)],
-    subject: Annotated[str, Depends(get_current_subject)],
+    subject: Annotated[str, Depends(scenario_account)],
 ) -> JobAccepted:
     """Queue an async live-ERA5 finance job and schedule it to run.
 
@@ -340,7 +341,7 @@ def enqueue_analysis_job(
     background: BackgroundTasks,
     http_request: Request,
     store: Annotated[JobStore, Depends(get_store)],
-    subject: Annotated[str, Depends(get_current_subject)],
+    subject: Annotated[str, Depends(scenario_account)],
 ) -> JobAccepted:
     """Queue an async Monte Carlo or tornado analysis job and schedule it to run.
 

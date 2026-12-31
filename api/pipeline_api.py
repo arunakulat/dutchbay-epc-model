@@ -72,9 +72,15 @@ from analytics.run_identity import F5_NON_RELIANCE_NOTICE, HOLD_UNION
 from analytics.run_manifest import build_run_manifest
 from analytics.scenario_loader import _assert_fx_spot_consistency, load_scenario_config
 from analytics.schema_guard import ConfigValidationError
-from api.path_safety import UnsafePathError, confine_scenario_files, confined_path
+from api.path_safety import (
+    UnsafePathError,
+    confine_scenario_files,
+    confined_path,
+    scenario_file,
+)
 from api.request_limits import LimitedSettings
 from app.api.responses import extract_hold_governance_fields
+from app.api.scenario_access import owner_only_file_named_in
 from finance.cashflow_v14_params import (
     refuse_authored_usd_fx_reference,
     with_overridden_names_replaced,
@@ -744,7 +750,7 @@ def run_pipeline(payload: RunPipelineRequest) -> RunPipelineResponse:
     """Run the full v14 finance pipeline and return KPIs + sculpted debt + AEP (synchronous core)."""
     if payload.config_path:
         try:
-            safe_path = confined_path(payload.config_path, must_exist=True)
+            safe_path = scenario_file(payload.config_path)
             cfg: Dict[str, Any] = dict(load_scenario_config(str(safe_path)))
         except (UnsafePathError, ValueError) as exc:
             # Authored, actionable path/validation messages — safe to surface.
@@ -765,6 +771,11 @@ def run_pipeline(payload: RunPipelineRequest) -> RunPipelineResponse:
             ) from exc
     else:
         cfg = dict(payload.config or {})
+    named = owner_only_file_named_in([payload.config, payload.overrides])
+    if named is not None:
+        raise HTTPException(
+            status_code=400, detail=f"Invalid scenario: path {named!r} does not exist."
+        )
 
     authored = cfg
     try:

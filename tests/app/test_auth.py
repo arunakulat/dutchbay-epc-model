@@ -471,6 +471,7 @@ def test_http_cross_client_job_isolation(monkeypatch: pytest.MonkeyPatch) -> Non
         "DUTCHBAY_API_USERS",
         f"alice:{hash_password('pw')},bob:{hash_password('pw')}",
     )
+    monkeypatch.setenv("DUTCHBAY_SCENARIO_OWNER", "alice")
     # Don't actually run ERA5; share one store across both clients.
     monkeypatch.setattr(jr, "run_wind_job", lambda *a, **k: None)
     shared = InMemoryJobStore()

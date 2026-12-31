@@ -70,6 +70,7 @@ from app.api.auth import (
     extract_client_ip,
     rate_limited_login_for_access_token,
 )
+from app.api.scenario_access import web_scenario_account
 from app.api.screening_router import (
     MeasurementQcRequest,
     ScreeningBadgesRequest,
@@ -542,7 +543,7 @@ def wizard_page(
     scenario_variant: str = "",
     technology: str = "",
     jurisdiction: str = "",
-    subject: str = Depends(require_web_user),
+    subject: str = Depends(web_scenario_account),
 ) -> Response:
     """Render the multi-step wizard, filled with the chosen scenario's own figures.
 
@@ -625,7 +626,7 @@ def wizard_page(
     dependencies=[Depends(require_same_origin)],
 )
 async def wizard_run(
-    request: Request, subject: str = Depends(require_web_user)
+    request: Request, subject: str = Depends(web_scenario_account)
 ) -> HTMLResponse:
     """Run a case from the submitted form and render the results *fragment*.
 
@@ -714,7 +715,7 @@ async def wizard_run(
     dependencies=[Depends(require_same_origin)],
 )
 async def wizard_report_html(
-    request: Request, subject: str = Depends(require_web_user)
+    request: Request, subject: str = Depends(web_scenario_account)
 ) -> Response:
     """Re-run statelessly and return the full HTML report (opened in a new tab).
 
@@ -743,7 +744,7 @@ async def wizard_report_html(
     dependencies=[Depends(require_same_origin)],
 )
 async def wizard_report_pdf(
-    request: Request, subject: str = Depends(require_web_user)
+    request: Request, subject: str = Depends(web_scenario_account)
 ) -> Response:
     """Re-run statelessly and return the PDF report.
 
@@ -772,7 +773,7 @@ async def wizard_report_pdf(
     dependencies=[Depends(require_same_origin)],
 )
 async def wizard_report_xlsx(
-    request: Request, subject: str = Depends(require_web_user)
+    request: Request, subject: str = Depends(web_scenario_account)
 ) -> Response:
     """Re-run statelessly and return the executive workbook (.xlsx).
 
