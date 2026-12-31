@@ -463,6 +463,7 @@ def test_workbook_download_streams_a_real_xlsx(monkeypatch: pytest.MonkeyPatch) 
     monkeypatch.setattr(
         api_main, "run_finance_case", lambda _scenario: _canned_pipeline_result()
     )
+    monkeypatch.setenv("DUTCHBAY_SCENARIO_OWNER", "smoke-user")
     app.dependency_overrides[get_current_subject] = lambda: "smoke-user"
     try:
         client = TestClient(app)
@@ -516,6 +517,7 @@ def test_surface_endpoint_returns_the_pinned_shape(
         )
 
     monkeypatch.setattr(api_main, "_build_report_context", _canned_context)
+    monkeypatch.setenv("DUTCHBAY_SCENARIO_OWNER", "smoke-user")
     app.dependency_overrides[get_current_subject] = lambda: "smoke-user"
     try:
         client = TestClient(app)

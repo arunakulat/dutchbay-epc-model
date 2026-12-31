@@ -440,7 +440,7 @@ def test_case_result_handles_missing_manifest() -> None:
 # --------------------------------------------------------------------------- #
 # HTTP smoke (gated on httpx)
 # --------------------------------------------------------------------------- #
-def test_http_smoke_if_httpx_available() -> None:
+def test_http_smoke_if_httpx_available(monkeypatch: pytest.MonkeyPatch) -> None:
     pytest.importorskip("httpx")
     from fastapi.testclient import TestClient
 
@@ -448,6 +448,7 @@ def test_http_smoke_if_httpx_available() -> None:
 
     # Auth is exercised end-to-end in test_auth.py; here we override the dependency
     # so the smoke stays focused on the case-running behaviour.
+    monkeypatch.setenv("DUTCHBAY_SCENARIO_OWNER", "smoke-user")
     app.dependency_overrides[get_current_subject] = lambda: "smoke-user"
     try:
         client = TestClient(app)
@@ -497,6 +498,7 @@ def test_http_smoke_jobs_if_httpx_available(monkeypatch: pytest.MonkeyPatch) -> 
     custom_store = InMemoryJobStore()
     app.dependency_overrides[jr.get_store] = lambda: custom_store
     # Override auth (the owner-isolation path is covered in test_auth.py).
+    monkeypatch.setenv("DUTCHBAY_SCENARIO_OWNER", "smoke-user")
     app.dependency_overrides[get_current_subject] = lambda: "smoke-user"
     try:
         client = TestClient(app)

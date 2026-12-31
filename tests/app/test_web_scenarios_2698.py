@@ -44,7 +44,8 @@ BATTERY = "ceb_bess_10mw_capacity_charge"
 
 
 @pytest.fixture()
-def client() -> Iterator[TestClient]:
+def client(monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClient]:
+    monkeypatch.setenv("DUTCHBAY_SCENARIO_OWNER", "tester")
     app.dependency_overrides[require_web_user] = lambda: "tester"
     yield TestClient(app)
     app.dependency_overrides.pop(require_web_user)
