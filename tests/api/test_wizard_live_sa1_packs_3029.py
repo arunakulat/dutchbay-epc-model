@@ -327,7 +327,7 @@ def test_wizard_and_api_live_sa1_xss_and_backwards_compat(
 
     # /wizard GET shows bound statutory status across all 7 South Asian packs (including Wave SA-2 PK/BT/MV).
     np_page = web_client.get(
-        "/wizard", params={"jurisdiction": "NP", "technology": "mini_hydro"}
+        "/wizard", params={"jurisdiction": "NP", "technology": "solar"}
     )
     assert np_page.status_code == 200
     assert "Statutory Screening Pack (NP v1.0.0 — NPR, Non-Bankable)" in np_page.text
