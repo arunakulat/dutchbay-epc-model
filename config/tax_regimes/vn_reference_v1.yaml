@@ -1,0 +1,66 @@
+# Vietnam Corporate Tax reference pack (opt-in exact-rational reference pack, #3059).
+# Records statutory reference values under Law on Corporate Income Tax No. 14/2008/QH12
+# (as amended by Law No. 32/2013/QH13, Law No. 71/2014/QH13, and Law No. 67/2025/QH15),
+# Decree No. 218/2013/ND-CP, Circular No. 45/2013/TT-BTC, and Circular No. 103/2014/TT-BTC:
+#   - Art. 10: 20% ("1/5") standard corporate income tax rate
+#   - Arts. 13-14 & Decree 218/2013/ND-CP Arts. 15-16: 4-year 0% renewable CIT exemption
+#     ("0" rate for years 1-4 when holiday_enabled=true; subsequent 9-yr 50% reduction [5%]
+#     and 15-yr 10% preferential rate documented in limitations)
+#   - Circular 45/2013/TT-BTC Appendix 1: 10-year straight-line power plant depreciation
+#   - Art. 16 & Decree 218/2013/ND-CP Art. 9: 5-year consecutive tax-loss carry-forward
+#   - Circular 103/2014/TT-BTC Art. 13.2: 5% ("1/20") FCT offshore loan interest WHT,
+#     0% ("0") corporate dividend remittance WHT, 5% ("1/20") FCT cross-border service WHT
+# NOT a legal or tax opinion; grants NO bankability or release authority.
+schema_id: dutchbay.tax_regime_pack.v1
+regime_id: vn_reference_v1
+engine_kind: parametric_corporate_tax
+jurisdiction_code: VN
+jurisdiction_name: Vietnam (CIT Law 14/2008/QH12 & 67/2025/QH15 Renewable IPP Reference)
+regime_version: "2026.1.0"
+effective_date: "2025-10-01"
+functional_currency: VND
+assessment_year_start_month: 1
+assurance_status: as_recorded_reference
+bankable: false
+wht_rates:
+  interest_wht_rate: "1/20"
+  dividend_wht_rate: "0"
+  service_wht_rate: "1/20"
+parametric_rules:
+  statutory_cit_rate: "1/5"
+  holiday_cit_rate: "0"
+  holiday_years: 4
+  ebitda_interest_cap_fraction: null
+  disallowed_interest_carryforward_years: null
+  depreciation_method: straight_line
+  straight_line_life_years: 10
+  writing_down_rate: null
+  depreciation_table_fractions: null
+  loss_carryforward_years: 5
+  loss_offset_annual_allowance: "0"
+  loss_offset_cap_fraction_above_allowance: "1"
+  wht_gross_up_enabled: false
+  indirect_non_recoverable_levy_rate_on_capex: "0"
+  credits_enabled: false
+  ptc_base_per_mwh: "0"
+  ptc_window_years: 0
+  ptc_inflation_index_enabled: false
+  itc_rate: "0"
+  itc_depreciable_basis_reduction_fraction: "0"
+  credit_monetization_mode: offset_only
+  transferability_price_per_credit_unit: "1"
+  credit_carryforward_years: null
+primary_source_refs:
+  - instrument: Law on Corporate Income Tax No. 14/2008/QH12 (as amended by Law No. 32/2013/QH13 and Law No. 67/2025/QH15), Decree No. 218/2013/ND-CP, Circular No. 45/2013/TT-BTC, and Circular No. 103/2014/TT-BTC (Vietnam)
+    clause: CIT Law Art. 10 (20% standard CIT), Arts. 13-14 & Decree 218 Arts. 15-16 (4-yr 0% exemption + 9-yr 50% reduction on 10% 15-yr preferential RE rate), Art. 16 (5-yr loss carry-forward), Circular 45/2013 Appendix 1 (10-yr straight-line power plant life), Circular 103/2014 Art. 13.2 (5% FCT interest & service WHT; 0% corporate dividend WHT)
+    repository_record: public_statutory_reference_not_locally_archived
+    document_sha256: null
+limitations: >-
+  Screening-only Vietnam statutory reference pack (#3059); not a legal or tax opinion.
+  Active repository HOLD_UNION (#1110, v15.6.1) remains in force. Models the 4-year 0%
+  CIT holiday under CIT Law Art. 14 & Decree 218/2013/ND-CP Art. 16 when holiday_enabled
+  is true and transitions conservatively to the 20% standard CIT rate from year 5 (single-step
+  parametric holiday rules omit the intermediate 9-year 5% reduced slab and years 14-15
+  10% preferential rate). Excludes Decree 132/2020/ND-CP Art. 16.3 30%-EBITDA related-party
+  interest cap, Resolution 107/2023/QH15 Pillar Two QDMTT, and bilateral DTA exemptions.
+  Local counsel sign-off required; bankable=false and release_authorized=false.

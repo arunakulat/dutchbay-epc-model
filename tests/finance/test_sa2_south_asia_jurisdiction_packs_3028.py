@@ -133,7 +133,9 @@ def _resign_schedule(payload: dict[str, Any]) -> dict[str, Any]:
 
 def test_complete_seven_south_asia_countries_registered_and_loadable() -> None:
     registry = load_scenario_binding_registry()
-    assert [e.jurisdiction_code for e in registry.jurisdictions] == ALL_SOUTH_ASIA_CODES
+    assert [
+        e.jurisdiction_code for e in registry.jurisdictions[: len(ALL_SOUTH_ASIA_CODES)]
+    ] == ALL_SOUTH_ASIA_CODES
     for entry in registry.jurisdictions:
         pack = load_registered_pack(entry.jurisdiction_code, entry.pack_version)
         assert pack.pack_id == entry.pack_id

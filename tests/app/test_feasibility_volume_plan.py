@@ -6,6 +6,7 @@ No project input or fabricated report evidence is used in these fixtures.
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 from pathlib import Path
 from typing import Any
@@ -518,6 +519,19 @@ def test_invalid_cross_reference(fault: str) -> None:
 SCENARIOS = sorted((inventory._REPO_ROOT / "scenarios").glob("*.yaml"))
 
 
+def _without_sha256_digests(value: Any) -> Any:
+    """Strip cryptographic ``*_sha256`` hex-digest fields before prose substring checks."""
+    if isinstance(value, dict):
+        return {
+            k: _without_sha256_digests(v)
+            for k, v in value.items()
+            if not (isinstance(k, str) and k.endswith("_sha256"))
+        }
+    if isinstance(value, list):
+        return [_without_sha256_digests(item) for item in value]
+    return value
+
+
 @pytest.mark.parametrize("path", SCENARIOS, ids=lambda path: path.stem)
 def test_every_scenario_gets_a_plan_that_is_not_another_projects(path: Path) -> None:
     """A scenario that names no plan gets one that states no project's facts."""
@@ -532,7 +546,7 @@ def test_every_scenario_gets_a_plan_that_is_not_another_projects(path: Path) -> 
     assert {p.entity_scope for p in out.parts if p.kind == "volume"} == {
         "single_project"
     }
-    text = out.model_dump_json().lower()
+    text = json.dumps(_without_sha256_digests(out.model_dump(mode="json"))).lower()
     for fact in ("dutchbay farm", "blue whale", "kalpitiya", "spvs", "t3", "334"):
         assert fact not in text
 
