@@ -42,9 +42,14 @@ Every authentication failure is a 401 with a ``WWW-Authenticate: Bearer`` challe
 the token *subject* is what the API binds each :class:`~app.jobs.models.JobRecord` to
 for per-client isolation.
 
-Out of code scope (user-held ops, tracked on #858): token revocation / ``jti`` denylist /
-rotation, the secret store choice, and transport (TLS) termination — a leaked token stays
-valid until ``exp`` and no code-only change can revoke it.
+A sign-out records the token's ``jti`` in the active :class:`TokenRevocationStore`, which every
+validation reads. With ``DUTCHBAY_WORKSPACE_DB_PATH`` set that store is the workspace database,
+so a sign-out counts at once in every process that shares it and after a restart. If the
+records cannot be read, no token is accepted (503). A store that starts empty cannot know of
+earlier sign-outs, so tokens issued before it began are refused and their users sign in again.
+
+Out of code scope (user-held ops, tracked on #858): key rotation, the secret store choice, and
+transport (TLS) termination.
 """
 
 from __future__ import annotations
@@ -115,8 +120,10 @@ _INSECURE_SECRET_VALUES = frozenset(
 #: whose clock is a few seconds fast is not spuriously rejected, while a wildly future-dated
 #: (forged) token still is. Symmetric with typical JWT-library defaults.
 _CLOCK_SKEW_SECONDS = 60
-#: Maximum in-memory revocation entries retained before LRU eviction.
+#: Maximum sign-outs the in-memory store holds at a time; past it, sign-outs are refused.
 _DEFAULT_REVOCATION_MAX_ENTRIES = 10_000  # arch01: bounded LRU denylist capacity
+#: When this process started, in epoch seconds.
+_PROCESS_STARTED_AT = time.time()
 
 
 @runtime_checkable
@@ -125,10 +132,27 @@ class TokenRevocationStore(Protocol):
 
     def revoke_token(self, token: RevokedToken) -> Any: ...
     def is_token_revoked(self, jti: str) -> bool: ...
+    def recorded_since(self) -> float: ...
+
+
+class SignOutRecordsUnavailable(HTTPException):
+    """The sign-out records cannot be read or written, so no login can be trusted (503)."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=(
+                "The sign-in records cannot be reached, so nobody can be let in or signed "
+                "out right now. Please try again in a few minutes."
+            ),
+        )
 
 
 class InMemoryRevocationStore:
-    """Thread-safe, expiry-pruned, LRU-bounded in-memory JWT ``jti`` denylist."""
+    """Thread-safe, expiry-pruned, bounded in-memory JWT ``jti`` denylist.
+
+    It is lost when the process stops, so it is for one process without a database.
+    """
 
     def __init__(
         self,
@@ -141,6 +165,10 @@ class InMemoryRevocationStore:
         self._lock = threading.RLock()
         self._revoked: "OrderedDict[str, float]" = OrderedDict()
 
+    def recorded_since(self) -> float:
+        """The records begin with the process."""
+        return _PROCESS_STARTED_AT
+
     def _prune_locked(self, now_epoch: float) -> int:
         expired = [jti for jti, exp in self._revoked.items() if exp <= now_epoch]
         for jti in expired:
@@ -151,9 +179,12 @@ class InMemoryRevocationStore:
         with self._lock:
             now_epoch = self._clock()
             self._prune_locked(now_epoch)
-            if token.jti not in self._revoked:
-                while len(self._revoked) >= self._max_entries:
-                    self._revoked.popitem(last=False)
+            if (
+                token.jti not in self._revoked
+                and len(self._revoked) >= self._max_entries
+            ):
+                # Dropping a live entry would let a signed-out login back in.
+                raise RuntimeError("the in-memory sign-out records are full")
             self._revoked[token.jti] = float(token.expires_at)
             self._revoked.move_to_end(token.jti)
         return token
@@ -176,12 +207,71 @@ class InMemoryRevocationStore:
 _default_revocation_store = InMemoryRevocationStore()
 _active_revocation_store: TokenRevocationStore = _default_revocation_store
 _revocation_lock = threading.RLock()
+_durable_store_provider: Optional[Callable[[], Optional[TokenRevocationStore]]] = None
+
+
+def set_durable_store_provider(
+    provider: Callable[[], Optional[TokenRevocationStore]],
+) -> None:
+    """Name the function that returns the database store, or ``None`` when none is set.
+
+    The workspace router registers it on import, so the first request of a new process
+    already reads the database.
+    """
+    global _durable_store_provider
+    _durable_store_provider = provider
 
 
 def get_revocation_store() -> TokenRevocationStore:
-    """Return the active process-wide JWT revocation store."""
+    """Return the JWT revocation store in force: injected, database, or in-memory.
+
+    Raises:
+        SignOutRecordsUnavailable: If a database is set but cannot be opened.
+    """
     with _revocation_lock:
-        return _active_revocation_store
+        if _active_revocation_store is not _default_revocation_store:
+            return _active_revocation_store
+    try:
+        durable = _durable_store_provider() if _durable_store_provider else None
+    except Exception as exc:  # noqa: BLE001 - whatever fails, nobody is let in
+        raise SignOutRecordsUnavailable() from exc
+    return durable if durable is not None else _default_revocation_store
+
+
+def record_sign_out(token: RevokedToken) -> None:
+    """Record a sign-out in the store in force.
+
+    Raises:
+        SignOutRecordsUnavailable: If the sign-out could not be recorded.
+    """
+    store = get_revocation_store()
+    try:
+        store.revoke_token(token)
+    except (
+        Exception
+    ) as exc:  # noqa: BLE001 - never report a sign-out that did not happen
+        raise SignOutRecordsUnavailable() from exc
+
+
+def _refuse_signed_out(
+    payload: Dict[str, Any], store: TokenRevocationStore, *, check_age: bool
+) -> None:
+    """Refuse a token that was signed out, or that is older than the sign-out records."""
+    jti = payload.get("jti")
+    if not isinstance(jti, str) or not jti:
+        return
+    issued = payload.get("iat")
+    try:
+        revoked = store.is_token_revoked(jti)
+        since = math.floor(min(store.recorded_since(), _PROCESS_STARTED_AT))
+    except Exception as exc:  # noqa: BLE001 - whatever fails, nobody is let in
+        raise SignOutRecordsUnavailable() from exc
+    if revoked:
+        raise AuthError("token revoked")
+    # Tokens carry whole seconds, so one from the second the records began could be from
+    # before them. It is refused; so is one that does not say when it was issued.
+    if check_age and not (isinstance(issued, (int, float)) and issued > since):
+        raise AuthError("token is older than the sign-out records")
 
 
 def configure_revocation_store(store: TokenRevocationStore) -> None:
@@ -387,15 +477,16 @@ def decode_token_claims(
     if not isinstance(sub, str) or not sub:
         raise AuthError("missing subject")
     if check_revocation:
-        jti = payload.get("jti")
-        if isinstance(jti, str) and jti:
-            store = (
+        # A caller that passes its own ``now`` is not on the wall clock the records use.
+        _refuse_signed_out(
+            payload,
+            (
                 revocation_store
                 if revocation_store is not None
                 else get_revocation_store()
-            )
-            if store.is_token_revoked(jti):
-                raise AuthError("token revoked")
+            ),
+            check_age=now is None,
+        )
     return dict(payload)
 
 

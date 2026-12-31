@@ -63,6 +63,7 @@ from api.pipeline_api import router as pipeline_router
 from api.request_limits import RequestSizeMiddleware
 from api.sensitivity_api import SensitivityInput, SensitivityTornadoRow, run_tornado
 from app.api.auth import (
+    SignOutRecordsUnavailable,
     extract_client_ip,
     get_current_subject,
     rate_limited_login_for_access_token,
@@ -667,5 +668,7 @@ app.include_router(public_router, prefix=API_V1_PREFIX)
 # it only once those names are bound avoids a circular import. Purely additive — it registers
 # new root routes and changes no existing /v1 route or /health.
 from app.web.routes import router as web_router  # noqa: E402 — see the comment above.
+from app.web.routes import sign_out_records_unavailable  # noqa: E402
 
+app.add_exception_handler(SignOutRecordsUnavailable, sign_out_records_unavailable)
 app.include_router(web_router)
