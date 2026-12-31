@@ -36,6 +36,7 @@ from app.models.inputs import (
     variant_scenario_paths,
 )
 from app.models.new_scenario import (
+    NEW_SCENARIO_CONFIG,
     NewScenarioError,
     build_scenario,
     check_draft,
@@ -549,3 +550,16 @@ def test_a_conflict_that_is_no_copy_is_not_hidden(
     monkeypatch.setattr(store, "record_case_revision", _conflict)
     with pytest.raises(WorkspaceConflictError):
         save_scenario(store, "owner", new_scenario_form("BT", "wind"), {})
+
+
+def test_the_only_free_texts_are_a_name_and_a_place() -> None:
+    # Nothing opens these two settings, so an answer can't name a file for the engine
+    # (see FORMS in tests/api/test_scenario_paths.py).
+    questions = yaml.safe_load(
+        (Path(new_scenario.__file__).parents[2] / NEW_SCENARIO_CONFIG).read_text(
+            encoding="utf-8"
+        )
+    )["questions"]
+    texts = {q["path"] for q in questions if q["type"] == "text"}
+    assert texts == {"project.name", "project.location"}
+    assert {q["type"] for q in questions} <= {"text", "number", "whole", "choice"}
