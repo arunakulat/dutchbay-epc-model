@@ -23,6 +23,7 @@ from typing import Any, Dict, Iterable, Mapping, Optional, Sequence
 
 from analytics.loader.unique_keys import lookup_case_insensitive
 from finance.irr import approx_project_irr, project_npv_from_cfads
+from finance.wacc_v14 import wacc_drives_discount_rate
 
 logger = logging.getLogger(__name__)
 
@@ -645,7 +646,7 @@ def calculate_scenario_kpis(
     # so the label/flag never silently contradict the rate actually used.
     if wacc_is_real is None or wacc_label is None:
         wacc_cfg = (config or {}).get("wacc", {}) or {}
-        _drives = bool(wacc_cfg.get("drives_discount_rate"))
+        _drives = wacc_drives_discount_rate(wacc_cfg)
         _mode = str(wacc_cfg.get("mode") or "")
         if wacc_is_real is None:
             wacc_is_real = _drives

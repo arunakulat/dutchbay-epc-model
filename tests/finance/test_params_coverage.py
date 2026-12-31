@@ -72,12 +72,10 @@ def test_fx_start_falls_back_to_config_default() -> None:
     assert _resolve_fx_start({}) == default_fx_lkr_per_usd()
 
 
-def test_fx_start_ignores_non_positive_rate() -> None:
-    """A non-positive explicit rate is discarded in favour of the config default."""
-    assert (
+def test_fx_start_refuses_a_non_positive_rate() -> None:
+    """A stated rate of zero is refused, not swapped for the config default (#3061)."""
+    with pytest.raises(ValueError, match=r"fx\.start_lkr_per_usd.*above 0"):
         _resolve_fx_start({"fx": {"start_lkr_per_usd": 0.0}})
-        == default_fx_lkr_per_usd()
-    )
 
 
 # ---------------------------------------------------------------------------

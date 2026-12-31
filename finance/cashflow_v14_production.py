@@ -25,6 +25,7 @@ import math
 import numbers
 from typing import Any, Dict, List, Optional, Tuple
 
+from .cashflow_v14_utils import as_float
 from .tech_types import (
     is_generation_type,
     is_modelled_generation_type,
@@ -239,11 +240,22 @@ def resolve_tech_generation_specs(
             degradation = deg_value / 100.0
         else:
             degradation = project_degradation  # already a decimal (post /100)
+        where = f"generation.technologies['{name}']"
+        capacity_mw = as_float(cap, key=f"{where}.capacity_mw")
+        capacity_factor = as_float(cap_factor, key=f"{where}.capacity_factor")
+        # A negative block can be hidden by a larger one: only the total is compared with
+        # the project figures below (#3061).
+        if capacity_mw is None or capacity_mw < 0.0:
+            raise ValueError(f"{where}.capacity_mw={cap!r} must be 0 or more")
+        if capacity_factor is None or not 0.0 <= capacity_factor <= 1.0:
+            raise ValueError(
+                f"{where}.capacity_factor={cap_factor!r} must be a decimal from 0 to 1"
+            )
         specs.append(
             {
                 "technology": str(name),
-                "capacity_mw": float(cap),
-                "capacity_factor": float(cap_factor),
+                "capacity_mw": capacity_mw,
+                "capacity_factor": capacity_factor,
                 "degradation": degradation,
             }
         )

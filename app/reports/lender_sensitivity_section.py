@@ -62,6 +62,7 @@ from app.reports.report_model import (
     SobolDriverRow,
     SobolMetric,
 )
+from finance.wacc_v14 import wacc_drives_discount_rate
 
 __all__ = [
     "DEFAULT_SENSITIVITY_SETTINGS",
@@ -445,7 +446,7 @@ def _ke_band(
     wacc = scenario.get("wacc")
     if not isinstance(wacc, Mapping):
         return "not run: the scenario declares no wacc block"
-    if wacc.get("mode") != "build_up" or not wacc.get("drives_discount_rate"):
+    if wacc.get("mode") != "build_up" or not wacc_drives_discount_rate(wacc):
         return (
             "not run: the scenario's discount rate is not the build-up WACC (wacc.mode is "
             f"{wacc.get('mode')!r}, wacc.drives_discount_rate is "

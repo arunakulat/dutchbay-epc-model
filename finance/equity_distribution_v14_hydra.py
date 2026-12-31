@@ -37,6 +37,7 @@ from finance.cashflow_v14_tax import (
     declared_project_jurisdiction,
     resolve_direct_tax_from_pack,
 )
+from finance.cashflow_v14_utils import as_float as _strict_float
 from finance.debt_v14 import (
     DEFAULT_TOP_UP_YEARS,
     DSRA_TARGET_BASIS,
@@ -288,12 +289,14 @@ def _extract_capex_usd(config: Mapping[str, Any]) -> Optional[float]:
         if not section:
             continue
         for key in keys:
-            value = _as_float(_lookup_case_insensitive(section, key))
+            value = _strict_float(
+                _lookup_case_insensitive(section, key), key=f"{section_name}.{key}"
+            )
             if value is not None:
                 return value
 
     for key in ("capex_usd_total", "capex_total_usd", "total_capex_usd"):
-        value = _as_float(_lookup_case_insensitive(config, key))
+        value = _strict_float(_lookup_case_insensitive(config, key), key=key)
         if value is not None:
             return value
     return None
@@ -721,6 +724,27 @@ def _strict_bool_or_default(value: Any, default: bool, *, field_name: str) -> bo
     return value
 
 
+def _stated_amount(value: Any, key: str) -> Optional[float]:
+    """Return a stated USD amount of 0 or more, or ``None`` when it is not stated.
+
+    Text such as ``"60,000,000"``, a boolean and ``.nan`` are refused and named: read as
+    absent, a stated investment was replaced by the derived one (#3061).
+    """
+    amount = _strict_float(value, key=key)
+    if amount is not None and amount < 0.0:
+        raise ValueError(f"{key} must be 0 or more, got {value!r}")
+    return amount
+
+
+def _stated_wht_rate(tax_section: Mapping[str, Any], key: str) -> float:
+    """Return a withholding rate the caller found stated, a decimal from 0 to 1."""
+    raw = _lookup_case_insensitive(tax_section, key)
+    rate = _strict_float(raw, key=f"tax.{key}")
+    if rate is None or not 0.0 <= rate <= 1.0:
+        raise ValueError(f"tax.{key} must be a decimal from 0 to 1, got {raw!r}")
+    return rate
+
+
 def _build_distribution_config(config: Mapping[str, Any]) -> EquityDistributionConfig:
     """Build a validated EquityDistributionConfig from a scenario mapping."""
     equity_section_name, equity_section = _named_equity_section(config)
@@ -774,15 +798,7 @@ def _build_distribution_config(config: Mapping[str, Any]) -> EquityDistributionC
                 "waterfall would under-charge. Declare the rate (e.g. 0.10) or disable the flag."
             )
         wht_rate = (
-            float(
-                _as_float(
-                    _lookup_case_insensitive(
-                        tax_section, "wht_on_interest_to_nonresidents"
-                    ),
-                    0.0,
-                )
-                or 0.0
-            )
+            _stated_wht_rate(tax_section, "wht_on_interest_to_nonresidents")
             if wht_enabled
             else 0.0
         )
@@ -806,12 +822,7 @@ def _build_distribution_config(config: Mapping[str, Any]) -> EquityDistributionC
                 "would under-charge the sponsor. Declare the rate (e.g. 0.15) or disable the flag."
             )
         div_wht_rate = (
-            float(
-                _as_float(
-                    _lookup_case_insensitive(tax_section, "wht_on_dividends"), 0.0
-                )
-                or 0.0
-            )
+            _stated_wht_rate(tax_section, "wht_on_dividends")
             if div_wht_enabled
             else 0.0
         )
@@ -851,6 +862,18 @@ def _build_distribution_config(config: Mapping[str, Any]) -> EquityDistributionC
     lockup_tests, lockup_cure_periods, _ = resolve_equity_lockup_terms(config)
     dsra_top_up_years, dsra_release, _ = resolve_dsra_reserve_terms(config)
 
+    equity_investment_usd: Optional[float] = None
+    for key in (
+        "equity_investment_usd",
+        "equity_contribution_usd",
+        "initial_equity_usd",
+    ):
+        equity_investment_usd = _stated_amount(
+            equity_section.get(key), f"{equity_section_name}.{key}"
+        )
+        if equity_investment_usd is not None:
+            break
+
     # The financed schedule (build_equity_distribution_schedule) consumes only the fields
     # parsed below. (The former priority-waterfall fields — target_equity_irr_pct,
     # equity_stake_pct, reserve_fund_pct, priority_senior/mezzanine_usd,
@@ -885,28 +908,25 @@ def _build_distribution_config(config: Mapping[str, Any]) -> EquityDistributionC
         wht_on_interest_rate=wht_rate,
         wht_on_dividends_enabled=div_wht_enabled,
         wht_on_dividends_rate=div_wht_rate,
-        terminal_value_usd=float(
-            _as_float(equity_section.get("terminal_value_usd"), 0.0) or 0.0
-        ),
+        terminal_value_usd=_strict_float(
+            equity_section.get("terminal_value_usd"),
+            0.0,
+            key=f"{equity_section_name}.terminal_value_usd",
+        )
+        or 0.0,
         discount_rate=discount_rate,
         discount_rate_source=discount_rate_source,
-        equity_investment_usd=_as_float(
-            equity_section.get("equity_investment_usd")
-            if equity_section.get("equity_investment_usd") is not None
-            else (
-                equity_section.get("equity_contribution_usd")
-                if equity_section.get("equity_contribution_usd") is not None
-                else equity_section.get("initial_equity_usd")
-            )
-        ),
+        equity_investment_usd=equity_investment_usd,
         allow_default_equity_investment=_strict_bool_or_default(
             equity_section.get("allow_default_equity_investment"),
             False,
             field_name=f"{equity_section_name}.allow_default_equity_investment",
         ),
-        default_equity_investment_usd=float(
-            _as_float(equity_section.get("default_equity_investment_usd"), 0.0) or 0.0
-        ),
+        default_equity_investment_usd=_stated_amount(
+            equity_section.get("default_equity_investment_usd"),
+            f"{equity_section_name}.default_equity_investment_usd",
+        )
+        or 0.0,
     )
 
 
