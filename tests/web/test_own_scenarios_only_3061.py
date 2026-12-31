@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any, Callable, Dict, Iterator
+from typing import Any, Callable, Dict, Iterator, Optional
 
 import pytest
 import yaml
@@ -275,3 +275,45 @@ def test_the_jobs_answer_as_for_none(
     assert held.status_code == 422
     assert "unknown scenario" in held.text
     _same_but_for_the_name(held, none, "lendercase", "nosuchcase")
+
+
+@pytest.mark.parametrize("as_override", [False, True])
+@pytest.mark.parametrize(
+    ("place", "owner_refused", "other_status"),
+    [
+        # Outside the scenario folders: refused for everyone, by the check on places.
+        ("../outside.yaml", True, 422),
+        ("pyproject.toml", True, 422),
+        # In the owner's folders: only the owner may name it.
+        (_LENDER, False, 400),
+        # Shared settings: open to every account.
+        ("config/defaults.yaml", False, None),
+    ],
+)
+def test_the_check_on_places_and_the_check_on_accounts_both_hold(
+    place: str,
+    owner_refused: bool,
+    other_status: Optional[int],
+    as_override: bool,
+    as_user: Callable[[str], TestClient],
+) -> None:
+    path = REPO_ROOT / "scenarios" / "bhutan_mini_hydro_screening.yaml"
+    config = yaml.safe_load(path.read_text(encoding="utf-8"))
+    # No reader knows this setting, so only the two checks can refuse it.
+    named = {"a_new_block.a_new_file": place}
+    body = (
+        {"config": config, "overrides": named}
+        if as_override
+        else {"config": {**config, "a_new_block": {"a_new_file": place}}}
+    )
+    by_owner = as_user("first").post("/v1/run-pipeline", json=body)
+    by_other = as_user("second").post("/v1/run-pipeline", json=body)
+    places, accounts = "may only name files", "does not exist"
+    assert (places in by_owner.text) is owner_refused, by_owner.text
+    assert accounts not in by_owner.text
+    assert (places in by_other.text) is (other_status == 422), by_other.text
+    assert (accounts in by_other.text) is (other_status == 400), by_other.text
+    if owner_refused:
+        assert by_owner.status_code == 422
+    if other_status is not None:
+        assert by_other.status_code == other_status

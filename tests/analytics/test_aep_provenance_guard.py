@@ -333,9 +333,7 @@ def test_path_based_api_request_with_project_manifest_runs(
     # authored scenario + its sibling manifest are reachable for this test.
     import api.pipeline_api as api_mod
 
-    monkeypatch.setattr(
-        api_mod, "scenario_file", lambda p: Path(p), raising=True
-    )
+    monkeypatch.setattr(api_mod, "scenario_file", lambda p: Path(p), raising=True)
 
     from api.pipeline_api import RunPipelineResponse
 
