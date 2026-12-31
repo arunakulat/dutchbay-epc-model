@@ -25,6 +25,7 @@ import yaml
 from analytics.lender_terms import ANSWERED_TEXT
 from analytics.lender_terms import BLOCK as LENDER_BLOCK
 from analytics.lender_terms import PLACEHOLDER, tested_range
+from analytics.loader.unique_keys import DuplicateKeyError, load_unique_yaml
 from analytics.run_intake import (
     RunIntakeError,
     apply_intake_to_scenario,
@@ -406,7 +407,10 @@ def propose_scenario(
         ScenarioProposalError: If the record is not for this file, no longer matches it, or
             holds a value that the scenario cannot take.
     """
-    before = yaml.safe_load(text)
+    try:
+        before = load_unique_yaml(text, file)
+    except DuplicateKeyError as exc:
+        raise ScenarioProposalError(str(exc)) from exc
     if not isinstance(before, dict):
         raise ScenarioProposalError(f"{file} does not hold a scenario")
     after: dict[str, Any] = copy.deepcopy(before)

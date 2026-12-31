@@ -21,6 +21,7 @@ import yaml
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from analytics.aep_reconciliation import with_study_figures  # noqa: E402
+from analytics.loader.unique_keys import load_unique_yaml  # noqa: E402
 from analytics.scenario_coherence import (  # noqa: E402
     CoherenceRulesError,
     coherence_report,
@@ -34,7 +35,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     args = parser.parse_args(argv)
     try:
         data = args.scenario.read_bytes()
-        config = yaml.safe_load(data)
+        config = load_unique_yaml(data, args.scenario)
         if not isinstance(config, dict):
             raise ValueError("scenario must be a YAML mapping")
         report = coherence_report(with_study_figures(config))

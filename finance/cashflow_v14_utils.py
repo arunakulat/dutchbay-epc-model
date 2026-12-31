@@ -1,7 +1,10 @@
 from __future__ import annotations
 
 import math
+from collections.abc import Mapping
 from typing import Any, Dict, Optional, Sequence, Union
+
+from analytics.loader.unique_keys import lookup_case_insensitive
 
 
 def as_float(
@@ -79,14 +82,8 @@ def as_int_or_none(value: Any) -> Optional[int]:
 
 
 def _resolve_key_case_insensitive(d: Dict[str, Any], key: str) -> Any:
-    """Resolve a mapping key exactly first, then case-insensitively."""
-    if key in d:
-        return d[key]
-    key_lower = key.lower()
-    for existing_key, value in d.items():
-        if str(existing_key).lower() == key_lower:
-            return value
-    return None
+    """The value under ``key`` in any capitals; two spellings of it are refused."""
+    return lookup_case_insensitive(d, key)
 
 
 def get_nested(
@@ -150,20 +147,55 @@ def pct_to_decimal(raw: Optional[float]) -> Optional[float]:
     return raw
 
 
+def _same_statement(name_a: str, a: Any, name_b: str, b: Any) -> bool:
+    """Whether the engine reads one figure from two names: 30 as a ``_pct`` and 0.30.
+
+    The cash flow takes a value above 1 as a percentage under either name, so 0.5 under a
+    ``_pct`` name is 50% and not the 0.005 that another name may state. Degradation is in
+    percent under both of its names, so only equal numbers are one value there.
+    """
+    if a == b:
+        return True
+    if name_a.lower().split(".")[-1].startswith("degradation"):
+        return False
+    if name_a.lower().endswith("_pct") == name_b.lower().endswith("_pct"):
+        return False
+    read = []
+    for value in (a, b):
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            return False
+        read.append(value / 100.0 if abs(value) > 1.0 else value)
+    return math.isclose(read[0], read[1], rel_tol=1e-12)
+
+
 def resolve_first(
     cfg: Dict[str, Any],
     *candidates: Union[str, Sequence[str]],
 ) -> Any:
-    """Resolve the first non-None value using candidate paths/keys."""
-    for cand in candidates:
-        if isinstance(cand, str):
-            val: Any = _resolve_key_case_insensitive(cfg, cand)
-        else:
-            val = get_nested(cfg, cand, None)
+    """Return the one value that the candidate paths state, or ``None``.
 
+    The candidates are names of one setting. Two names may repeat one value; if they state
+    different values, only the first could count, so the setting is refused; 30 under a
+    ``_pct`` name and 0.30 under the other are one value. A section that
+    shares its name with a bare candidate (``tariff``) states no value of its own.
+
+    Raises:
+        ValueError: If two candidates state different values; the message names both.
+    """
+    stated: list[tuple[str, Any]] = []
+    for cand in candidates:
+        path = (cand,) if isinstance(cand, str) else tuple(cand)
+        val = get_nested(cfg, path, None)
         if val is not None:
-            return val
-    return None
+            stated.append((".".join(path), val))
+    values = [(name, val) for name, val in stated if not isinstance(val, Mapping)]
+    for name, val in values[1:]:
+        if not _same_statement(*values[0], name, val):
+            raise ValueError(
+                f"{values[0][0]} ({values[0][1]!r}) and {name} ({val!r}) are one setting "
+                "written twice; keep one."
+            )
+    return stated[0][1] if stated else None
 
 
 # =============================================================================
@@ -192,6 +224,101 @@ CAPACITY_FACTOR_PATHS: tuple[Any, ...] = (
     ("parameters", "capacity_factor"),
     "capacity_factor_pct",
     "capacity_factor",
+)
+
+
+# The other figures that a scenario may state under more than one name.
+#: Every name under which a scenario may state its total cost, in order of precedence.
+CAPEX_TOTAL_PATHS: tuple[Any, ...] = (
+    ("finance", "capex_total_usd"),
+    ("finance", "capex_usd"),
+    ("capex", "usd_total"),
+    ("capex", "epc_usd"),
+    ("capex", "capex_total_usd"),
+    ("capex", "total_capex_usd"),
+    ("capex", "total_capex"),
+    ("costs", "capex_total_usd"),
+    ("costs", "capex_usd"),
+    ("costs", "total_capex_usd"),
+    ("costs", "total_capex"),
+    ("capex_usd_total",),
+    ("capex_total_usd",),
+    ("total_capex_usd",),
+)
+
+FX_START_PATHS: tuple[Any, ...] = (
+    ("fx", "start_lkr_per_usd"),
+    ("fx", "start"),
+    ("fx", "base"),
+    ("fx", "base_rate"),
+    "start_lkr_per_usd",
+)
+
+DEGRADATION_PATHS: tuple[Any, ...] = (
+    ("project", "degradation_pct"),
+    ("project", "degradation"),
+    ("parameters", "degradation_pct"),
+    ("parameters", "degradation"),
+    "degradation_pct",
+    "degradation",
+)
+
+GRID_LOSS_PATHS: tuple[Any, ...] = (
+    ("project", "grid_loss_pct"),
+    ("parameters", "grid_loss_pct"),
+    "grid_loss_pct",
+)
+
+CURTAILMENT_PATHS: tuple[Any, ...] = (
+    ("project", "curtailment_pct"),
+    ("parameters", "curtailment_pct"),
+    "curtailment_pct",
+)
+
+GRID_OUTAGE_PATHS: tuple[Any, ...] = (
+    ("project", "grid_outage_pct"),
+    ("parameters", "grid_outage_pct"),
+    "grid_outage_pct",
+)
+
+OPEX_ESCALATION_PATHS: tuple[Any, ...] = (
+    ("opex", "escalation_pct"),
+    ("opex", "annual_escalation_pct"),
+    ("opex", "inflation_pct"),
+    "opex_escalation_pct",
+)
+
+SUCCESS_FEE_PATHS: tuple[Any, ...] = (
+    ("statutory", "success_fee_pct"),
+    ("statutory", "success_fee"),
+    ("parameters", "success_fee_pct"),
+    "success_fee_pct",
+    "success_fee",
+)
+
+ENV_SURCHARGE_PATHS: tuple[Any, ...] = (
+    ("statutory", "env_surcharge_pct"),
+    ("statutory", "environmental_surcharge_pct"),
+    ("parameters", "env_surcharge_pct"),
+    "env_surcharge_pct",
+    "environmental_surcharge_pct",
+)
+
+SOCIAL_LEVY_PATHS: tuple[Any, ...] = (
+    ("statutory", "social_levy_pct"),
+    ("statutory", "social_services_levy_pct"),
+    ("parameters", "social_levy_pct"),
+    "social_levy_pct",
+    "social_services_levy_pct",
+)
+
+RISK_HAIRCUT_PATHS: tuple[Any, ...] = (
+    ("risk_adjustment", "cfads_haircut_pct"),
+    ("risk_adjustment", "risk_haircut_pct"),
+    ("risk", "haircut_pct"),
+    ("parameters", "risk_haircut_pct"),
+    "risk_haircut_pct",
+    "risk_haircut",
 )
 
 
@@ -226,4 +353,15 @@ __all__ = [
     "_resolve_first",
     "CAPACITY_MW_PATHS",
     "CAPACITY_FACTOR_PATHS",
+    "CAPEX_TOTAL_PATHS",
+    "FX_START_PATHS",
+    "DEGRADATION_PATHS",
+    "GRID_LOSS_PATHS",
+    "CURTAILMENT_PATHS",
+    "GRID_OUTAGE_PATHS",
+    "OPEX_ESCALATION_PATHS",
+    "SUCCESS_FEE_PATHS",
+    "ENV_SURCHARGE_PATHS",
+    "SOCIAL_LEVY_PATHS",
+    "RISK_HAIRCUT_PATHS",
 ]

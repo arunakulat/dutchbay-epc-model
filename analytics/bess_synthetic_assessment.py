@@ -12,10 +12,10 @@ from pathlib import Path
 from typing import Annotated, Any, Literal, cast
 
 import numpy as np
-import yaml
 from pydantic import BaseModel, ConfigDict, Field, StrictFloat, StrictInt
 
 from analytics.evaluation_v14 import evaluate_with_overrides
+from analytics.loader.unique_keys import load_unique_yaml
 
 _Number = Annotated[StrictFloat, Field(ge=0.0, allow_inf_nan=False)]
 _Fraction = Annotated[StrictFloat, Field(ge=0.0, le=1.0, allow_inf_nan=False)]
@@ -288,7 +288,7 @@ def assess_synthetic_bess(
     source = (repository_root / spec.base_scenario).resolve()
     if not source.is_relative_to(repository_root.resolve()):
         raise ValueError("Base scenario must remain within the repository")
-    base = yaml.safe_load(source.read_text())
+    base = load_unique_yaml(source.read_text(), source.name)
     baseline, pipeline = evaluate_synthetic_case(base, spec)
     historical = copy.deepcopy(base)
     historical["project"]["name"] = "SYNTHETIC_NOT_CONTRACTUAL legacy-model comparison"

@@ -7,6 +7,7 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 
 from analytics.config_schema import get_required_fields
+from analytics.loader.unique_keys import refuse_case_variants
 from analytics.run_modes import resolve_run_mode
 
 logger = logging.getLogger(__name__)
@@ -1371,8 +1372,15 @@ def validate_config_for_v14(
 
     # 3. Collect and validate registered specs for requested modules
     specs: list[Any] = []
-    for name in module_list:
-        specs.extend(get_required_fields(name))
+    try:
+        refuse_case_variants(raw_config)
+    except ValueError as exc:
+        # The specs find their paths without regard to capitals, so with one setting in
+        # two spellings they could not say which of the two they checked (#3061).
+        errors.append(str(exc))
+    else:
+        for name in module_list:
+            specs.extend(get_required_fields(name))
 
     for spec in specs:
         logical_name: str = str(getattr(spec, "name", "<unknown>"))

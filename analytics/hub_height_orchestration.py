@@ -35,7 +35,6 @@ from pathlib import Path
 from typing import Any
 
 import hydra
-import yaml
 from hydra import compose, initialize_config_dir
 from hydra.core.global_hydra import GlobalHydra
 from omegaconf import DictConfig, OmegaConf
@@ -47,6 +46,7 @@ from analytics.emit_selection import (
     plan_emitters,
     reconcile_emitter_outcomes,
 )
+from analytics.loader.unique_keys import load_unique_yaml
 from app.reports.module_ledger import (
     ModuleExecutionRecord,
     ModuleExecutionStatus,
@@ -599,7 +599,9 @@ def reconcile_orchestration_ledger(
                 raise ValueError(
                     f"orchestration scenario file not found: {scenario_file}"
                 )
-            loaded_scenario = yaml.safe_load(scenario_file.read_text(encoding="utf-8"))
+            loaded_scenario = load_unique_yaml(
+                scenario_file.read_text(encoding="utf-8"), scenario_file
+            )
             if not isinstance(loaded_scenario, Mapping):
                 raise ValueError(
                     f"orchestration scenario did not resolve to a mapping: {scenario_file}"

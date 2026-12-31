@@ -7,17 +7,15 @@ import math
 import numbers
 from typing import Any, Dict, List, Mapping, Optional, Sequence
 
+from analytics.loader.unique_keys import key_case_insensitive, lookup_case_insensitive
 from finance.utils import as_float, get_nested
+
+#: The names of the gearing. A scenario states one of them.
+GEARING_KEYS = ("debt_ratio", "debt_ratio_pct", "debt_pct", "leverage_pct", "gearing")
 
 
 def _lookup_case_insensitive(mapping: Mapping[str, Any], key: str) -> Any:
-    if key in mapping:
-        return mapping[key]
-    key_lower = key.lower()
-    for existing_key, value in mapping.items():
-        if str(existing_key).lower() == key_lower:
-            return value
-    return None
+    return lookup_case_insensitive(mapping, key)
 
 
 def _section_case_insensitive(
@@ -25,6 +23,43 @@ def _section_case_insensitive(
 ) -> Mapping[str, Any] | None:
     value = _lookup_case_insensitive(mapping, key)
     return value if isinstance(value, Mapping) else None
+
+
+def _financing_terms_section(
+    params: Mapping[str, Any],
+) -> tuple[str, Mapping[str, Any]]:
+    """``Financing_Terms`` with the spelling the scenario uses; empty when it has none."""
+    name = key_case_insensitive(params, "Financing_Terms")
+    section = None if name is None else params[name]
+    if not isinstance(section, Mapping):
+        return "Financing_Terms", {}
+    return str(name), section
+
+
+def _derives_capex_from_breakdown(capex: Mapping[str, Any]) -> bool:
+    """Read ``capex.derive_from_breakdown`` as a strict boolean; absent or null is off."""
+    flag = _lookup_case_insensitive(capex, "derive_from_breakdown")
+    if flag is not None and not isinstance(flag, bool):
+        raise ValueError(
+            f"capex.derive_from_breakdown must be true or false (got {flag!r})."
+        )
+    return flag is True
+
+
+def _refuse_two_spellings(
+    section: Mapping[str, Any], keys: Sequence[str], prefix: str
+) -> None:
+    """Refuse a section that states one setting under two of its accepted names.
+
+    Raises:
+        ValueError: If more than one of ``keys`` holds a value, equal or not.
+    """
+    stated = [key for key in keys if section.get(key) is not None]
+    if len(stated) > 1:
+        raise ValueError(
+            f"{' and '.join(prefix + key for key in stated)} are one setting written "
+            "twice; keep one."
+        )
 
 
 def _revenue_guarantee_enabled(config: Mapping[str, Any]) -> bool:
@@ -179,13 +214,7 @@ def _rate_decimal(
 
 def _case_insensitive_key(mapping: Mapping[str, Any], key: str) -> Any:
     """The key :func:`_lookup_case_insensitive` would read for ``key``, or ``None``."""
-    if key in mapping:
-        return key
-    key_lower = key.lower()
-    for existing_key in mapping:
-        if str(existing_key).lower() == key_lower:
-            return existing_key
-    return None
+    return key_case_insensitive(mapping, key)
 
 
 def _config_at_debt_ratio(config: Dict[str, Any], ratio: float) -> Dict[str, Any]:
@@ -208,6 +237,8 @@ def _config_at_debt_ratio(config: Dict[str, Any], ratio: float) -> Dict[str, Any
     fin = cfg.get(fin_key) if fin_key is not None else None
     if isinstance(fin, dict):
         fin = copy.copy(fin)
+        for alias in GEARING_KEYS:  # the trial ratio replaces the stated one
+            fin.pop(alias, None)
         fin["debt_ratio"] = ratio
         cfg[fin_key] = fin
     else:

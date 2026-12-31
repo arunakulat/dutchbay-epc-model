@@ -43,9 +43,14 @@ def _wind() -> Dict[str, Any]:
 
 
 def _with_finance_capex() -> Dict[str, Any]:
-    """Wind stating its capex again under finance.capex_usd: escalated automatically."""
+    """Wind stating its capex under finance.capex_usd alone: escalated automatically.
+
+    Beside capex.usd_total it would be one setting written twice, which is refused (#3061).
+    The headline battery is priced into usd_total, so it is left out.
+    """
     cfg = _wind()
-    cfg.setdefault("finance", {})["capex_usd"] = float(cfg["capex"]["usd_total"])
+    cfg.setdefault("finance", {})["capex_usd"] = float(cfg["capex"].pop("usd_total"))
+    del cfg["storage_options"]["headline_option"]
     return cfg
 
 

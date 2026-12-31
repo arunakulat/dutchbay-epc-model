@@ -307,8 +307,8 @@ def test_resolve_first_sequence_candidate_uses_get_nested() -> None:
 
 
 def test_resolve_first_precedence_first_non_none_wins() -> None:
-    """The first candidate that resolves non-None wins (line 100-101)."""
-    cfg: Dict[str, Any] = {"project": {"capacity": 80}, "capacity_mw": 200}
+    """The first candidate that resolves counts; another value elsewhere is refused."""
+    cfg: Dict[str, Any] = {"project": {"capacity": 80}, "capacity_mw": 80.0}
     # First path misses (no capacity_mw under project), second path hits.
     result = resolve_first(
         cfg,
@@ -317,6 +317,9 @@ def test_resolve_first_precedence_first_non_none_wins() -> None:
         "capacity_mw",
     )
     assert result == 80
+    cfg["capacity_mw"] = 200
+    with pytest.raises(ValueError, match="one setting written twice"):
+        resolve_first(cfg, ("project", "capacity"), "capacity_mw")
 
 
 def test_resolve_first_all_missing_returns_none() -> None:

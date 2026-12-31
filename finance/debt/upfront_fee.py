@@ -21,6 +21,7 @@ from dataclasses import dataclass
 from typing import Any, Final
 
 from finance.debt.dsra_terms import _financing_section
+from finance.debt.helpers import _case_insensitive_key, _section_case_insensitive
 
 PAID_FROM_KEY: Final = "upfront_paid_from"
 FROM_EQUITY: Final = "equity"
@@ -50,11 +51,10 @@ def _number(raw: Any, path: str) -> float:
 
 def _fees_in_capex_usd(config: Mapping[str, Any]) -> float:
     """The financing fees the scenario already carries inside its capital cost."""
-    capex = config.get("capex")
-    breakdown = capex.get("breakdown") if isinstance(capex, Mapping) else None
-    if not isinstance(breakdown, Mapping) or "financing_fees_usd" not in breakdown:
-        return 0.0
-    return _number(breakdown["financing_fees_usd"], CAPEX_FEE_PATH)
+    capex = _section_case_insensitive(config, "capex") or {}
+    breakdown = _section_case_insensitive(capex, "breakdown") or {}
+    fee_key = _case_insensitive_key(breakdown, "financing_fees_usd")
+    return 0.0 if fee_key is None else _number(breakdown[fee_key], CAPEX_FEE_PATH)
 
 
 def resolve_upfront_fee_payment(

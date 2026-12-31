@@ -76,6 +76,7 @@ from api.path_safety import UnsafePathError, confined_path
 from app.api.responses import extract_hold_governance_fields
 from finance.cashflow_v14_params import (
     refuse_authored_usd_fx_reference,
+    with_overridden_names_replaced,
     with_usd_opex_fx_reference,
 )
 from finance.debt_v14 import _extract_capex_usd
@@ -792,6 +793,7 @@ def run_pipeline(payload: RunPipelineRequest) -> RunPipelineResponse:
         if payload.overrides:
             expanded = expand_dotted_overrides(payload.overrides)
             refuse_uncoupled_capacity_factor(authored, expanded)
+            cfg = with_overridden_names_replaced(cfg, expanded)
             cfg = with_usd_opex_fx_reference(authored, cfg, expanded)
             cfg = with_native_capex_fx_override_provenance(authored, cfg, expanded)
         reconcile_capacity_factor_with_bankable_aep(

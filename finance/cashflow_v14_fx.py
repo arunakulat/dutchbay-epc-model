@@ -5,7 +5,12 @@ import math
 from typing import Any, Dict, List, Tuple
 
 from .cashflow_v14_contracts import FxHedge
-from .cashflow_v14_utils import _pct_to_decimal, get_nested
+from .cashflow_v14_utils import (
+    FX_START_PATHS,
+    _pct_to_decimal,
+    get_nested,
+    resolve_first,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -47,6 +52,31 @@ def _validate_depr_decimal(rate: float, *, field: str) -> float:
             f"{field} must exceed -1.0 (-100%) so FX rates stay positive; got {rate!r}"
         )
     return rate
+
+
+#: Names of the yearly change of the rate, the one read first ahead.
+FX_DRIFT_PATHS: Tuple[Tuple[str, ...], ...] = (
+    ("fx", "annual_depr"),
+    ("fx", "annual_depr_pct"),
+    ("fx", "depr_pct"),
+)
+FX_CURVE_PATHS: Tuple[Tuple[str, ...], ...] = (
+    ("fx", "curve"),
+    ("fx", "curve_lkr_per_usd"),
+)
+
+
+def refuse_repeated_fx_terms(config: Dict[str, Any]) -> None:
+    """Refuse a start rate or a curve stated differently under two names.
+
+    Only the first name counted, so a second start rate had no effect and no message said
+    so (#3061). The schema guard already refuses two yearly changes (#2910).
+
+    Raises:
+        ValueError: If two names of one term state different values; both are named.
+    """
+    for paths in (FX_START_PATHS, FX_CURVE_PATHS):
+        resolve_first(config, *paths)
 
 
 def _build_parametric_fx_curve(
@@ -202,6 +232,7 @@ def _fx_curve(
         raise ValueError("period_offset must be non-negative")
     offset = int(period_offset)
     fx_cfg = config.get("fx")
+    refuse_repeated_fx_terms(config)
 
     # ------------------------------------------------------------------
     # Case 1: explicit fx block present
@@ -475,4 +506,10 @@ def _hedged_usd(
     )
 
 
-__all__ = ["_fx_curve", "_forward_curve", "_resolve_fx_hedge", "_hedged_usd"]
+__all__ = [
+    "_fx_curve",
+    "_forward_curve",
+    "_resolve_fx_hedge",
+    "_hedged_usd",
+    "refuse_repeated_fx_terms",
+]

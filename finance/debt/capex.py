@@ -6,8 +6,13 @@ import logging
 import math
 from typing import Any, Dict, Mapping
 
+from finance.cashflow_v14_utils import CAPEX_TOTAL_PATHS, resolve_first
 from finance.cost_input_currency import validate_cost_input_currencies
-from finance.debt.helpers import _lookup_case_insensitive, _section_case_insensitive
+from finance.debt.helpers import (
+    _derives_capex_from_breakdown,
+    _lookup_case_insensitive,
+    _section_case_insensitive,
+)
 from finance.debt.placeholders import _allow_toy_capex_fallback
 from finance.import_levies import compute_capex_uplift_usd, resolve_indirect_taxes
 
@@ -34,7 +39,7 @@ def _require_positive_capex_scalar(value: Any, path: str) -> float:
 def _extract_capex_base_usd(params: Dict[str, Any]) -> float:
     """Extract the PRE-LEVY CAPEX base from config (v14, legacy and compact schemas).
 
-    When ``capex.derive_from_breakdown`` is truthy, CAPEX is computed BOTTOM-UP as the
+    When ``capex.derive_from_breakdown`` is true, CAPEX is computed BOTTOM-UP as the
     sum of the numeric line items under ``capex.breakdown`` (single source of truth, no
     flat-total/breakdown divergence). Otherwise the flat ``capex.usd_total`` (etc.) is
     used. If both a derived sum and an explicit ``usd_total`` are present, they are
@@ -52,10 +57,11 @@ def _extract_capex_base_usd(params: Dict[str, Any]) -> float:
     params = normalize_native_capex(params)
     validate_cost_input_currencies(params)
     refuse_unapplied_price_basis(params, "the debt capex resolver")
+    # The readers of the total take these names in different orders, so two different
+    # amounts could size the debt on one and the returns on the other.
+    resolve_first(params, *CAPEX_TOTAL_PATHS)
     capex_section = _section_case_insensitive(params, "capex")
-    if capex_section and _lookup_case_insensitive(
-        capex_section, "derive_from_breakdown"
-    ):
+    if capex_section and _derives_capex_from_breakdown(capex_section):
         breakdown = _lookup_case_insensitive(capex_section, "breakdown")
         if not isinstance(breakdown, Mapping):
             raise ValueError(

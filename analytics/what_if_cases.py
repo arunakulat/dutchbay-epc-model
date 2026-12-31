@@ -53,7 +53,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
-import yaml
+from analytics.loader.unique_keys import load_unique_yaml
 
 #: Months in one engine operating period. The v14 cashflow engine is annual.
 MONTHS_PER_ENGINE_PERIOD = 12
@@ -309,7 +309,7 @@ def load_what_if_case(
     for every scenario is run on.
     """
     case_path = Path(path)
-    doc = yaml.safe_load(case_path.read_text(encoding="utf-8"))
+    doc = load_unique_yaml(case_path.read_text(encoding="utf-8"), case_path)
     if not isinstance(doc, Mapping) or set(doc) != {"what_if_case"}:
         raise WhatIfCaseError(
             f"{case_path}: a case file holds exactly one top-level key, what_if_case."

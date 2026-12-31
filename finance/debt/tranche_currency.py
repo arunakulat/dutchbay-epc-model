@@ -28,6 +28,8 @@ import math
 from dataclasses import dataclass
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
+from finance.debt.helpers import _case_insensitive_key, _financing_terms_section
+
 TRANCHE_NAMES = ("LKR", "USD", "DFI")
 CURRENCIES = ("LKR", "USD")
 _TRANCHE_KEYS = frozenset({"denomination", "repayment_currency"})
@@ -52,13 +54,6 @@ class TrancheCurrency:
         return self.denomination == "LKR" and self.repayment_currency == "LKR"
 
 
-def _financing_terms(params: Mapping[str, Any]) -> Tuple[str, Mapping[str, Any]]:
-    for key, value in params.items():
-        if str(key).lower() == "financing_terms" and isinstance(value, Mapping):
-            return str(key), value
-    return "Financing_Terms", {}
-
-
 def resolve_tranche_currency(params: Mapping[str, Any]) -> Dict[str, TrancheCurrency]:
     """Resolve ``Financing_Terms.tranche_currency`` for every tranche.
 
@@ -66,17 +61,14 @@ def resolve_tranche_currency(params: Mapping[str, Any]) -> Dict[str, TrancheCurr
     has source ``<section>.tranche_currency.<name>``. Malformed or unmodelled terms raise
     ``ValueError`` naming the YAML path.
     """
-    section_name, section = _financing_terms(params)
+    section_name, section = _financing_terms_section(params)
     resolved = {
         name: TrancheCurrency("USD", "USD", "not_declared") for name in TRANCHE_NAMES
     }
-    raw: Any = None
-    declared = False
-    for key, value in section.items():
-        if str(key).lower() == "tranche_currency":
-            raw, declared = value, True
-    if not declared:
+    key = _case_insensitive_key(section, "tranche_currency")
+    if key is None:
         return resolved
+    raw: Any = section[key]
     base = f"{section_name}.tranche_currency"
     if not isinstance(raw, Mapping) or not raw:
         raise ValueError(

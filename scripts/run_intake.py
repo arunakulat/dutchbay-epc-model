@@ -26,6 +26,7 @@ from omegaconf.errors import OmegaConfBaseException
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from analytics.loader.unique_keys import load_unique_yaml  # noqa: E402
 from analytics.run_intake import (  # noqa: E402
     BUNDLE_DIR,
     SCENARIO_DIR,
@@ -145,7 +146,7 @@ def _scenario_path(raw_file: str, scenario_dir: Path) -> Path:
 
 def _load_scenario_for_build(raw_file: str, scenario_dir: Path) -> Dict[str, Any]:
     text = _scenario_path(raw_file, scenario_dir).read_text(encoding="utf-8")
-    loaded = yaml.safe_load(text)
+    loaded = load_unique_yaml(text, raw_file)
     return loaded if isinstance(loaded, dict) else {}
 
 
@@ -169,7 +170,7 @@ def _propose(record_path: Path, out_dir: Path, scenario_dir: Path) -> List[Path]
         if not proposal.changes:
             print(f"{name}: no change")
             continue
-        results = compare_results(yaml.safe_load(text), proposal.scenario)
+        results = compare_results(load_unique_yaml(text, name), proposal.scenario)
         listing = render_changes(
             proposal,
             results,

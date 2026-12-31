@@ -15,7 +15,10 @@ from analytics.pipeline_v14_enhanced import (
     run_v14_pipeline,
 )
 from analytics.scenario_loader import load_scenario_config
-from finance.cashflow_v14_params import with_usd_opex_fx_reference
+from finance.cashflow_v14_params import (
+    with_overridden_names_replaced,
+    with_usd_opex_fx_reference,
+)
 from finance.cashflow_v14_tax import with_tax_pack_override_provenance
 
 logger = logging.getLogger(__name__)
@@ -128,7 +131,11 @@ def evaluate_with_overrides(
                 with_native_capex_fx_override_provenance(
                     raw_cfg,
                     with_usd_opex_fx_reference(
-                        raw_cfg, _deep_merge_dicts(raw_cfg, expanded), expanded
+                        raw_cfg,
+                        with_overridden_names_replaced(
+                            _deep_merge_dicts(raw_cfg, expanded), expanded
+                        ),
+                        expanded,
                     ),
                     expanded,
                 ),

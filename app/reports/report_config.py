@@ -14,6 +14,8 @@ from typing import Any, Dict, List, Literal, Mapping, Optional
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from analytics.loader.unique_keys import lookup_case_insensitive
+
 #: Repo root, resolved relative to this file (app/reports/report_config.py).
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -94,20 +96,8 @@ def _scenario_number(value: Any) -> Optional[float]:
 
 
 def _lookup_key_as_engine(mapping: Mapping[str, Any], key: str) -> Any:
-    """``mapping[key]``, else the first key equal to ``key`` ignoring case, else ``None``.
-
-    The same lookup as the debt engine's ``finance.debt.helpers._lookup_case_insensitive``,
-    restated here because the report layer takes no import on the finance package (the
-    debt-package boundary lint and the architecture diagram both refuse one). A test pins
-    the two to the same answers (#1862).
-    """
-    if key in mapping:
-        return mapping[key]
-    key_lower = key.lower()
-    for existing_key, value in mapping.items():
-        if str(existing_key).lower() == key_lower:
-            return value
-    return None
+    """The value the debt engine reads for ``key``; both use the same shared lookup."""
+    return lookup_case_insensitive(mapping, key)
 
 
 def declared_lockup_threshold(

@@ -228,8 +228,6 @@ def test_the_report_reads_each_key_as_the_engine_does() -> None:
 _LOOKUP_CASES: list[tuple[Mapping[str, Any], str]] = [
     ({"constraints": 1}, "constraints"),
     ({"Constraints": 2}, "constraints"),
-    ({"CONSTRAINTS": 3, "constraints": 4}, "constraints"),
-    ({"Constraints": 5, "CONSTRAINTS": 6}, "constraints"),
     ({"constraints": None, "Constraints": 7}, "constraints"),
     ({}, "constraints"),
     ({1: "x"}, "1"),
@@ -242,6 +240,14 @@ def test_the_report_lookup_is_the_engines(mapping: Mapping[str, Any], key: str) 
     assert _lookup_key_as_engine(copy.deepcopy(dict(mapping)), key) == (
         _lookup_case_insensitive(copy.deepcopy(dict(mapping)), key)
     )
+
+
+@pytest.mark.parametrize("lookup", [_lookup_key_as_engine, _lookup_case_insensitive])
+@pytest.mark.parametrize("first", ["CONSTRAINTS", "Constraints"])
+def test_both_lookups_refuse_two_spellings(lookup: Any, first: str) -> None:
+    """Until #3061 one of the two values won and the other was dropped."""
+    with pytest.raises(ValueError, match="one setting written twice"):
+        lookup({first: 3, "constraints": 4}, "constraints")
 
 
 # --- DOM-1: equity waterfall reserve months fall back to declared DSRA months --------

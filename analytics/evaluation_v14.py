@@ -7,6 +7,7 @@ from typing import Any, Dict, Mapping, Optional, Sequence, Union, cast
 from analytics.contracts_v14 import CasperResult
 from analytics.contracts_v14 import ScenarioResult as ScenarioResultContract
 from analytics.contracts_v14 import SensitivitySuite
+from analytics.loader.unique_keys import load_unique_yaml
 
 # Canonical lender-grade pipeline (analytics.pipeline_v14_enhanced).
 from analytics.pipeline_v14_enhanced import (
@@ -17,7 +18,10 @@ from analytics.pipeline_v14_enhanced import (
 from analytics.random_seeds import checked_seed, scenario_seed
 from analytics.scenario_loader import load_scenario_config
 from finance.capex_price_basis import apply_capex_price_basis
-from finance.cashflow_v14_params import with_usd_opex_fx_reference
+from finance.cashflow_v14_params import (
+    with_overridden_names_replaced,
+    with_usd_opex_fx_reference,
+)
 from finance.cashflow_v14_tax import with_tax_pack_override_provenance
 from finance.cashflow_v14_utils import pct_to_decimal
 from finance.self_curtailment_v14 import (
@@ -504,7 +508,9 @@ def merge_evaluation_overrides(
     require_operating_scenario(base_config)
     expanded = expand_dotted_overrides(overrides or {})
     refuse_uncoupled_capacity_factor(base_config, expanded)
-    merged = deep_merge_config(base_config, expanded)
+    merged = with_overridden_names_replaced(
+        deep_merge_config(base_config, expanded), expanded
+    )
     merged = with_usd_opex_fx_reference(base_config, merged, expanded)
     merged = with_native_capex_fx_override_provenance(base_config, merged, expanded)
     merged = with_tax_pack_override_provenance(merged, expanded)
@@ -739,12 +745,10 @@ def evaluate_with_casper_tail_risk(
     tail_risk_snapshots: dict[str, Any] = {}
 
     if monte_carlo_config_path:
-        import yaml as _yaml
-
         mc_path = Path(monte_carlo_config_path)
         if not mc_path.is_file():
             raise FileNotFoundError(f"Monte Carlo config not found: {mc_path}")
-        mc_raw = _yaml.safe_load(mc_path.read_text(encoding="utf-8"))
+        mc_raw = load_unique_yaml(mc_path.read_text(encoding="utf-8"), mc_path)
         if not isinstance(mc_raw, Mapping):
             raise ValueError(
                 f"Monte Carlo config '{mc_path}' must parse to a YAML mapping, "

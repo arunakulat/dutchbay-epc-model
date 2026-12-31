@@ -44,12 +44,7 @@ except ImportError:
     print("ERROR: pandas is required. Install with: pip install pandas")
     sys.exit(1)
 
-try:
-    import yaml
-except ImportError:
-    print("ERROR: PyYAML is required. Install with: pip install pyyaml")
-    sys.exit(1)
-
+from analytics.loader.unique_keys import load_unique_yaml
 from analytics.mc import (
     CovenantSpec,
     build_casper_risk_blocks,
@@ -75,8 +70,7 @@ def load_config(config_path: Path) -> Dict[str, Any]:
     if not config_path.exists():
         raise FileNotFoundError(f"Config file not found: {config_path}")
 
-    with open(config_path, "r") as f:
-        cfg = yaml.safe_load(f)
+    cfg = load_unique_yaml(config_path.read_text(encoding="utf-8"), config_path.name)
 
     if not isinstance(cfg, dict):
         raise ValueError(f"Config must be a dictionary, got {type(cfg)}")

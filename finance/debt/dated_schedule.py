@@ -25,6 +25,7 @@ from finance.debt.committed_schedule import (
     NativePayment,
     NativeTranche,
 )
+from finance.debt.helpers import _case_insensitive_key, _financing_terms_section
 from finance.debt.tranche_currency import (
     CURRENCIES,
     TRANCHE_NAMES,
@@ -61,13 +62,6 @@ class TrancheDatedSchedule:
     total_interest_native: float
     total_principal_native: float
     total_service_native: float
-
-
-def _financing_terms(params: Mapping[str, Any]) -> Tuple[str, Mapping[str, Any]]:
-    for key, value in params.items():
-        if str(key).lower() == "financing_terms" and isinstance(value, Mapping):
-            return str(key), value
-    return "Financing_Terms", {}
 
 
 def _parse_strict_int(value: Any, label: str) -> int:
@@ -121,15 +115,12 @@ def resolve_dated_schedules(
     blocks, unknown keys/tranches, currency mismatches with ``tranche_currency``, or
     invalid calendar/payment schedules raise ``ValueError`` naming the YAML path.
     """
-    section_name, section = _financing_terms(params)
-    raw: Any = None
-    declared = False
-    for key, value in section.items():
-        if str(key).lower() == "dated_schedule":
-            raw, declared = value, True
-    if not declared:
+    section_name, section = _financing_terms_section(params)
+    key = _case_insensitive_key(section, "dated_schedule")
+    if key is None:
         return {}
 
+    raw: Any = section[key]
     base = f"{section_name}.dated_schedule"
     if not isinstance(raw, Mapping) or not raw:
         raise ValueError(

@@ -14,7 +14,6 @@ Deliberate design:
 
 from __future__ import annotations
 
-import json
 import logging
 from collections.abc import Mapping
 from datetime import datetime
@@ -36,6 +35,11 @@ from analytics.development_readiness import validate_development_readiness
 from analytics.evidence_register import validate_evidence_register
 from analytics.feasibility_sections import validate_feasibility_sections
 from analytics.loader.aep_loader import builtin_approved_sources_manifest
+from analytics.loader.unique_keys import (
+    DuplicateKeyError,
+    load_unique_json,
+    load_unique_yaml,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -108,7 +112,7 @@ def _legacy_hourly_timestamp(raw: Any, parsed: Any) -> Any:
 
 
 def _load_yaml_preserving_dispatch_times(source: str) -> Any:
-    data = yaml.safe_load(source)
+    data = load_unique_yaml(source)
     if not isinstance(data, dict):
         return data
     block = data.get("chronological_dispatch")
@@ -160,22 +164,20 @@ def _load_raw_config(
             f"Unsupported scenario config extension '{suffix}' for {resolved_path}"
         )
     if verified_bytes is None:
-        with resolved_path.open("r", encoding="utf-8") as file_obj:
-            data = (
-                _load_yaml_preserving_dispatch_times(file_obj.read())
-                if suffix in {".yml", ".yaml"}
-                else json.load(file_obj)
-            )
+        source_text = resolved_path.read_text(encoding="utf-8")
     else:
         try:
             source_text = verified_bytes.decode("utf-8")
         except UnicodeDecodeError as exc:
             raise ScenarioConfigError("scenario verified bytes are not UTF-8") from exc
+    try:
         data = (
             _load_yaml_preserving_dispatch_times(source_text)
             if suffix in {".yml", ".yaml"}
-            else json.loads(source_text)
+            else load_unique_json(source_text)
         )
+    except DuplicateKeyError as exc:
+        raise ScenarioConfigError(f"{resolved_path}: {exc}") from exc
 
     if data is None:
         raise ScenarioConfigError(f"Empty configuration in file: {resolved_path}")

@@ -32,6 +32,7 @@ from typing import Any, Dict, List, Mapping, Optional, Sequence
 
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, field_validator
 
+from analytics.loader.unique_keys import lookup_case_insensitive
 from finance.cashflow_v14_tax import (
     declared_project_jurisdiction,
     resolve_direct_tax_from_pack,
@@ -220,14 +221,8 @@ class EquityDistributionConfig(BaseModel):
 
 
 def _lookup_case_insensitive(mapping: Mapping[str, Any], key: str) -> Any:
-    """Return a mapping value by exact or case-insensitive key."""
-    if key in mapping:
-        return mapping[key]
-    key_lower = key.lower()
-    for existing_key, value in mapping.items():
-        if str(existing_key).lower() == key_lower:
-            return value
-    return None
+    """The value under ``key`` in any capitals; two spellings of it are refused."""
+    return lookup_case_insensitive(mapping, key)
 
 
 def _section_case_insensitive(

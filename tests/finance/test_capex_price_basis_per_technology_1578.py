@@ -197,7 +197,11 @@ def test_batch_results_carry_the_automatic_escalation_disclosure(
 ) -> None:
     """#1578 next-20 item 5: the batch result discloses what the pipeline discloses."""
     wind = _load(WIND)
-    wind.setdefault("finance", {})["capex_usd"] = float(wind["capex"]["usd_total"])
+    # The cost stands under this name alone: beside capex.usd_total it would be the same
+    # setting written twice (#3061). The headline battery is priced into usd_total.
+    stated = float(wind["capex"].pop("usd_total"))
+    wind.setdefault("finance", {})["capex_usd"] = stated
+    del wind["storage_options"]["headline_option"]
     path = tmp_path / "wind_finance_capex.yaml"
     path.write_text(yaml.safe_dump(wind, sort_keys=False), encoding="utf-8")
 
@@ -207,7 +211,7 @@ def test_batch_results_carry_the_automatic_escalation_disclosure(
     assert expected is not None
     assert result.capex_price_basis == expected
     expected_keys = {
-        "finance.capex_usd": float(wind["capex"]["usd_total"]),
+        "finance.capex_usd": stated,
         **{
             f"capex.breakdown.{k}": float(v)
             for k, v in wind["capex"].get("breakdown", {}).items()

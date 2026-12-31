@@ -141,7 +141,7 @@ def test_project_capex_alias_reaches_the_equity_capex_reader() -> None:
 
     cfg = _cfg()
     cfg["capex"].pop("usd_total")
-    _set(cfg, "Project.capex_usd", 2_500_000)
+    _set(cfg, "project.capex_usd", 2_500_000)
     plain = copy.deepcopy(cfg)
     plain["capex"].pop("price_basis")
     out = apply_capex_price_basis(cfg)

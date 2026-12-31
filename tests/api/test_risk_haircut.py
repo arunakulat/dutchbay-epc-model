@@ -17,7 +17,6 @@ BASE_CONFIG: dict = {
         "capacity_factor_pct": 40.0,  # percent, converted to 0.40
         "degradation_pct": 0.5,  # percent/year
         "grid_loss_pct": 2.0,  # percent
-        "corporate_tax_rate_pct": 24.0,
     },
     "tariff": {
         "lkr_per_kwh": 20.30,

@@ -179,7 +179,11 @@ def test_non_mapping_cost_section_is_refused(
     if name == "opex_":
         validate_cost_input_currencies(scenario)
         return
-    _refused_everywhere(scenario, rf"{name} \(\w+\): a cost section must be a mapping")
+    _refused_everywhere(
+        scenario,
+        rf"{name} \(\w+\): a cost section must be a mapping"
+        r"|one setting written twice",  # the section lookup refuses it first (#3061)
+    )
 
 
 def test_empty_cost_section_is_absent(scenario: dict[str, Any]) -> None:
