@@ -768,6 +768,7 @@ def refuse_authored_usd_fx_reference(cfg: Mapping[str, Any], where: str) -> None
 def _names_of_one_setting() -> list[tuple[tuple[str, ...], ...]]:
     """The accepted names of each setting; the engine reads the first one that is stated."""
     from finance.debt_v14 import debt_term_names
+    from finance.setting_names import EQUITY_AMOUNT_NAMES, SIDE_NAMES
     from finance.wacc_v14 import wacc_term_names
 
     tariff = (
@@ -796,7 +797,28 @@ def _names_of_one_setting() -> list[tuple[tuple[str, ...], ...]]:
         *(as_path_tuples(paths) for paths in (*plant, FX_CURVE_PATHS, FX_DRIFT_PATHS)),
         *debt_term_names(),
         *wacc_term_names(),
+        *EQUITY_AMOUNT_NAMES,
+        *SIDE_NAMES,
     ]
+
+
+def refuse_any_setting_written_twice(config: Dict[str, Any]) -> None:
+    """Refuse a scenario that states two values for one setting, whichever part reads it.
+
+    The Monte Carlo runs this before it samples, so a drawn setting that the scenario also
+    states under another name is refused there and not at the first trial.
+
+    Raises:
+        OneSettingWrittenTwiceError: The message names both places.
+    """
+    from finance.cashflow_v14_utils import resolve_first
+    from finance.setting_names import refuse_settings_written_twice
+    from finance.wacc_v14 import refuse_repeated_wacc_inputs
+
+    refuse_repeated_wacc_inputs(config.get("wacc") or {})
+    refuse_settings_written_twice(config)
+    for paths in _names_of_one_setting():
+        resolve_first(config, *paths)
 
 
 def _with_value(config: Dict[str, Any], path: tuple[str, ...], value: Any) -> Any:
@@ -987,6 +1009,9 @@ def _resolve_opex_pre_cod_years(raw: Mapping[str, Any]) -> int:
 
 def _build_cashflow_params(raw: Dict[str, Any]) -> CashflowParams:
     """Extract and normalize parameters required for v14 CFADS calculation."""
+    from finance.setting_names import refuse_settings_written_twice
+
+    refuse_settings_written_twice(raw)
     validate_cost_input_currencies(raw)
     project_life_years = _extract_project_life_years(raw, log=True)
 

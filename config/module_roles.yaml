@@ -2495,6 +2495,11 @@ modules:
   role_description: Computes an opt-in monthly CFADS cascade (energy shape, revenue,
     statutory charges, opex, CFADS) that reconciles to the annual engine.
   excel_representation: formula
+- module_path: finance.setting_names
+  pipeline_stage: core_finance
+  role_description: Lists the settings that a scenario may state under several names
+    and refuses two different values.
+  excel_representation: non_model_adapter
 - module_path: finance.shared_bess_funding
   pipeline_stage: core_finance
   role_description: Validates shared close-dated capital allocation and event-date

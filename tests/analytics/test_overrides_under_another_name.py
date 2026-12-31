@@ -21,6 +21,7 @@ from analytics.evaluation_v14 import evaluate_with_overrides
 from analytics.mc.engine import MonteCarloConfigError, run_monte_carlo_analysis
 from analytics.sensitivity.engine import SensitivityRunConfig, run_sensitivity_analysis
 from analytics.what_if_cases import load_what_if_case
+from finance.cashflow_v14_utils import OneSettingWrittenTwiceError
 
 ROOT = Path(__file__).resolve().parents[2]
 LENDER = "dutchbay_lendercase_2025Q4.yaml"
@@ -196,6 +197,83 @@ def test_a_simulation_under_the_other_name_draws_the_same_results(name: str) -> 
     assert len(set(wanted.trials["project_irr"])) == 3
     with pytest.raises(MonteCarloConfigError, match=TWICE):
         run("costs.capex_usd")
+
+
+def _count_trials(monkeypatch: pytest.MonkeyPatch) -> list[int]:
+    ran: list[int] = []
+
+    def evaluate(**_: Any) -> dict[str, float]:
+        ran.append(1)
+        return {"project_npv": 1.0}
+
+    monkeypatch.setattr("analytics.mc.engine.evaluate_with_overrides", evaluate)
+    return ran
+
+
+@pytest.mark.parametrize("toy", [True, False])
+@pytest.mark.parametrize("name", [LENDER, HYDRO])
+@pytest.mark.parametrize(
+    ("own", "drawn", "low"),
+    [
+        ("degradation", "degradation", 0.02),
+        ("grid_loss_pct", "parameters.grid_loss_pct", 4.0),
+        ("curtailment_pct", "curtailment_pct", 3.0),
+    ],
+)
+def test_a_draw_that_the_scenario_states_elsewhere_is_refused_before_a_trial(
+    name: str,
+    toy: bool,
+    own: str,
+    drawn: str,
+    low: float,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ran = _count_trials(monkeypatch)
+    config = _config(name)
+    for key in ("degradation", "degradation_pct"):
+        config["project"].pop(key, None)
+    config["project"][own] = low / 2
+    config["monte_carlo"] = {
+        "allow_toy_fallback": toy,
+        "parameters": [{"name": drawn, "low": low, "high": low * 1.1}],
+    }
+    with pytest.raises(MonteCarloConfigError, match=TWICE) as drawn_twice:
+        run_monte_carlo_analysis(base_config=config, n_trials=2, seed=7)
+    # When the scenario itself states both, no draw is needed to see it.
+    *section, key = drawn.split(".")
+    (config.setdefault(section[0], {}) if section else config)[key] = low
+    config["monte_carlo"]["parameters"][0] = {
+        "name": "project.capacity_mw",
+        "low": 1.0,
+        "high": 2.0,
+    }
+    with pytest.raises(MonteCarloConfigError, match=TWICE) as stated_twice:
+        run_monte_carlo_analysis(base_config=config, n_trials=2, seed=7)
+    for caught in (drawn_twice, stated_twice):
+        assert "toy" not in str(caught.value)
+    assert ran == []
+
+
+@pytest.mark.parametrize("name", [LENDER, HYDRO])
+def test_a_trial_refused_for_two_names_never_points_to_the_stand_in_results(
+    name: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def evaluate(**_: Any) -> None:
+        try:
+            raise OneSettingWrittenTwiceError("a and b are one setting written twice")
+        except ValueError as exc:
+            raise RuntimeError(f"Pipeline execution failed: {exc}") from exc
+
+    monkeypatch.setattr("analytics.mc.engine.evaluate_with_overrides", evaluate)
+    for toy in (True, False):
+        config = _config(name)
+        config["monte_carlo"] = {
+            "allow_toy_fallback": toy,
+            "parameters": [{"name": "project.capacity_mw", "low": 1.0, "high": 2.0}],
+        }
+        with pytest.raises(RuntimeError, match="is refused: ") as caught:
+            run_monte_carlo_analysis(base_config=config, n_trials=2, seed=7)
+        assert "toy" not in str(caught.value)
 
 
 @pytest.mark.parametrize("variant", ["lendercase", "basecase"])

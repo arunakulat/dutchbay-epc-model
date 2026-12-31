@@ -169,6 +169,11 @@ def _resource_tech(resource: Mapping[str, Any]) -> str:
     contribution the resource may not provide).
     """
     raw = resource.get("tech", resource.get("type"))
+    if raw != resource.get("type", raw):
+        raise ValueError(
+            f"hybrid POC aggregation: tech ({raw!r}) and type ({resource['type']!r}) of a "
+            "resource are one setting written twice; keep one."
+        )
     tech = str(raw).strip().lower() if raw is not None else ""
     if tech in (_WIND_TECH, _SOLAR_TECH, _BESS_TECH):
         return tech
@@ -476,6 +481,15 @@ def _collector_transformer_q_loss_mvar(
     absence is a valid "lossless collector" declaration and the notes disclose it.
     """
     absolute = grid.get("collector_transformer_q_loss_mvar")
+    if (
+        absolute is not None
+        and grid.get("collector_transformer_q_loss_fraction") is not None
+    ):
+        raise ValueError(
+            "grid.collector_transformer_q_loss_mvar and "
+            "grid.collector_transformer_q_loss_fraction are one setting written twice; "
+            "keep one."
+        )
     if absolute is not None:
         if not _is_number(absolute) or float(absolute) < 0.0:
             raise ValueError(
