@@ -63,9 +63,12 @@ def run(raw: Dict[str, Any]) -> Dict[str, Any]:
 @hydra.main(version_base="1.3", config_path="../conf", config_name="simses_profile")
 def main(cfg: DictConfig) -> None:
     """Run the simulation and print its result."""
-    container = OmegaConf.to_container(cfg, resolve=True)
+    container = OmegaConf.to_container(cfg, resolve=False)
     if not isinstance(container, dict):
-        raise TypeError("expected the Hydra config to resolve to a mapping")
+        raise TypeError("expected the Hydra config to be a mapping")
+    # Unresolved on purpose: a value may not read the environment or another key.
+    if "${" in json.dumps(container):
+        raise ValueError("the settings may not contain ${...} references")
     print(
         json.dumps(
             run({str(k): v for k, v in container.items()}),

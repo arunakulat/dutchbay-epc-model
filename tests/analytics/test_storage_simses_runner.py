@@ -13,6 +13,7 @@ from typing import Any, Callable, Dict, List
 
 import pytest
 import yaml
+from omegaconf import OmegaConf
 
 from analytics import storage_simses_runner as runner
 from analytics.storage_simses_adapter import (
@@ -148,6 +149,35 @@ def test_bad_settings_are_refused(changes: Dict[str, Any], message: str) -> None
         _settings(**changes)
 
 
+_NOT_NUMBERS = [float("nan"), float("inf"), float("-inf"), True, "2%", "60"]
+_NUMBERS = sorted(
+    key
+    for key, value in _yaml("conf/simses_profile.yaml")["settings"].items()
+    if isinstance(value, (int, float))
+)
+
+
+@pytest.mark.parametrize("bad", _NOT_NUMBERS)
+def test_every_number_must_be_a_finite_number(bad: Any) -> None:
+    """Each setting and battery size is refused by name, never read as something else."""
+    assert len(_NUMBERS) == 12
+    for key in _NUMBERS:
+        with pytest.raises(ValueError, match=key):
+            _settings(**{key: bad})
+    with pytest.raises(ValueError, match="soc_window"):
+        _settings(soc_window=[0.045, bad])
+    for key in ("power_mw", "installed_mwh", "curve_years", "discharge_hours"):
+        with pytest.raises(ValueError, match=key):
+            _battery(**{key: bad})
+
+
+def test_command_refuses_references(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(cli, "run", lambda raw: pytest.fail("must not run"))
+    cfg = OmegaConf.create({"option": "${oc.env:HOME}"})
+    with pytest.raises(ValueError, match="references"):
+        cli.main.__wrapped__(cfg)
+
+
 def test_overlapping_windows_and_long_steps_are_refused() -> None:
     with pytest.raises(ValueError, match="charge window must end"):
         runner.duty_for(_settings(charge_hours=11.0), _battery())
@@ -217,7 +247,8 @@ def test_system_is_sized_from_the_battery(monkeypatch: pytest.MonkeyPatch) -> No
         return call
 
     cell = SimpleNamespace(
-        electrical=SimpleNamespace(nominal_capacity=3.0, nominal_voltage=3.2)
+        electrical=SimpleNamespace(nominal_capacity=3.0, nominal_voltage=3.2),
+        thermal=SimpleNamespace(min_temperature=0.0, max_temperature=60.0),
     )
     monkeypatch.setattr(
         runner,
@@ -233,6 +264,9 @@ def test_system_is_sized_from_the_battery(monkeypatch: pytest.MonkeyPatch) -> No
     assert made["Converter"][0][1] == pytest.approx(1.0001e6)
     with pytest.raises(ValueError, match="series_cells is too high"):
         runner.build_system(_settings(), _battery(installed_mwh=0.001))
+    for too_far in (-0.1, 60.1):
+        with pytest.raises(ValueError, match="cell_temperature_c must be within"):
+            runner.build_system(_settings(cell_temperature_c=too_far), _battery())
 
 
 @pytest.mark.skipif(

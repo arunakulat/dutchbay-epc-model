@@ -66,12 +66,16 @@ AGEING: Dict[str, Tuple[str, str, Tuple[str, ...]]] = {
 }
 
 
+#: Whole or decimal numbers only: no NaN, infinity, true/false or text such as "2%".
+_STRICT = ConfigDict(extra="forbid", frozen=True, strict=True, allow_inf_nan=False)
+
+
 class SimsesDuty(BaseModel):
     """When the battery charges and discharges. Hours are UTC, 0 to 24."""
 
-    model_config = ConfigDict(extra="forbid", frozen=True)
+    model_config = _STRICT
 
-    cycle_every_days: int = Field(strict=True, ge=1)
+    cycle_every_days: int = Field(ge=1)
     charge_start_hour: float = Field(ge=0.0)
     charge_hours: float = Field(gt=0.0)
     discharge_start_hour: float = Field(ge=0.0)
@@ -92,21 +96,22 @@ class SimsesDuty(BaseModel):
 class SimsesRunSettings(BaseModel):
     """What the settings file states about a run. Every field is required."""
 
-    model_config = ConfigDict(extra="forbid", frozen=True)
+    model_config = _STRICT
 
     simses_version: str = Field(min_length=1)
     cell: str
     ageing: str
     converter: str
-    series_cells: int = Field(strict=True, ge=1)
+    series_cells: int = Field(ge=1)
     converter_rating_per_power: float = Field(ge=1.0)
-    soc_window: Tuple[float, float]
+    # YAML gives a list; its two numbers stay strict.
+    soc_window: Tuple[float, float] = Field(strict=False)
     cell_temperature_c: float
     timestep_seconds: float = Field(gt=0.0)
     rest_timestep_seconds: float = Field(gt=0.0, le=_SECONDS_PER_HOUR)
     charge_start_hour: float
     charge_hours: float
-    held_test_every_days: int = Field(strict=True, ge=1)
+    held_test_every_days: int = Field(ge=1)
     converter_idle_loss_pct: float
     idle_hours_per_year: float
     hvac_aux_load_kw: float
@@ -132,11 +137,11 @@ class SimsesRunSettings(BaseModel):
 class SimsesBattery(BaseModel):
     """The battery being simulated, as the scenario declares it."""
 
-    model_config = ConfigDict(extra="forbid", frozen=True)
+    model_config = _STRICT
 
     power_mw: float = Field(gt=0.0)
     installed_mwh: float = Field(gt=0.0)
-    curve_years: int = Field(strict=True, ge=1)
+    curve_years: int = Field(ge=1)
     operation: Literal["held", "cycled"]
     discharge_start_hour: float
     discharge_hours: float
@@ -201,6 +206,13 @@ def _load(target: str) -> Any:
 def build_system(settings: SimsesRunSettings, battery: SimsesBattery) -> Any:
     """Build the SimSES converter and battery, empty and new. Needs ``simses``."""
     cell = _load(CELLS[settings.cell])()
+    coldest = float(cell.thermal.min_temperature)
+    hottest = float(cell.thermal.max_temperature)
+    if not coldest <= settings.cell_temperature_c <= hottest:
+        raise ValueError(
+            f"cell_temperature_c must be within {settings.cell}'s limits, "
+            f"{coldest:g} to {hottest:g}, got {settings.cell_temperature_c:g}"
+        )
     cell_wh = float(cell.electrical.nominal_capacity) * float(
         cell.electrical.nominal_voltage
     )
