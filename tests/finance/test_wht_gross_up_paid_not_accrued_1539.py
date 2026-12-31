@@ -36,7 +36,7 @@ def run() -> Dict[str, Any]:
     full = evaluate_with_overrides(
         BASE,
         overrides={
-            "debt.balloon_treatment": "cash_sweep",
+            "Financing_Terms.balloon_treatment": "cash_sweep",
             "tax.wht_on_interest_to_nonresidents": RATE,
             "tax.wht_gross_up": True,
         },

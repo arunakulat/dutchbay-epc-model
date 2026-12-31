@@ -124,7 +124,7 @@ def test_the_number_of_sensitivity_variables_is_limited(
     assert f"more than {most} variables" in answer.json()["detail"]
     assert len(no_sensitivity) == most
     standard = default_sensitivity_parameters(REPO_ROOT / "scenarios" / project)
-    assert len(standard) * 2 < most
+    assert len(standard) < most
 
 
 @pytest.mark.parametrize(

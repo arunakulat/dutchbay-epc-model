@@ -183,6 +183,11 @@ def _require_fraction(value: Any, field: str) -> float:
 def _group_tech(group: Mapping[str, Any], index: int) -> str:
     """Resolve a group's technology token (strict — no silent guess)."""
     raw = group.get("tech", group.get("type"))
+    if raw != group.get("type", raw):
+        raise ValueError(
+            f"ppc.groups[{index}].tech ({raw!r}) and .type ({group['type']!r}) are one "
+            "setting written twice; keep one."
+        )
     tech = str(raw).strip().lower() if raw is not None else ""
     if not tech:
         raise ValueError(
