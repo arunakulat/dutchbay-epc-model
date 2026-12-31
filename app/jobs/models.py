@@ -117,8 +117,16 @@ class WindJobRequest(BaseModel):
     turbine_model: str = Field(..., min_length=1, description="power_curves.yaml name.")
     num_turbines: int = Field(..., gt=0)
     hub_height_m: float = Field(..., gt=0.0)
-    start_date: str = Field(default="2014-12-01", description="ERA5 window start.")
-    end_date: str = Field(default="2025-12-31", description="ERA5 window end.")
+    start_date: str = Field(
+        default="2014-12-01",
+        pattern=r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+        description="ERA5 window start.",
+    )
+    end_date: str = Field(
+        default="2025-12-31",
+        pattern=r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+        description="ERA5 window end.",
+    )
     p_level: Literal["P50", "P75", "P90"] = "P75"
 
     @field_validator(

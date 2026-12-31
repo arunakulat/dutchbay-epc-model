@@ -19,6 +19,7 @@
 #
 # Consumed blocks (-> resolver):
 #   api.allowed_path_roots        -> api.path_safety.confined_path
+#   api.scenario_file_roots       -> api.path_safety.confine_scenario_files
 #   fx_reference                  -> analytics.fx.fx_fetch.default_fx_lkr_per_usd
 #   cost_reference                -> analytics.cost.{cost_basis,estimate_class,benchmark,contingency}
 #   fx_calibration                -> analytics.fx.fx_calibration
@@ -53,6 +54,16 @@ defaults:
       - conf
       - exports
       - tests/mocks
+    # Folders in which a scenario submitted over the web may name a file.
+    scenario_file_roots:
+      - scenarios
+      - inputs/solar_tmy
+      - config
+      - conf
+    # Elsewhere a scenario may name only what a committed scenario names already, but never
+    # anything in these folders.
+    scenario_file_never:
+      - docs/source_materials
 
   # ═══════════════════════════════════════════════════════════════════
   # FX REFERENCE (USD/LKR) — single fallback source of truth

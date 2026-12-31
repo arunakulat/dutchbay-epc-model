@@ -193,8 +193,8 @@ def collect_bankable_net_aep_gwh(config: Mapping[str, Any]) -> dict[str, float]:
             # exactly the silent-divergence failure mode it is meant to prevent.
             if not summary_path.exists():
                 raise AepReconciliationError(
-                    f"resource.aep_summary_path {path!r} is declared but not readable "
-                    f"from cwd ({Path.cwd()}). A bankable-AEP reference must resolve to a "
+                    f"resource.aep_summary_path {path!r} is declared but not readable. "
+                    f"A bankable-AEP reference must resolve to a "
                     f"committed production artifact (e.g. scenarios/aep_summary_*.json); "
                     f"refusing to silently skip it (WIND-7)."
                 )
@@ -202,8 +202,8 @@ def collect_bankable_net_aep_gwh(config: Mapping[str, Any]) -> dict[str, float]:
                 data = json.loads(summary_path.read_text())
             except (OSError, ValueError) as exc:
                 raise AepReconciliationError(
-                    f"resource.aep_summary_path {path!r} could not be read/parsed as "
-                    f"JSON: {exc}. Refusing to silently skip the bankable-AEP reference "
+                    f"resource.aep_summary_path {path!r} could not be read as "
+                    f"JSON. Refusing to silently skip the bankable-AEP reference "
                     f"(WIND-7)."
                 ) from exc
             if isinstance(data, Mapping):
@@ -213,7 +213,7 @@ def collect_bankable_net_aep_gwh(config: Mapping[str, Any]) -> dict[str, float]:
                 if value is not None and not _is_bool(value):
                     if not _is_number(value):
                         raise AepReconciliationError(
-                            f"{path}:net_site_aep_gwh must be a finite real number; got {value!r}"
+                            f"{path}:net_site_aep_gwh must be a finite real number."
                         )
                     refs[f"{path}:net_site_aep_gwh"] = float(value)
     return refs
@@ -446,7 +446,7 @@ def _read_repo_mapping(raw_path: Any, label: str) -> Mapping[str, Any]:
         text = path.read_text(encoding="utf-8")
         data = json.loads(text) if path.suffix == ".json" else yaml.safe_load(text)
     except (OSError, ValueError, yaml.YAMLError) as exc:
-        raise WakeBasisError(f"{label} {raw_path!r} cannot be read: {exc}") from exc
+        raise WakeBasisError(f"{label} {raw_path!r} cannot be read.") from exc
     if not isinstance(data, Mapping):
         raise WakeBasisError(f"{label} {raw_path!r} is not a mapping")
     return data

@@ -596,8 +596,10 @@ def validate_spv_commercial_structure_block(
         return
     try:
         load_spv_waterfall_config(block["config_path"], repo_root=repo_root)
-    except (SpvLandOwnershipWaterfallError, OSError, yaml.YAMLError) as exc:
+    except SpvLandOwnershipWaterfallError as exc:
         errors.append(f"spv_commercial_structure: {exc}")
+    except (OSError, UnicodeDecodeError, yaml.YAMLError):
+        errors.append("spv_commercial_structure: config_path is not a readable YAML.")
 
 
 def _validate_series(

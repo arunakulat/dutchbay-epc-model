@@ -509,6 +509,19 @@ def test_export_for_cashflow_model_per_scenario(
     assert json.loads(export_file.read_text()) == export
 
 
+@pytest.mark.parametrize("name", ["North / South", "../site", "Site 1"])
+def test_a_site_name_stays_inside_the_output_folder(
+    patched_stages: None, tmp_path: Path, name: str
+) -> None:
+    pipe = _make_pipeline(tmp_path)
+    pipe.location["name"] = name
+    pipe.run_complete_assessment()
+    pipe.export_for_cashflow_model(scenario="P75")
+    written = [path for path in tmp_path.rglob("*.json")]
+    assert len(written) == 2
+    assert {path.parent for path in written} == {tmp_path / "out"}
+
+
 def test_export_uses_most_recent_assessment(
     patched_stages: None, tmp_path: Path
 ) -> None:

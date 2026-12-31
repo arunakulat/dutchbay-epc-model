@@ -476,9 +476,7 @@ def load_bess_profile(
     try:
         parsed = yaml.safe_load(resolved.read_text(encoding="utf-8"))
     except (OSError, yaml.YAMLError) as exc:
-        raise ValueError(
-            f"Failed to read BESS profile YAML {profile_path!r}: {exc}"
-        ) from exc
+        raise ValueError(f"Failed to read BESS profile YAML {profile_path!r}.") from exc
     if not isinstance(parsed, Mapping):
         raise ValueError(f"{profile_path}: profile YAML root must be a mapping.")
     if parsed.get("schema") != BESS_PROFILE_SCHEMA:
