@@ -101,6 +101,11 @@ _OVERRIDE_FIELD_PATHS: Dict[str, Tuple[str, str]] = {
     "target_dscr": ("Financing_Terms", "target_dscr"),
 }
 
+_NO_HYDRO_SCENARIO = (
+    "mini hydro needs a mini hydro base scenario, and conf/web_base_scenarios.yaml offers "
+    "none yet; a wind farm's costs and energy cannot stand in for one"
+)
+
 #: Words, not figures: they name the project and are not expected to move the result.
 _TEXT_FIELDS = frozenset({"site_name", "location"})
 
@@ -351,10 +356,7 @@ def default_variant_for(
             return variant
 
     if technology == "mini_hydro":
-        if "basecase" in offered:
-            return "basecase"
-        if "lendercase" in offered:
-            return "lendercase"
+        raise ValueError(_NO_HYDRO_SCENARIO)
 
     raise ValueError(
         f"no offered scenario in conf/web_base_scenarios.yaml matches "
@@ -861,6 +863,11 @@ class ProjectInputs(BaseModel):
                 default_variant_for(self.technology, self.jurisdiction),
             )
 
+        if self.technology == "mini_hydro" and (
+            infer_technology_for_variant(self.scenario_variant) != "mini_hydro"
+        ):
+            raise ValueError(_NO_HYDRO_SCENARIO)
+
         if "site_name" in self.model_fields_set and not self.site_name.strip():
             raise ValueError("site_name must not be blank when supplied")
 
@@ -1093,19 +1100,37 @@ class ProjectInputs(BaseModel):
                 if isinstance(solar_blk, dict)
                 else None
             ),
+            "solar_dc_ac_ratio": (
+                (scenario.get("resource") or {}).get("solar") or {}
+            ).get("dc_ac_ratio"),
             "hydro_gross_head_m": None,
             "hydro_design_flow_m3s": None,
+            "hydro_efficiency": None,
+            "bess_power_mw": None,
+            "bess_energy_mwh": None,
             "corporate_tax_rate": held_cit,
         }
         if isinstance(bess_blk, dict):
-            if bess_rev_model == "energy_tariff":
-                tech_held["bess_energy_mwh"] = bess_blk.get("energy_mwh")
-            else:
-                tech_held["bess_power_mw"] = bess_blk.get("power_mw")
+            power, energy = bess_blk.get("power_mw"), bess_blk.get("energy_mwh")
+            tech_held.update(bess_power_mw=power, bess_energy_mwh=energy)
+            if power and energy:
+                # One of the two earns the revenue. The other is no edit of its own while it
+                # keeps the scenario's value or follows the first at the same duration.
+                if bess_rev_model == "energy_tariff":
+                    follower = "bess_power_mw"
+                    scaled = (self.bess_energy_mwh or energy) * power / energy
+                else:
+                    follower = "bess_energy_mwh"
+                    scaled = (self.bess_power_mw or power) * energy / power
+                given = getattr(self, follower)
+                if given is not None and math.isclose(given, scaled):
+                    tech_held[follower] = scaled
         for field, own in tech_held.items():
-            if field in self.model_fields_set and getattr(self, field) is not None:
-                if getattr(self, field) != own:
-                    edits[field] = own
+            value = getattr(self, field)
+            if field not in self.model_fields_set or value is None:
+                continue
+            if own is None or not math.isclose(value, own):
+                edits[field] = own
         return edits
 
     def to_overrides(self, repo_root: Optional[Path] = None) -> Dict[str, Any]:

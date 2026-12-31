@@ -30,6 +30,7 @@ from analytics.synthetic_qsts_finance_counterfactual import (
     sha256_bytes,
     sha256_path,
 )
+from app.reports.pdf_sources import pdf_sources
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 _MODULE_PATH = Path(__file__).resolve()
@@ -323,8 +324,10 @@ def _render_pdf_weasyprint(html: str) -> tuple[bytes, int]:
         raise RuntimeError(
             "#1074 PDF rendering requires the governed [report] WeasyPrint environment."
         ) from exc
-    document = HTML(string=html, base_url=str(_TEMPLATE_DIR)).render()
-    return cast(bytes, document.write_pdf()), len(document.pages)
+    with pdf_sources(_TEMPLATE_DIR) as fetcher:
+        source = HTML(string=html, base_url=str(_TEMPLATE_DIR), url_fetcher=fetcher)
+        document = source.render()
+        return cast(bytes, document.write_pdf()), len(document.pages)
 
 
 def _verify_pdf_warning(pdf: bytes, warning: str) -> tuple[int, int]:

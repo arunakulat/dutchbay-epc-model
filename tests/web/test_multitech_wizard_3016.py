@@ -111,20 +111,6 @@ def test_wizard_get_renders_south_asia_presets_and_rejects_unknown(
         ),
         (
             {
-                "technology": "mini_hydro",
-                "jurisdiction": "NP",
-                "site_name": "Trishuli Mini-Hydro",
-                "hydro_gross_head_m": "75",
-                "hydro_design_flow_m3s": "12",
-                "hydro_efficiency": "0.86",
-                "capex_total_usd": "14000000",
-                "opex_annual_usd": "320000",
-            },
-            "Nepal (NP)",
-            "live_jurisdiction_pack",
-        ),
-        (
-            {
                 "technology": "hybrid",
                 "jurisdiction": "BD",
                 "site_name": "Coxs Bazar Hybrid",
