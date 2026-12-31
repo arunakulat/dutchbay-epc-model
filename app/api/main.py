@@ -60,6 +60,7 @@ from api.pipeline_api import (
     configure_compute_runner as configure_pipeline_compute_runner,
 )
 from api.pipeline_api import router as pipeline_router
+from api.request_limits import RequestSizeMiddleware
 from api.sensitivity_api import SensitivityInput, SensitivityTornadoRow, run_tornado
 from app.api.auth import (
     extract_client_ip,
@@ -107,6 +108,7 @@ app = FastAPI(
 # versioned /v1 API, the HTMX wizard, /static, and /health alike — and its production
 # docs gate short-circuits before routing. Pure-ASGI (see app.api.security) so it does
 # not buffer the streaming SSE job-events response.
+app.add_middleware(RequestSizeMiddleware)
 app.add_middleware(SecurityHeadersMiddleware)
 
 #: The canonical public URL prefix (#841 contract freeze). Every client-data route is

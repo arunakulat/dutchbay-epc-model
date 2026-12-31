@@ -55,6 +55,14 @@ defaults:
       - conf
       - exports
       - tests/mocks
+    # What one web request may carry. The largest committed scenario has 548 names in
+    # 25 kB, the longest name has 35 characters and the deepest nesting is 7 levels.
+    request_limits:
+      max_request_bytes: 1048576
+      max_name_length: 200
+      max_names: 5000
+      max_values: 50000
+      max_nesting_depth: 20
     # Folders in which a scenario submitted over the web may name a file.
     scenario_file_roots:
       - scenarios
