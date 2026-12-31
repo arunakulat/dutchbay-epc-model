@@ -9,7 +9,7 @@
 # "also" holds the rules that the packs describe in words only, for each country. Each line
 # comes from the limitations of conf/jurisdiction_packs/ or of config/tax_regimes/.
 schema_id: dutchbay.web_tax_rules_left_out.v1
-heading: "Tax rules that this result leaves out"
+heading: "Tax rules that the model leaves out"
 rules:
   interest_limit: "Limit on interest deductions: loan interest may be deducted only up to {limit} of the year's EBITDA, and {later}. The model deducts all of it, so tax can come out too low and returns too high."
   interest_kept: "the rest can be deducted in later years without a time limit"
