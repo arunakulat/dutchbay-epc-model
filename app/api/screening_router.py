@@ -35,13 +35,13 @@ from analytics.run_identity import (
     HOLD_UNION,
     check_no_hold_withdrawal,
 )
+from api.request_limits import request_limits
 from app.api.auth import get_current_subject
 
 router = APIRouter(tags=["screening"])
 
-_MAX_MEASUREMENT_CSV_BYTES: int = (
-    2 * 1024 * 1024
-)  # arch01: 2 MiB measurement QC upload cap
+_MAX_MEASUREMENT_CSV_BYTES: int = request_limits().max_measurement_file_bytes
+_TOO_LARGE = f"The measurement file is larger than {_MAX_MEASUREMENT_CSV_BYTES} bytes."
 _HTTP_413_PAYLOAD_TOO_LARGE = 413  # arch01: HTTP Payload Too Large status code
 _HTTP_422_UNPROCESSABLE = 422  # arch01: HTTP Unprocessable Content status code
 _LAT_MIN = -90.0  # arch01: WGS-84 south pole bound
@@ -219,7 +219,7 @@ def run_measurement_qc_endpoint(
         if len(raw_bytes) > _MAX_MEASUREMENT_CSV_BYTES:
             raise HTTPException(
                 status_code=_HTTP_413_PAYLOAD_TOO_LARGE,
-                detail="Measurement CSV payload exceeds 2 MiB maximum size.",
+                detail=_TOO_LARGE,
             )
     else:
         assert payload.csv_base64 is not None
@@ -227,7 +227,7 @@ def run_measurement_qc_endpoint(
         if len(payload.csv_base64) > _MAX_MEASUREMENT_CSV_BYTES * 2:
             raise HTTPException(
                 status_code=_HTTP_413_PAYLOAD_TOO_LARGE,
-                detail="Measurement CSV payload exceeds 2 MiB maximum size.",
+                detail=_TOO_LARGE,
             )
         try:
             raw_bytes = base64.b64decode(payload.csv_base64, validate=True)
@@ -239,7 +239,7 @@ def run_measurement_qc_endpoint(
         if len(raw_bytes) > _MAX_MEASUREMENT_CSV_BYTES:
             raise HTTPException(
                 status_code=_HTTP_413_PAYLOAD_TOO_LARGE,
-                detail="Measurement CSV payload exceeds 2 MiB maximum size.",
+                detail=_TOO_LARGE,
             )
 
     try:

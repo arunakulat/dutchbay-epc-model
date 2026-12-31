@@ -16,7 +16,7 @@ No IRR or cashflow logic lives here; all modelling stays in analytics/finance.
 from __future__ import annotations
 
 import logging
-from typing import Any, Dict, List, Optional
+from typing import Annotated, Any, Dict, List, Optional
 
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, Field, ValidationError
@@ -24,12 +24,20 @@ from pydantic import BaseModel, Field, ValidationError
 from analytics.contracts_v14 import ParameterRangeConfig
 from analytics.core.sensitivity_runner import run_sensitivity_analysis
 from analytics.schema_guard import ConfigValidationError
+from analytics.sensitivity.adapters import iter_param_cases_from_contract
 from api.path_safety import UnsafePathError, confined_path
 from api.pipeline_api import router as pipeline_router
+from api.request_limits import (
+    RequestSizeMiddleware,
+    WithinLimits,
+    check_request_limits,
+    request_limits,
+)
 
 logger = logging.getLogger(__name__)
 
 app = FastAPI(title="DutchBay v14 API", version="1.1.0")
+app.add_middleware(RequestSizeMiddleware)
 
 # Full-pipeline report endpoint (POST /run-pipeline): KPIs + sculpted debt + AEP.
 app.include_router(pipeline_router, tags=["pipeline"])
@@ -39,7 +47,7 @@ class SensitivityInput(BaseModel):
     """Request body for single-metric tornado sensitivity."""
 
     config_path: str
-    parameters: List[Dict[str, Any]]
+    parameters: Annotated[List[Dict[str, Any]], WithinLimits]
     metric: str = "project_irr"
 
 
@@ -84,6 +92,13 @@ def run_tornado(payload: SensitivityInput) -> List[SensitivityTornadoRow]:
         One typed tornado row per parameter: ``parameter``, ``metric``,
         ``base_metric``, ``low_case``, ``high_case``, ``impact_abs`` (#841 contract).
     """
+    most = request_limits().max_sensitivity_variables
+    if len(payload.parameters) > most:
+        raise HTTPException(
+            status_code=422,
+            detail=f"The request is refused: more than {most} variables.",
+        )
+
     # Confine the caller-supplied scenario path to the allowed roots before the
     # engine opens it (path-traversal guard); reject out-of-bounds paths loudly.
     try:
@@ -98,6 +113,9 @@ def run_tornado(payload: SensitivityInput) -> List[SensitivityTornadoRow]:
         params: List[ParameterRangeConfig] = [
             ParameterRangeConfig(**p) for p in payload.parameters
         ]
+        for param in params:
+            for _, values in iter_param_cases_from_contract(param):
+                check_request_limits(values)
     except (ValidationError, TypeError, ValueError) as exc:
         raise HTTPException(
             status_code=422, detail=f"Invalid sensitivity parameter: {exc}"

@@ -55,6 +55,28 @@ defaults:
       - conf
       - exports
       - tests/mocks
+    # What one web request may carry. The largest committed scenario has 548 names in
+    # 25 kB, the longest name has 35 characters and the deepest nesting is 7 levels.
+    request_limits:
+      max_request_bytes: 1048576
+      # A measurement file: a year of 10-minute values is 1.4 MB. Its request is larger,
+      # because base64 adds a third and JSON escapes line ends and quotes.
+      max_measurement_file_bytes: 2097152
+      max_measurement_request_bytes: 4194304
+      max_name_length: 200
+      max_names: 5000
+      # Room for five hourly series of a year (8760 values each).
+      max_values: 50000
+      max_nesting_depth: 20
+      # The longest time that one setting may state over the web, by the last word of its
+      # name. This is the server's limit, not a lender's: a loan's limits come from the
+      # scenario's own source. The longest committed ones are 33 years and 24 months.
+      max_years: 100
+      max_months: 360
+      max_periods: 400
+      # Variables in one sensitivity request; each one takes three model runs. The standard
+      # set has 7.
+      max_sensitivity_variables: 20
     # Folders in which a scenario submitted over the web may name a file.
     scenario_file_roots:
       - scenarios
