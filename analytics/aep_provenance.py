@@ -246,7 +246,7 @@ def register_scenario_approved_sources(
         raise AepProvenanceError(
             f"resource.power_curve.approved_sources_yaml {raw_path!r} is declared"
             + where
-            + f" but does not resolve to a readable file ({resolved}). A declared "
+            + " but does not resolve to a readable file. A declared "
             "approved-sources manifest must load — refusing to silently skip it (CESSPIT)."
         )
 
@@ -257,7 +257,7 @@ def register_scenario_approved_sources(
     except (OSError, yaml.YAMLError) as exc:
         raise AepProvenanceError(
             f"resource.power_curve.approved_sources_yaml {raw_path!r} could not be "
-            f"read/parsed as YAML{where}: {exc}"
+            f"read as YAML{where}."
         ) from exc
     if not isinstance(data, dict):
         raise AepProvenanceError(
