@@ -8,6 +8,7 @@ synthetic ERA5-like dataset.
 from __future__ import annotations
 
 import datetime as dt
+import os
 import stat
 
 import numpy as np
@@ -287,6 +288,38 @@ def test_ensure_cdsapirc_writes_from_args(tmp_path):
     ensure_cdsapirc(url="https://example/api", key="tok", path=str(rc))
     assert rc.exists() and "tok" in rc.read_text()
     assert stat.S_IMODE(rc.stat().st_mode) == 0o600
+
+
+@pytest.mark.parametrize("exists", [False, True])
+def test_the_key_is_written_to_a_file_that_is_already_restricted(
+    tmp_path, monkeypatch, exists
+):
+    rc = tmp_path / ".cdsapirc"
+    if exists:
+        rc.write_text("url: old\n")
+        rc.chmod(0o644)
+    modes = []
+    real = os.fdopen
+
+    def watched(handle, *args, **kwargs):
+        stream = real(handle, *args, **kwargs)
+        write = stream.write
+
+        def record(text):
+            modes.append(stat.S_IMODE(rc.stat().st_mode))
+            return write(text)
+
+        monkeypatch.setattr(stream, "write", record, raising=False)
+        return stream
+
+    monkeypatch.setattr(os, "fdopen", watched)
+    previous = os.umask(0)
+    try:
+        ensure_cdsapirc(url="https://example/api", key="tok", path=str(rc))
+    finally:
+        os.umask(previous)
+    assert modes == [0o600]
+    assert rc.read_text() == "url: https://example/api\nkey: tok\n"
 
 
 def test_ensure_cdsapirc_missing_raises(tmp_path, monkeypatch):

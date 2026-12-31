@@ -36,13 +36,24 @@ _SILENT_CELLS: Final[frozenset[str]] = frozenset(
     {"", "...", "…", "-", "--", "—", "n/a", "na", "none", "tbd", "todo", "?", "x"}
 )
 
-_COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
 _SEPARATOR_CELL = re.compile(r"^:?-{2,}:?$")
+
+
+def _without_comments(text: str) -> str:
+    """Return the text without its HTML comments, read once from start to end."""
+    kept, position = [], 0
+    while (start := text.find("<!--", position)) >= 0:
+        end = text.find("-->", start + 4)
+        if end < 0:
+            break
+        kept.append(text[position:start])
+        position = end + 3
+    return "".join((*kept, text[position:]))
 
 
 def _strip_markup(cell: str) -> str:
     """Return the cell's text with HTML comments and inline emphasis removed."""
-    text = _COMMENT.sub("", cell)
+    text = _without_comments(cell)
     for token in ("`", "*", "_"):
         text = text.replace(token, "")
     return text.strip()
