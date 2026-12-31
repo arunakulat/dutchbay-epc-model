@@ -1,0 +1,35 @@
+# Tax rules of a country that the finance model does not apply (#3061).
+#
+# The wizard, its results and the reports show these beside the figures. The model applies
+# six direct tax values of a country's pack; it has no limit on interest deductions, no
+# write-off as a part of the remaining value and no minimum tax.
+#
+# "rules" are the texts for rules that the country's tax reference pack states as numbers
+# (config/tax_regimes/). The numbers come from there and are not repeated here.
+# "also" holds the rules that the packs describe in words only, for each country. Each line
+# comes from the limitations of conf/jurisdiction_packs/ or of config/tax_regimes/.
+schema_id: dutchbay.web_tax_rules_left_out.v1
+heading: "Tax rules that this result leaves out"
+rules:
+  interest_limit: "Limit on interest deductions: loan interest may be deducted only up to {limit} of the year's EBITDA, and {later}. The model deducts all of it, so tax can come out too low and returns too high."
+  interest_kept: "the rest can be deducted in later years without a time limit"
+  interest_kept_years: "the rest can be deducted in the next {years} years"
+  depreciation: "Depreciation: the law writes off {rate} of the remaining value of plant and machinery each year. The model writes off equal parts over {years} years, so tax comes out too {direction} in most of those years."
+also:
+  LK:
+    - "Limit on interest deductions: loan interest above a limit set by the company's own capital can be deducted only in later years. The model deducts all of it, so tax can come out too low and returns too high."
+  BD:
+    - "Minimum tax on gross receipts, for income that is not exempt: tax can come out too low."
+    - "The reduced rates in the five years after a ten-year tax holiday: tax can come out too high in those years."
+  PK:
+    - "Minimum tax on turnover, the alternative tax on accounting profit and the super tax on high income: tax can come out too low."
+    - "The extra write-off of plant and machinery in its first year: tax can come out too high in the first years."
+  NP:
+    - "The reduced rate in the five years after a ten-year tax holiday: tax can come out too high in those years."
+    - "Hydropower royalties on capacity and energy are not a tax in the model. Include them in the yearly operating cost."
+  BT:
+    - "The free energy that a hydropower plant gives to the state is not a tax in the model. Enter a capacity factor after it."
+  MV:
+    - "Limit on the interest rate of loans from related companies: tax can come out too low when such a loan costs more."
+    - "The part of the yearly profit that is free of tax: tax comes out slightly too high."
+  IN: []

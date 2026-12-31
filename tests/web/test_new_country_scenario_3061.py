@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import html
+import io
 import re
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterator
@@ -13,6 +14,7 @@ pytest.importorskip("httpx")
 
 import yaml
 from fastapi.testclient import TestClient
+from openpyxl import load_workbook
 
 import app.api.main as api_main
 import app.models.new_scenario as new_scenario
@@ -423,8 +425,15 @@ def test_save_reopen_run_and_report(sign_in: Callable[[str], TestClient]) -> Non
     assert report.status_code == 200
     assert "BTN 6/kWh" in report.text and "BTN 85/USD" in report.text
     assert "LKR" not in report.text and "rupee" not in report.text
+    left_out = (
+        "Limit on interest deductions: loan interest may be deducted only up to 30%"
+    )
+    for page in (again.text, run.text, report.text):
+        assert left_out in page
     book = client.post("/wizard/new-scenario/report.xlsx", data=sent)
-    assert book.status_code == 200 and book.content.startswith(b"PK")
+    assert book.status_code == 200
+    held = load_workbook(io.BytesIO(book.content))["TaxRulesLeftOut"]
+    assert any(str(cell.value).startswith(left_out) for cell in held["A"])
     pdf = client.post("/wizard/new-scenario/report.pdf", data=sent)
     assert pdf.status_code in (200, 503)
 

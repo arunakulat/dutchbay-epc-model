@@ -79,6 +79,7 @@ from app.reports.risk_register import resolve_risk_register, scenario_currency
 from app.reports.site_analysis_model import SiteAnalysesBlock
 from app.services.report_global_sa import GlobalSABlock
 from app.services.report_tornado import TornadoBlock, TornadoRow
+from app.services.tax_rules_left_out import tax_rules_heading, tax_rules_left_out_of
 
 
 def format_kpi_value(value: float, kind: KpiKind) -> str:
@@ -4831,7 +4832,11 @@ def build_report_context(
         ],
         model_limitations=_build_model_limitations(
             cfg.model_limitations, scenario_config, case_result.run_manifest
-        ),
+        )
+        + [
+            LimitationRow(topic=tax_rules_heading(), detail=text)
+            for text in tax_rules_left_out_of(scenario_config)
+        ],
         methodology_summary=_build_methodology_summary(
             scenario_config, debt_result, case_result.run_manifest
         ),

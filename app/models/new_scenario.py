@@ -27,6 +27,7 @@ from app.models.inputs import (
     south_asia_countries,
     technology_catalog,
 )
+from app.services.tax_rules_left_out import tax_rules_left_out
 from constants import HOURS_PER_YEAR, MWH_TO_GWH
 from finance.cashflow_v14_tax import resolve_direct_tax_from_pack
 
@@ -86,6 +87,7 @@ class NewScenarioForm:
     questions: Tuple[Question, ...]
     settings: Tuple[str, ...]
     pack_values: Tuple[Tuple[str, str], ...]
+    left_out: Tuple[str, ...]
 
     def parts_of(self, answers: Mapping[str, str]) -> Tuple[str, ...]:
         """The plant's parts: the technology itself, or those ticked for a hybrid."""
@@ -151,8 +153,10 @@ def _question(raw: Mapping[str, Any], texts: Mapping[str, str]) -> Question:
     )
 
 
-def _pack_tax_rows(jurisdiction: str) -> Tuple[Tuple[str, str], ...]:
-    """The pack's tax values as (name, value with unit) rows, for the page."""
+def _pack_tax(
+    jurisdiction: str,
+) -> Tuple[Tuple[Tuple[str, str], ...], Tuple[str, ...]]:
+    """The pack's tax values as (name, value with unit) rows, and the rules left out."""
     from analytics.jurisdiction_packs.scenario_binding import (
         load_scenario_binding_registry,
     )
@@ -160,9 +164,10 @@ def _pack_tax_rows(jurisdiction: str) -> Tuple[Tuple[str, str], ...]:
 
     entry = load_scenario_binding_registry().entry_for(jurisdiction)
     if entry is None:
-        return ()
+        return (), ()
     pack = load_registered_pack(entry.jurisdiction_code, entry.pack_version)
     rows = []
+    plant_years: Optional[int] = None
     for item in pack.parameters:
         if item.subject.value != "tax" or not item.scenario_key.startswith("tax."):
             continue
@@ -171,9 +176,11 @@ def _pack_tax_rows(jurisdiction: str) -> Tuple[Tuple[str, str], ...]:
             if item.unit.value == "fraction"
             else f"{item.value:g} {item.unit.value}"
         )
+        if item.scenario_key == "tax.plant_depreciation_years":
+            plant_years = int(item.value)
         name = item.scenario_key.removeprefix("tax.").replace("_", " ")
         rows.append((name.replace("wht", "tax withheld").capitalize(), shown))
-    return tuple(rows)
+    return tuple(rows), tax_rules_left_out(jurisdiction, plant_years)
 
 
 def new_scenario_form(
@@ -203,6 +210,7 @@ def new_scenario_form(
     if technology != _HYBRID:
         parts = {technology: parts[technology]}
     questions = [_question(raw, texts) for raw in spec["questions"]]
+    pack_values, left_out = _pack_tax(jurisdiction)
     return NewScenarioForm(
         jurisdiction=jurisdiction,
         technology=technology,
@@ -214,7 +222,8 @@ def new_scenario_form(
             q for q in questions if not q.parts or set(q.parts) & set(parts)
         ),
         settings=tuple(s["text"] for s in spec["settings"] if "text" in s),
-        pack_values=_pack_tax_rows(jurisdiction),
+        pack_values=pack_values,
+        left_out=left_out,
     )
 
 

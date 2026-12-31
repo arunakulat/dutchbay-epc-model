@@ -130,7 +130,7 @@ settings:
   - {path: tax.depreciation_start_year, value: 1}
   - {path: tax.enhanced_allowance_applies, value: false, text: "No extra tax allowance on the investment."}
   - {path: tax.enhanced_capital_allowance_multiple, value: 1.0}
-  - {path: tax.interest_deductibility, value: true, text: "Loan interest is deducted before tax."}
+  - {path: tax.interest_deductibility, value: true, text: "Loan interest is deducted before tax, in full. Interest during construction is not."}
   - {path: tax.wht_on_interest_enabled, value: true, text: "Tax is withheld on interest and dividends at the pack's rates."}
   - {path: tax.wht_on_dividends_enabled, value: true}
   - {path: tax.wht_gross_up, value: false}

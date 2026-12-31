@@ -233,6 +233,7 @@ async def new_scenario_run(
             surface=surface,
             saved=saved,
             hold_union=HOLD_UNION,
+            left_out=form.left_out,
             screening_context={
                 **country,
                 "country_label": country["label"],
