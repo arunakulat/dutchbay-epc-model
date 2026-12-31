@@ -19,7 +19,7 @@ environment verified for your host. For local Codex tasks, `AGENTS.md` specifies
 
 Before editing or taking over a PR, fetch and verify `origin/main`; consult the live
 [capability tracker](https://github.com/arunakulat/dutchbay-epc-model/issues/1353)
-and enumerate **all** open PRs. #1353 reached GitHub's 2,500-comment cap on 16 Dec 2026 and is continued at [#2541](https://github.com/arunakulat/dutchbay-epc-model/issues/2541). Wherever this skill says to record on or read #1353, record new comments on #2541 and read both; items already recorded on #1353 keep their standing (`scripts/ci/check_pr_intake.py` accepts either). Match the proposed work to a scoped tracker item or a
+and enumerate **all** open PRs. #1353 reached GitHub's 2,500-comment cap on 16 Dec 2026 and was continued at [#2541](https://github.com/arunakulat/dutchbay-epc-model/issues/2541), then at [#3061](https://github.com/arunakulat/dutchbay-epc-model/issues/3061). Wherever this skill says to record on or read #1353, record new comments on #3061 and read all three; items already recorded on a predecessor keep their standing (`scripts/ci/check_pr_intake.py` accepts any of them). `config/trackers.json` names the current tracker of each lineage. Match the proposed work to a scoped tracker item or a
 focused issue linked from it, recording a new item before edits if none exists. Advance
 an actionable overlapping PR first. Record blocked or owner-deferred PRs with their
 blocker and revisit trigger; they do not freeze unrelated work. Refresh the sweep before
@@ -509,7 +509,7 @@ support merge verification (S-A5-08(b)).
      named by number on the merged pull request's own `Work item:` or closing line (for a train,
      the train issue and the focused issue named on each car's line), and only when its
      deliverable is complete. A `Work item:` line that names a #1353 comment closes nothing, and
-     cleanup never closes tracker #1353 or #2541.
+     cleanup never closes tracker #1353 or a successor.
    - Cleanup never closes a pull request. Closing an unmerged pull request needs a
      cited owner decision (where and when the owner decided), posted as a comment on that pull
      request before it is closed. The one exception is a train car, closed under "Merge trains"
