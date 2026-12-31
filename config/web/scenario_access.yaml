@@ -1,0 +1,17 @@
+# Who sees which scenario over the web (#3061).
+#
+# A user sees the scenarios saved under their own account. The scenarios that come with the
+# program belong to one account: the one named in the environment variable
+# DUTCHBAY_SCENARIO_OWNER or, when that is not set and only one account exists, that account.
+# The name is not kept here, because an account name does not belong in a public file.
+schema_version: scenario_access_v1
+# Folders of those scenarios' own data. A scenario that another account sends to the
+# service cannot name a file in them. Shared settings and country packs stay readable.
+owner_only_folders:
+  - scenarios
+  - legacy_scenarios
+  - inputs
+  - exports
+  - outputs
+  - docs
+  - tests

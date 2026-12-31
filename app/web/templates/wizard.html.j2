@@ -36,7 +36,7 @@
     <h1 class="wizard__title">Run a multi-technology project finance case</h1>
     <p class="wizard__lede">
       Select a South Asia country preset and technology (Wind, Solar PV, BESS,
-      Mini-Hydro, or Hybrid) or open any committed scenario directly. Results and
+      Mini-Hydro, or Hybrid){% if scenarios %} or open one of your scenarios directly{% endif %}. Results and
       downloadable reports carry active governance HOLD disclosures
       ({{ hold_union | join(', ') }}).
     </p>
@@ -63,6 +63,7 @@
     </div>
 
     <div class="field">
+      {% if scenarios %}
       <label class="field__label" for="scenario_choice">Base scenario (optional override)</label>
       <select class="field__input" id="scenario_choice" name="scenario_variant">
         <option value="">Auto-select default for country &amp; technology</option>
@@ -74,11 +75,14 @@
         </optgroup>
         {% endfor %}
       </select>
+      {% endif %}
       <p class="field__hint">
         {{ country_info.disclosure }}
       </p>
     </div>
+    {% if scenarios %}
     <button class="btn btn--primary" type="submit">Open scenario</button>
+    {% endif %}
     <button class="btn btn--secondary" type="submit" formaction="/wizard/new-scenario">Begin a new scenario</button>
   </form>
 

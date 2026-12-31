@@ -27,6 +27,7 @@ from analytics.aep_provenance import AepProvenanceError
 from analytics.aep_reconciliation import AepReconciliationError
 from analytics.run_identity import HOLD_UNION
 from analytics.schema_guard import ConfigValidationError
+from app.api.scenario_access import web_scenario_account
 from app.api.workspaces_router import get_workspace_store, workspace_store_is_kept
 from app.models.inputs import (
     NoOwnScenarioError,
@@ -47,7 +48,7 @@ from app.services.saved_scenarios import (
     find_saved_scenario,
     save_scenario,
 )
-from app.web.auth_cookie import require_same_origin, require_web_user
+from app.web.auth_cookie import require_same_origin
 from app.web.routes import (
     _HTTP_422_UNPROCESSABLE,
     _case_runners,
@@ -99,7 +100,7 @@ def new_scenario_page(
     jurisdiction: str = "",
     technology: str = "",
     saved: str = "",
-    subject: str = Depends(require_web_user),
+    subject: str = Depends(web_scenario_account),
 ) -> HTMLResponse:
     """The form for a new scenario, or a saved one filled with its answers."""
     store = get_workspace_store()
@@ -182,7 +183,7 @@ def _saved_error(saved: SavedScenario, error: HTMLResponse) -> HTMLResponse:
     dependencies=[Depends(require_same_origin)],
 )
 async def new_scenario_save(
-    request: Request, subject: str = Depends(require_web_user)
+    request: Request, subject: str = Depends(web_scenario_account)
 ) -> HTMLResponse:
     """Save the form as it stands; a scenario may be unfinished."""
     given = await _parse_form(request)
@@ -204,7 +205,7 @@ async def new_scenario_save(
     dependencies=[Depends(require_same_origin)],
 )
 async def new_scenario_run(
-    request: Request, subject: str = Depends(require_web_user)
+    request: Request, subject: str = Depends(web_scenario_account)
 ) -> HTMLResponse:
     """Save a complete scenario, run it and show its results."""
     given = await _parse_form(request)
@@ -279,7 +280,7 @@ async def _report(
     dependencies=[Depends(require_same_origin)],
 )
 async def new_scenario_report_html(
-    request: Request, subject: str = Depends(require_web_user)
+    request: Request, subject: str = Depends(web_scenario_account)
 ) -> Response:
     """The full HTML report of one saved revision."""
     return await _report(request, subject, _case_runners().run_case_report_html)
@@ -291,7 +292,7 @@ async def new_scenario_report_html(
     dependencies=[Depends(require_same_origin)],
 )
 async def new_scenario_report_pdf(
-    request: Request, subject: str = Depends(require_web_user)
+    request: Request, subject: str = Depends(web_scenario_account)
 ) -> Response:
     """The PDF report of one saved revision."""
     return await _report(request, subject, _case_runners().run_case_report_pdf)
@@ -303,7 +304,7 @@ async def new_scenario_report_pdf(
     dependencies=[Depends(require_same_origin)],
 )
 async def new_scenario_report_xlsx(
-    request: Request, subject: str = Depends(require_web_user)
+    request: Request, subject: str = Depends(web_scenario_account)
 ) -> Response:
     """The workbook of one saved revision."""
     return await _report(request, subject, _case_runners().run_case_workbook)

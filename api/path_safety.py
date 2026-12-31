@@ -16,6 +16,8 @@ from pathlib import Path
 
 import yaml  # project core dependency
 
+from app.api.scenario_access import may_use_committed_scenarios
+
 #: Repository root (this file lives at ``<root>/api/path_safety.py``).
 REPO_ROOT = Path(__file__).resolve().parents[1]
 _DEFAULTS_PATH = REPO_ROOT / "config" / "defaults.yaml"
@@ -74,3 +76,14 @@ def confined_path(candidate: str, *, must_exist: bool = False) -> Path:
     if must_exist and not resolved.exists():
         raise UnsafePathError(f"path {candidate!r} does not exist.")
     return resolved
+
+
+def scenario_file(candidate: str) -> Path:
+    """The committed scenario file at ``candidate``, for the account that owns those.
+
+    To any other account no such file exists, and the answer is the one for a missing file.
+    """
+    confined_path(candidate)
+    if not may_use_committed_scenarios():
+        raise UnsafePathError(f"path {candidate!r} does not exist.")
+    return confined_path(candidate, must_exist=True)

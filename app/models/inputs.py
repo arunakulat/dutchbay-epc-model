@@ -21,7 +21,7 @@ import copy
 import math
 from functools import lru_cache
 from pathlib import Path
-from typing import Any, Dict, List, Literal, Optional, Tuple, Union
+from typing import Any, Dict, List, Literal, Mapping, Optional, Tuple, Union
 
 import yaml
 from pydantic import (
@@ -39,6 +39,7 @@ from analytics.jurisdiction_packs.scenario_binding import (
 from analytics.jurisdiction_packs.schema import load_registered_pack
 from analytics.scenario_loader import load_scenario_config
 from app.api.config import load_serving_security_limits
+from app.api.scenario_access import may_use_committed_scenarios
 from constants import HOURS_PER_YEAR, MWH_TO_GWH
 from finance.cashflow_v14_params import with_project_life
 from finance.cashflow_v14_tax import SRI_LANKA_JURISDICTION_NAMES
@@ -357,7 +358,7 @@ def default_variant_for(
     chosen = (countries[jurisdiction].get("default_scenario_by_technology") or {}).get(
         technology
     )
-    if chosen is not None:
+    if chosen is not None and may_use_committed_scenarios():
         if chosen not in own:
             raise ValueError(
                 f"preset variant {chosen!r} is not an offered {technology} scenario of "
@@ -425,6 +426,9 @@ def infer_technology_for_variant(
 def variant_scenario_paths(repo_root: Optional[Path] = None) -> Dict[str, str]:
     """Return the variant → repository-relative base scenario map from the conf file.
 
+    Empty for a web request of an account that does not own the committed scenarios: for it
+    they do not exist (:mod:`app.api.scenario_access`).
+
     Raises:
         FileNotFoundError: the conf file is missing.
         ValueError: the file has no ``variants`` mapping of names to scenario paths.
@@ -438,7 +442,15 @@ def variant_scenario_paths(repo_root: Optional[Path] = None) -> Dict[str, str]:
     for name, scenario in variants.items():
         if not isinstance(scenario, str) or not scenario:
             raise ValueError(f"{path}: variants.{name} must be a scenario path")
+    if not may_use_committed_scenarios():
+        return {}
     return {str(k): str(v) for k, v in variants.items()}
+
+
+def _unknown_scenario(name: str, offered: Mapping[str, str]) -> str:
+    if not offered:
+        return f"unknown scenario {name!r}; begin a new one in the web wizard"
+    return f"unknown scenario {name!r}; use one of {list(offered)}"
 
 
 @lru_cache(maxsize=None)
@@ -631,7 +643,7 @@ class WindFarmInputs(BaseModel):
     def _known_scenario(cls, value: str) -> str:
         offered = variant_scenario_paths()
         if value not in offered:
-            raise ValueError(f"unknown scenario {value!r}; use one of {list(offered)}")
+            raise ValueError(_unknown_scenario(value, offered))
         return value
 
     @model_validator(mode="after")
@@ -879,10 +891,7 @@ class ProjectInputs(BaseModel):
                 raise ValueError("scenario_variant must not be blank when supplied")
             offered = variant_scenario_paths()
             if self.scenario_variant not in offered:
-                raise ValueError(
-                    f"unknown scenario {self.scenario_variant!r}; "
-                    f"use one of {list(offered)}"
-                )
+                raise ValueError(_unknown_scenario(self.scenario_variant, offered))
             country = scenario_jurisdiction(self.scenario_variant)
             if country is None:
                 raise ValueError(

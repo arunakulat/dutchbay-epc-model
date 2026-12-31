@@ -1608,6 +1608,11 @@ modules:
   role_description: Typed Pydantic response models (CaseResult, KPIs) at the web and
     report boundary.
   excel_representation: non_model_adapter
+- module_path: app.api.scenario_access
+  pipeline_stage: reporting_delivery
+  role_description: Limits each web account to its own scenarios; the committed ones
+    belong to one named account.
+  excel_representation: non_model_adapter
 - module_path: app.api.screening_router
   pipeline_stage: reporting_delivery
   role_description: FastAPI router exposing /v1/screening/sources, /v1/screening/badges,

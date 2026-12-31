@@ -24,7 +24,7 @@ from pydantic import BaseModel, Field, ValidationError
 from analytics.contracts_v14 import ParameterRangeConfig
 from analytics.core.sensitivity_runner import run_sensitivity_analysis
 from analytics.schema_guard import ConfigValidationError
-from api.path_safety import UnsafePathError, confined_path
+from api.path_safety import UnsafePathError, scenario_file
 from api.pipeline_api import router as pipeline_router
 
 logger = logging.getLogger(__name__)
@@ -87,7 +87,7 @@ def run_tornado(payload: SensitivityInput) -> List[SensitivityTornadoRow]:
     # Confine the caller-supplied scenario path to the allowed roots before the
     # engine opens it (path-traversal guard); reject out-of-bounds paths loudly.
     try:
-        safe_path = confined_path(payload.config_path, must_exist=True)
+        safe_path = scenario_file(payload.config_path)
     except UnsafePathError as exc:
         raise HTTPException(
             status_code=400, detail=f"Invalid config_path: {exc}"
