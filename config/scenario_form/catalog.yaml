@@ -837,7 +837,7 @@ fields:
     kind: number
     help: Aggregate plant apparent-power rating; the denominator of the short-circuit ratio.
     example: 50.0
-    examples_by_technology: {solar: 30.0}
+    examples_by_technology: {solar: 30.0, bess: 20.0, wind_solar: 80.0, wind_bess: 50.0, solar_bess: 30.0, wind_solar_bess: 80.0}
   - path: grid.poc.bus_name
     section: grid
     label: Connection busbar

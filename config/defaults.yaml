@@ -76,7 +76,7 @@ defaults:
       max_periods: 400
       # Variables in one sensitivity request; each one takes three model runs. The standard
       # set has 7.
-      max_sensitivity_variables: 20
+      max_sensitivity_variables: 10
     # Folders in which a scenario submitted over the web may name a file.
     scenario_file_roots:
       - scenarios

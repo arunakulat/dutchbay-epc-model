@@ -22,6 +22,7 @@ from app.reports.assembly_provenance import (
     canonical_assembly_provenance,
     sha256_bytes,
 )
+from app.reports.pdf_sources import pdf_sources
 from app.reports.report_model import (
     ReportContext,
     fmt_decimal,
@@ -131,9 +132,11 @@ def render_report_pdf(context: ReportContext) -> bytes:
     Raises:
         ReportDependencyError: WeasyPrint (the optional ``[report]`` extra) is
             not installed.
+        PdfSourceError: the document names anything outside itself.
     """
     html_renderer = _load_pdf_renderer()
     html = render_report_html(context)
+    print_options = {}
     if context.assembly_provenance is not None:
         from weasyprint import Attachment
 
@@ -141,10 +144,8 @@ def render_report_pdf(context: ReportContext) -> bytes:
             string=canonical_assembly_provenance(context.assembly_provenance),
             name=ASSEMBLY_PROVENANCE_ATTACHMENT,
         )
-        return cast(
-            bytes, html_renderer(string=html).write_pdf(attachments=[attachment])
-        )
-    # write_pdf() returns Any (WeasyPrint is untyped); narrow to bytes.
-    return cast(
-        bytes, html_renderer(string=html).write_pdf()
-    )  # pragma: no cover (optional dep)
+        print_options["attachments"] = [attachment]
+    with pdf_sources() as fetcher:
+        document = html_renderer(string=html, url_fetcher=fetcher)
+        # write_pdf() returns Any (WeasyPrint is untyped); narrow to bytes.
+        return cast(bytes, document.write_pdf(**print_options))
