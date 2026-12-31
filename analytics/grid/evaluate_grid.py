@@ -106,8 +106,10 @@ def _run_strength_screen(
 def _stated_min_fault_level_mva(grid: Mapping[str, Any]) -> float | None:
     """The lowest fault level at the POC that the scenario states, or ``None``."""
     thevenin = grid.get("thevenin")
-    if not isinstance(thevenin, Mapping):
+    if thevenin is None:
         return None
+    if not isinstance(thevenin, Mapping):
+        raise ValueError(f"grid.thevenin must be a mapping, got {thevenin!r}")
     if thevenin.get("short_circuit_mva_min") is None:
         return None
     try:

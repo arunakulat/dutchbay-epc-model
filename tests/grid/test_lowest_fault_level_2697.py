@@ -6,7 +6,7 @@ from typing import Any
 
 import pytest
 
-from analytics.grid.evaluate_grid import evaluate_grid
+from analytics.grid.evaluate_grid import _stated_min_fault_level_mva, evaluate_grid
 
 
 def _strength(
@@ -60,6 +60,12 @@ def test_a_stated_level_never_raises_the_ratio() -> None:
 def test_a_level_that_cannot_be_used_is_refused(stated: Any) -> None:
     with pytest.raises(ValueError, match="min"):
         _strength(stated)
+
+
+@pytest.mark.parametrize("block", ["600", 600.0, False, []])
+def test_a_block_that_is_no_mapping_is_refused(block: Any) -> None:
+    with pytest.raises(ValueError, match="grid.thevenin must be a mapping"):
+        _stated_min_fault_level_mva({"thevenin": block})
 
 
 @pytest.mark.grid
