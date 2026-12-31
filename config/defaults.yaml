@@ -19,7 +19,8 @@
 #
 # Consumed blocks (-> resolver):
 #   api.allowed_path_roots        -> api.path_safety.confined_path
-#   api.scenario_file_roots       -> api.path_safety.confine_scenario_files
+#   api.scenario_{file,output}_*, api.scenario_labels
+#                                 -> api.path_safety.confine_scenario_files
 #   fx_reference                  -> analytics.fx.fx_fetch.default_fx_lkr_per_usd
 #   cost_reference                -> analytics.cost.{cost_basis,estimate_class,benchmark,contingency}
 #   fx_calibration                -> analytics.fx.fx_calibration
@@ -64,6 +65,22 @@ defaults:
     # anything in these folders.
     scenario_file_never:
       - docs/source_materials
+    # Where a run from the command line writes. A run over the web neither writes nor opens
+    # these, so a scenario may give them any name in the output folders. No other setting
+    # may name anything there.
+    scenario_output_settings:
+      - monte_carlo.output_path
+      - output.output_dir
+      - pipeline.output_dir
+      - resource.era5.output_dir
+    scenario_output_roots:
+      - outputs
+    # Settings that are only a description, and never opened, while another setting has the
+    # value given here. Web addresses and plain words pass in them.
+    scenario_labels:
+      - setting: hydro.source_locator
+        when: hydro.data_mode
+        is: synthetic_screening
 
   # ═══════════════════════════════════════════════════════════════════
   # FX REFERENCE (USD/LKR) — single fallback source of truth

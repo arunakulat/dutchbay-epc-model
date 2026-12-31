@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import ast
+import builtins
 import copy
+import io
 import logging
 import os
 import re
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -57,6 +60,14 @@ def _put(config: dict[str, Any], setting: str, value: Any) -> dict[str, Any]:
         node = node.setdefault(section, {})
     node[key] = value
     return config
+
+
+def _put_place(config: dict[str, Any], setting: str, value: str) -> dict[str, Any]:
+    """Put an output place, in a complete block where the block has required settings."""
+    resource = config.get("resource") or {}
+    if setting.startswith("resource.era5.") and "era5" not in resource:
+        config = _put(config, "resource.era5", _config(PROJECTS[0])["resource"]["era5"])
+    return _put(config, setting, value)
 
 
 def _answer(**request: Any) -> str:
@@ -156,6 +167,10 @@ def test_each_way_to_write_a_place_outside_is_refused(name: str) -> None:
         ("reference_url", "https://www.example.org/a/b.html"),
         ("timezone", "Asia/Colombo"),
         ("source_locator", "synthetic://gauge-v1"),
+        ("study_output", "TBC"),
+        ("executive_summary", "Wind farm near the coast"),
+        ("annual_output", "412 GWh"),
+        ("change", "~150"),
         ("study_output", "docs/wind/dutchbay_14_pad_150m_wake_study.json"),
     ],
 )
@@ -320,6 +335,35 @@ def _fields(schema: dict[str, Any], where: str, parts: dict[str, Any]) -> set[st
     return found
 
 
+#: The routes that take a page's form, which the published schema leaves out.
+FORMS = {
+    "/login": "a user name and a password",
+    "/logout": "no field",
+    "/wizard/run": "the typed fields of the published case routes",
+    "/wizard/report.html": "the typed fields of the published case routes",
+    "/wizard/report.pdf": "the typed fields of the published case routes",
+    "/wizard/report.xlsx": "the typed fields of the published case routes",
+    "/screening/badges": "numbers and choices",
+    "/screening/qc": "the text of a file, in the form itself",
+}
+_SENDS = {"POST", "PUT", "PATCH", "DELETE"}
+
+
+def _routes(routes: Any, prefix: str = "") -> Iterator[tuple[str, Any]]:
+    """Each route with its path, also those of an included router."""
+    for route in routes:
+        inner = getattr(route, "original_router", None)
+        if inner is None:
+            yield prefix + route.path, route
+        else:
+            yield from _routes(inner.routes, prefix + route.include_context.prefix)
+
+
+def test_every_form_route_is_known() -> None:
+    held = {path for path, r in _routes(web_app.routes) if hasattr(r, "methods")}
+    assert set(FORMS) <= held and "/v1/cases/surface" in held
+
+
 def test_each_web_field_that_could_name_a_file_is_accounted_for() -> None:
     found: set[str] = set()
     for app in (web_app, engine_app):
@@ -330,11 +374,12 @@ def test_each_web_field_that_could_name_a_file_is_accounted_for() -> None:
                 for content in body.values():
                     parts = schema["components"]["schemas"]
                     found |= _fields(content["schema"], "", parts)
-        for route in app.routes:
-            if getattr(route, "methods", None) and {"POST", "PUT"} & route.methods:
-                assert route.path in schema["paths"], (
-                    f"{route.path} is not in the published schema, so its fields can't be "
-                    "listed here. Publish it, or check its fields in this test."
+        for path, route in _routes(app.routes):
+            if getattr(route, "methods", None) and _SENDS & route.methods:
+                assert path in schema["paths"] or path in FORMS, (
+                    f"{path} is not in the published schema, so its fields can't be "
+                    "listed here. Publish it, or write in FORMS what keeps them from naming "
+                    "a file."
                 )
     assert found == set(FIELDS), (
         "A web request field that takes free-form settings or a file name is new or gone. "
@@ -435,15 +480,214 @@ def test_a_web_run_changes_nothing_where_a_scenario_may_read(project: str) -> No
 
 @pytest.mark.parametrize("project", PROJECTS)
 def test_a_file_that_cannot_be_read_is_not_quoted(
-    project: str, tmp_path: Path, caplog: pytest.LogCaptureFixture
+    project: str, caplog: pytest.LogCaptureFixture
 ) -> None:
     caplog.set_level(logging.CRITICAL)
-    name = "inputs/solar_tmy/test_scenario_paths_unreadable.yaml"
-    place = REPO_ROOT / name
-    place.write_text("first_word: [unclosed\nsecond_word", encoding="utf-8")
-    try:
-        for setting in SETTINGS[:2]:
-            answer = _answer(config=_put(_config(project), setting, name))
-            assert "word" not in answer and str(REPO_ROOT) not in answer
-    finally:
-        place.unlink()
+    name = "inputs/solar_tmy/README.md"
+    text = (REPO_ROOT / name).read_text("utf-8")
+    with pytest.raises(yaml.YAMLError) as error:
+        yaml.safe_load(text)
+    mark = error.value.problem_mark
+    assert mark is not None
+    quoted = text.splitlines()[mark.line].strip()[:12]
+    assert quoted in str(error.value)
+    for setting in SETTINGS[:2]:
+        answer = _answer(config=_put(_config(project), setting, name))
+        for part in (quoted, "column", str(REPO_ROOT)):
+            assert part not in answer
+
+
+def _defaults() -> dict[str, Any]:
+    return yaml.safe_load((REPO_ROOT / "config/defaults.yaml").read_text())["defaults"][
+        "api"
+    ]
+
+
+OUTPUTS = _defaults()["scenario_output_settings"]
+LABELS = _defaults()["scenario_labels"]
+
+
+@pytest.mark.parametrize("project", PROJECTS)
+@pytest.mark.parametrize("setting", OUTPUTS)
+def test_an_output_place_may_have_any_name_in_the_output_folder(
+    project: str, setting: str
+) -> None:
+    name = "outputs/a_name_that_no_scenario_has"
+    config = _put_place(_config(project), setting, name)
+    assert run_pipeline(RunPipelineRequest(config=config)).kpis
+    run_pipeline(RunPipelineRequest(config=config, overrides={setting: name}))
+    for other in ("../a", "/a/b", "scenarios/a", "outputs/../VERSION", "~/a", "a"):
+        assert setting in _answer(config=_put(config, setting, other))
+    committed = _config(PROJECTS[0])["pipeline"]["output_dir"]
+    for place in (name, committed, "outputs"):
+        with pytest.raises(UnsafePathError):
+            confine_scenario_files({"block": {"summary_path": place}})
+
+
+@pytest.mark.parametrize("label", LABELS, ids=lambda label: label["setting"])
+def test_a_label_takes_a_description_only_while_nothing_opens_it(
+    label: dict[str, str],
+) -> None:
+    setting, when, value = label["setting"], label["when"], label["is"]
+    described = {when: value}
+    for text in ("https://a.example/station/450", "Gauge 450, 1990-2015"):
+        confine_scenario_files({setting: text}, described)
+        confine_scenario_files({setting: text, **described})
+        for run in (
+            [{}],
+            [{when: "another"}],
+            [described, {when: "another"}],
+            [described, {when.upper(): "another"}],
+            [described, _put({}, when, "another")],
+        ):
+            with pytest.raises(UnsafePathError):
+                confine_scenario_files({setting: text}, *run)
+    for text in ("/a/b.csv", "../b", "file:a", "b.csv", ".hidden", "a.b/../../c"):
+        with pytest.raises(UnsafePathError):
+            confine_scenario_files({setting: text}, described)
+
+
+def test_a_description_is_accepted_beside_a_committed_scenario() -> None:
+    project, text = PROJECTS[1], "Gauge 450, 1990-2015"
+    config = _config(project)
+    (label,) = LABELS
+    setting, when = label["setting"], label["when"]
+    expected = run_pipeline(RunPipelineRequest(config=config)).kpis
+    for request in (
+        {"config": _put(config, setting, text)},
+        {"config": config, "overrides": {setting: text}},
+        {"config_path": f"scenarios/{project}", "overrides": {setting: text}},
+    ):
+        assert run_pipeline(RunPipelineRequest(**request)).kpis == expected
+    answer = _answer(
+        config_path=f"scenarios/{project}",
+        overrides={setting: text, when: "authenticated_gauge"},
+    )
+    assert answer.startswith(setting)
+
+
+_TOUCHES = (
+    "stat",
+    "lstat",
+    "open",
+    "mkdir",
+    "scandir",
+    "listdir",
+    "access",
+    "readlink",
+)
+
+
+def _touched(
+    monkeypatch: pytest.MonkeyPatch, config: dict[str, Any], mark: str
+) -> set[str]:
+    """What a web run asks of the disk under a name that holds ``mark``."""
+    seen: set[str] = set()
+
+    def watched(name: str, real: Any) -> Any:
+        def call(*args: Any, **kwargs: Any) -> Any:
+            if args and mark in str(args[0]):
+                seen.add(name)
+            return real(*args, **kwargs)
+
+        return call
+
+    with monkeypatch.context() as patch:
+        patch.setattr("api.pipeline_api.confine_scenario_files", lambda *_: None)
+        for name in _TOUCHES:
+            patch.setattr(os, name, watched(name, getattr(os, name)))
+        for module in (io, builtins):
+            patch.setattr(module, "open", watched("open", io.open))
+        try:
+            run_pipeline(RunPipelineRequest(config=config))
+        except HTTPException:
+            seen.add("refused")
+    return seen
+
+
+@pytest.mark.parametrize("project", PROJECTS)
+def test_nothing_opens_a_setting_that_is_not_checked_as_a_file(
+    project: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """If this fails, take the setting out of the lists in config/defaults.yaml."""
+    config, mark = _config(project), "a_mark_for_this_test"
+    read = _put(config, "resource.aep_summary_path", f"scenarios/{mark}.json")
+    assert _touched(monkeypatch, read, mark) >= {"stat", "refused"}
+    names = {setting: f"outputs/{mark}" for setting in OUTPUTS}
+    if "hydro" in config:
+        names |= {label["setting"]: f"{mark} 450" for label in LABELS}
+    for setting, name in names.items():
+        marked = _put_place(config, setting, name)
+        assert _touched(monkeypatch, marked, mark) == set(), setting
+
+
+#: The code that takes a setting of these names from a block of settings. A web run of a
+#: submitted scenario reaches none that opens it.
+READERS = {
+    "analytics/cli/cli_capital_structure_optimize_hydra.py": "a command line's own",
+    "analytics/cli/cli_monte_carlo_hydra.py": "a command line's own",
+    "analytics/cli/cli_sensitivity_hydra.py": "a command line's own",
+    "analytics/gis/gis_export.py": "run by the operator",
+    "analytics/grid/synthetic_aep_qsts_output_records.py": "run by the operator",
+    "analytics/grid/synthetic_feeder_placeholder.py": "run by the operator",
+    "analytics/grid/synthetic_input_records.py": "run by the operator",
+    "analytics/operational/aep.py": "a label in a record",
+    "analytics/operational/eya_bridge.py": "a label in a record",
+    "analytics/operational/normalization.py": "a label in a record",
+    "analytics/run_intake_evidence_guards.py": "run by the operator",
+    "app/reports/synthetic_qsts_finance_report.py": "run by the operator",
+    "hydro_resource/contracts.py": "a label, opened for an authenticated gauge only",
+    "hydro_resource/hydro_producer.py": "a label, opened for an authenticated gauge only",
+    "wind_resource/arco_assessment.py": "run by the operator",
+    "wind_resource/era5_retrieval.py": "run by the operator",
+}
+
+
+def _reads(node: ast.AST, settings: set[tuple[str, str]]) -> bool:
+    if isinstance(node, ast.Constant):
+        return node.value in {key for _, key in settings}
+    if not isinstance(node, ast.Attribute):
+        return False
+    block = getattr(node.value, "attr", getattr(node.value, "id", ""))
+    return (block, node.attr) in settings
+
+
+def test_each_reader_of_a_setting_that_is_not_checked_is_known() -> None:
+    settings = set()
+    for setting in [*OUTPUTS, *(label["setting"] for label in LABELS)]:
+        block, key = setting.split(".")[-2:]
+        settings.add((block, key))
+    folders = "analytics analysis_tools api app finance grid hydro_resource"
+    readers = set()
+    for folder in f"{folders} solar_resource wind_resource".split():
+        for path in (REPO_ROOT / folder).rglob("*.py"):
+            if any(_reads(n, settings) for n in ast.walk(ast.parse(path.read_text()))):
+                readers.add(path.relative_to(REPO_ROOT).as_posix())
+    assert readers == set(READERS), (
+        "A reader of a setting that the web service does not check as a file is new or "
+        "gone. If a web run can reach one that opens it, take the setting out of "
+        "scenario_output_settings or scenario_labels in config/defaults.yaml. Otherwise "
+        "write in READERS why it can't."
+    )
+
+
+def test_a_very_long_name_is_refused_before_it_is_looked_up(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def resolve(*_: Any, **__: Any) -> Path:
+        raise AssertionError("looked up")
+
+    scenario_file_names(), path_safety.allowed_roots(), scenario_file_roots()
+    name = "scenarios/" + "a/" * 5000 + "b.yaml"
+    monkeypatch.setattr(Path, "resolve", resolve)
+    with pytest.raises(UnsafePathError):
+        confine_scenario_files({"summary_path": name})
+    with pytest.raises(UnsafePathError):
+        path_safety.confined_path(name)
+
+
+def test_a_home_folder_is_never_looked_up(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("HOME", str(REPO_ROOT / "scenarios"))
+    for name in ("~/a.yaml", "~root/a.yaml", "~nobody_of_this_name/a.yaml"):
+        with pytest.raises(UnsafePathError, match="outside the allowed roots"):
+            path_safety.confined_path(name)

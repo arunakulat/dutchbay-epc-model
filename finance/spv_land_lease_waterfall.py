@@ -13,6 +13,7 @@ delegate to ``finance.irr.npv``, which discounts the first series entry (lease y
 
 from __future__ import annotations
 
+import logging
 import math
 import re
 from collections.abc import Mapping, Sequence
@@ -27,6 +28,7 @@ from finance.irr import irr, npv
 
 SCHEMA_ID = "dutchbay.spv.land_ownership_lease_waterfall.v1"
 _REPO_ROOT = Path(__file__).resolve().parents[1]
+logger = logging.getLogger(__name__)
 
 _TOP_KEYS = frozenset(
     {
@@ -599,6 +601,7 @@ def validate_spv_commercial_structure_block(
     except SpvLandOwnershipWaterfallError as exc:
         errors.append(f"spv_commercial_structure: {exc}")
     except (OSError, UnicodeDecodeError, yaml.YAMLError):
+        logger.warning("spv_commercial_structure.config_path", exc_info=True)
         errors.append("spv_commercial_structure: config_path is not a readable YAML.")
 
 

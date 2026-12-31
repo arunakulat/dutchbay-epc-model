@@ -269,7 +269,7 @@ def collect_bankable_net_aep_p90_gwh(config: Mapping[str, Any]) -> dict[str, flo
                     if value is not None:
                         if not _is_number(value):
                             raise AepReconciliationError(
-                                f"{path}:exceedance.net_aep_p90_1yr_gwh must be a finite real number; got {value!r}"
+                                f"{path}:exceedance.net_aep_p90_1yr_gwh must be a finite real number."
                             )
                         refs[f"{path}:exceedance.net_aep_p90_1yr_gwh"] = float(value)
     return refs

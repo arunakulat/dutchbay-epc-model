@@ -767,8 +767,8 @@ def run_pipeline(payload: RunPipelineRequest) -> RunPipelineResponse:
 
     authored = cfg
     try:
-        confine_scenario_files(payload.config)
-        confine_scenario_files(payload.overrides)
+        for part in (payload.config, payload.overrides):
+            confine_scenario_files(part, authored, payload.overrides)
     except UnsafePathError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     try:

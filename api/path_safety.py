@@ -11,10 +11,12 @@ otherwise (CESSPIT: the policy lives in config, not a Python literal).
 
 from __future__ import annotations
 
+import os
 import re
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterator, Mapping, Sequence
 from functools import lru_cache
 from pathlib import Path
+from typing import Any
 
 import yaml  # project core dependency
 
@@ -23,15 +25,13 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 _DEFAULTS_PATH = REPO_ROOT / "config" / "defaults.yaml"
 
 
-_Loader = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
-
-
 class UnsafePathError(ValueError):
     """Raised when a caller-supplied path escapes the allowed roots."""
 
 
-def _roots(key: str) -> tuple[Path, ...]:
-    """Return the folders listed under ``defaults.api.<key>``, resolved."""
+@lru_cache(maxsize=None)
+def _listed(key: str) -> tuple[Any, ...]:
+    """The entries of the list ``defaults.api.<key>``."""
     data = yaml.safe_load(_DEFAULTS_PATH.read_text())
     try:
         names = data["defaults"]["api"][key]
@@ -42,7 +42,20 @@ def _roots(key: str) -> tuple[Path, ...]:
         ) from exc
     if not isinstance(names, list) or not names:
         raise UnsafePathError(f"defaults.api.{key} must be a non-empty list.")
-    return tuple((REPO_ROOT / str(name)).resolve() for name in names)
+    return tuple(names)
+
+
+def _roots(key: str) -> tuple[Path, ...]:
+    """Return the folders listed under ``defaults.api.<key>``, resolved."""
+    return tuple((REPO_ROOT / str(name)).resolve() for name in _listed(key))
+
+
+def _too_long(text: str) -> bool:
+    """Whether the system would refuse a name of this length anyway.
+
+    Asked before a name is resolved, because that takes time with the square of its length.
+    """
+    return len(os.fsencode(text)) >= os.pathconf(REPO_ROOT, "PC_PATH_MAX")
 
 
 @lru_cache(maxsize=1)
@@ -66,7 +79,7 @@ def confined_path(candidate: str, *, must_exist: bool = False) -> Path:
     """Resolve ``candidate`` and assert it lives under an allowed root.
 
     Relative paths resolve against the repository root; absolute paths are taken
-    as given. The path is fully resolved (``..`` segments and symlinks collapsed)
+    as given, and ``~`` has no special meaning. The path is fully resolved (``..`` segments and symlinks collapsed)
     *before* the containment check, so traversal cannot escape an allowed root.
 
     Raises
@@ -77,7 +90,9 @@ def confined_path(candidate: str, *, must_exist: bool = False) -> Path:
     """
     if not isinstance(candidate, str) or not candidate.strip():
         raise UnsafePathError("path must be a non-empty string.")
-    raw = Path(candidate).expanduser()
+    if _too_long(candidate):
+        raise UnsafePathError("path is too long.")
+    raw = Path(candidate)
     resolved = (raw if raw.is_absolute() else REPO_ROOT / raw).resolve()
     roots = allowed_roots()
     if not any(resolved == root or resolved.is_relative_to(root) for root in roots):
@@ -93,29 +108,33 @@ def confined_path(candidate: str, *, must_exist: bool = False) -> Path:
 #: Settings that hold a file or folder, by the end of their name.
 _FILE_SETTING = re.compile(
     r"(^|_)(path|paths|file|files|yaml|yml|json|csv|dir|directory|locator|manifest)$"
-    r"|_(config|summary|settings|output|artifact)$"
 )
+#: Settings that hold a file or a few words.
+_FILE_OR_WORDS = re.compile(r"_(config|summary|settings|output|artifact)$")
 _FILE_NAME = re.compile(
     r"\.(ya?ml|json|csv|tsv|txt|toml|ini|cfg|conf|env|pem|key|parquet|nc|xlsx?|db|sqlite3?"
     r"|log|py|sh|md|html?|xml|gz|zip)$",
     re.IGNORECASE,
 )
-_ABSOLUTE = re.compile(r"[/\\]|~[\w.-]*([/\\]|$)|[a-z]:[/\\]|file:", re.IGNORECASE)
+_ABSOLUTE = re.compile(
+    r"[/\\]|~(?!\d+$)[\w.-]*([/\\]|$)|[a-z]:[/\\]|file:", re.IGNORECASE
+)
 _SCHEME = re.compile(r"([a-z][a-z0-9+.-]+)://", re.IGNORECASE)
 #: A made-up source, which no reader opens.
 _MADE_UP = "synthetic"
 #: Where the loader records a scenario's own file. Nothing opens it, and a scenario that was
 #: read from a file and sent back carries it.
 _SOURCE_RECORD = "meta.source_path"
-_NO_FILE = frozenset({"", "-", "n/a", "none", "null", "tbd"})
+_NO_FILE = frozenset({"", "-", "n/a", "none", "null", "tbd", "tbc", "pending"})
 
 
-def _names_a_file(setting: str, text: str) -> bool:
+def _names_a_file(setting: str, text: str, label: bool = False) -> bool:
     """Whether a scenario value has to be checked as the name of a file.
 
     The answer depends on the text and the setting only, never on what is on the disk.
     Ordinary text such as ``kWh/m2`` and web addresses pass, except in a setting that
-    holds a file: there every text is a file name.
+    holds a file: there every text is a file name. ``label`` says that nothing opens this
+    setting in this run, so it counts as an ordinary one.
     """
     parts = re.split(r"[/\\]", text)
     if ".." in parts or _ABSOLUTE.match(text):
@@ -127,23 +146,53 @@ def _names_a_file(setting: str, text: str) -> bool:
     scheme = _SCHEME.match(text)
     if scheme and scheme.group(1).lower() == _MADE_UP:
         return False
-    if _FILE_SETTING.search(setting):
-        return True
-    return not scheme and not re.search(r"\s", text) and bool(_FILE_NAME.search(text))
+    words, ending = re.search(r"\s", text), _FILE_NAME.search(text)
+    if not label:
+        if _FILE_SETTING.search(setting):
+            return True
+        if _FILE_OR_WORDS.search(setting):
+            return not words or len(parts) > 1 or bool(ending)
+    return not scheme and not words and bool(ending)
 
 
-def _file_names(settings: object, where: str = "") -> Iterator[tuple[str, str]]:
-    """Each setting that names a file, by its dotted name, with the text."""
+def _texts(settings: object, where: str = "") -> Iterator[tuple[str, str]]:
+    """Each text in ``settings``, after the dotted name of its setting."""
     if isinstance(settings, Mapping):
         for key, value in settings.items():
-            yield from _file_names(value, f"{where}.{key}" if where else str(key))
+            yield from _texts(value, f"{where}.{key}" if where else str(key))
     elif isinstance(settings, (list, tuple)):
         for value in settings:
-            yield from _file_names(value, where)
-    elif isinstance(settings, str) and where != _SOURCE_RECORD:
-        text = settings.strip()
-        if _names_a_file(where.rsplit(".", 1)[-1].lower(), text):
-            yield where, text
+            yield from _texts(value, where)
+    elif isinstance(settings, str):
+        yield where, settings.strip()
+
+
+def _file_names(
+    settings: object, where: str = "", labels: frozenset[str] = frozenset()
+) -> Iterator[tuple[str, str]]:
+    """Each setting that names a file, by its dotted name, with the text."""
+    for setting, text in _texts(settings, where):
+        if setting != _SOURCE_RECORD and _names_a_file(
+            setting.rsplit(".", 1)[-1].lower(), text, setting in labels
+        ):
+            yield setting, text
+
+
+def _labels(run: Sequence[object]) -> frozenset[str]:
+    """The settings that nothing opens in a run made of these scenarios and overrides.
+
+    ``defaults.api.scenario_labels`` names each with the setting that decides it. All that
+    the run states about the deciding setting must agree, however it is written.
+    """
+    stated: dict[str, set[str]] = {}
+    for part in run:
+        for setting, text in _texts(part):
+            stated.setdefault(setting.lower(), set()).add(text)
+    return frozenset(
+        entry["setting"]
+        for entry in _listed("scenario_labels")
+        if stated.get(entry["when"]) == {entry["is"]}
+    )
 
 
 @lru_cache(maxsize=1)
@@ -166,10 +215,12 @@ def scenario_file_names() -> frozenset[Path]:
         if path.suffix not in (".yaml", ".yml") or not path.is_file():
             continue
         try:
-            config = yaml.load(path.read_text("utf-8"), Loader=_Loader)
+            config = yaml.safe_load(path.read_text("utf-8"))
         except yaml.YAMLError:
             continue
-        for _, text in _file_names(config):
+        for setting, text in _file_names(config):
+            if setting in _listed("scenario_output_settings"):
+                continue
             parts = Path(text).parts
             plain = not any(part.startswith((".", "~", "/")) for part in parts)
             if (
@@ -188,8 +239,10 @@ def scenario_file_names() -> frozenset[Path]:
     )
 
 
-def _inside(text: str) -> bool:
-    """Whether ``text`` leads to a place that scenarios may name.
+def _inside(
+    text: str, roots: Sequence[Path], names: frozenset[Path] = frozenset()
+) -> bool:
+    """Whether ``text`` leads into one of ``roots`` or to one of ``names``.
 
     The engine opens some files relative to the repository and some relative to the working
     folder, so both real places must be allowed. A link is followed first: the project has
@@ -197,21 +250,19 @@ def _inside(text: str) -> bool:
     folders, so a name can't lead elsewhere between this check and the reading.
     """
     name = Path(text)
-    if name.is_absolute() or "\\" in text or _SCHEME.match(text):
+    if name.is_absolute() or "\\" in text or _SCHEME.match(text) or _too_long(text):
         return False
     for base in {REPO_ROOT, Path.cwd()}:
         try:
             place = (base / name).resolve()
         except (OSError, RuntimeError, ValueError):
             return False
-        if place not in scenario_file_names() and not any(
-            place.is_relative_to(root) for root in scenario_file_roots()
-        ):
+        if place not in names and not any(place.is_relative_to(r) for r in roots):
             return False
     return True
 
 
-def confine_scenario_files(settings: object, where: str = "") -> None:
+def confine_scenario_files(settings: object, *run: object) -> None:
     """Refuse submitted settings that name a file outside the scenario folders.
 
     The web route that takes a whole scenario calls this before anything opens a file that
@@ -220,12 +271,28 @@ def confine_scenario_files(settings: object, where: str = "") -> None:
     ``settings`` may be a scenario or a set of dotted overrides. The refusal is the same
     whether or not the file exists, and it names the setting but no folder of the server.
 
+    A setting under ``defaults.api.scenario_output_settings`` says where a run from the
+    command line writes. Nothing opens it here, so it may name any place in the output
+    folders, whether or not a committed scenario has that name. Those folders stay closed
+    to every other setting.
+
+    Args:
+        settings: What to check.
+        run: The scenario and the overrides that run together, if ``settings`` is only a
+            part of them.
+
     Raises:
         UnsafePathError: The message names the setting.
     """
-    for setting, text in _file_names(settings, where):
-        if not _inside(text):
+    outputs = _listed("scenario_output_settings")
+    for setting, text in _file_names(settings, labels=_labels(run or (settings,))):
+        if setting in outputs:
+            allowed = _inside(text, _roots("scenario_output_roots"))
+        else:
+            allowed = _inside(text, scenario_file_roots(), scenario_file_names())
+        if not allowed:
             raise UnsafePathError(
-                f"{setting[:200]}: a scenario may only name files in the project's "
-                "scenario folders, as a path from the project folder."
+                f"{setting[:200]}: this text reads as the name of a file. A scenario may "
+                "only name files in the project's scenario folders, as a path from the "
+                "project folder."
             )
