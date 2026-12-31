@@ -759,6 +759,9 @@ def test_sri_lanka_pack_and_lender_case_zero_drift_regression() -> None:
         "PK",
         "BT",
         "MV",
+        "VN",
+        "ID",
+        "PH",
     ]
 
     f5_json = json.loads(

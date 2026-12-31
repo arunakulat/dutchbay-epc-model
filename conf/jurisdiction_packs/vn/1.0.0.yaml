@@ -1,0 +1,186 @@
+# Vietnam reference jurisdiction pack, version 1.0.0 (#3059, Wave Global-1a).
+#
+# Statutory direct-tax and supply reference parameters for renewable energy IPPs in
+# Vietnam (EVN / Direct Power Purchase Agreement [DPPA] Decree No. 57/2025/ND-CP context)
+# under Law on Corporate Income Tax No. 14/2008/QH12 (as amended by Law No. 32/2013/QH13,
+# Law No. 71/2014/QH13, and Law No. 67/2025/QH15), Decree No. 218/2013/ND-CP, Circular
+# No. 45/2013/TT-BTC, Circular No. 103/2014/TT-BTC (Foreign Contractor Tax), Law on
+# Value-Added Tax No. 48/2024/QH15, and Law on Export and Import Duties No. 107/2016/QH13.
+# Schema: analytics/jurisdiction_packs/schema.py.
+#
+# Direct-tax parameters (subject: tax) are resolved live from this pack by
+# finance/cashflow_v14_tax.py (TaxConfig.from_yaml) when project.jurisdiction binds VN
+# (#1841, #3059). Companion exact-rational TaxRegime pack:
+# config/tax_regimes/vn_reference_v1.yaml.
+#
+# Screening-only reference record: bankable=false, release_authorized=false,
+# local_counsel_signoff_required=true; active repository HOLD_UNION (#1110, v15.6.1)
+# remains in force. Not a legal or tax opinion.
+
+schema_id: dutchbay.jurisdiction_pack.v1
+pack_id: dutchbay.jurisdiction.vn
+kind: jurisdiction
+version: 1.0.0
+jurisdiction_code: VN
+jurisdiction_name: Vietnam
+status: supported
+owner: DutchBay model product owner
+effective_date: 2026-12-29
+review_date: 2027-06-29
+functional_currency: VND
+fx_basis_note: "Statutory tax accounting is denominated in Vietnamese Dong (VND); State Bank of Vietnam (SBV) central rate / trading-band USD/VND reference basis with EVN or Decree 57/2025/ND-CP DPPA pricing and FX trajectory declared in scenario fx and tariff blocks."
+bankable: false
+release_authorized: false
+local_counsel_signoff_required: true
+
+limitations:
+  - "Screening-only statutory reference pack (status as_recorded, bankable=false, release_authorized=false, local_counsel_signoff_required=true); active repository HOLD_UNION (#1110, v15.6.1) remains in force with zero lender, tax-counsel, or Board reliance."
+  - "Records the 20% standard corporate income tax rate under Law on Corporate Income Tax No. 14/2008/QH12 Art. 10 as amended by Law No. 32/2013/QH13 and Law No. 67/2025/QH15. Qualifying new renewable-energy investment projects under CIT Law Arts. 13–14 and Decree No. 218/2013/ND-CP Arts. 15–16 receive a 15-year 10% preferential CIT rate from first revenue year plus a 4-year 100% CIT exemption (0%) from first taxable-profit year and a 9-year 50% reduction (5% effective rate); the 4-year 0% holiday is modeled via tax_holiday_years=4 (and holiday_years=4 in config/tax_regimes/vn_reference_v1.yaml), transitioning conservatively to the 20% headline CIT rate unless project-specific preferential step-rates are explicitly overridden with counsel sign-off."
+  - "Related-party net interest deductibility cap of 30% of EBITDA under Decree No. 132/2020/ND-CP Art. 16.3 (with 5-year carry-forward of non-deductible interest) and OECD Pillar Two QDMTT Top-up Tax under Resolution No. 107/2023/QH15 are not folded into the headline CIT scalar."
+  - "Fixed-asset depreciation lives under Circular No. 45/2013/TT-BTC Appendix 1 specify statutory bands (7–15 years for power-generation machinery; 25–50 years for permanent industrial buildings); this pack records representative 10-year plant and 25-year civil straight-line midpoints."
+  - "Offshore loan interest paid to non-resident lenders attracts 5% Foreign Contractor Tax (FCT) CIT withholding under Circular No. 103/2014/TT-BTC Art. 13.2 (exempt from FCT VAT under Art. 4.1); profit remittances/dividends to corporate foreign investors carry 0% WHT under CIT Law and Circular 103/2014/TT-BTC Art. 7 (5% PIT applies only to individual investors)."
+
+prohibited_substitutions:
+  - "Never apply this pack to a project outside Vietnam, or to a project whose jurisdiction is undeclared or ambiguous."
+  - "Never treat an as_recorded parameter in this pack as a legal opinion, General Department of Taxation (GDT) ruling, or lender-grade reliance artifact."
+  - "Never apply Sri Lanka indirect import-levy cascades (PAL/SSCL) to a Vietnam project; finance/import_levies.py refuses non-LK jurisdictions."
+  - "Never assume automatic 15-year 10% preferential CIT, 4+9 renewable tax holiday eligibility, or Decree 57/2025/ND-CP DPPA qualification without an Investment Registration Certificate (IRC) and Vietnamese tax/legal counsel sign-off."
+
+parameters:
+  # --- Direct tax (Law on CIT 14/2008/QH12, 32/2013/QH13, 67/2025/QH15) -----------
+  - parameter_id: vn.cit.standard_corporate_rate
+    subject: tax
+    scenario_key: tax.corporate_tax_rate
+    value: 0.20
+    unit: fraction
+    conditions:
+      - "Standard corporate income tax rate of 20% (1/5) under Law on CIT Art. 10 (as amended by Law 32/2013/QH13 & Law 67/2025/QH15). Qualifying renewable-energy projects declare their 4-year 0% CIT exemption under Art. 14 & Decree 218/2013/ND-CP Art. 16 in tax.tax_holiday_years (subsequent 9-year 5% / 15-year 10% preferential rates documented in limitations)."
+    effective_from: 2025-10-01
+    effective_from_basis: in_force_by
+    effective_to: 2055-10-01
+    recorded_at: 2026-12-29
+    status: as_recorded
+    sources:
+      - instrument: "Law on Corporate Income Tax No. 14/2008/QH12 (as amended by Law No. 32/2013/QH13 and Law No. 67/2025/QH15) and Decree No. 218/2013/ND-CP (Vietnam)"
+        clause: "Article 10 (20% standard CIT rate); Articles 13–14 and Decree 218/2013/ND-CP Articles 15–16 (10% preferential renewable CIT for 15 yrs, 4-yr exemption + 9-yr 50% reduction)"
+        repository_record: "Wave Global-1a Vietnam statutory reference pack (#3059); config/tax_regimes/vn_reference_v1.yaml"
+
+  - parameter_id: vn.tax_loss.carryforward_years
+    subject: tax
+    scenario_key: tax.loss_carryforward_years
+    value: 5
+    unit: years
+    conditions:
+      - "Tax losses carried forward consecutively for no more than 5 years starting from the year immediately following the year in which the loss arises."
+    effective_from: 2025-10-01
+    effective_from_basis: in_force_by
+    effective_to: 2055-10-01
+    recorded_at: 2026-12-29
+    status: as_recorded
+    sources:
+      - instrument: "Law on Corporate Income Tax No. 14/2008/QH12 (as amended) and Decree No. 218/2013/ND-CP (Vietnam)"
+        clause: "Article 16 of the CIT Law and Article 9 of Decree No. 218/2013/ND-CP (5-year consecutive tax-loss carry-forward cap)"
+        repository_record: "Wave Global-1a Vietnam statutory reference pack (#3059); config/tax_regimes/vn_reference_v1.yaml"
+
+  - parameter_id: vn.depreciation.plant_machinery_years
+    subject: tax
+    scenario_key: tax.plant_depreciation_years
+    value: 10
+    unit: years
+    conditions:
+      - "10-year straight-line depreciation benchmark for power-generation machinery and equipment within the 7–15 year statutory time frame of Circular No. 45/2013/TT-BTC Appendix 1."
+    effective_from: 2025-10-01
+    effective_from_basis: in_force_by
+    effective_to: 2055-10-01
+    recorded_at: 2026-12-29
+    status: as_recorded
+    sources:
+      - instrument: "Circular No. 45/2013/TT-BTC of the Ministry of Finance (Vietnam), as amended by Circular No. 147/2016/TT-BTC"
+        clause: "Article 9 (straight-line method) and Appendix 1 Section B.1 (power-generation machinery and equipment: 7 to 15 years)"
+        repository_record: "Wave Global-1a Vietnam statutory reference pack (#3059); config/tax_regimes/vn_reference_v1.yaml"
+
+  - parameter_id: vn.depreciation.buildings_civils_years
+    subject: tax
+    scenario_key: tax.civil_depreciation_years
+    value: 25
+    unit: years
+    conditions:
+      - "25-year straight-line depreciation life for permanent industrial/power-plant buildings and civil structures (lower bound of the 25–50 year statutory range under Circular No. 45/2013/TT-BTC Appendix 1)."
+    effective_from: 2025-10-01
+    effective_from_basis: in_force_by
+    effective_to: 2055-10-01
+    recorded_at: 2026-12-29
+    status: as_recorded
+    sources:
+      - instrument: "Circular No. 45/2013/TT-BTC of the Ministry of Finance (Vietnam)"
+        clause: "Appendix 1 Section E (permanent buildings and architectural structures: 25 to 50 years)"
+        repository_record: "Wave Global-1a Vietnam statutory reference pack (#3059); config/tax_regimes/vn_reference_v1.yaml"
+
+  - parameter_id: vn.wht.interest_nonresident_rate
+    subject: tax
+    scenario_key: tax.wht_on_interest_to_nonresidents
+    value: 0.05
+    unit: fraction
+    conditions:
+      - "5% Foreign Contractor Tax (FCT) corporate income tax withholding rate on loan interest paid to offshore non-resident lenders under Circular No. 103/2014/TT-BTC Art. 13.2 (before bilateral DTA relief; exempt from FCT VAT under Art. 4.1)."
+    effective_from: 2025-10-01
+    effective_from_basis: in_force_by
+    effective_to: 2055-10-01
+    recorded_at: 2026-12-29
+    status: as_recorded
+    sources:
+      - instrument: "Circular No. 103/2014/TT-BTC of the Ministry of Finance (Vietnam) on Foreign Contractor Tax"
+        clause: "Article 13, Clause 2 (5% deemed CIT withholding rate on loan interest paid to foreign contractors/lenders) and Article 4, Clause 1 (credit/loan interest VAT exemption)"
+        repository_record: "Wave Global-1a Vietnam statutory reference pack (#3059); config/tax_regimes/vn_reference_v1.yaml"
+
+  - parameter_id: vn.wht.dividend_corporate_nonresident_rate
+    subject: tax
+    scenario_key: tax.wht_on_dividends
+    value: 0.0
+    unit: fraction
+    conditions:
+      - "0% withholding tax on after-CIT profit remittances / dividends distributed to foreign corporate shareholders (5% Personal Income Tax withholding applies only to individual shareholders)."
+    effective_from: 2025-10-01
+    effective_from_basis: in_force_by
+    effective_to: 2055-10-01
+    recorded_at: 2026-12-29
+    status: as_recorded
+    sources:
+      - instrument: "Law on Corporate Income Tax No. 14/2008/QH12 (as amended) and Circular No. 103/2014/TT-BTC (Vietnam)"
+        clause: "Article 4 (tax-exempt post-CIT dividend income of corporate investors) and Circular 103/2014/TT-BTC Article 7 (no FCT on profit distribution to foreign corporate investors)"
+        repository_record: "Wave Global-1a Vietnam statutory reference pack (#3059); config/tax_regimes/vn_reference_v1.yaml"
+
+  # --- Supply & indirect tax reference benchmarks ---------------------------------
+  - parameter_id: vn.vat.standard_rate
+    subject: supply
+    scenario_key: supply.vat_standard_pct
+    value: 0.10
+    unit: fraction
+    conditions:
+      - "10% standard Value-Added Tax rate on domestic and imported goods/services and electricity supply under Law on VAT No. 48/2024/QH15 Art. 9 (subject to periodic National Assembly temporary 8% VAT reduction resolutions for eligible categories)."
+    effective_from: 2025-10-01
+    effective_from_basis: in_force_by
+    effective_to: 2055-10-01
+    recorded_at: 2026-12-29
+    status: as_recorded
+    sources:
+      - instrument: "Law on Value-Added Tax No. 48/2024/QH15 (Vietnam, effective 1 July 2025)"
+        clause: "Article 9, Clause 3 (10% standard VAT rate)"
+        repository_record: "Wave Global-1a Vietnam statutory reference pack (#3059)"
+
+  - parameter_id: vn.customs.renewable_fixed_assets_exemption_rate
+    subject: supply
+    scenario_key: supply.customs_renewable_fixed_assets_pct
+    value: 0.0
+    unit: fraction
+    conditions:
+      - "0% import duty exemption on imported machinery, equipment, and specialized components forming fixed assets of investment-incentivized renewable-energy projects that cannot yet be domestically produced, subject to Ministry of Planning and Investment (MPI) domestic-production list verification."
+    effective_from: 2025-10-01
+    effective_from_basis: in_force_by
+    effective_to: 2055-10-01
+    recorded_at: 2026-12-29
+    status: as_recorded
+    sources:
+      - instrument: "Law on Export and Import Duties No. 107/2016/QH13 and Decree No. 134/2016/ND-CP (as amended by Decree No. 18/2021/ND-CP, Vietnam)"
+        clause: "Article 16, Clause 11 of Law 107/2016/QH13 and Article 14 of Decree 134/2016/ND-CP (import duty exemption for fixed-asset machinery of incentivized renewable projects)"
+        repository_record: "Wave Global-1a Vietnam statutory reference pack (#3059)"

@@ -1,0 +1,243 @@
+# ═══════════════════════════════════════════════════════════════════════════════
+# Philippines Wind + BESS Screening Scenario — 100 MW Wind + 20 MW / 80 MWh BESS
+# ═══════════════════════════════════════════════════════════════════════════════
+# Wave Global-1a (#3059) Southeast Asia multi-country screening baseline binding the
+# Philippines (`project.jurisdiction: Philippines` -> `dutchbay.jurisdiction.ph` v1.0.0;
+# companion exact-rational tax pack `config/tax_regimes/ph_reference_v1.yaml`).
+#
+# SCREENING_ONLY NON-RELIANCE NOTICE:
+#   reliance_tier: SCREENING_ONLY | bankable: false | release_authorized: false
+#   local_counsel_signoff_required: true | HOLD_UNION (#1110, v15.6.1) active.
+#   All resource, capex, opex, tariff, and financing values are illustrative regional
+#   screening benchmarks (DOE Green Energy Auction Program [GEAP] / WESM hybrid context)
+#   and carry zero lender, tax-counsel, or Board reliance.
+#
+# CURRENCY & ENGINE NUMERAIRE NOTE:
+#   The v14 cashflow engine stores the domestic functional-currency numeraire in its
+#   legacy `lkr_per_kwh` / `start_lkr_per_usd` field names. For this Philippines (`PH`)
+#   screening scenario, those domestic-currency slots represent Philippine Pesos (PHP)
+#   at an illustrative BSP spot basis of 57.50 PHP/USD and a 25-year DOE GEAP onshore
+#   wind Green Energy Tariff benchmark of PHP 5.85/kWh (~USD 101.74/MWh at COD spot)
+#   plus a 4-hour WESM peak-ancillary BESS dispatch tariff of PHP 2.40/kWh. Direct
+#   corporate tax parameters resolve live from `conf/jurisdiction_packs/ph/1.0.0.yaml`
+#   (RA 9513 s. 15(a) & (c) 7-year 0% Income Tax Holiday + 10% special RE corporate
+#   tax rate thereafter, 7-year s. 15(d) NOLCO, 15-year plant / 25-year civil
+#   straight-line depreciation, 20% foreign-loan interest WHT, 25% dividend WHT).
+# ═══════════════════════════════════════════════════════════════════════════════
+
+project:
+  name: "Philippines GEAP Onshore Wind + 4h BESS Screening (100 MW)"
+  location: "Ilocos Norte / Luzon NGCP Corridor, Philippines (illustrative screening site)"
+  capacity_mw: 100.0
+  capacity_factor: 0.340
+  curtailment_pct: 0.0
+  degradation: 0.5
+  life_years: 25
+  cod_year: 2027
+  developer: "Philippines GEAP Wind Storage Screening SPV (illustrative)"
+  grid_poi: "NGCP 230 kV Luzon Transmission Substation (illustrative)"
+  jurisdiction: Philippines
+
+generation:
+  technologies:
+    wind:
+      type: wind
+      capacity_mw: 100.0
+      capacity_factor: 0.340
+      degradation_pct: 0.50
+      aep_gwh: 297.84
+      capex_usd: 128000000
+      availability_pct: 97.0
+    bess_1:
+      type: bess
+      power_mw: 20.0
+      energy_mwh: 80.0
+      duration_h: 4.0
+      capex_usd: 13000000
+      availability_pct: 97.5
+      revenue:
+        model: energy_tariff
+        # Incremental WESM evening-peak / reserve dispatch premium in PHP/kWh (domestic slot)
+        tariff_lkr_per_kwh: 2.40
+        cycles_per_year: 320
+        round_trip_efficiency: 0.85
+        availability_factor: 1.0
+        contract_years: 25
+        mdsc_fade_pct_annual: 0.012
+        augmentation_schedule:
+          - year: 11
+            capex_usd: 1050000
+            restore_to_soh: 0.95
+
+tariff:
+  # Domestic functional-currency slot represents PHP 5.85/kWh 25-year DOE GEAP wind tariff.
+  lkr_per_kwh: 5.85
+  tariff_type: fixed
+  ppa_term_years: 25
+
+fx:
+  enabled: true
+  mode: deterministic
+  base_currency: USD
+  quote_currency: LKR
+  rates:
+    lkr_per_usd: 57.50
+  # Domestic functional-currency slot represents 57.50 PHP/USD with 2.0%/yr PHP drift.
+  start_lkr_per_usd: 57.50
+  annual_depr: 0.02
+  uncertainty_pct: 0.04
+
+capex:
+  cost_basis_year: 2026
+  estimate_class: 5
+  # Turnkey onshore wind ($128.0M) + 4h BESS ($13.0M) + NGCP 230 kV bay/civil ($9.0M) = $150.0M
+  # (duty-free RE machinery import under RA 9513 s. 15(b)).
+  usd_total: 150000000
+  capex_per_kw_usd: 1500.0
+
+opex:
+  usd_per_year: 2950000
+  opex_per_kw_yr_usd: 29.5
+  escalation_pct: 0.025
+
+tax:
+  # Governed statutory parameters match conf/jurisdiction_packs/ph/1.0.0.yaml (RA 9513 s. 15):
+  # 7-year 0% ITH in years 1-7 + 10% special RE corporate tax rate from year 8 onward.
+  corporate_tax_rate: 0.10
+  tax_holiday_route: none
+  tax_holiday_years: 7
+  tax_holiday_start_year: 1
+  depreciation_method: straight_line
+  depreciation_years: 15
+  depreciation_start_year: 1
+  plant_capex_share: 0.86
+  plant_depreciation_years: 15
+  civil_depreciation_years: 25
+  enhanced_capital_allowance_multiple: 1.0
+  enhanced_allowance_applies: false
+  loss_carryforward_years: 7
+  wht_on_interest_to_nonresidents: 0.20
+  wht_on_interest_enabled: true
+  wht_gross_up: false
+  wht_on_dividends: 0.25
+  wht_on_dividends_enabled: true
+  capitalize_idc_in_depreciable_base: true
+  interest_deductibility: true
+
+statutory:
+  success_fee_pct: 0.0
+  env_surcharge_pct: 0.0
+  social_services_levy_pct: 0.0
+
+risk_adjustment:
+  cfads_haircut_pct: 0.05
+
+Financing_Terms:
+  construction_periods: 2
+  construction_schedule:
+    - 60.0
+    - 90.0
+  debt_drawdown_pct:
+    - 0.40
+    - 0.60
+  debt_ratio: 0.72
+  debt_sizing: dual_dscr
+  dscr_p99_downside_factor: 0.85
+  balloon_treatment: cash_sweep
+  tenor_years: 15
+  interest_only_years: 2
+  amortization_style: auto
+  interest_rate_nominal: 0.068
+  mix:
+    lkr_max: 0.45
+    dfi_max: 0.30
+    usd_commercial_min: 0.25
+  rates:
+    lkr_nominal: 0.078
+    lkr_min: 0.078
+    dfi_nominal: 0.056
+    dfi_min: 0.056
+    usd_nominal: 0.066
+    usd_commercial_min: 0.066
+  target_dscr: 1.30
+  min_dscr: 1.20
+  reserves:
+    dsra_months: 6
+  fees:
+    upfront_pct: 0.01
+  enforce_hard_covenants: false
+
+returns:
+  project_life_years: 25
+  project_discount_rate: 0.088
+  equity_discount_rate: 0.120
+
+constraints:
+  max_debt_ratio: 0.78
+  warn_debt_ratio: 0.72
+  min_dscr_covenant: 1.20
+  target_dscr: 1.30
+  warn_dscr: 1.25
+  max_balloon_pct: 0.10
+  warn_balloon_pct: 0.05
+  max_tenor_years: 16
+  warn_tenor_years: 15
+  max_interest_rate: 0.20
+  min_interest_rate: 0.0
+  lender_type: DFI
+  jurisdiction: Philippines
+  fail_on_covenant_breach: false
+  fail_on_large_balloon: false
+
+monte_carlo:
+  enabled: true
+  n_scenarios: 2000
+  sampler: lhs
+  seed: 3059
+  parameters:
+    - name: project.capacity_factor
+      low: 0.305
+      high: 0.375
+      distribution: uniform
+    - name: tariff.lkr_per_kwh
+      low: 5.25
+      high: 6.45
+      distribution: uniform
+    - name: capex.usd_total
+      low: 135000000.0
+      high: 165000000.0
+      distribution: uniform
+    - name: opex.usd_per_year
+      low: 2600000.0
+      high: 3300000.0
+      distribution: uniform
+  var_confidence: 0.95
+  cvar_confidence: 0.95
+  percentiles: [10, 25, 50, 75, 90]
+  min_dscr_covenant: 1.20
+  min_llcr_covenant: 1.25
+
+timeline:
+  ppa_to_fc_years: 1
+  construction_years: 2
+  ops_years: 25
+  lifetime_years: 27
+
+wacc:
+  mode: build_up
+  drives_discount_rate: true
+  cost_of_equity: 0.120
+  prudential_spread_bps: 75
+  description: "Build-up WACC using Philippines RA 9513 10% special RE corporate tax rate."
+
+metadata:
+  version: "1.0"
+  last_updated: "2026-12-29"
+  author: "DutchBay Global Expansion Team"
+  reliance_tier: "SCREENING_ONLY"
+  bankable: false
+  release_authorized: false
+  local_counsel_signoff_required: true
+  tax_regime_id: "ph_reference_v1"
+  review_status: "SCREENING_ONLY baseline (HOLD #1110, v15.6.1 active; bankable=false)"
+  sprint: "Wave Global-1a Southeast Asia Jurisdiction Packs (#3059)"

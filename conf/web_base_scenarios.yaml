@@ -61,3 +61,6 @@ not_offered:
   scenarios/pakistan_wind_solar_screening.yaml: "Wave SA-2 Pakistan (PKR) screening baseline (#3028): web wizard form fields remain LKR-labelled pending multi-currency UI wiring"
   scenarios/bhutan_mini_hydro_screening.yaml: "Wave SA-2 Bhutan (BTN) screening baseline (#3028): web wizard form fields remain LKR-labelled pending multi-currency UI wiring"
   scenarios/maldives_solar_bess_screening.yaml: "Wave SA-2 Maldives (MVR) screening baseline (#3028): web wizard form fields remain LKR-labelled pending multi-currency UI wiring"
+  scenarios/vietnam_wind_solar_screening.yaml: "Wave Global-1a Vietnam (VND) screening baseline (#3059): web wizard form fields remain LKR-labelled pending multi-currency UI wiring"
+  scenarios/indonesia_solar_bess_screening.yaml: "Wave Global-1a Indonesia (IDR) screening baseline (#3059): web wizard form fields remain LKR-labelled pending multi-currency UI wiring"
+  scenarios/philippines_wind_bess_screening.yaml: "Wave Global-1a Philippines (PHP) screening baseline (#3059): web wizard form fields remain LKR-labelled pending multi-currency UI wiring"
