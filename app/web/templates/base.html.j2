@@ -64,9 +64,14 @@
       // the swap so the error renders in #results instead of being silently
       // discarded (#843, #3056). These are expected client errors, not system
       // errors, so clear isError to keep htmx from logging them as failures.
+      // Any other error that comes with a page fragment of its own is shown as well.
       document.body.addEventListener("htmx:beforeSwap", function (event) {
         var status = event.detail.xhr.status;
-        if (status === 400 || status === 413 || status === 422) {
+        var type = event.detail.xhr.getResponseHeader("Content-Type") || "";
+        if (
+          status === 400 || status === 413 || status === 422 ||
+          (status > 400 && type.indexOf("text/html") === 0)
+        ) {
           event.detail.shouldSwap = true;
           event.detail.isError = false;
         }

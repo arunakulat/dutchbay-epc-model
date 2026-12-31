@@ -644,12 +644,14 @@ async def wizard_run(
         return _engine_error_fragment(exc)
     except HTTPException as exc:
         # The bad-scenario 400 (and any 422) that build_case_surface raises for an engine
-        # rejection is user-fixable input — render the error fragment. A non-input failure
+        # rejection is user-fixable input — render the error fragment. A run that passes the
+        # time limit gets its own message there. Any other non-input failure
         # (e.g. a 503 capacity-shed, or a 500 misconfiguration) is re-raised unchanged so it
         # keeps its real HTTP semantics rather than masquerading as a validation error.
         if exc.status_code in (
             status.HTTP_400_BAD_REQUEST,
             _HTTP_422_UNPROCESSABLE,
+            status.HTTP_504_GATEWAY_TIMEOUT,
         ):
             return _http_error_fragment(exc)
         raise
@@ -953,6 +955,7 @@ async def _run_wizard_report_or_error(
         if exc.status_code in (
             status.HTTP_400_BAD_REQUEST,
             _HTTP_422_UNPROCESSABLE,
+            status.HTTP_504_GATEWAY_TIMEOUT,
         ):
             return _http_error_fragment(exc)
         raise
@@ -1025,18 +1028,26 @@ def _engine_error_fragment(exc: Exception) -> HTMLResponse:
 
 
 def _http_error_fragment(exc: HTTPException) -> HTMLResponse:
-    """Render the ``_error`` fragment from a bad-input :class:`fastapi.HTTPException`.
+    """Render the ``_error`` fragment from an :class:`fastapi.HTTPException`.
 
     ``build_case_surface`` reports an engine-rejected scenario as an
     ``HTTPException(400, "Invalid scenario: …")``. That ``detail`` is already a sanitised,
     human-readable string (no traceback), so it is shown as the fragment's summary
     ``message``. The fragment carries the exception's own status code (``400``/``422``).
 
+    A run that passed the server's time limit (``504``) is not the user's mistake, so the
+    fragment says that instead of asking for other inputs.
+
     Args:
-        exc: The bad-input HTTP exception raised by the reused case-run function.
+        exc: The HTTP exception raised by the reused case-run function or its time limit.
 
     Returns:
         The ``_error`` fragment as an :class:`HTMLResponse`.
     """
     detail = exc.detail if isinstance(exc.detail, str) else "The scenario was rejected."
+    if exc.status_code == status.HTTP_504_GATEWAY_TIMEOUT:
+        return HTMLResponse(
+            content=_render("_error.html.j2", message=detail, timed_out=True),
+            status_code=exc.status_code,
+        )
     return _message_error_fragment(detail, status_code=exc.status_code)

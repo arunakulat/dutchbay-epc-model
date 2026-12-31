@@ -76,9 +76,13 @@ def test_environment_drops_inherited_settings(
 ) -> None:
     monkeypatch.setenv("DUTCHBAY_ENV", "production")
     monkeypatch.setenv("DUTCHBAY_JOBS_AUDIT_LOG", "/elsewhere")
+    monkeypatch.setenv("DUTCHBAY_SYNC_ROUTE_TIMEOUT", "1")
     environment = local.service_environment(config, SETTINGS)
     assert environment["DUTCHBAY_ENV"] == "development"
     assert "DUTCHBAY_JOBS_AUDIT_LOG" not in environment
+    assert float(environment["DUTCHBAY_SYNC_ROUTE_TIMEOUT"]) == (
+        config.run_time_limit_seconds
+    )
     assert environment["DUTCHBAY_REDIS_URL"] == (
         f"redis://:redis-value@127.0.0.1:{config.redis_port}/0"
     )

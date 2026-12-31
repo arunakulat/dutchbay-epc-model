@@ -71,7 +71,8 @@ governed Python environment and Redis (`brew install redis`).
 
 Settings, job data, saved workspaces and logs are in `~/.local/state/dutchbay-web`, which
 only the owner can open. The password is stored as a hash. Ports and time limits are in
-`config/serving/local_web_service.yaml`. Nothing starts by itself after the Mac restarts.
+`config/serving/local_web_service.yaml`; a run or report may take five minutes there
+(`run_time_limit_seconds`). Nothing starts by itself after the Mac restarts.
 This is the development posture described below, not a model for a deployment.
 
 ## Local run (Docker Compose)

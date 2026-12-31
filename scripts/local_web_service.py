@@ -69,6 +69,7 @@ class Config:
     stop_timeout_seconds: float
     poll_seconds: float
     probe_timeout_seconds: float
+    run_time_limit_seconds: float
     jwt_issuer: str
     jwt_audience: str
 
@@ -269,6 +270,7 @@ def service_environment(config: Config, settings: Mapping[str, str]) -> dict[str
         DUTCHBAY_JOBS_BACKEND="redis",
         DUTCHBAY_REDIS_URL=f"redis://:{password}@{HOST}:{config.redis_port}/0",
         DUTCHBAY_WORKSPACE_DB_PATH=str(config.state_dir / "workspaces.sqlite3"),
+        DUTCHBAY_SYNC_ROUTE_TIMEOUT=str(config.run_time_limit_seconds),
     )
     return environment
 

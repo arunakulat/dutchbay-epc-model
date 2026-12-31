@@ -13,5 +13,8 @@ stop_timeout_seconds: 20.0
 # How often to look again while waiting, and how long one look may take.
 poll_seconds: 0.2
 probe_timeout_seconds: 2.0
+# How long the web app waits for one run or report. Its own default of 120 is too short for
+# scenarios that need about three minutes; on one Mac nobody else is waiting.
+run_time_limit_seconds: 300.0
 jwt_issuer: dutchbay-epc-model
 jwt_audience: dutchbay-web-local

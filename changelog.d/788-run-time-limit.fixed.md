@@ -1,0 +1,1 @@
+- A run or report that passes the web app's time limit now says so on the page; before, the page showed nothing. The local web service waits 300 seconds instead of 120 (`run_time_limit_seconds`), because some scenarios need about three minutes (#788).
