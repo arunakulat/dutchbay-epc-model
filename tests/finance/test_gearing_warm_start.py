@@ -22,6 +22,7 @@ from tests._debt_seams import wrap_everywhere
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 LENDER_CONFIG = str(REPO_ROOT / "scenarios" / "dutchbay_lendercase_2025Q4.yaml")
+SWEEP_CONFIG = str(REPO_ROOT / "scenarios" / "mullikulam_2x50mw_mannar.yaml")
 
 
 @pytest.fixture
@@ -82,6 +83,24 @@ def test_the_warm_start_is_where_the_time_goes(solves: dict[str, Any]) -> None:
     # The lower bound proves the counter sits on the engine's real seam: a dead patch
     # would count nothing and pass the upper bound.
     assert 50 < solves["layer_calls"] < 300, solves["layer_calls"]
+
+
+def test_a_cash_sweep_searches_from_the_maximum_only_once(
+    solves: dict[str, Any],
+) -> None:
+    """Every pass of the sweep sizes the debt again, from the last pass's answer.
+
+    Before, each pass searched from the maximum: five searches and 1,127 engine calls
+    in one run of this scenario.
+    """
+    evaluate_with_overrides(SWEEP_CONFIG, return_full_result=True)
+
+    assert solves["cold"] == 1, "a sweep pass searched from the maximum again"
+    # More passes than one sizing needs, so the sweep did run.
+    assert len(solves["hinted"]) > 20
+    mismatches = [h for h in solves["hinted"] if h[1] != h[2]]
+    assert mismatches == [], f"(hint, warm, cold) differ: {mismatches}"
+    assert 50 < solves["layer_calls"] < 400, solves["layer_calls"]
 
 
 # --------------------------------------------------------------------------- #
