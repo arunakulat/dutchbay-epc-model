@@ -148,19 +148,24 @@ def pct_to_decimal(raw: Optional[float]) -> Optional[float]:
 
 
 def _same_statement(name_a: str, a: Any, name_b: str, b: Any) -> bool:
-    """Whether two names state one value, counting 30 under a ``_pct`` name as 0.30."""
+    """Whether the engine reads one figure from two names: 30 as a ``_pct`` and 0.30.
+
+    The cash flow takes a value above 1 as a percentage under either name, so 0.5 under a
+    ``_pct`` name is 50% and not the 0.005 that another name may state. Degradation is in
+    percent under both of its names, so only equal numbers are one value there.
+    """
     if a == b:
         return True
-    in_percent = [name.lower().endswith("_pct") for name in (name_a, name_b)]
-    if in_percent[0] == in_percent[1]:
+    if name_a.lower().split(".")[-1].startswith("degradation"):
         return False
-    percent, fraction = (a, b) if in_percent[0] else (b, a)
-    if any(
-        isinstance(v, bool) or not isinstance(v, (int, float))
-        for v in (percent, fraction)
-    ):
+    if name_a.lower().endswith("_pct") == name_b.lower().endswith("_pct"):
         return False
-    return math.isclose(percent / 100.0, fraction, rel_tol=1e-12)
+    read = []
+    for value in (a, b):
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            return False
+        read.append(value / 100.0 if abs(value) > 1.0 else value)
+    return math.isclose(read[0], read[1], rel_tol=1e-12)
 
 
 def resolve_first(

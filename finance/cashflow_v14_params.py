@@ -12,7 +12,11 @@ from typing import Any, Dict, List, Optional, Tuple
 from analytics.loader.unique_keys import key_case_insensitive
 
 from .cashflow_v14_contracts import CashflowParams
-from .cashflow_v14_fx import _financial_close_spot
+from .cashflow_v14_fx import (
+    FX_CURVE_PATHS,
+    FX_DRIFT_PATHS,
+    _financial_close_spot,
+)
 from .cashflow_v14_utils import (
     CAPACITY_FACTOR_PATHS,
     CAPACITY_MW_PATHS,
@@ -764,6 +768,7 @@ def refuse_authored_usd_fx_reference(cfg: Mapping[str, Any], where: str) -> None
 def _names_of_one_setting() -> list[tuple[tuple[str, ...], ...]]:
     """The accepted names of each setting; the engine reads the first one that is stated."""
     from finance.debt_v14 import debt_term_names
+    from finance.wacc_v14 import wacc_term_names
 
     tariff = (
         *TARIFF_LKR_PER_KWH_PATHS,
@@ -787,7 +792,11 @@ def _names_of_one_setting() -> list[tuple[tuple[str, ...], ...]]:
         SOCIAL_LEVY_PATHS,
         RISK_HAIRCUT_PATHS,
     )
-    return [as_path_tuples(paths) for paths in plant] + debt_term_names()
+    return [
+        *(as_path_tuples(paths) for paths in (*plant, FX_CURVE_PATHS, FX_DRIFT_PATHS)),
+        *debt_term_names(),
+        *wacc_term_names(),
+    ]
 
 
 def _with_value(config: Dict[str, Any], path: tuple[str, ...], value: Any) -> Any:
@@ -814,12 +823,11 @@ def with_overridden_names_replaced(
     override under a name that the engine reads *after* the scenario's never took effect;
     it stays in place and is refused.
 
-    The total cost and the capacity factor go under the name the scenario uses, because
-    other readers look for them there.
+    The total cost, the capacity factor, the loan rates and the WACC rates go under the
+    name the scenario uses, because other readers and checks look for them there.
     """
-    canonical = (
-        as_path_tuples(CAPEX_TOTAL_PATHS),
-        as_path_tuples(CAPACITY_FACTOR_PATHS),
+    capex, capacity_factor = map(
+        as_path_tuples, (CAPEX_TOTAL_PATHS, CAPACITY_FACTOR_PATHS)
     )
 
     def stated(config: Mapping[str, Any], path: tuple[str, ...]) -> Any:
@@ -837,11 +845,18 @@ def with_overridden_names_replaced(
         ]
         if not others:
             continue
-        if paths in canonical and len(named) == 1:
+        rate = "rates" in named[0] or named[0][0] == "wacc"
+        if (rate or paths in (capex, capacity_factor)) and len(named) == 1:
             value = stated(overrides, named[0])
-            if paths == canonical[1]:
-                fraction = _as_float_or_none(value)
-                value = value if fraction is None else _pct_to_decimal(fraction)
+            number = _as_float_or_none(value)
+            if number is not None and paths == capacity_factor:
+                value = _pct_to_decimal(number)
+            elif number is not None and rate:
+                in_percent = [
+                    path[-1].endswith("_pct") for path in (named[0], others[0])
+                ]
+                if in_percent == [True, False]:
+                    value = number / 100.0
             merged = _with_value(merged, others[0], value)
             others = [named[0], *others[1:]]
         for path in others:

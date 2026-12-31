@@ -61,7 +61,7 @@ from .cashflow_v14_tax import (
     build_tax_series,
     calculate_tax,
 )
-from .cashflow_v14_utils import as_float, get_nested
+from .cashflow_v14_utils import CAPEX_TOTAL_PATHS, as_float, get_nested, resolve_first
 from .import_levies import capex_uplift_from_config
 from .tariff_indexation import (
     OmIndexation,
@@ -191,6 +191,8 @@ def _tax_base_capex_usd(config: Dict[str, Any]) -> Optional[float]:
     # A malformed canonical amount still fails naming its key (#683); the resolver
     # alone would skip it and report only that no capex was found.
     as_float(get_nested(config, ["capex", "usd_total"], None), key="capex.usd_total")
+    # Two different totals are refused as such, not as a cost that is missing (#3061).
+    resolve_first(config, *CAPEX_TOTAL_PATHS)
     try:
         return _extract_capex_base_usd({**config, _FORBID_TOY_FALLBACK_KEY: True})
     except ValueError as exc:

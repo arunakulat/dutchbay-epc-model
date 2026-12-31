@@ -60,7 +60,7 @@ import logging
 import math
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 from analytics.core.strict_validation import is_boolean_scalar, require_finite_real
 from finance.cashflow_v14_tax import (
@@ -213,6 +213,105 @@ def _resolve_wacc_tax_rate(config: Dict[str, Any], wacc_cfg: Dict[str, Any]) -> 
     """Return the WACC tax rate, or ``None`` when the scenario declares none."""
     val, _ = _resolve_wacc_tax_rate_with_scale(config, wacc_cfg)
     return val
+
+
+def _names(*pct_stems: str, plain: Tuple[str, ...]) -> Tuple[str, ...]:
+    return tuple(f"{stem}_pct" for stem in pct_stems) + plain
+
+
+#: The names of each WACC input, the one read first ahead (#3061).
+_WACC_INPUT_NAMES: Tuple[Tuple[str, ...], ...] = (
+    _names(
+        "cost_of_equity",
+        "target_equity_return",
+        plain=("cost_of_equity", "target_equity_return"),
+    ),
+    _names("risk_free_rate", "risk_free", plain=("risk_free_rate", "risk_free")),
+    _names(
+        "market_risk_premium",
+        "market_premium",
+        plain=("market_risk_premium", "market_premium"),
+    ),
+    ("asset_beta", "beta"),
+    ("target_debt_to_equity",)
+    + _names("target_gearing", "gearing", plain=("target_gearing", "gearing")),
+) + tuple(
+    (f"{name}_pct", name)
+    for name in (
+        "discount_rate",
+        "cost_of_debt",
+        "base_rate",
+        "margin",
+        "tax_rate",
+        "inflation_rate",
+    )
+)
+_BUILD_UP_PARTS = (
+    "risk_free",
+    "country_risk_premium",
+    "equity_risk_premium",
+    "size_premium",
+)
+_BUILD_UP_NAMES = tuple((f"{name}_pct", name) for name in _BUILD_UP_PARTS)
+
+
+def wacc_term_names() -> List[Tuple[Tuple[str, ...], ...]]:
+    """The accepted names of each rate in the ``wacc`` block, the one read first ahead."""
+    return [
+        tuple(("wacc", *section, name) for name in names)
+        for section, groups in (
+            ((), _WACC_INPUT_NAMES),
+            (("build_up",), _BUILD_UP_NAMES),
+        )
+        for names in groups
+        if "target_debt_to_equity" not in names
+    ]
+
+
+def _as_read(name: str, value: Any) -> Any:
+    """The figure the readers below take from ``value`` under this name."""
+    number = None if is_boolean_scalar(value) else _as_float_or_none(value)
+    if number is None or name in ("asset_beta", "beta"):
+        return value if number is None else number
+    if name == "target_debt_to_equity":
+        return number / (1.0 + number) if number > -1.0 else number
+    if name.endswith("_pct") or abs(number) > 1.0:
+        return number / 100.0
+    return number
+
+
+def refuse_repeated_wacc_inputs(wacc_cfg: Mapping[str, Any]) -> None:
+    """Refuse a WACC input stated differently under two of its names.
+
+    ``cost_of_equity: 0.155`` beside ``cost_of_equity_pct: 6`` used to run at 6% without a
+    message and moved the project NPV (#3061).
+
+    Raises:
+        ValueError: If two names of one input state different values; both are named.
+    """
+    build_up = wacc_cfg.get("build_up")
+    sections = [("wacc.", wacc_cfg, _WACC_INPUT_NAMES)]
+    if isinstance(build_up, Mapping):
+        sections.append(("wacc.build_up.", build_up, _BUILD_UP_NAMES))
+    for prefix, section, groups in sections:
+        for names in groups:
+            stated = [
+                (name, section[name], _as_read(name, section[name]))
+                for name in names
+                if section.get(name) is not None
+            ]
+            for name, value, read in stated[1:]:
+                first, first_value, first_read = stated[0]
+                same = (
+                    math.isclose(first_read, read, rel_tol=1e-12)
+                    if isinstance(first_read, float) and isinstance(read, float)
+                    else first_read == read
+                )
+                if not same:
+                    raise ValueError(
+                        f"{prefix}{first} ({first_value!r}) and {prefix}{name} "
+                        f"({value!r}) are one setting written twice; keep one."
+                    )
 
 
 def _parse_prudential_spread_bps(raw: Any) -> int:
@@ -553,15 +652,9 @@ def resolve_cost_of_equity(wacc_cfg: Dict[str, Any]) -> float:
 
     bu = wacc_cfg.get("build_up")
     if isinstance(bu, dict):
-        parts = (
-            "risk_free",
-            "country_risk_premium",
-            "equity_risk_premium",
-            "size_premium",
-        )
         total = 0.0
         seen = False
-        for key in parts:
+        for key in _BUILD_UP_PARTS:
             pct_key = f"{key}_pct"
             if bu.get(pct_key) is not None:
                 val = _wacc_explicit_pct_to_decimal(
@@ -599,6 +692,7 @@ def compute_build_up_wacc(
     debt are passed in from the sized debt so the WACC reflects the real structure.
     """
     wacc_cfg = config.get("wacc", {}) or {}
+    refuse_repeated_wacc_inputs(wacc_cfg)
     cost_of_equity = resolve_cost_of_equity(wacc_cfg)
 
     tax_raw, tax_scale = _resolve_wacc_tax_rate_with_scale(config, wacc_cfg)
@@ -671,6 +765,7 @@ def compute_wacc_from_config(config: Dict[str, Any]) -> Dict[str, Any]:
         # No WACC config – use default discount rate upstream.
         logger.warning("No 'wacc' block in config; evaluator will use default rate.")
         return {}
+    refuse_repeated_wacc_inputs(wacc_cfg)
 
     # -------------------------------------------------------------------------
     # Simple / discount-rate-only mode
@@ -971,4 +1066,6 @@ __all__ = [
     "build_wacc",
     "compute_wacc_from_config",
     "extract_wacc_rates",
+    "refuse_repeated_wacc_inputs",
+    "wacc_term_names",
 ]
