@@ -1,0 +1,15 @@
+{# The user's own saved scenarios, as links that open them. #}
+{% if saved_scenarios %}
+<section class="results-section">
+  <h2 class="results-section__title">My scenarios</h2>
+  <ul class="saved-scenarios">
+    {% for item in saved_scenarios %}
+    <li>
+      <a href="/wizard/new-scenario?saved={{ item.scenario_id }}">{{ item.name }}</a>
+      ({{ countries[item.jurisdiction].label if item.jurisdiction in countries else item.jurisdiction }},
+      {{ technologies[item.technology].label if item.technology in technologies else item.technology }}{% if not item.complete %}, unfinished{% endif %})
+    </li>
+    {% endfor %}
+  </ul>
+</section>
+{% endif %}

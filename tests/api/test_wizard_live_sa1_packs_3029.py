@@ -11,6 +11,7 @@ import pytest
 pytest.importorskip("httpx")
 
 from fastapi.testclient import TestClient
+from pydantic import ValidationError
 
 import app.api.main as api_main
 from analytics.run_identity import HOLD_UNION
@@ -107,6 +108,11 @@ def test_live_sa1_packs_bound_and_candid_proxy_fallback(
     assert expected_currency in meta["status_badge"]
     assert "Non-Bankable" in meta["status_badge"]
 
+    if code in ("NP", "BT"):
+        # No hybrid scenario of its own: refused, never answered with another country's.
+        with pytest.raises(ValidationError, match="no hybrid scenario of its own"):
+            ProjectInputs(technology="hybrid", jurisdiction=code)
+        return
     ctx = ProjectInputs(technology="hybrid", jurisdiction=code).screening_context(
         REPO_ROOT
     )
@@ -201,98 +207,50 @@ def test_dynamic_registry_auto_graduates_wave_sa2_and_fails_closed_on_unsupporte
     assert countries["BT"]["proxy_tax_regime_active"] is True
 
 
-def test_live_sa1_packs_drive_real_kpi_responsiveness_and_strip_lk_levies(
+def test_each_country_uses_its_own_pack_on_its_own_scenario(
     monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
 ) -> None:
     monkeypatch.chdir(REPO_ROOT)
 
-    # Choosing LK vs IN vs BD vs NP on the same hybrid case changes statutory direct tax
-    # and therefore shifts project NPV/IRR cleanly via TaxConfig.from_yaml.
-    lk_inp = ProjectInputs(
-        scenario_variant="blue_whale_hybrid_lot5b_2026",
-        technology="hybrid",
-        jurisdiction="LK",
-    )
-    in_inp = ProjectInputs(
-        scenario_variant="blue_whale_hybrid_lot5b_2026",
-        technology="hybrid",
-        jurisdiction="IN",
-    )
-    bd_inp = ProjectInputs(
-        scenario_variant="blue_whale_hybrid_lot5b_2026",
-        technology="hybrid",
-        jurisdiction="BD",
-    )
-    np_inp = ProjectInputs(
-        scenario_variant="blue_whale_hybrid_lot5b_2026",
-        technology="hybrid",
-        jurisdiction="NP",
-    )
+    own = ProjectInputs(technology="hybrid", jurisdiction="IN")
+    assert own.scenario_variant == "india_wind_solar_hybrid_screening"
+    overrides = own.to_overrides()
+    assert overrides["project"]["jurisdiction"] == "IN"
+    assert overrides["jurisdiction_pack"]["pack_id"] == "dutchbay.jurisdiction.in"
+    assert overrides["jurisdiction_pack"]["functional_currency"] == "INR"
+    assert overrides["jurisdiction_pack"]["bankable"] is False
+    own_npv = run_case(own).kpis["project_npv"]
 
-    lk_ov = lk_inp.to_overrides()
-    in_ov = in_inp.to_overrides()
-    assert lk_ov["project"]["jurisdiction"] == "LK"
-    assert in_ov["project"]["jurisdiction"] == "IN"
-    assert in_ov["jurisdiction_pack"]["pack_id"] == "dutchbay.jurisdiction.in"
-    assert in_ov["jurisdiction_pack"]["functional_currency"] == "INR"
-    assert in_ov["jurisdiction_pack"]["bankable"] is False
+    # The scenario alone names the country.
+    named = ProjectInputs(scenario_variant=own.scenario_variant, technology="hybrid")
+    assert named.jurisdiction == "IN"
 
-    # Lendercase has Sri-Lanka-only taxes_indirect; switching to IN strips taxes_indirect
-    # so finance/import_levies.py does not refuse non-LK jurisdiction.
-    in_wind_cfg = ProjectInputs(
-        scenario_variant="lendercase",
-        technology="wind",
-        jurisdiction="IN",
-    ).to_scenario_config()
-    assert in_wind_cfg["project"]["jurisdiction"] == "IN"
-    assert "taxes_indirect" not in in_wind_cfg
+    # One country's scenario is refused for another.
+    for variant in ("blue_whale_hybrid_lot5b_2026", "lendercase"):
+        with pytest.raises(ValidationError, match="belongs to LK, not to IN"):
+            ProjectInputs(
+                scenario_variant=variant, technology="hybrid", jurisdiction="IN"
+            )
 
-    lk_res = run_case(lk_inp)
-    in_res = run_case(in_inp)
-    bd_res = run_case(bd_inp)
-    np_res = run_case(np_inp)
-    assert lk_res.kpis["project_npv"] != pytest.approx(in_res.kpis["project_npv"])
-    assert in_res.kpis["project_npv"] != pytest.approx(bd_res.kpis["project_npv"])
-    assert bd_res.kpis["project_npv"] != pytest.approx(np_res.kpis["project_npv"])
-
-    # Explicit CIT override attaches audited pack_overrides provenance & succeeds.
-    custom_cit = ProjectInputs(
-        scenario_variant="blue_whale_hybrid_lot5b_2026",
-        technology="hybrid",
-        jurisdiction="IN",
-        corporate_tax_rate=0.20,
+    # An explicit tax rate attaches audited pack_overrides provenance and moves the result.
+    custom = ProjectInputs(
+        technology="hybrid", jurisdiction="IN", corporate_tax_rate=0.20
     )
-    custom_ov = custom_cit.to_overrides()
-    assert "pack_overrides" in custom_ov["tax"]
-    assert "corporate_tax_rate" in custom_cit.edited_fields()
-    custom_res = run_case(custom_cit)
-    assert custom_res.kpis["project_npv"] != pytest.approx(in_res.kpis["project_npv"])
+    assert "pack_overrides" in custom.to_overrides()["tax"]
+    assert "corporate_tax_rate" in custom.edited_fields()
+    assert run_case(custom).kpis["project_npv"] != pytest.approx(own_npv)
 
-    # Exact statutory CIT matching the pack rate has zero unused edits.
-    exact_cit = ProjectInputs(
-        scenario_variant="blue_whale_hybrid_lot5b_2026",
-        technology="hybrid",
-        jurisdiction="IN",
-        corporate_tax_rate=0.25168,
+    # The pack's own rate is no edit.
+    exact = ProjectInputs(
+        technology="hybrid", jurisdiction="IN", corporate_tax_rate=0.25168
     )
-    assert "corporate_tax_rate" not in exact_cit.edited_fields()
-    exact_res = run_case(exact_cit)
-    assert exact_res.kpis["project_npv"] == pytest.approx(in_res.kpis["project_npv"])
+    assert "corporate_tax_rate" not in exact.edited_fields()
+    assert run_case(exact).kpis["project_npv"] == pytest.approx(own_npv)
 
-    # Wave SA-2 auto-graduation: PK/BT/MV now bind live packs directly on REPO_ROOT!
-    pk_live = ProjectInputs(
-        scenario_variant="blue_whale_hybrid_lot5b_2026",
-        technology="hybrid",
-        jurisdiction="PK",
-    )
-    pk_live_ov = pk_live.to_overrides()
-    assert pk_live_ov["project"]["jurisdiction"] == "PK"
-    assert pk_live_ov["jurisdiction_pack"]["pack_id"] == "dutchbay.jurisdiction.pk"
-    assert pk_live_ov["jurisdiction_pack"]["functional_currency"] == "PKR"
 
-    # Unbound proxy jurisdiction fallback (isolated tmp_path without bindings) keeps base
-    # scenario jurisdiction & plain tax override.
+def test_a_country_without_a_bound_pack_keeps_the_scenarios_own_tax_block(
+    tmp_path: Path,
+) -> None:
     (tmp_path / "config" / "web").mkdir(parents=True)
     shutil.copy2(
         REPO_ROOT / "config" / "web" / "south_asia_presets.yaml",
@@ -304,16 +262,12 @@ def test_live_sa1_packs_drive_real_kpi_responsiveness_and_strip_lk_levies(
         tmp_path / "conf" / "web_base_scenarios.yaml",
     )
     shutil.copytree(REPO_ROOT / "scenarios", tmp_path / "scenarios")
-    pk_unbound = ProjectInputs(
-        scenario_variant="blue_whale_hybrid_lot5b_2026",
-        technology="hybrid",
-        jurisdiction="PK",
-        corporate_tax_rate=0.29,
-    )
-    pk_ov = pk_unbound.to_overrides(repo_root=tmp_path)
-    assert "jurisdiction" not in pk_ov["project"]
-    assert "jurisdiction_pack" not in pk_ov
-    assert pk_ov["tax"] == {"corporate_tax_rate": 0.29}
+    unbound = ProjectInputs(
+        technology="hybrid", jurisdiction="PK", corporate_tax_rate=0.29
+    ).to_overrides(repo_root=tmp_path)
+    assert "jurisdiction" not in unbound["project"]
+    assert "jurisdiction_pack" not in unbound
+    assert unbound["tax"] == {"corporate_tax_rate": 0.29}
 
 
 def test_wizard_and_api_live_sa1_xss_and_backwards_compat(
@@ -334,7 +288,7 @@ def test_wizard_and_api_live_sa1_xss_and_backwards_compat(
     assert "dutchbay.jurisdiction.np" in np_page.text
 
     pk_page = web_client.get(
-        "/wizard", params={"jurisdiction": "PK", "technology": "solar"}
+        "/wizard", params={"jurisdiction": "PK", "technology": "hybrid"}
     )
     assert pk_page.status_code == 200
     assert "Statutory Screening Pack (PK v1.0.0 — PKR, Non-Bankable)" in pk_page.text
@@ -377,5 +331,5 @@ def test_wizard_and_api_live_sa1_xss_and_backwards_compat(
     assert legacy_resp.status_code == 200
     assert legacy_resp.json()["scenario_variant"] == "lendercase"
     assert WindFarmInputs.__name__ == "WindFarmInputs"
-    surface = build_case_surface(ProjectInputs(technology="solar", jurisdiction="BD"))
+    surface = build_case_surface(ProjectInputs(technology="hybrid", jurisdiction="BD"))
     assert surface.status == "success"

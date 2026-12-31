@@ -661,5 +661,7 @@ app.include_router(public_router, prefix=API_V1_PREFIX)
 # it only once those names are bound avoids a circular import. Purely additive — it registers
 # new root routes and changes no existing /v1 route or /health.
 from app.web.routes import router as web_router  # noqa: E402 — see the comment above.
+from app.web.scenario_routes import router as scenario_router  # noqa: E402 — likewise.
 
 app.include_router(web_router)
+app.include_router(scenario_router)

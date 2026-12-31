@@ -75,7 +75,7 @@ from app.reports.report_config import (
     dscr_threshold_name,
     load_report_config,
 )
-from app.reports.risk_register import resolve_risk_register
+from app.reports.risk_register import resolve_risk_register, scenario_currency
 from app.reports.site_analysis_model import SiteAnalysesBlock
 from app.services.report_global_sa import GlobalSABlock
 from app.services.report_tornado import TornadoBlock, TornadoRow
@@ -2331,7 +2331,7 @@ def _build_ic_summary(
 
 #: Wizard assumption label -> (evidence-register key for source/as-of cross-ref, impact note).
 #: The impact is the KPI/driver the assumption most directly moves — grounded in the model's
-#: sensitivity structure (tariff/resource dominate; capex drives gearing; FX erodes LKR revenue),
+#: sensitivity structure (tariff/resource dominate; capex drives gearing; FX erodes local-currency revenue),
 #: NOT a live recompute. A ``None`` key means no material assumption maps to the line, so its
 #: source/as-of stay blank rather than borrowing an unrelated register entry.
 _ASSUMPTION_META: Dict[str, tuple[Optional[str], str]] = {
@@ -2340,7 +2340,7 @@ _ASSUMPTION_META: Dict[str, tuple[Optional[str], str]] = {
     "PPA term": (None, "Revenue horizon / merchant-tail exposure"),
     "Total CAPEX": ("capex", "Gearing, debt sizing, project IRR"),
     "Annual OPEX": ("opex", "CFADS, hence DSCR"),
-    "FX (start)": ("fx", "USD value of LKR-denominated revenue"),
+    "FX (start)": ("fx", "USD value of revenue in the project's own currency"),
     "Installed capacity": (None, "Scales gross AEP and capex"),
     "Project life": (None, "Operating horizon for NPV / IRR"),
 }
@@ -2401,6 +2401,7 @@ def _build_assumptions(
     if inputs is None:
         return []
     evidence = _evidence_lookup(scenario_config)
+    currency = scenario_currency(scenario_config)
     # capacity_mw / capacity_factor are Optional on the async derive-authoritative path
     # (#1023) — there the physical basis is derived from the turbine layout + p_level and
     # overwritten by the screening seam, so the submitted form value is None. Show a
@@ -2424,7 +2425,7 @@ def _build_assumptions(
         _assumption_row(
             "PPA tariff",
             (
-                f"LKR {inputs.ppa_price_lkr_per_kwh:g}/kWh"
+                f"{currency} {inputs.ppa_price_lkr_per_kwh:g}/kWh"
                 if inputs.ppa_price_lkr_per_kwh is not None
                 else "no energy tariff in this scenario"
             ),
@@ -2442,7 +2443,7 @@ def _build_assumptions(
         _assumption_row("Total CAPEX", f"${inputs.capex_total_usd:,.0f}", evidence),
         _assumption_row("Annual OPEX", f"${inputs.opex_annual_usd:,.0f}", evidence),
         _assumption_row(
-            "FX (start)", f"LKR {inputs.fx_start_lkr_per_usd:g}/USD", evidence
+            "FX (start)", f"{currency} {inputs.fx_start_lkr_per_usd:g}/USD", evidence
         ),
     ]
     if inputs.location is not None:
@@ -2517,7 +2518,7 @@ def _fx_path_mitigation(
     annual_drift = _coerce_finite_number(fx.get("annual_depr"))
     mode = str(fx.get("mode") or "unspecified").strip().lower()
     base_currency = str(fx.get("base_currency") or "USD").strip().upper()
-    quote_currency = str(fx.get("quote_currency") or "LKR").strip().upper()
+    quote_currency = scenario_currency(scenario_config)
 
     details: List[str] = []
     if spot is not None:
@@ -2957,15 +2958,21 @@ def _build_lender_terms(
     used: List[LenderTermEvidenceRow] = []
     recorded: List[LenderTermEvidenceRow] = []
     placeholders = 0
+    currency = scenario_currency(scenario_config)
     for row in lender_term_rows(scenario_config):
         unit = "" if row.unit in ("text", "choice", "true or false") else f" {row.unit}"
+        unit = unit.replace("LKR", currency)
         placeholders += row.is_placeholder
         value = "-" if row.value is None else f"{row.value}{unit}"
         if row.tested is not None:
             value += f" (tested from {row.tested[0]:g} to {row.tested[1]:g})"
         (used if row.used else recorded).append(
             LenderTermEvidenceRow(
-                label=row.label,
+                label=(
+                    row.label
+                    if currency == "LKR"
+                    else row.label.replace("rupee loan", f"{currency} loan")
+                ),
                 value=value,
                 in_use=row.in_use,
                 evidence=row.evidence,

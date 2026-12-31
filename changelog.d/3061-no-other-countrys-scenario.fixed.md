@@ -1,0 +1,3 @@
+- **One country's scenario no longer stands in for another's (#3061).** The wizard and `/v1/cases` answered a country without a scenario with Sri Lankan figures. The wizard now begins a new scenario and the API refuses, also when a request pairs a scenario with another country.
+- The wizard and the case report name the scenario's own currency instead of always LKR.
+- A mini hydro capacity, capacity factor or head and flow now reaches the plant's own block, and no default capacity factor is filled in.

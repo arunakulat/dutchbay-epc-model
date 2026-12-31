@@ -41,6 +41,12 @@ variants:
   nso250_ltl_unit_bidimplied: scenarios/nso250_ltl_unit_bidimplied.yaml
   nso250_ltl_unit_stress: scenarios/nso250_ltl_unit_stress.yaml
   nso250_ltl_unit_upside: scenarios/nso250_ltl_unit_upside.yaml
+  # Screening scenarios of other countries, each in its own currency.
+  bangladesh_solar_bess_screening: scenarios/bangladesh_solar_bess_screening.yaml
+  bhutan_mini_hydro_screening: scenarios/bhutan_mini_hydro_screening.yaml
+  india_wind_solar_hybrid_screening: scenarios/india_wind_solar_hybrid_screening.yaml
+  maldives_solar_bess_screening: scenarios/maldives_solar_bess_screening.yaml
+  pakistan_wind_solar_screening: scenarios/pakistan_wind_solar_screening.yaml
 not_offered:
   scenarios/bad_missing_tax.yaml: "test file: refused, it has no tax block on purpose"
   scenarios/contracts_edgecase_base_v14.yaml: "test file: refused, inputs are missing on purpose"
@@ -53,14 +59,9 @@ not_offered:
   scenarios/example_fx_structured_blocks.yaml: "documentation of the fx blocks, not a scenario"
   scenarios/good_unit_test.yaml: "test example: it names no project"
   scenarios/kolonnawa_epc_100mw.yaml: "construction contract only: it has no operating project for this form"
-  scenarios/nepal_mini_hydro_screening.yaml: "mini-hydro screening baseline (#3015): run-of-river hydro scenario outside the wind/solar/BESS web wizard"
+  scenarios/nepal_mini_hydro_screening.yaml: "priced in Sri Lankan rupees at the Sri Lankan exchange rate (#3015), so it is not a scenario in Nepal's own currency"
   scenarios/sensitivity_parameters_examples.yaml: "documentation of the sensitivity settings, not a scenario"
   scenarios/test_base_scenario.yaml: "test example: it names no project"
-  scenarios/india_wind_solar_hybrid_screening.yaml: "Wave SA-1 India (INR) screening baseline (#3014): web wizard form fields remain LKR-labelled pending multi-currency UI wiring"
-  scenarios/bangladesh_solar_bess_screening.yaml: "Wave SA-1 Bangladesh (BDT) screening baseline (#3014): web wizard form fields remain LKR-labelled pending multi-currency UI wiring"
-  scenarios/pakistan_wind_solar_screening.yaml: "Wave SA-2 Pakistan (PKR) screening baseline (#3028): web wizard form fields remain LKR-labelled pending multi-currency UI wiring"
-  scenarios/bhutan_mini_hydro_screening.yaml: "Wave SA-2 Bhutan (BTN) screening baseline (#3028): web wizard form fields remain LKR-labelled pending multi-currency UI wiring"
-  scenarios/maldives_solar_bess_screening.yaml: "Wave SA-2 Maldives (MVR) screening baseline (#3028): web wizard form fields remain LKR-labelled pending multi-currency UI wiring"
-  scenarios/vietnam_wind_solar_screening.yaml: "Wave Global-1a Vietnam (VND) screening baseline (#3059): web wizard form fields remain LKR-labelled pending multi-currency UI wiring"
-  scenarios/indonesia_solar_bess_screening.yaml: "Wave Global-1a Indonesia (IDR) screening baseline (#3059): web wizard form fields remain LKR-labelled pending multi-currency UI wiring"
-  scenarios/philippines_wind_bess_screening.yaml: "Wave Global-1a Philippines (PHP) screening baseline (#3059): web wizard form fields remain LKR-labelled pending multi-currency UI wiring"
+  scenarios/vietnam_wind_solar_screening.yaml: "Wave Global-1a Vietnam (VND) screening baseline (#3059): the web wizard does not list this country yet"
+  scenarios/indonesia_solar_bess_screening.yaml: "Wave Global-1a Indonesia (IDR) screening baseline (#3059): the web wizard does not list this country yet"
+  scenarios/philippines_wind_bess_screening.yaml: "Wave Global-1a Philippines (PHP) screening baseline (#3059): the web wizard does not list this country yet"

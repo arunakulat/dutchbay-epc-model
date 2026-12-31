@@ -65,36 +65,36 @@ risk_register_wording:
   phrases:
     payment:
       fixed: >-
-        The PPA tariff is fixed in nominal LKR with no escalation or FX indexation
+        The PPA tariff is fixed in nominal {currency} with no escalation or FX indexation
       om_indexed: >-
-        The PPA tariff is paid in LKR and only its O&M component ({indexed_share} of the
+        The PPA tariff is paid in {currency} and only its O&M component ({indexed_share} of the
         base tariff) is indexed, {index_basis}; the rest is fixed for the term
       storage: >-
-        The storage plant is paid at rates set in nominal LKR
+        The storage plant is paid at rates set in nominal {currency}
       unknown: >-
-        The project is paid in LKR, and this run does not confirm how the tariff is indexed
+        The project is paid in {currency}, and this run does not confirm how the tariff is indexed
     debt:
       usd: debt and sponsor returns are measured in USD
-      lkr: sponsor returns are measured in USD (the debt is in LKR)
+      lkr: sponsor returns are measured in USD (the debt is in {currency})
       none: sponsor returns are measured in USD (the run carries no debt)
       unknown: sponsor returns are measured in USD
     fx_direction:
       depreciation: >-
-        LKR depreciation erodes the hard- currency value of every future rupee
+        {currency} depreciation erodes the hard- currency value of every future unit
         of revenue
       appreciation: >-
-        the base scenario assumes LKR appreciation in its deterministic path,
+        the base scenario assumes {currency} appreciation in its deterministic path,
         though unhedged USD obligations or sponsor returns remain exposed to
-        FX-depreciation sensitivity if the rupee weakens
+        FX-depreciation sensitivity if the {currency} weakens
       flat: >-
         the base scenario holds the exchange rate flat, though unhedged USD
         obligations or sponsor returns remain exposed to FX-depreciation
-        sensitivity if the rupee weakens
+        sensitivity if the {currency} weakens
       unknown: >-
-        exchange-rate movements alter the hard-currency value of future rupee
+        exchange-rate movements alter the hard-currency value of future
         revenues
   index_bases:
-    ccpi_fx: to local inflation and the LKR/USD exchange rate
+    ccpi_fx: to local inflation and the {currency}/USD exchange rate
     fixed_rate: at a fixed yearly rate
 
 risk_register:

@@ -60,7 +60,7 @@ fx:
   enabled: true
   mode: deterministic
   base_currency: USD
-  quote_currency: LKR
+  quote_currency: BTN
   rates:
     lkr_per_usd: 84.50
   # BTN is pegged 1:1 to INR (84.50 BTN/USD spot reference with 2.0%/yr long-run drift).

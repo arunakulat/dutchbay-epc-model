@@ -15,6 +15,7 @@ from analytics.run_identity import HOLD_UNION
 from app.api.auth import create_access_token, hash_password
 from app.api.main import API_V1_PREFIX, app, build_case_surface, run_case
 from app.models.inputs import (
+    NoOwnScenarioError,
     ProjectInputs,
     WindFarmInputs,
     default_variant_for,
@@ -72,11 +73,11 @@ def test_south_asia_presets_catalog_and_inference() -> None:
     assert set(techs) == {"wind", "solar", "bess", "mini_hydro", "hybrid"}
 
     assert default_variant_for("wind", "LK") == "lendercase"
-    assert default_variant_for("wind", "IN") == "basecase"
-    assert default_variant_for("solar", "BD") == "dutchbay_solar_only_2025Q4"
-    assert default_variant_for("bess", "PK") == "ceb_bess_10mw_capacity_charge"
-    assert default_variant_for("mini_hydro", "NP") == "basecase"
-    assert default_variant_for("hybrid", "BT") == "blue_whale_hybrid_lot5b_2026"
+    assert default_variant_for("solar", "LK") == "dutchbay_solar_only_2025Q4"
+    assert default_variant_for("bess", "LK") == "ceb_bess_10mw_capacity_charge"
+    assert default_variant_for("hybrid", "LK") == "blue_whale_hybrid_lot5b_2026"
+    assert default_variant_for("mini_hydro", "BT") == "bhutan_mini_hydro_screening"
+    assert default_variant_for("hybrid", "IN") == "india_wind_solar_hybrid_screening"
 
     assert infer_technology_for_variant("lendercase") == "wind"
     assert infer_technology_for_variant("dutchbay_solar_only_2025Q4") == "solar"
@@ -157,11 +158,11 @@ def test_project_inputs_responsiveness_across_technologies(
     monkeypatch.chdir(REPO_ROOT)
 
     # Solar PV capacity & CF override moves project NPV cleanly.
-    solar_base = run_case(ProjectInputs(technology="solar", jurisdiction="IN"))
+    solar_base = run_case(ProjectInputs(technology="solar", jurisdiction="LK"))
     solar_scaled = run_case(
         ProjectInputs(
             technology="solar",
-            jurisdiction="IN",
+            jurisdiction="LK",
             solar_capacity_mw=75.0,
             solar_capacity_factor=0.21,
             solar_dc_ac_ratio=1.25,
@@ -173,11 +174,11 @@ def test_project_inputs_responsiveness_across_technologies(
     )
 
     # Standalone BESS power/energy override moves project NPV cleanly.
-    bess_base = run_case(ProjectInputs(technology="bess", jurisdiction="PK"))
+    bess_base = run_case(ProjectInputs(technology="bess", jurisdiction="LK"))
     bess_scaled = run_case(
         ProjectInputs(
             technology="bess",
-            jurisdiction="PK",
+            jurisdiction="LK",
             bess_power_mw=25.0,
             bess_energy_mwh=100.0,
         )
@@ -189,7 +190,7 @@ def test_project_inputs_responsiveness_across_technologies(
     # Mini-hydro hydraulic parameters (head * flow -> capacity_mw) move project NPV.
     hydro_small = ProjectInputs(
         technology="mini_hydro",
-        jurisdiction="NP",
+        jurisdiction="BT",
         hydro_gross_head_m=45.0,
         hydro_design_flow_m3s=8.0,
         hydro_efficiency=0.86,
@@ -198,7 +199,7 @@ def test_project_inputs_responsiveness_across_technologies(
     )
     hydro_large = ProjectInputs(
         technology="mini_hydro",
-        jurisdiction="NP",
+        jurisdiction="BT",
         hydro_gross_head_m=90.0,
         hydro_design_flow_m3s=16.0,
         hydro_efficiency=0.86,
@@ -215,10 +216,10 @@ def test_project_inputs_responsiveness_across_technologies(
     assert npv_large > npv_small
 
     # Hybrid solar + BESS sub-overrides reconcile and move project IRR/NPV.
-    hybrid_base = run_case(ProjectInputs(technology="hybrid", jurisdiction="BT"))
+    hybrid_base = run_case(ProjectInputs(technology="hybrid", jurisdiction="LK"))
     hybrid_tuned = ProjectInputs(
         technology="hybrid",
-        jurisdiction="BT",
+        jurisdiction="LK",
         solar_capacity_mw=10.0,
         bess_power_mw=6.0,
         bess_energy_mwh=24.0,
@@ -261,9 +262,9 @@ def test_v1_cases_endpoints_preserve_legacy_and_support_multitech(
     # Multi-tech ProjectInputs payload on /v1/cases & /v1/cases/surface.
     multitech_payload = {
         "technology": "solar",
-        "jurisdiction": "BD",
-        "site_name": "Chattogram Solar Screening",
-        "location": "Chattogram, Bangladesh",
+        "jurisdiction": "LK",
+        "site_name": "Hambantota Solar Screening",
+        "location": "Hambantota, Sri Lanka",
         "solar_capacity_mw": 50.0,
         "solar_capacity_factor": 0.19,
         "capex_total_usd": 45_000_000.0,
@@ -284,7 +285,7 @@ def test_v1_cases_endpoints_preserve_legacy_and_support_multitech(
     )
     assert surface_resp.status_code == 200
     surface_body = surface_resp.json()
-    assert surface_body["site_name"] == "Chattogram Solar Screening"
+    assert surface_body["site_name"] == "Hambantota Solar Screening"
     assert surface_body["reliance_label"] == "lender_reliance_prohibited"
     assert surface_body["run_manifest"]["config_sha256"]
 
@@ -371,6 +372,7 @@ def test_preset_loader_fail_closed_and_inference_branches(tmp_path: Path) -> Non
     (r4 / "conf").mkdir(parents=True)
     (r4 / "scenarios").mkdir(parents=True)
     (r4 / "scenarios" / "hydro.yaml").write_text(
+        "project:\n  jurisdiction: Sri Lanka\n"
         "generation:\n  technologies:\n    hydro:\n      type: hydro\n",
         encoding="utf-8",
     )
@@ -386,8 +388,7 @@ def test_preset_loader_fail_closed_and_inference_branches(tmp_path: Path) -> Non
         "    default_scenario_by_technology:\n"
         "      bess: missing_bess_variant\n"
         "technologies:\n"
-        "  wind:\n"
-        "    default_scenario_variant: missing_variant\n"
+        "  wind: {}\n"
         "  bess: {}\n"
         "  hybrid: {}\n"
         "  mini_hydro: {}\n",
@@ -395,11 +396,11 @@ def test_preset_loader_fail_closed_and_inference_branches(tmp_path: Path) -> Non
     )
     with pytest.raises(ValueError, match="unknown technology"):
         default_variant_for("solar", "LK", r4)
-    with pytest.raises(ValueError, match="missing from conf/web_base_scenarios.yaml"):
+    with pytest.raises(ValueError, match="is not an offered bess scenario"):
         default_variant_for("bess", "LK", r4)
-    with pytest.raises(ValueError, match="missing from conf/web_base_scenarios.yaml"):
+    with pytest.raises(NoOwnScenarioError, match="no wind scenario of its own"):
         default_variant_for("wind", "LK", r4)
-    with pytest.raises(ValueError, match="matches technology 'hybrid'"):
+    with pytest.raises(NoOwnScenarioError, match="no hybrid scenario of its own"):
         default_variant_for("hybrid", "LK", r4)
     assert default_variant_for("mini_hydro", "LK", r4) == "hydro_sample"
     assert infer_technology_for_variant("hydro_sample", r4) == "mini_hydro"

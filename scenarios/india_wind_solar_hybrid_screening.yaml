@@ -64,7 +64,7 @@ fx:
   enabled: true
   mode: deterministic
   base_currency: USD
-  quote_currency: LKR
+  quote_currency: INR
   rates:
     lkr_per_usd: 84.50
   # Domestic functional-currency slot represents 84.50 INR/USD with 2.0%/yr long-run INR drift.

@@ -22,7 +22,6 @@ hydro_defaults:
   watts_per_mw: 1000000.0
   default_overall_efficiency: 0.85
   default_head_loss_fraction: 0.05
-  default_capacity_factor: 0.52
 
 technologies:
   wind:
@@ -38,8 +37,8 @@ technologies:
     label: "Mini-Hydro (Screening)"
     summary: "Run-of-river mini-hydro hydraulic sizing (head, flow, efficiency) mapped to v14 screening finance."
   hybrid:
-    label: "Multi-Tech Hybrid (Wind + Solar + BESS)"
-    summary: "Co-located wind, solar PV, and BESS capacity-blended project finance."
+    label: "Hybrid (wind, solar, battery, mini hydro)"
+    summary: "Two or more of wind, solar PV, battery and mini hydro at one site."
 
 countries:
   LK:

@@ -73,6 +73,7 @@ def test_the_tariff_statement_matches_every_scenario(
     register = _resolve(config, _debt(usd=1.0))
     text = _row(register, "Revenue / FX").risk
     assert "{" not in text
+    fixed = FIXED.replace("LKR", (config.get("fx") or {}).get("quote_currency", "LKR"))
     if name in INDEXED:
         share = (
             100
@@ -80,11 +81,11 @@ def test_the_tariff_statement_matches_every_scenario(
             / config["tariff"]["lkr_per_kwh"]
         )
         assert f"({share:.1f}% of the base tariff) is indexed" in text
-        assert FIXED not in text
+        assert fixed not in text
     elif risk_facts(config).payment == "fixed":
-        assert FIXED in text
+        assert fixed in text
     else:
-        assert FIXED not in text
+        assert fixed not in text
 
 
 def test_a_battery_paid_for_capacity_has_no_resource_risk() -> None:
@@ -198,7 +199,7 @@ def test_every_answer_needs_its_own_wording() -> None:
             "dutchbay_lendercase_2025Q4",
             "The PPA tariff is fixed in nominal LKR with no escalation or FX indexation, "
             "while debt and sponsor returns are measured in USD — LKR depreciation erodes "
-            "the hard- currency value of every future rupee of revenue.",
+            "the hard- currency value of every future unit of revenue.",
             [],
         ),
         (
@@ -208,7 +209,7 @@ def test_every_answer_needs_its_own_wording() -> None:
             "rest is fixed for the term, while sponsor returns are measured in USD (the "
             "debt is in LKR) — the base scenario holds the exchange rate flat, though "
             "unhedged USD obligations or sponsor returns remain exposed to FX-depreciation "
-            "sensitivity if the rupee weakens.",
+            "sensitivity if the LKR weakens.",
             ["Refinancing"],
         ),
     ],

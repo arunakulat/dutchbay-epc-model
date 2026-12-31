@@ -1,0 +1,216 @@
+{#
+  The form for a new scenario of one country (#3061).
+
+  Everything shown comes from ``form`` (``app.models.new_scenario.NewScenarioForm``): the
+  questions from config/web/new_scenario.yaml, the currency and tax values from the country's
+  pack. No figure is filled in for the user. A question that does not apply to the plant is
+  hidden and not sent; the server leaves it out as well.
+#}
+{% extends "base.html.j2" %}
+
+{% block title %}{{ saved.name if saved else "New scenario" }} — DutchBay EPC Model{% endblock %}
+
+{% block header_actions %}
+<nav class="site-header__nav">
+  <a class="btn btn--ghost" href="/wizard">All scenarios</a>
+  <form class="site-header__logout" method="post" action="/logout">
+    <button class="btn btn--ghost" type="submit">Sign out</button>
+  </form>
+</nav>
+{% endblock %}
+
+{% macro question(q) %}
+<div
+  class="field"
+  {% if q.parts %}data-parts="{{ q.parts | join(' ') }}"{% endif %}
+
+  {% if q.when %}data-when="{{ q.when | tojson | forceescape }}"{% endif %}
+
+>
+  <label class="field__label" for="{{ q.id }}">{{ q.label }}</label>
+  {% if q.type == "choice" %}
+  <select class="field__input" id="{{ q.id }}" name="{{ q.id }}">
+    <option value="">Choose one</option>
+    {% for value, text in q.choices.items() %}
+    <option value="{{ value }}"{% if answers.get(q.id) == value %} selected{% endif %}>{{ text }}</option>
+    {% endfor %}
+  </select>
+  {% elif q.type == "text" %}
+  <input class="field__input" type="text" id="{{ q.id }}" name="{{ q.id }}" value="{{ answers.get(q.id, '') }}" />
+  {% else %}
+  <input
+    class="field__input"
+    type="number"
+    id="{{ q.id }}"
+    name="{{ q.id }}"
+    value="{{ answers.get(q.id, '') }}"
+    step="{{ '1' if q.type == 'whole' else 'any' }}"
+    inputmode="{{ 'numeric' if q.type == 'whole' else 'decimal' }}"
+  />
+  {% endif %}
+  {% if q.optional or q.hint %}
+  <p class="field__hint">{% if q.optional and not q.hint %}Optional. {% endif %}{{ q.hint }}</p>
+  {% endif %}
+</div>
+{% endmacro %}
+
+{% block content %}
+<section class="wizard">
+  <div class="wizard__intro">
+    <h1 class="wizard__title">
+      {% if saved %}{{ saved.name }}{% else %}New scenario: {{ form.country.jurisdiction_name }}, {{ technology_label }}{% endif %}
+
+    </h1>
+    <p class="wizard__lede">
+      {% if saved %}
+      {{ form.country.jurisdiction_name }}, {{ technology_label }}. Saved in your account.
+      {% else %}
+      {% if first %}{{ form.country.jurisdiction_name }} has no scenario of its own for this technology yet, so
+      you can begin one here.{% endif %}
+
+      It starts from the country's own tax rules and currency
+      ({{ form.currency }}). No figure is taken from another country, so please fill in the rest.
+      {% endif %}
+    </p>
+    {% if not form.country.bankable %}
+    <p class="note">
+      The {{ form.country.jurisdiction_name }} country pack is for screening only. Results are not
+      for lenders ({{ hold_union | join(', ') }}). {{ form.country.status_badge }}.
+    </p>
+    {% endif %}
+    {% if not kept %}
+    <p class="note">This server keeps scenarios only until it restarts.</p>
+    {% endif %}
+  </div>
+
+  <ol class="wizard__steps" aria-hidden="true">
+    {% for step in form.steps %}
+    <li class="wizard__step-tab{% if loop.first %} is-active{% endif %}" data-step-tab="{{ loop.index }}">{{ loop.index }}. {{ step.title }}</li>
+    {% endfor %}
+  </ol>
+
+  <form
+    id="new-scenario-form"
+    class="wizard__form"
+    data-technology="{{ form.technology }}"
+    hx-post="/wizard/new-scenario/run"
+    hx-target="#results"
+    hx-swap="innerHTML"
+    hx-indicator="#run-indicator"
+  >
+    <input type="hidden" name="jurisdiction" value="{{ form.jurisdiction }}" />
+    <input type="hidden" name="technology" value="{{ form.technology }}" />
+    {% with scenario_id = saved.scenario_id if saved else '', first_time = true %}
+    {% include "_saved_id.html.j2" %}
+    {% endwith %}
+
+    {% for step in form.steps %}
+    <fieldset class="wizard-step{% if loop.first %} is-active{% endif %}" data-step="{{ loop.index }}">
+      <legend class="wizard-step__legend">{{ step.title }}</legend>
+
+      {% if step.id == "plant" and form.technology == "hybrid" %}
+      <div class="field" role="group" aria-label="What the plant has">
+        <span class="field__label">What does the plant have?</span>
+        {% for part, label in form.part_labels.items() %}
+        <label class="field__choice">
+          <input type="checkbox" name="part_{{ part }}" value="on" data-part="{{ part }}"{% if answers.get('part_' ~ part) %} checked{% endif %} />
+          {{ label }}
+        </label>
+        {% endfor %}
+      </div>
+      {% endif %}
+
+      {% if step.id == "tax" %}
+      <p class="wizard-step__note">These values come from the {{ form.country.jurisdiction_name }} country pack ({{ form.country.pack_id }}, version {{ form.country.pack_version }}).</p>
+      <table class="data-table">
+        <tbody>
+          {% for name, value in form.pack_values %}
+          <tr><th scope="row">{{ name }}</th><td>{{ value }}</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      {% if form.country.statute_summary %}
+      <p class="field__hint">{{ form.country.statute_summary }}</p>
+      {% endif %}
+      {% endif %}
+
+      {% for q in form.questions if q.step == step.id %}
+      {{ question(q) }}
+      {% endfor %}
+
+      {% if loop.last %}
+      <details>
+        <summary>How every new scenario is calculated</summary>
+        <ul>
+          {% for text in form.settings %}
+          <li>{{ text }}</li>
+          {% endfor %}
+        </ul>
+      </details>
+      {% endif %}
+
+      <div class="wizard-step__nav">
+        {% if loop.first %}<span></span>{% else %}<button class="btn btn--ghost" type="button" data-back>Back</button>{% endif %}
+
+        <button
+          class="btn btn--secondary"
+          type="button"
+          hx-post="/wizard/new-scenario/save"
+          hx-include="#new-scenario-form"
+          hx-target="#results"
+        >Save</button>
+        {% if loop.last %}
+        <button class="btn btn--primary" type="submit">
+          Save and run
+          <span id="run-indicator" class="htmx-indicator" aria-hidden="true">…</span>
+        </button>
+        {% else %}
+        <button class="btn btn--primary" type="button" data-next>Next</button>
+        {% endif %}
+      </div>
+    </fieldset>
+    {% endfor %}
+  </form>
+
+  <div id="results" class="results" aria-live="polite"></div>
+</section>
+
+<script>
+  (function () {
+    "use strict";
+{% include "_wizard_steps.js.j2" %}
+
+    // Show only the questions that apply to the plant and to the other answers.
+    var form = document.getElementById("new-scenario-form");
+    function parts() {
+      var technology = form.getAttribute("data-technology");
+      if (technology !== "hybrid") {
+        return [technology];
+      }
+      return Array.prototype.map.call(
+        form.querySelectorAll("[data-part]:checked"),
+        function (box) { return box.getAttribute("data-part"); }
+      );
+    }
+    function sync() {
+      var has = parts();
+      form.querySelectorAll("[data-parts], [data-when]").forEach(function (field) {
+        var needs = field.getAttribute("data-parts");
+        var asked = !needs || needs.split(" ").some(function (part) {
+          return has.indexOf(part) !== -1;
+        });
+        var when = JSON.parse(field.getAttribute("data-when") || "{}");
+        Object.keys(when).forEach(function (id) {
+          asked = asked && when[id].indexOf(document.getElementById(id).value) !== -1;
+        });
+        field.hidden = !asked;
+        field.querySelectorAll("input, select").forEach(function (input) {
+          input.disabled = !asked;
+        });
+      });
+    }
+    form.addEventListener("change", sync);
+    sync();
+  })();
+</script>
+{% endblock %}

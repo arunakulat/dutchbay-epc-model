@@ -60,7 +60,7 @@ def test_wizard_get_renders_south_asia_presets_and_rejects_unknown(
     authed_web_client: TestClient,
 ) -> None:
     page = authed_web_client.get(
-        "/wizard", params={"jurisdiction": "IN", "technology": "solar"}
+        "/wizard", params={"jurisdiction": "IN", "technology": "hybrid"}
     )
     assert page.status_code == 200
     body = page.text
@@ -68,7 +68,9 @@ def test_wizard_get_renders_south_asia_presets_and_rejects_unknown(
     assert "Statutory Screening Pack (IN v1.0.0 — INR, Non-Bankable)" in body
     assert "dutchbay.jurisdiction.in" in body
     assert "Solar PV" in body
-    assert 'value="dutchbay_solar_only_2025Q4"' in body
+    assert 'value="india_wind_solar_hybrid_screening" selected' in body
+    assert "PPA price (INR/kWh)" in body
+    assert "Start FX (INR per USD)" in body
     for hold in HOLD_UNION:
         assert hold in body
 
@@ -88,14 +90,14 @@ def test_wizard_get_renders_south_asia_presets_and_rejects_unknown(
         (
             {
                 "technology": "solar",
-                "jurisdiction": "IN",
-                "site_name": "Rajasthan Utility PV",
+                "jurisdiction": "LK",
+                "site_name": "Hambantota Utility PV",
                 "solar_capacity_mw": "60",
                 "solar_capacity_factor": "0.20",
                 "capex_total_usd": "48000000",
                 "opex_annual_usd": "700000",
             },
-            "India (IN)",
+            "Sri Lanka (LK)",
             "live_jurisdiction_pack",
         ),
         (
@@ -112,15 +114,15 @@ def test_wizard_get_renders_south_asia_presets_and_rejects_unknown(
         (
             {
                 "technology": "mini_hydro",
-                "jurisdiction": "NP",
-                "site_name": "Trishuli Mini-Hydro",
+                "jurisdiction": "BT",
+                "site_name": "Trongsa Mini-Hydro",
                 "hydro_gross_head_m": "75",
                 "hydro_design_flow_m3s": "12",
                 "hydro_efficiency": "0.86",
                 "capex_total_usd": "14000000",
                 "opex_annual_usd": "320000",
             },
-            "Nepal (NP)",
+            "Bhutan (BT)",
             "live_jurisdiction_pack",
         ),
         (
@@ -171,14 +173,14 @@ def test_wizard_multitech_report_downloads_and_validation_errors(
     )
     solar_form = {
         "technology": "solar",
-        "jurisdiction": "PK",
-        "site_name": "Sindh Solar Export",
+        "jurisdiction": "LK",
+        "site_name": "Hambantota Solar Export",
         "solar_capacity_mw": "50",
         "solar_capacity_factor": "0.19",
     }
     html_report = authed_web_client.post("/wizard/report.html", data=solar_form)
     assert html_report.status_code == 200
-    assert "Sindh Solar Export" in html_report.text
+    assert "Hambantota Solar Export" in html_report.text
     for hold in HOLD_UNION:
         assert hold in html_report.text
 
@@ -201,7 +203,7 @@ def test_wizard_multitech_report_downloads_and_validation_errors(
         "/wizard/run",
         data={
             "technology": "solar",
-            "jurisdiction": "IN",
+            "jurisdiction": "LK",
             "bess_power_mw": "15",
         },
     )
