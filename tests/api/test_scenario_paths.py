@@ -77,6 +77,15 @@ def _answer(**request: Any) -> str:
     return str(caught.value.detail)
 
 
+@pytest.fixture(autouse=True)
+def _no_replacement_stays_behind() -> Iterator[None]:
+    """The lists are kept for the whole process, so a test must not fill one with its own."""
+    yield
+    kept = (*path_safety.allowed_roots(), *scenario_file_roots())
+    kept += tuple(path_safety.scenario_file_names())
+    assert all(place.is_relative_to(REPO_ROOT) for place in kept)
+
+
 @pytest.fixture()
 def outside(tmp_path: Path) -> Path:
     path = tmp_path / "outside.yaml"
@@ -271,6 +280,7 @@ def test_a_link_out_of_the_scenarios_folder_is_refused(
     saved.write_text("summary_path: docs/a/b.json", encoding="utf-8")
     monkeypatch.setattr(path_safety, "REPO_ROOT", root)
     monkeypatch.setattr(path_safety, "_roots", lambda key: (root / "conf",))
+    monkeypatch.setattr(path_safety, "scenario_file_roots", lambda: (root / "conf",))
     monkeypatch.setattr(
         path_safety, "scenario_file_names", scenario_file_names.__wrapped__
     )
