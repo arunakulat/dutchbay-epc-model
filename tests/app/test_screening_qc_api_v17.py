@@ -4,13 +4,16 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import json
 import re
+from datetime import datetime, timedelta, timezone
 from typing import Iterator
 
 import pytest
 from fastapi.testclient import TestClient
 
 from analytics.run_identity import F5_NON_RELIANCE_NOTICE, HOLD_UNION
+from api.request_limits import request_limits
 from app.api.auth import (
     create_access_token,
     hash_password,
@@ -300,8 +303,12 @@ def test_post_measurements_qc_text_base64_and_guards(client: TestClient) -> None
         },
     )
     assert resp_big_text.status_code == 413
+    file_limit = (
+        f"The measurement file is larger than {_MAX_MEASUREMENT_CSV_BYTES} bytes."
+    )
+    assert resp_big_text.json() == {"detail": file_limit}
 
-    # Oversized base64 -> 413 (both pre-decode string length guard and post-decode raw_bytes guard)
+    # Oversized base64 -> 413 (the whole request, then the decoded file)
     huge_b64 = "A" * (_MAX_MEASUREMENT_CSV_BYTES * 2 + 4)
     resp_huge_b64 = client.post(
         "/v1/measurements/qc",
@@ -313,6 +320,10 @@ def test_post_measurements_qc_text_base64_and_guards(client: TestClient) -> None
         },
     )
     assert resp_huge_b64.status_code == 413
+    request_limit = request_limits().max_measurement_request_bytes
+    assert resp_huge_b64.json() == {
+        "detail": f"The request is larger than {request_limit} bytes."
+    }
 
     big_b64 = base64.b64encode(b"x" * (_MAX_MEASUREMENT_CSV_BYTES + 10)).decode("ascii")
     resp_big_b64 = client.post(
@@ -325,6 +336,41 @@ def test_post_measurements_qc_text_base64_and_guards(client: TestClient) -> None
         },
     )
     assert resp_big_b64.status_code == 413
+    assert resp_big_b64.json() == {"detail": file_limit}
+
+
+def _year_of_ten_minute_values() -> str:
+    start = datetime(2025, 1, 1, tzinfo=timezone.utc)
+    rows = [
+        f"{start + timedelta(minutes=10 * i):%Y-%m-%dT%H:%M:%SZ},{5 + i % 7}.{i % 10}"
+        for i in range(365 * 24 * 6)
+    ]
+    return "\n".join(["timestamp_utc,value", *rows]) + "\n"
+
+
+@pytest.mark.parametrize("sent_as", ["csv_text", "csv_base64"])
+def test_a_year_of_ten_minute_values_is_checked(
+    client: TestClient, sent_as: str
+) -> None:
+    text = _year_of_ten_minute_values()
+    assert len(text) > request_limits().max_request_bytes
+    sent = text if sent_as == "csv_text" else base64.b64encode(text.encode()).decode()
+    answer = client.post(
+        "/v1/measurements/qc",
+        headers=_auth_header(),
+        json={"filename": "mast.csv", "instrument": "met_mast", sent_as: sent},
+    )
+    assert answer.status_code == 200
+    assert hashlib.sha256(text.encode()).hexdigest() in answer.text
+
+
+def test_the_largest_file_fits_in_its_request() -> None:
+    limits = request_limits()
+    file = b'"\n' + b"a" * (limits.max_measurement_file_bytes - 2)
+    as_text = json.dumps({"csv_text": file.decode()})
+    as_base64 = json.dumps({"csv_base64": base64.b64encode(file).decode()})
+    room = limits.max_measurement_request_bytes
+    assert max(len(as_text), len(as_base64)) < room * 3 / 4
 
 
 def test_screening_web_ui_auth_svg_map_htmx_and_xss_safety(
@@ -463,15 +509,19 @@ def test_screening_web_ui_auth_svg_map_htmx_and_xss_safety(
     )
     assert bad_utf8.status_code == 400
 
-    oversized_form = client.post(
-        "/screening/qc",
-        data={
-            "filename": "huge.csv",
-            "instrument": "met_mast",
-            "csv_text": "x" * (1024 * 1024 + 50),
-        },
+    body = b"filename=huge.csv&instrument=met_mast&csv_text=" + b"x" * (
+        request_limits().max_request_bytes + 50
     )
-    assert oversized_form.status_code == 413
+    for content in (body, (body[i : i + 65536] for i in range(0, len(body), 65536))):
+        oversized_form = client.post(
+            "/screening/qc",
+            content=content,
+            headers={"Content-Type": "application/x-www-form-urlencoded"},
+        )
+        assert oversized_form.status_code == 413
+        assert oversized_form.headers["content-type"].startswith("text/html")
+        assert "detail" not in oversized_form.text
+        assert "larger than" in oversized_form.text or "maximum" in oversized_form.text
     assert "status === 400 || status === 413 || status === 422" in html
 
 

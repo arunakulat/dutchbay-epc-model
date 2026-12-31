@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import threading
-from typing import Annotated, Any, Callable, Optional, TypeVar
+from typing import Annotated, Callable, Optional, TypeVar
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, status
 from pydantic import (
@@ -17,6 +17,7 @@ from pydantic import (
     model_validator,
 )
 
+from api.request_limits import LimitedSettings
 from app.api.auth import get_current_subject
 from app.api.workspaces_router import _require_membership, get_workspace_store
 from app.workspace.billing import (
@@ -179,7 +180,7 @@ class TestWebhookSignatureRequest(BaseModel):
     timestamp_unix: Optional[StrictInt] = Field(
         default=None, ge=0, le=_CATALOG.max_webhook_timestamp_unix
     )
-    event_payload: dict[str, Any] = Field(default_factory=dict)
+    event_payload: LimitedSettings = Field(default_factory=dict)
     candidate_signature: Optional[str] = Field(
         default=None, min_length=1, max_length=_MAX_SIGNATURE_HEADER_LEN
     )

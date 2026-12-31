@@ -18,7 +18,7 @@ from collections.abc import Mapping
 
 _COST_SECTIONS = ("capex", "opex")
 _LOWER_THEN_UPPER = re.compile(r"([a-z0-9])([A-Z])")
-_ACRONYM_THEN_WORD = re.compile(r"([A-Z]+)([A-Z][a-z])")
+_ACRONYM_THEN_WORD = re.compile(r"([A-Z])([A-Z][a-z])")
 _SEPARATORS = re.compile(r"[^a-z0-9]+")
 
 
