@@ -248,7 +248,7 @@ def test_set_login_stores_only_a_hash(
     [
         ("a:b", (), "user name"),
         ("a,b", (), "user name"),
-        ("owner", ("short",), "at least"),
+        ("owner", ("8 chars.",), "at least 9"),
         ("owner", ("long enough one", "long enough two"), "differ"),
     ],
 )
@@ -263,6 +263,14 @@ def test_set_login_refuses_bad_answers(
     with pytest.raises(local.LocalWebError, match=message):
         local.set_login(config)
     assert not config.settings_file.exists()
+
+
+def test_nine_characters_are_enough(
+    config: local.Config, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _answers(monkeypatch, "owner", "9 chars.!", "9 chars.!")
+    local.set_login(config)
+    assert local.read_settings(config)["DUTCHBAY_API_USERS"].startswith("owner:")
 
 
 def test_main_reports_a_problem_without_a_traceback(

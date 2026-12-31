@@ -1,0 +1,1 @@
+- Sign-in and the other forms of the web app work in a browser again. The pages sent `Referrer-Policy: no-referrer`, which makes browsers send `Origin: null`, and the cross-site check refused it. The policy is now `same-origin`; the check is unchanged (#788).
