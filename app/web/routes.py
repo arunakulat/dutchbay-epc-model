@@ -90,6 +90,7 @@ from app.models.inputs import (
     variant_scenario_paths,
 )
 from app.services.saved_scenarios import list_saved_scenarios
+from app.services.tax_rules_left_out import tax_rules_heading, tax_rules_left_out_of
 from app.web.auth_cookie import (
     clear_session_cookie,
     require_same_origin,
@@ -198,6 +199,7 @@ templates = Jinja2Templates(directory=str(_TEMPLATE_DIR))
 templates.env.autoescape = True
 templates.env.trim_blocks = True
 templates.env.lstrip_blocks = True
+templates.env.globals["tax_rules_heading"] = tax_rules_heading
 
 router = APIRouter(tags=["web"])
 
@@ -697,6 +699,7 @@ async def wizard_run(
             lender_metadata=lender_metadata,
             hold_union=HOLD_UNION,
             screening_context=screening_context,
+            left_out=tax_rules_left_out_of(inputs.to_scenario_config()),
         )
     )
 

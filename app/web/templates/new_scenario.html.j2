@@ -132,6 +132,9 @@
       {% if form.country.statute_summary %}
       <p class="field__hint">{{ form.country.statute_summary }}</p>
       {% endif %}
+      {% with left_out = form.left_out %}
+      {% include "_tax_rules_left_out.html.j2" %}
+      {% endwith %}
       {% endif %}
 
       {% for q in form.questions if q.step == step.id %}

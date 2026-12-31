@@ -2115,6 +2115,11 @@ modules:
   role_description: Computes bounded one-way tornado sensitivity blocks for lender
     report annexes.
   excel_representation: non_model_adapter
+- module_path: app.services.tax_rules_left_out
+  pipeline_stage: reporting_delivery
+  role_description: Says in plain words which tax rules of a scenario's country the
+    finance model does not apply; calculates no tax.
+  excel_representation: non_model_adapter
 - module_path: app.services.saved_scenarios
   pipeline_stage: reporting_delivery
   role_description: Keeps the scenarios a web user began in that user's own account of

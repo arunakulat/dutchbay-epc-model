@@ -169,6 +169,7 @@
     {% if surface.reliance_notice %}
     <p class="note reliance-notice">{{ surface.reliance_notice }}</p>
     {% endif %}
+    {% include "_tax_rules_left_out.html.j2" %}
   </header>
 
   {# ---- KPI cards ---- #}

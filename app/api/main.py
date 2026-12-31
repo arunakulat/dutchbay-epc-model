@@ -44,17 +44,19 @@ import re
 import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Awaitable, Callable, Mapping, Optional, TypeVar
+from typing import Any, Awaitable, Callable, Mapping, Optional, Sequence, TypeVar
 
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import HTMLResponse, Response
 from fastapi.staticfiles import StaticFiles
+from openpyxl import load_workbook
 from pydantic import BaseModel, ConfigDict
 
 from analytics.aep_provenance import AepProvenanceError
 from analytics.aep_reconciliation import AepReconciliationError
 from analytics.executive_workbook import emit_executive_workbook_from_pipeline
+from analytics.reproducible_workbook import normalize_xlsx_reproducible
 from analytics.schema_guard import ConfigValidationError
 from api.pipeline_api import (
     configure_compute_runner as configure_pipeline_compute_runner,
@@ -91,6 +93,7 @@ from app.reports.report_orchestration import (
 )
 from app.services.form_edits import refuse_edits_without_effect
 from app.services.pipeline_service import refusals_as_config_errors, run_finance_case
+from app.services.tax_rules_left_out import tax_rules_heading, tax_rules_left_out_of
 
 app = FastAPI(
     title="DutchBay EPC Model API",
@@ -474,6 +477,18 @@ def build_case_surface(inputs: CaseRequestInputs) -> CaseSurface:
     return CaseSurface.from_report_context(context)
 
 
+def _add_tax_rules_sheet(path: str, left_out: Sequence[str]) -> None:
+    """Say in the workbook which of the country's tax rules its figures leave out (#3061)."""
+    if not left_out:
+        return
+    book = load_workbook(path)
+    sheet = book.create_sheet("TaxRulesLeftOut")
+    for text in (tax_rules_heading(), *left_out):
+        sheet.append([text])
+    book.save(path)
+    normalize_xlsx_reproducible(Path(path))
+
+
 def run_case_workbook(inputs: CaseRequestInputs) -> Response:
     """Build the executive workbook (.xlsx) for a lender case (synchronous core).
 
@@ -501,6 +516,7 @@ def run_case_workbook(inputs: CaseRequestInputs) -> Response:
     os.close(fd)
     try:
         emit_executive_workbook_from_pipeline(result, path)
+        _add_tax_rules_sheet(path, tax_rules_left_out_of(scenario))
         with open(path, "rb") as fh:
             xlsx_bytes = fh.read()
     finally:
