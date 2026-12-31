@@ -45,6 +45,7 @@ from typing import TYPE_CHECKING, Mapping, Optional, Sequence
 from app.ops.extras import ExtraStatus, probe_extra
 from app.reports.dbpl.fonts import (
     DBPL_FONTS,
+    FONT_DIR,
     FontProvision,
     font_face_css,
     provision_fonts,
@@ -55,6 +56,7 @@ from app.reports.dbpl.style import (
     DBPL_REQUIRED_FONT_FAMILIES,
     as_css_variables,
 )
+from app.reports.pdf_sources import pdf_sources
 
 if TYPE_CHECKING:
     from app.reports.assembly_provenance import AssemblyProvenance
@@ -339,7 +341,8 @@ def render_dbpl_pdf(
     Args:
         html: a complete HTML document, normally produced from the DBPL base template.
         extra_css: additional CSS appended after the house stylesheet.
-        base_url: base for resolving relative assets (images, embedded maps).
+        base_url: the folder with the report's own files (images, embedded maps). Nothing
+            outside it and the font folder is opened.
         deep_check: import-check the extra as well as verifying it is installed.
         assembly_provenance: Optional canonical assembly contract, embedded in the
             same print invocation. Omission adds no attachment.
@@ -349,6 +352,7 @@ def render_dbpl_pdf(
 
     Raises:
         DbplDependencyError: the ``[report]`` stack is incomplete.
+        PdfSourceError: the document names a file or an address that isn't the report's own.
     """
     status, provisions, unprovisioned = _render_inputs(
         deep_check=deep_check, allow_web_fonts=allow_web_fonts
@@ -359,16 +363,6 @@ def render_dbpl_pdf(
         HTML,
     )
     from weasyprint.text.fonts import FontConfiguration
-
-    font_config = FontConfiguration()
-    sheets = [
-        CSS(
-            string=dbpl_stylesheet(allow_web_fonts=allow_web_fonts),
-            font_config=font_config,
-        )
-    ]
-    if extra_css:
-        sheets.append(CSS(string=extra_css, font_config=font_config))
 
     print_options = {}
     if assembly_provenance is not None:
@@ -387,12 +381,20 @@ def render_dbpl_pdf(
                 name=ASSEMBLY_PROVENANCE_ATTACHMENT,
             )
         ]
-    pdf = HTML(string=html, base_url=base_url).write_pdf(
-        stylesheets=sheets,
-        font_config=font_config,
-        pdf_variant=DBPL_PDF_VARIANT,
-        **print_options,
-    )
+    font_config = FontConfiguration()
+    own_files = [FONT_DIR] if base_url is None else [FONT_DIR, Path(base_url)]
+    with pdf_sources(*own_files, allow_web_fonts=allow_web_fonts) as fetcher:
+        sheets = [
+            CSS(string=css, font_config=font_config, url_fetcher=fetcher)
+            for css in (dbpl_stylesheet(allow_web_fonts=allow_web_fonts), extra_css)
+            if css
+        ]
+        pdf = HTML(string=html, base_url=base_url, url_fetcher=fetcher).write_pdf(
+            stylesheets=sheets,
+            font_config=font_config,
+            pdf_variant=DBPL_PDF_VARIANT,
+            **print_options,
+        )
     return DbplRenderResult(
         pdf=pdf,
         embedded_families=_embedded_font_families(pdf),
