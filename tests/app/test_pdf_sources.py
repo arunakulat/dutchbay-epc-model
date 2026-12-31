@@ -295,5 +295,6 @@ def test_the_attachment_that_a_report_adds_itself_is_kept(
 
 def test_the_house_fonts_are_still_embedded() -> None:
     assert any(FONT_DIR.glob("*.ttf"))
-    result = render_dbpl_pdf("<p>x</p>")
-    assert any("Source" in family for family in result.embedded_families)
+    with fitz.open(stream=render_dbpl_pdf("<p>x</p>").pdf) as document:
+        names = [font[3] for page in document for font in page.get_fonts()]
+    assert any("Source" in name for name in names)
