@@ -165,7 +165,6 @@ def test_project_inputs_responsiveness_across_technologies(
             jurisdiction="LK",
             solar_capacity_mw=75.0,
             solar_capacity_factor=0.21,
-            solar_dc_ac_ratio=1.25,
             corporate_tax_rate=0.2517,
         )
     )
@@ -187,7 +186,7 @@ def test_project_inputs_responsiveness_across_technologies(
         bess_scaled.kpis["project_npv"]
     )
 
-    # Mini-hydro hydraulic parameters (head * flow -> capacity_mw) move project NPV.
+    # Mini-hydro hydraulic parameters (head * flow) set the plant size and move the NPV.
     hydro_small = ProjectInputs(
         technology="mini_hydro",
         jurisdiction="BT",
@@ -208,10 +207,8 @@ def test_project_inputs_responsiveness_across_technologies(
     )
     assert hydro_small.capacity_mw is not None and hydro_large.capacity_mw is not None
     assert hydro_large.capacity_mw > hydro_small.capacity_mw
-    res_small = run_case(hydro_small)
-    res_large = run_case(hydro_large)
-    npv_small = res_small.kpis["project_npv"]
-    npv_large = res_large.kpis["project_npv"]
+    npv_small = run_case(hydro_small).kpis["project_npv"]
+    npv_large = run_case(hydro_large).kpis["project_npv"]
     assert npv_small is not None and npv_large is not None
     assert npv_large > npv_small
 
@@ -222,7 +219,7 @@ def test_project_inputs_responsiveness_across_technologies(
         jurisdiction="LK",
         solar_capacity_mw=10.0,
         bess_power_mw=6.0,
-        bess_energy_mwh=24.0,
+        bess_energy_mwh=28.8,
     )
     assert hybrid_tuned.capacity_mw == pytest.approx(19.5)
     res_hybrid_tuned = run_case(hybrid_tuned)

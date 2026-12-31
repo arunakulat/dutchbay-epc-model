@@ -64,6 +64,7 @@ from analytics.open_data_screening import (
 )
 from analytics.run_identity import F5_NON_RELIANCE_NOTICE, HOLD_UNION
 from analytics.schema_guard import ConfigValidationError
+from api.request_limits import request_limits
 from app.api.auth import (
     AuthError,
     extract_client_ip,
@@ -207,7 +208,7 @@ router = APIRouter(tags=["web"])
 #: ``HTTP_422_UNPROCESSABLE_ENTITY`` name (accessing the constant emits a deprecation
 #: warning), and the numeric code is stable regardless of the constant's churn.
 _HTTP_422_UNPROCESSABLE = 422
-_MAX_FORM_BODY_BYTES: int = 1024 * 1024  # arch01: bounded URL-encoded form body limit
+_MAX_FORM_BODY_BYTES: int = request_limits().max_request_bytes
 
 
 # --------------------------------------------------------------------------- #
@@ -584,6 +585,10 @@ def wizard_page(
             return RedirectResponse(
                 url=f"/wizard/new-scenario?{query}",
                 status_code=status.HTTP_303_SEE_OTHER,
+            )
+        except ValueError as exc:
+            return _message_error_fragment(
+                str(exc), status_code=_HTTP_422_UNPROCESSABLE
             )
     else:
         resolved_variant = scenario_variant

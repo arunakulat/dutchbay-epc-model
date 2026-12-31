@@ -50,12 +50,15 @@ def _roots(key: str) -> tuple[Path, ...]:
     return tuple((REPO_ROOT / str(name)).resolve() for name in _listed(key))
 
 
-def _too_long(text: str) -> bool:
-    """Whether the system would refuse a name of this length anyway.
+def _no_name(text: str) -> bool:
+    """Whether the system would refuse this name anyway: too long, or not writable as one.
 
     Asked before a name is resolved, because that takes time with the square of its length.
     """
-    return len(os.fsencode(text)) >= os.pathconf(REPO_ROOT, "PC_PATH_MAX")
+    try:
+        return len(os.fsencode(text)) >= os.pathconf(REPO_ROOT, "PC_PATH_MAX")
+    except UnicodeEncodeError:
+        return True
 
 
 @lru_cache(maxsize=1)
@@ -90,8 +93,8 @@ def confined_path(candidate: str, *, must_exist: bool = False) -> Path:
     """
     if not isinstance(candidate, str) or not candidate.strip():
         raise UnsafePathError("path must be a non-empty string.")
-    if _too_long(candidate):
-        raise UnsafePathError("path is too long.")
+    if _no_name(candidate):
+        raise UnsafePathError("path is too long or can't be the name of a file.")
     raw = Path(candidate)
     resolved = (raw if raw.is_absolute() else REPO_ROOT / raw).resolve()
     roots = allowed_roots()
@@ -250,7 +253,7 @@ def _inside(
     folders, so a name can't lead elsewhere between this check and the reading.
     """
     name = Path(text)
-    if name.is_absolute() or "\\" in text or _SCHEME.match(text) or _too_long(text):
+    if name.is_absolute() or "\\" in text or _SCHEME.match(text) or _no_name(text):
         return False
     for base in {REPO_ROOT, Path.cwd()}:
         try:
@@ -291,8 +294,9 @@ def confine_scenario_files(settings: object, *run: object) -> None:
         else:
             allowed = _inside(text, scenario_file_roots(), scenario_file_names())
         if not allowed:
+            name = setting[:200].encode("utf-8", "replace").decode("utf-8")
             raise UnsafePathError(
-                f"{setting[:200]}: this text reads as the name of a file. A scenario may "
+                f"{name}: this text reads as the name of a file. A scenario may "
                 "only name files in the project's scenario folders, as a path from the "
                 "project folder."
             )

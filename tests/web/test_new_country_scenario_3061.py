@@ -22,6 +22,7 @@ from analytics.jurisdiction_packs.scenario_binding import (
     load_scenario_binding_registry,
 )
 from analytics.jurisdiction_packs.schema import load_registered_pack
+from api.request_limits import check_request_limits
 from app.api.auth import hash_password
 from app.api.main import app
 from app.api.workspaces_router import get_workspace_store, reset_workspace_store
@@ -250,6 +251,20 @@ def test_a_new_scenario_of_each_technology_runs(technology: str) -> None:
     result = run_finance_case(_build(technology))
     assert result["status"] == "success"
     assert result["kpis"]["project_npv"] is not None
+
+
+@pytest.mark.parametrize(("country", "technology"), ALL_PAIRS)
+def test_every_new_scenario_is_within_the_request_limits(
+    country: str, technology: str, sign_in: Callable[[str], TestClient]
+) -> None:
+    sent = {**_form(technology, country), **_answers(technology)}
+    client = sign_in("owner")
+    for step in ("save", "run"):
+        answer = client.post(f"/wizard/new-scenario/{step}", data=sent)
+        assert answer.status_code == 200, answer.text
+    # The same scenario may also be sent whole to the service.
+    built = _build(technology, country)
+    assert check_request_limits(built) is built
 
 
 @pytest.mark.parametrize("country", south_asia_countries())
