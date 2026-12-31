@@ -1,0 +1,240 @@
+# ═══════════════════════════════════════════════════════════════════════════════
+# Indonesia Solar PV + BESS Screening Scenario — 60 MW AC PV + 15 MW / 60 MWh BESS
+# ═══════════════════════════════════════════════════════════════════════════════
+# Wave Global-1a (#3059) Southeast Asia multi-country screening baseline binding Indonesia
+# (`project.jurisdiction: Indonesia` -> `dutchbay.jurisdiction.id` v1.0.0; companion
+# exact-rational tax pack `config/tax_regimes/id_reference_v1.yaml`).
+#
+# SCREENING_ONLY NON-RELIANCE NOTICE:
+#   reliance_tier: SCREENING_ONLY | bankable: false | release_authorized: false
+#   local_counsel_signoff_required: true | HOLD_UNION (#1110, v15.6.1) active.
+#   All resource, capex, opex, tariff, and financing values are illustrative regional
+#   screening benchmarks (PT PLN [Persero] RUPTL / Perpres 112/2022 ceiling structure)
+#   and carry zero lender, tax-counsel, or Board reliance.
+#
+# CURRENCY & ENGINE NUMERAIRE NOTE:
+#   The v14 cashflow engine stores the domestic functional-currency numeraire in its
+#   legacy `lkr_per_kwh` / `start_lkr_per_usd` field names. For this Indonesia (`ID`)
+#   screening scenario, those domestic-currency slots represent Indonesian Rupiah (IDR)
+#   at an illustrative JISDOR spot basis of 15,900.0 IDR/USD and a 25-year PLN solar
+#   ceiling benchmark tariff of IDR 1,120.0/kWh (~USD 70.44/MWh equivalent) plus a
+#   4-hour evening-peak BESS dispatch tariff of IDR 560.0/kWh. Direct corporate tax
+#   parameters resolve live from `conf/jurisdiction_packs/id/1.0.0.yaml` (UU HPP Law
+#   No. 7/2021 22% statutory CIT after opt-in 5-year PMK 130/2020 & PMK 69/2024 pioneer
+#   tax holiday on ~IDR 890B >= IDR 500B investment, 5-year loss carry-forward, 16-year
+#   Group 3 plant / 20-year civil straight-line depreciation, and 20% Art. 26 WHT).
+# ═══════════════════════════════════════════════════════════════════════════════
+
+project:
+  name: "Indonesia PLN Utility Solar PV + 4h BESS Screening (60 MW AC)"
+  location: "East Nusa Tenggara / Java-Madura-Bali Grid Corridor, Indonesia (illustrative screening site)"
+  capacity_mw: 60.0
+  capacity_factor: 0.210
+  curtailment_pct: 0.0
+  degradation: 0.45
+  life_years: 25
+  cod_year: 2027
+  developer: "Indonesia Solar Storage Screening SPV (illustrative)"
+  grid_poi: "PLN 150 kV Gardu Induk Substation (illustrative)"
+  jurisdiction: Indonesia
+
+generation:
+  technologies:
+    solar:
+      type: solar
+      capacity_mw: 60.0
+      capacity_factor: 0.210
+      degradation_pct: 0.45
+      aep_gwh: 110.38
+      capex_usd: 41000000
+      availability_pct: 99.0
+    bess_1:
+      type: bess
+      power_mw: 15.0
+      energy_mwh: 60.0
+      duration_h: 4.0
+      capex_usd: 9500000
+      availability_pct: 97.0
+      revenue:
+        model: energy_tariff
+        # Incremental evening-peak dispatch premium in IDR/kWh (domestic currency slot)
+        tariff_lkr_per_kwh: 560.0
+        cycles_per_year: 330
+        round_trip_efficiency: 0.85
+        availability_factor: 1.0
+        contract_years: 25
+        mdsc_fade_pct_annual: 0.012
+        augmentation_schedule:
+          - year: 12
+            capex_usd: 780000
+            restore_to_soh: 0.95
+
+tariff:
+  # Domestic functional-currency slot represents IDR 1,120.0/kWh (~USD 70.44/MWh) 25-yr Perpres 112/2022 rate.
+  lkr_per_kwh: 1120.0
+  tariff_type: fixed
+  ppa_term_years: 25
+
+fx:
+  enabled: true
+  mode: deterministic
+  base_currency: USD
+  quote_currency: LKR
+  rates:
+    lkr_per_usd: 15900.0
+  # Domestic functional-currency slot represents 15,900.0 IDR/USD with 2.0%/yr IDR drift.
+  start_lkr_per_usd: 15900.0
+  annual_depr: 0.02
+  uncertainty_pct: 0.045
+
+capex:
+  cost_basis_year: 2026
+  estimate_class: 5
+  # Turnkey PV ($41.0M) + BESS ($9.5M) + 150 kV interconnection/civil/dev ($5.5M) = $56.0M (~IDR 890B).
+  usd_total: 56000000
+  capex_per_kw_usd: 933.33
+
+opex:
+  usd_per_year: 980000
+  opex_per_kw_yr_usd: 16.33
+  escalation_pct: 0.025
+
+tax:
+  # Governed statutory parameters match conf/jurisdiction_packs/id/1.0.0.yaml;
+  # opt-in 5-year 100% pioneer holiday declared per PMK 130/2020 & PMK 69/2024 (IDR >= 500B tier).
+  corporate_tax_rate: 0.22
+  tax_holiday_route: none
+  tax_holiday_years: 5
+  tax_holiday_start_year: 1
+  depreciation_method: straight_line
+  depreciation_years: 16
+  depreciation_start_year: 1
+  plant_capex_share: 0.88
+  plant_depreciation_years: 16
+  civil_depreciation_years: 20
+  enhanced_capital_allowance_multiple: 1.0
+  enhanced_allowance_applies: false
+  loss_carryforward_years: 5
+  wht_on_interest_to_nonresidents: 0.20
+  wht_on_interest_enabled: true
+  wht_gross_up: false
+  wht_on_dividends: 0.20
+  wht_on_dividends_enabled: true
+  capitalize_idc_in_depreciable_base: true
+  interest_deductibility: true
+
+statutory:
+  success_fee_pct: 0.0
+  env_surcharge_pct: 0.0
+  social_services_levy_pct: 0.0
+
+risk_adjustment:
+  cfads_haircut_pct: 0.05
+
+Financing_Terms:
+  construction_periods: 1
+  construction_schedule:
+    - 56.0
+  debt_drawdown_pct:
+    - 1.0
+  debt_ratio: 0.72
+  debt_sizing: dual_dscr
+  dscr_p99_downside_factor: 0.85
+  balloon_treatment: cash_sweep
+  tenor_years: 16
+  interest_only_years: 2
+  amortization_style: auto
+  interest_rate_nominal: 0.070
+  mix:
+    lkr_max: 0.25
+    dfi_max: 0.45
+    usd_commercial_min: 0.30
+  rates:
+    lkr_nominal: 0.092
+    lkr_min: 0.092
+    dfi_nominal: 0.058
+    dfi_min: 0.058
+    usd_nominal: 0.068
+    usd_commercial_min: 0.068
+  target_dscr: 1.30
+  min_dscr: 1.20
+  reserves:
+    dsra_months: 6
+  fees:
+    upfront_pct: 0.01
+  enforce_hard_covenants: false
+
+returns:
+  project_life_years: 25
+  project_discount_rate: 0.095
+  equity_discount_rate: 0.125
+
+constraints:
+  max_debt_ratio: 0.78
+  warn_debt_ratio: 0.72
+  min_dscr_covenant: 1.20
+  target_dscr: 1.30
+  warn_dscr: 1.25
+  max_balloon_pct: 0.10
+  warn_balloon_pct: 0.05
+  max_tenor_years: 18
+  warn_tenor_years: 16
+  max_interest_rate: 0.20
+  min_interest_rate: 0.0
+  lender_type: DFI
+  jurisdiction: Indonesia
+  fail_on_covenant_breach: false
+  fail_on_large_balloon: false
+
+monte_carlo:
+  enabled: true
+  n_scenarios: 2000
+  sampler: lhs
+  seed: 3059
+  parameters:
+    - name: project.capacity_factor
+      low: 0.190
+      high: 0.230
+      distribution: uniform
+    - name: tariff.lkr_per_kwh
+      low: 1000.0
+      high: 1240.0
+      distribution: uniform
+    - name: capex.usd_total
+      low: 50400000.0
+      high: 61600000.0
+      distribution: uniform
+    - name: opex.usd_per_year
+      low: 850000.0
+      high: 1110000.0
+      distribution: uniform
+  var_confidence: 0.95
+  cvar_confidence: 0.95
+  percentiles: [10, 25, 50, 75, 90]
+  min_dscr_covenant: 1.20
+  min_llcr_covenant: 1.25
+
+timeline:
+  ppa_to_fc_years: 1
+  construction_years: 1
+  ops_years: 25
+  lifetime_years: 26
+
+wacc:
+  mode: build_up
+  drives_discount_rate: true
+  cost_of_equity: 0.125
+  prudential_spread_bps: 80
+  description: "Build-up WACC using Indonesia UU HPP 22% statutory corporate tax rate."
+
+metadata:
+  version: "1.0"
+  last_updated: "2026-12-29"
+  author: "DutchBay Global Expansion Team"
+  reliance_tier: "SCREENING_ONLY"
+  bankable: false
+  release_authorized: false
+  local_counsel_signoff_required: true
+  tax_regime_id: "id_reference_v1"
+  review_status: "SCREENING_ONLY baseline (HOLD #1110, v15.6.1 active; bankable=false)"
+  sprint: "Wave Global-1a Southeast Asia Jurisdiction Packs (#3059)"

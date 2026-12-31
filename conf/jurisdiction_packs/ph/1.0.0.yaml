@@ -1,0 +1,220 @@
+# Philippines reference jurisdiction pack, version 1.0.0 (#3059, Wave Global-1a).
+#
+# Statutory direct-tax and supply reference parameters for Department of Energy (DOE)
+# registered renewable energy IPPs in the Philippines (DOE Green Energy Auction Program
+# [GEAP] / Wholesale Electricity Spot Market [WESM] regulatory context) under Republic
+# Act No. 9513 (Renewable Energy Act of 2008), National Internal Revenue Code of 1997
+# (NIRC) as amended by Republic Act No. 11534 (CREATE Act) and Republic Act No. 12066
+# (CREATE MORE Act), and BIR Revenue Regulations No. 7-2022.
+# Schema: analytics/jurisdiction_packs/schema.py.
+#
+# Direct-tax parameters (subject: tax) are resolved live from this pack by
+# finance/cashflow_v14_tax.py (TaxConfig.from_yaml) when project.jurisdiction binds PH
+# (#1841, #3059). Companion exact-rational TaxRegime pack:
+# config/tax_regimes/ph_reference_v1.yaml.
+#
+# Screening-only reference record: bankable=false, release_authorized=false,
+# local_counsel_signoff_required=true; active repository HOLD_UNION (#1110, v15.6.1)
+# remains in force. Not a legal or tax opinion.
+
+schema_id: dutchbay.jurisdiction_pack.v1
+pack_id: dutchbay.jurisdiction.ph
+kind: jurisdiction
+version: 1.0.0
+jurisdiction_code: PH
+jurisdiction_name: Philippines
+status: supported
+owner: DutchBay model product owner
+effective_date: 2026-12-29
+review_date: 2027-06-29
+functional_currency: PHP
+fx_basis_note: "Statutory tax accounting is denominated in Philippine Pesos (PHP); Bangko Sentral ng Pilipinas (BSP) BAP USD/PHP reference basis with DOE GEAP / ERC Green Energy Tariff PHP/kWh pricing and FX trajectory declared in scenario fx and tariff blocks."
+bankable: false
+release_authorized: false
+local_counsel_signoff_required: true
+
+limitations:
+  - "Screening-only statutory reference pack (status as_recorded, bankable=false, release_authorized=false, local_counsel_signoff_required=true); active repository HOLD_UNION (#1110, v15.6.1) remains in force with zero lender, tax-counsel, or Board reliance."
+  - "Under Republic Act No. 9513 (Renewable Energy Act of 2008) s. 15(a) and s. 15(c), DOE-registered Renewable Energy Developers with a Certificate of Registration and BOI registration receive a 7-year Income Tax Holiday (0% CIT from start of commercial operations) followed immediately by a 10% special corporate income tax rate on net taxable income upon ITH expiry. Non-RE corporations, unregistered projects, or non-qualifying ancillary income streams are subject to the general 25% regular corporate income tax (RCIT) under NIRC s. 27(A) as amended by RA 11534 (CREATE) and RA 12066 (CREATE MORE) (plus 2% Minimum Corporate Income Tax [MCIT] from the 4th taxable year where applicable), recorded as supply.general_create_rcit_reference_pct=0.25 and overridable via tax.pack_overrides when modeling non-RE income."
+  - "Net Operating Loss Carry-Over (NOLCO) under RA 9513 s. 15(d) extends for 7 consecutive taxable years immediately following the loss year for net operating losses of an RE developer during its first 3 years from start of commercial operation (general NIRC s. 34(D)(3) NOLCO is 3 consecutive years)."
+  - "Accelerated depreciation under RA 9513 s. 15(f) may be elected ONLY if an RE project fails to receive an ITH before full operation (up to 2x normal rate for assets with <=10-year life); because this reference pack models the 7-year s. 15(a) ITH track, normal straight-line useful lives (15-year plant, 25-year civil) are recorded."
+  - "Real property tax cap on RE machinery and civil works (capped at 1.5% of original less depreciated net book value under RA 9513 s. 15(e)) and statutory 1% ER 1-94 host-community benefit levy (PHP 0.01/kWh under EPIRA RA 9136 s. 66) must be budgeted in project OPEX rather than corporate income tax."
+
+prohibited_substitutions:
+  - "Never apply this pack to a project outside the Philippines, or to a project whose jurisdiction is undeclared or ambiguous."
+  - "Never treat an as_recorded parameter in this pack as a legal opinion, BIR ruling, DOE/BOI certification, or lender-grade reliance artifact."
+  - "Never apply Sri Lanka indirect import-levy cascades (PAL/SSCL) to a Philippines project; finance/import_levies.py refuses non-LK jurisdictions."
+  - "Never claim RA 9513 7-year ITH + 10% special CIT, 0% RE VAT, or duty-free equipment importation without valid DOE Renewable Energy Service/Operating Contract, BOI registration, and Philippine legal/tax counsel sign-off."
+
+parameters:
+  # --- Direct tax (RA 9513 Renewable Energy Act & NIRC / CREATE / CREATE MORE) ----
+  - parameter_id: ph.cit.re_special_post_ith_rate
+    subject: tax
+    scenario_key: tax.corporate_tax_rate
+    value: 0.10
+    unit: fraction
+    conditions:
+      - "10% (1/10) special corporate income tax rate on net taxable income of DOE-registered Renewable Energy Developers upon expiry of the 7-year Income Tax Holiday (0% CIT in years 1–7 declared via tax.tax_holiday_years=7) under RA 9513 s. 15(a) & s. 15(c) (in lieu of the 25% general regular CIT under NIRC s. 27(A) / RA 11534 CREATE / RA 12066 CREATE MORE)."
+    effective_from: 2025-01-01
+    effective_from_basis: in_force_by
+    effective_to: 2055-01-01
+    recorded_at: 2026-12-29
+    status: as_recorded
+    sources:
+      - instrument: "Republic Act No. 9513 (Renewable Energy Act of 2008, Philippines) and National Internal Revenue Code (as amended by RA 11534 CREATE and RA 12066 CREATE MORE)"
+        clause: "RA 9513 Section 15(a) (7-year Income Tax Holiday) and Section 15(c) (10% corporate tax rate after ITH); NIRC Section 27(A) (25% general non-RE RCIT reference)"
+        repository_record: "Wave Global-1a Philippines statutory reference pack (#3059); config/tax_regimes/ph_reference_v1.yaml"
+
+  - parameter_id: ph.tax_loss.nolco_re_years
+    subject: tax
+    scenario_key: tax.loss_carryforward_years
+    value: 7
+    unit: years
+    conditions:
+      - "7-year Net Operating Loss Carry-Over (NOLCO) under RA 9513 s. 15(d) for DOE-registered RE developers' initial operating losses not offset by ITH (general NIRC s. 34(D)(3) NOLCO outside RA 9513 is 3 years)."
+    effective_from: 2025-01-01
+    effective_from_basis: in_force_by
+    effective_to: 2055-01-01
+    recorded_at: 2026-12-29
+    status: as_recorded
+    sources:
+      - instrument: "Republic Act No. 9513 (Renewable Energy Act of 2008, Philippines) and BIR Revenue Regulations No. 7-2022"
+        clause: "RA 9513 Section 15(d) (7-year Net Operating Loss Carry-Over for RE developers; cf. NIRC Section 34(D)(3) 3-year general NOLCO)"
+        repository_record: "Wave Global-1a Philippines statutory reference pack (#3059); config/tax_regimes/ph_reference_v1.yaml"
+
+  - parameter_id: ph.depreciation.plant_machinery_years
+    subject: tax
+    scenario_key: tax.plant_depreciation_years
+    value: 15
+    unit: years
+    conditions:
+      - "15-year straight-line useful-life depreciation benchmark for wind, solar, and BESS generation machinery under NIRC s. 34(F) on the standard ITH track (RA 9513 s. 15(f) accelerated depreciation applies only where a project receives no ITH)."
+    effective_from: 2025-01-01
+    effective_from_basis: in_force_by
+    effective_to: 2055-01-01
+    recorded_at: 2026-12-29
+    status: as_recorded
+    sources:
+      - instrument: "National Internal Revenue Code of 1997 (NIRC, Philippines) and Republic Act No. 9513"
+        clause: "NIRC Section 34(F)(1)-(2) (straight-line depreciation allowance) and RA 9513 Section 15(f)"
+        repository_record: "Wave Global-1a Philippines statutory reference pack (#3059); config/tax_regimes/ph_reference_v1.yaml"
+
+  - parameter_id: ph.depreciation.buildings_civils_years
+    subject: tax
+    scenario_key: tax.civil_depreciation_years
+    value: 25
+    unit: years
+    conditions:
+      - "25-year straight-line depreciation life for permanent power-plant civil works, foundations, and substation buildings under NIRC s. 34(F)."
+    effective_from: 2025-01-01
+    effective_from_basis: in_force_by
+    effective_to: 2055-01-01
+    recorded_at: 2026-12-29
+    status: as_recorded
+    sources:
+      - instrument: "National Internal Revenue Code of 1997 (NIRC, Philippines)"
+        clause: "Section 34(F) (straight-line useful-life depreciation for permanent civil structures)"
+        repository_record: "Wave Global-1a Philippines statutory reference pack (#3059); config/tax_regimes/ph_reference_v1.yaml"
+
+  - parameter_id: ph.wht.interest_nonresident_foreign_loan_rate
+    subject: tax
+    scenario_key: tax.wht_on_interest_to_nonresidents
+    value: 0.20
+    unit: fraction
+    conditions:
+      - "20% final withholding tax on interest on foreign loans payable to non-resident foreign corporations under NIRC s. 28(B)(5)(a) (as preserved under RA 11534 CREATE & RA 12066 CREATE MORE), before bilateral tax-treaty relief (typically 10%–15%)."
+    effective_from: 2025-01-01
+    effective_from_basis: in_force_by
+    effective_to: 2055-01-01
+    recorded_at: 2026-12-29
+    status: as_recorded
+    sources:
+      - instrument: "National Internal Revenue Code of 1997 (Philippines), as amended by RA 11534 (CREATE) and RA 12066 (CREATE MORE)"
+        clause: "Section 28(B)(5)(a) (20% final tax on interest on foreign loans contracted on or after 1 August 1986)"
+        repository_record: "Wave Global-1a Philippines statutory reference pack (#3059); config/tax_regimes/ph_reference_v1.yaml"
+
+  - parameter_id: ph.wht.dividend_nonresident_rate
+    subject: tax
+    scenario_key: tax.wht_on_dividends
+    value: 0.25
+    unit: fraction
+    conditions:
+      - "25% standard final withholding tax on cash/property dividends paid by a domestic corporation to a non-resident foreign corporation under NIRC s. 28(B)(5)(b) as amended by RA 11534 CREATE (15% tax-sparing rate applies only when domicile-country credit/exemption conditions are proven, or lower bilateral DTA rate)."
+    effective_from: 2025-01-01
+    effective_from_basis: in_force_by
+    effective_to: 2055-01-01
+    recorded_at: 2026-12-29
+    status: as_recorded
+    sources:
+      - instrument: "National Internal Revenue Code of 1997 (Philippines), as amended by RA 11534 (CREATE) and RA 12066 (CREATE MORE)"
+        clause: "Section 28(B)(5)(b) (25% standard final WHT on intercorporate dividends to non-resident foreign corporations; 15% conditional tax-sparing proviso)"
+        repository_record: "Wave Global-1a Philippines statutory reference pack (#3059); config/tax_regimes/ph_reference_v1.yaml"
+
+  # --- Supply, indirect tax & general CREATE CIT reference benchmarks -------------
+  - parameter_id: ph.vat.re_power_generation_zero_rate
+    subject: supply
+    scenario_key: supply.vat_re_generation_sales_pct
+    value: 0.0
+    unit: fraction
+    conditions:
+      - "0% Value-Added Tax (zero-rated) on sales of fuel or power generated from renewable sources (biomass, solar, wind, hydropower, ocean, geothermal) and qualifying local RE development purchases under RA 9513 s. 15(g), NIRC s. 108(B)(7), and RA 12066 CREATE MORE."
+    effective_from: 2025-01-01
+    effective_from_basis: in_force_by
+    effective_to: 2055-01-01
+    recorded_at: 2026-12-29
+    status: as_recorded
+    sources:
+      - instrument: "Republic Act No. 9513 (Renewable Energy Act of 2008), NIRC, and RA 12066 (CREATE MORE, Philippines)"
+        clause: "RA 9513 Section 15(g) and NIRC Section 108(B)(7) (0% VAT on sales of power generated from renewable sources)"
+        repository_record: "Wave Global-1a Philippines statutory reference pack (#3059)"
+
+  - parameter_id: ph.vat.standard_rate
+    subject: supply
+    scenario_key: supply.vat_standard_pct
+    value: 0.12
+    unit: fraction
+    conditions:
+      - "12% standard Philippine Value-Added Tax rate on non-exempt, non-zero-rated taxable goods and services under NIRC ss. 106–108."
+    effective_from: 2025-01-01
+    effective_from_basis: in_force_by
+    effective_to: 2055-01-01
+    recorded_at: 2026-12-29
+    status: as_recorded
+    sources:
+      - instrument: "National Internal Revenue Code of 1997 (NIRC, Philippines)"
+        clause: "Sections 106 and 108 (12% standard VAT rate)"
+        repository_record: "Wave Global-1a Philippines statutory reference pack (#3059)"
+
+  - parameter_id: ph.customs.re_machinery_duty_free_rate
+    subject: supply
+    scenario_key: supply.customs_re_machinery_pct
+    value: 0.0
+    unit: fraction
+    conditions:
+      - "0% duty-free importation of renewable-energy machinery, equipment, materials, and parts within the first 10 years upon issuance of DOE Certificate of Registration under RA 9513 s. 15(b)."
+    effective_from: 2025-01-01
+    effective_from_basis: in_force_by
+    effective_to: 2055-01-01
+    recorded_at: 2026-12-29
+    status: as_recorded
+    sources:
+      - instrument: "Republic Act No. 9513 (Renewable Energy Act of 2008, Philippines)"
+        clause: "Section 15(b) (10-year duty-free importation of RE machinery, equipment, and materials)"
+        repository_record: "Wave Global-1a Philippines statutory reference pack (#3059)"
+
+  - parameter_id: ph.cit.general_create_rcit_reference_rate
+    subject: supply
+    scenario_key: supply.general_create_rcit_reference_pct
+    value: 0.25
+    unit: fraction
+    conditions:
+      - "25% general Regular Corporate Income Tax (RCIT) benchmark under NIRC s. 27(A) as amended by RA 11534 (CREATE) and RA 12066 (CREATE MORE), applicable to non-RE entities or unregistered income outside RA 9513 s. 15(c)."
+    effective_from: 2025-01-01
+    effective_from_basis: in_force_by
+    effective_to: 2055-01-01
+    recorded_at: 2026-12-29
+    status: as_recorded
+    sources:
+      - instrument: "National Internal Revenue Code of 1997, as amended by RA 11534 (CREATE) and RA 12066 (CREATE MORE, Philippines)"
+        clause: "Section 27(A) (25% general domestic Regular Corporate Income Tax rate)"
+        repository_record: "Wave Global-1a Philippines statutory reference pack (#3059)"

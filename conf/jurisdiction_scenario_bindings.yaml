@@ -63,3 +63,25 @@ jurisdictions:
       - Republic of Maldives
     pack_id: dutchbay.jurisdiction.mv
     pack_version: 1.0.0
+  - jurisdiction_code: VN
+    names:
+      - Vietnam
+      - Viet Nam
+      - VNM
+      - Socialist Republic of Viet Nam
+    pack_id: dutchbay.jurisdiction.vn
+    pack_version: 1.0.0
+  - jurisdiction_code: ID
+    names:
+      - Indonesia
+      - IDN
+      - Republic of Indonesia
+    pack_id: dutchbay.jurisdiction.id
+    pack_version: 1.0.0
+  - jurisdiction_code: PH
+    names:
+      - Philippines
+      - PHL
+      - Republic of the Philippines
+    pack_id: dutchbay.jurisdiction.ph
+    pack_version: 1.0.0

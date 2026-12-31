@@ -274,3 +274,10 @@ scenarios:
     not_known: "A Wave SA-2 Bhutan run-of-river mini-hydro screening baseline. Its BTN/kWh tariff is an illustrative regional export benchmark and rests on no executed Concession Agreement, PPA, or BEA tariff approval on file."
   maldives_solar_bess_screening:
     not_known: "A Wave SA-2 Maldives island-grid solar + BESS screening baseline. Its MVR/kWh tariff is an illustrative diesel-displacement benchmark and rests on no executed STELCO/FENAKA PPA or URA tariff order on file."
+  # Wave Global-1a Southeast Asia regional screening baselines (#3059).
+  vietnam_wind_solar_screening:
+    not_known: "A Wave Global-1a Vietnam DPPA wind-solar hybrid screening baseline. Its VND/kWh tariff is an illustrative Decree 57/2025/ND-CP / EVN ceiling benchmark and rests on no executed PPA or MOIT tariff approval on file."
+  indonesia_solar_bess_screening:
+    not_known: "A Wave Global-1a Indonesia utility solar + BESS screening baseline. Its IDR/kWh tariff is an illustrative Perpres 112/2022 PLN ceiling benchmark and rests on no executed PLN PJBL or MEMR approval on file."
+  philippines_wind_bess_screening:
+    not_known: "A Wave Global-1a Philippines onshore wind + BESS screening baseline. Its PHP/kWh tariff is an illustrative DOE GEAP / WESM benchmark and rests on no executed PSA, GEAP award, or ERC order on file."
