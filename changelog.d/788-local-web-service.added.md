@@ -1,0 +1,1 @@
+- `scripts/local_web.sh` runs the web app, the background worker and Redis on one Mac without Docker (`set-login`, `start`, `status`, `stop`). They listen on 127.0.0.1 only, and settings stay in an owner-only folder outside the repository (#788).
