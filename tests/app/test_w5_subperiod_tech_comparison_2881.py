@@ -311,3 +311,40 @@ def test_debt_service_outside_the_schedule_is_refused(scenario: str) -> None:
     empty["debt_service_total"] = []
     with pytest.raises(BankabilityPackError, match="outside debt_service_total"):
         build(empty)
+
+
+@pytest.mark.parametrize(
+    "scenario",
+    ["dutchbay_lendercase_2025Q4.yaml", "ceb_bess_10mw_capacity_charge.yaml"],
+)
+def test_each_debt_period_with_service_is_checked_once(scenario: str) -> None:
+    """One project builds for two years and the other for one, so their bridges differ."""
+    cfg = dict(load_scenario_config(str(REPO_ROOT / "scenarios" / scenario)))
+    result = run_v14_pipeline(config=copy.deepcopy(cfg))["scenario_result"]
+    rows = _sizing_coverage_rows(cfg, result["debt_result"])
+    honest = result["debt_result"]["annual_row_debt_period_map"]
+
+    def build(periods: list[int], count: int | None = None) -> Any:
+        debt = copy.deepcopy(result["debt_result"])
+        debt["annual_row_debt_period_map"] = [
+            {**entry, "debt_period": period}
+            for entry, period in zip(honest[:count], periods[:count], strict=True)
+        ]
+        block = {"enabled": True, "coverage_rows": rows[:count], "debt_result": debt}
+        return build_bankability_pack(
+            scenario_config=cfg,
+            pack_config={"subperiod_coverage": block},
+            pipeline_result=result,
+        )
+
+    right = [entry["debt_period"] for entry in honest]
+    assert "subperiod_coverage" in build(right).sections
+    for wrong, reason in (
+        ([right[0]] * len(right), "another year"),
+        ([period - 1 for period in right], "the bridge"),
+        ([*right[1:], right[0] - 2], "leaves out debt period"),
+    ):
+        with pytest.raises(BankabilityPackError, match=reason):
+            build(wrong)
+    with pytest.raises(BankabilityPackError, match="leaves out debt period"):
+        build(right, count=3)

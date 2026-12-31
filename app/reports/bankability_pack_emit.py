@@ -820,7 +820,9 @@ def _eval_subperiod_coverage(
         else:
             service_total = list(service_total_raw)
 
+        bridge_period = debt_raw.get("bridge_debt_period")
         covered_years: set[int] = set()
+        mapped_periods: set[int] = set()
         max_cfads_err = 0.0
         max_ds_err = 0.0
         for map_idx, entry in enumerate(period_map_raw):
@@ -876,6 +878,14 @@ def _eval_subperiod_coverage(
                     f"outside debt_service_total (length {len(service_total)}), so its "
                     "debt service cannot be checked"
                 )
+            # The bridge comes before the first operating year and belongs to no row.
+            if debt_period in mapped_periods or debt_period == bridge_period:
+                raise BankabilityPackError(
+                    f"annual_row_debt_period_map[{map_idx}].debt_period={debt_period} "
+                    "belongs to another year or to the bridge, so this year's debt "
+                    "service cannot be checked"
+                )
+            mapped_periods.add(debt_period)
             raw_want_ds = service_total[debt_period]
             want_ds = (
                 0.0
@@ -892,6 +902,17 @@ def _eval_subperiod_coverage(
                     f"for year {yr} (err={ds_err:.3e}, tol={ds_tol:.3e})"
                 )
             max_ds_err = max(max_ds_err, ds_err)
+
+        unchecked = [
+            period
+            for period, service in enumerate(service_total)
+            if service and period not in mapped_periods and period != bridge_period
+        ]
+        if unchecked:
+            raise BankabilityPackError(
+                "subperiod_coverage annual_row_debt_period_map leaves out debt "
+                f"period(s) {unchecked}, which have debt service"
+            )
 
         uncovered = sorted(set(cfads_by_year) - covered_years)
         if uncovered:
