@@ -124,7 +124,27 @@ _PREFIX = "lender_report.sensitivities"
 
 
 def _is_bool_like(value: Any) -> bool:
-    return isinstance(value, bool) or type(value).__name__ == "bool_"
+    return isinstance(value, bool) or type(value).__name__ in ("bool", "bool_")
+
+
+def _require_bool(raw: Any, name: str) -> bool:
+    if not _is_bool_like(raw):
+        raise ValueError(f"{_PREFIX}.{name} must be a boolean, got {raw!r}")
+    return bool(raw)
+
+
+def _require_submapping(
+    cfg: Mapping[str, Any], key: str, allowed_keys: frozenset[str]
+) -> Mapping[str, Any]:
+    val = cfg.get(key)
+    if val is None:
+        return {}
+    if not isinstance(val, Mapping):
+        raise ValueError(f"{_PREFIX}.{key} must be a mapping, got {type(val).__name__}")
+    unknown = sorted(str(k) for k in val.keys() if str(k) not in allowed_keys)
+    if unknown:
+        raise ValueError(f"{_PREFIX}.{key}: unknown key(s) {unknown}")
+    return val
 
 
 def _finite_float(raw: Any, name: str) -> float:
@@ -165,10 +185,40 @@ def _objectives(
 ) -> Tuple[Tuple[str, str], ...]:
     if raw is None:
         return default
+    if isinstance(raw, (str, bytes, bytearray, Mapping)):
+        raise ValueError(f"{_PREFIX}.pareto.objectives must be a sequence of mappings")
+    try:
+        items = list(raw)
+    except TypeError as exc:
+        raise ValueError(
+            f"{_PREFIX}.pareto.objectives must be a sequence of mappings"
+        ) from exc
     out = []
-    for item in raw:
-        metric = str(item["metric"])
-        direction = str(item.get("direction", "max"))
+    for item in items:
+        if not isinstance(item, Mapping):
+            raise ValueError(
+                f"{_PREFIX}.pareto.objectives entries must be mappings, got {type(item).__name__}"
+            )
+        unknown = sorted(
+            str(k) for k in item.keys() if str(k) not in {"metric", "direction"}
+        )
+        if unknown:
+            raise ValueError(f"{_PREFIX}.pareto.objectives: unknown key(s) {unknown}")
+        if (
+            "metric" not in item
+            or not isinstance(item["metric"], str)
+            or not item["metric"].strip()
+        ):
+            raise ValueError(
+                f"{_PREFIX}.pareto.objectives: each entry requires a non-empty string 'metric'"
+            )
+        metric = item["metric"].strip()
+        direction_raw = item.get("direction", "max")
+        if not isinstance(direction_raw, str):
+            raise ValueError(
+                f"{_PREFIX}.pareto.objectives: direction must be 'max' or 'min', not {direction_raw!r}"
+            )
+        direction = direction_raw
         if direction not in ("max", "min"):
             raise ValueError(
                 f"{_PREFIX}.pareto.objectives: direction must be max or min, not "
@@ -183,15 +233,83 @@ def _objectives(
 def _grid(raw: Any, default: Tuple[ParetoAxis, ...]) -> Tuple[ParetoAxis, ...]:
     if raw is None:
         return default
-    out = tuple(
-        ParetoAxis(
-            str(item["key"]), _floats(item.get("offsets"), "pareto.grid.offsets", ())
-        )
-        for item in raw
-    )
-    if not out:
+    if isinstance(raw, (str, bytes, bytearray, Mapping)):
+        raise ValueError(f"{_PREFIX}.pareto.grid must be a sequence of mappings")
+    try:
+        items = list(raw)
+    except TypeError as exc:
+        raise ValueError(
+            f"{_PREFIX}.pareto.grid must be a sequence of mappings"
+        ) from exc
+    if not items:
         raise ValueError(f"{_PREFIX}.pareto.grid must not be empty")
-    return out
+    axes: List[ParetoAxis] = []
+    for item in items:
+        if not isinstance(item, Mapping):
+            raise ValueError(
+                f"{_PREFIX}.pareto.grid entries must be mappings, got {type(item).__name__}"
+            )
+        unknown = sorted(
+            str(k) for k in item.keys() if str(k) not in {"key", "offsets"}
+        )
+        if unknown:
+            raise ValueError(f"{_PREFIX}.pareto.grid: unknown key(s) {unknown}")
+        if (
+            "key" not in item
+            or not isinstance(item["key"], str)
+            or not item["key"].strip()
+        ):
+            raise ValueError(
+                f"{_PREFIX}.pareto.grid: each entry requires a non-empty string 'key'"
+            )
+        axes.append(
+            ParetoAxis(
+                item["key"].strip(),
+                _floats(item.get("offsets"), "pareto.grid.offsets", ()),
+            )
+        )
+    return tuple(axes)
+
+
+_ALLOWED_TOP_KEYS: frozenset[str] = frozenset(
+    {"enabled", "ke_values", "fx", "pareto", "sobol"}
+)
+_ALLOWED_FX_KEYS: frozenset[str] = frozenset(
+    {
+        "variation_pct",
+        "steps",
+        "hedge_ratio_steps",
+        "spread_variation_bps",
+        "spread_steps",
+    }
+)
+_ALLOWED_PARETO_KEYS: frozenset[str] = frozenset({"objectives", "grid"})
+_ALLOWED_SOBOL_KEYS: frozenset[str] = frozenset({"enabled", "n", "metrics"})
+
+
+def _sobol_metrics_list(raw: Any, default: Tuple[str, ...]) -> Tuple[str, ...]:
+    if raw is None:
+        return default
+    if isinstance(raw, (str, bytes, bytearray, Mapping)):
+        raise ValueError(
+            f"{_PREFIX}.sobol.metrics must be a sequence of non-empty metric names"
+        )
+    try:
+        items = list(raw)
+    except TypeError as exc:
+        raise ValueError(
+            f"{_PREFIX}.sobol.metrics must be a sequence of non-empty metric names"
+        ) from exc
+    if not items:
+        raise ValueError(f"{_PREFIX}.sobol.metrics must not be empty")
+    out: List[str] = []
+    for m in items:
+        if not isinstance(m, str) or not m.strip():
+            raise ValueError(
+                f"{_PREFIX}.sobol.metrics entries must be non-empty strings, got {m!r}"
+            )
+        out.append(m.strip())
+    return tuple(out)
 
 
 def settings_from_config(
@@ -204,6 +322,16 @@ def settings_from_config(
     ``None`` or an empty block keeps every default (switched off), unless ``scenario``
     declares ``analysis_ranges.lender_sensitivity`` overrides.
     """
+    if raw is not None and not isinstance(raw, Mapping):
+        raise ValueError(
+            f"{_PREFIX} must be a mapping when supplied, got {type(raw).__name__}"
+        )
+    if isinstance(raw, Mapping):
+        unknown_top = sorted(
+            str(k) for k in raw.keys() if str(k) not in _ALLOWED_TOP_KEYS
+        )
+        if unknown_top:
+            raise ValueError(f"{_PREFIX}: unknown key(s) {unknown_top}")
     has_scenario_ranges = (
         isinstance(scenario, Mapping) and scenario.get("analysis_ranges") is not None
     )
@@ -211,10 +339,18 @@ def settings_from_config(
         return DEFAULT_SENSITIVITY_SETTINGS
     base = resolve_lender_sensitivity_ranges(scenario)
     d = DEFAULT_SENSITIVITY_SETTINGS
-    cfg = raw or {}
-    fx = cfg.get("fx") or {}
-    pareto = cfg.get("pareto") or {}
-    sobol = cfg.get("sobol") or {}
+    cfg: Mapping[str, Any] = raw or {}
+    fx = _require_submapping(cfg, "fx", _ALLOWED_FX_KEYS)
+    pareto = _require_submapping(cfg, "pareto", _ALLOWED_PARETO_KEYS)
+    sobol = _require_submapping(cfg, "sobol", _ALLOWED_SOBOL_KEYS)
+    enabled = (
+        _require_bool(cfg["enabled"], "enabled") if "enabled" in cfg else d.enabled
+    )
+    sobol_enabled = (
+        _require_bool(sobol["enabled"], "sobol.enabled")
+        if "sobol" in cfg and "enabled" in sobol
+        else d.sobol_enabled
+    )
     raw_n = sobol.get("n", base.sobol_n)
     if _is_bool_like(raw_n) or not isinstance(raw_n, int):
         raise ValueError(f"{_PREFIX}.sobol.n must be an integer, got {raw_n!r}")
@@ -241,7 +377,7 @@ def settings_from_config(
             f"{_PREFIX}.fx.spread_variation_bps must be >= 0, got {spread_var!r}"
         )
     return LenderSensitivitySettings(
-        enabled=bool(cfg.get("enabled", d.enabled)),
+        enabled=enabled,
         ke_values=_floats(cfg.get("ke_values"), "ke_values", base.ke_values),
         fx_variation_pct=fx_var,
         fx_steps=(
@@ -260,9 +396,9 @@ def settings_from_config(
         ),
         pareto_objectives=_objectives(pareto.get("objectives"), d.pareto_objectives),
         pareto_grid=_grid(pareto.get("grid"), default_grid),
-        sobol_enabled=bool(sobol.get("enabled", d.sobol_enabled)),
+        sobol_enabled=sobol_enabled,
         sobol_n=n,
-        sobol_metrics=tuple(str(m) for m in (sobol.get("metrics") or d.sobol_metrics)),
+        sobol_metrics=_sobol_metrics_list(sobol.get("metrics"), d.sobol_metrics),
     )
 
 
@@ -318,7 +454,7 @@ def _apply_scenario_ranges(
 
 
 def _number(value: Any) -> Optional[float]:
-    if isinstance(value, bool):
+    if _is_bool_like(value):
         return None
     try:
         out = None if value is None else float(value)
@@ -457,16 +593,20 @@ def _ke_band(
     if ke_committed is None:
         return "not run: the scenario declares no numeric wacc.cost_of_equity"
     values = sorted(set(settings.ke_values) | {ke_committed})
-    rows = [
-        KeBandRow(
-            ke=float(r["ke"]),
-            wacc=_number(r.get("wacc")),
-            project_npv=_number(r.get("project_npv")),
-            equity_npv=_number(r.get("equity_npv")),
-            committed=_close(float(r["ke"]), ke_committed),
+    rows: List[KeBandRow] = []
+    for r in ke_band(path, values):
+        ke_val = _number(r.get("ke"))
+        if ke_val is None:
+            raise ValueError(f"ke_band returned non-finite ke={r.get('ke')!r}")
+        rows.append(
+            KeBandRow(
+                ke=ke_val,
+                wacc=_number(r.get("wacc")),
+                project_npv=_number(r.get("project_npv")),
+                equity_npv=_number(r.get("equity_npv")),
+                committed=_close(ke_val, ke_committed),
+            )
         )
-        for r in ke_band(path, values)
-    ]
     at_committed = next((r for r in rows if r.committed), None)
     reconciliation = (
         None
@@ -501,7 +641,14 @@ def _fx(
     fx_analyzer: Callable[[str], Any],
 ) -> Union[Tuple[List[FxSensitivitySweep], Optional[str]], str]:
     fx = scenario.get("fx")
-    if not isinstance(fx, Mapping) or not fx.get("enabled", True):
+    if not isinstance(fx, Mapping):
+        return "not run: the scenario declares no enabled fx block"
+    fx_enabled = fx.get("enabled", True)
+    if not _is_bool_like(fx_enabled):
+        raise ValueError(
+            f"scenario fx.enabled must be a boolean when supplied, got {fx_enabled!r}"
+        )
+    if not bool(fx_enabled):
         return "not run: the scenario declares no enabled fx block"
     start = _number(fx.get("start_lkr_per_usd"))
     if start is None:
@@ -679,16 +826,26 @@ def _sobol(
         drivers: Mapping[str, Any] = (
             raw_drivers if isinstance(raw_drivers, Mapping) else {}
         )
-        rows = [
-            SobolDriverRow(
-                driver=str(name),
-                s1=_number(d.get("S1")),
-                st=_number(d.get("ST")),
-                st_conf=_number(d.get("ST_conf")),
-                interactive=bool(d.get("interactive", False)),
+        rows: List[SobolDriverRow] = []
+        for name, d in drivers.items():
+            if not isinstance(d, Mapping):
+                raise ValueError(
+                    f"sobol driver {name!r} entry must be a mapping, got {type(d).__name__}"
+                )
+            inter_raw = d.get("interactive", False)
+            if not _is_bool_like(inter_raw):
+                raise ValueError(
+                    f"sobol driver {name!r} interactive flag must be a boolean, got {inter_raw!r}"
+                )
+            rows.append(
+                SobolDriverRow(
+                    driver=str(name),
+                    s1=_number(d.get("S1")),
+                    st=_number(d.get("ST")),
+                    st_conf=_number(d.get("ST_conf")),
+                    interactive=bool(inter_raw),
+                )
             )
-            for name, d in drivers.items()
-        ]
         rows.sort(key=lambda r: (r.st is None, -(r.st or 0.0)))
         metrics.append(
             SobolMetric(
