@@ -1,4 +1,5 @@
-"""Verify a DEPLOYED instance from outside, using only its public health surface.
+"""Verify a DEPLOYED instance from outside, using only its public health surface,
+or verify local production environment posture prior to/during deployment (``--env``).
 
 Why this exists
 ---------------
@@ -8,7 +9,9 @@ everyone who lacked one — CI, a reviewer checking a claim, a colleague during 
 
 This script asks the instance instead. It needs a URL and nothing else: no Fly token, no SSH, no
 cloud console. Anything it reports came from the deployment's own ``/health`` and
-``/health/readiness`` routes.
+``/health/readiness`` routes. In ``--env`` mode (and via :func:`verify_deployment_posture`), it
+also verifies local environment variables for production deployment readiness (`H-05` / `#3061`)
+without echoing secrets, hashes, or raw database URLs.
 
 What it checks
 --------------
@@ -17,6 +20,10 @@ What it checks
 3. Every optional extra the image installs is present, satisfies its declared pin, and — with
    ``--deep`` — actually imports. The deep check is the one that catches WeasyPrint installed
    without the pango/cairo system libraries, which is a real and silent image-build failure.
+4. With ``--env`` (or :func:`verify_deployment_posture`), fail-closed production environment
+   readiness (`DUTCHBAY_ENV`, `DUTCHBAY_JWT_SECRET`, `DUTCHBAY_COOKIE_SECURE`,
+   `DUTCHBAY_WEB_ALLOWED_ORIGINS`, durable workspace/revocation store, and `DUTCHBAY_API_USERS`),
+   emitting JSON-first output ``{ok, checks, failed_checks}``.
 
 Exit codes
 ----------
@@ -29,6 +36,7 @@ Usage
     python scripts/verify_deployment.py https://staging.example --deep --json
     python scripts/verify_deployment.py https://staging.example --expect-extra report
     python scripts/verify_deployment.py http://127.0.0.1:8000 --allow-dev-posture
+    python scripts/verify_deployment.py --env [--pretty]
 
 GWTF:
     - CLI-01: argparse is banned repo-wide, so this parses ``sys.argv`` directly. It is an ops
@@ -40,11 +48,13 @@ GWTF:
 from __future__ import annotations
 
 import json
+import os
 import pathlib
 import sys
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections.abc import Mapping, Sequence
 from typing import Any, Optional
 
 #: Exit codes.
@@ -64,6 +74,219 @@ REQUIRED_SECURITY_POSTURE_KEYS: tuple[str, ...] = (
     "secure_cookies_enabled",
     "hsts_enabled",
 )
+
+_TRUE_TOKENS = frozenset({"1", "true", "yes", "on"})
+_FALSE_TOKENS = frozenset({"0", "false", "no", "off"})
+_ENV_PRODUCTION_VALUES = frozenset({"production", "prod"})
+_MIN_JWT_SECRET_CHARS = 32  # arch01: minimum 256-bit HMAC secret character floor
+_INSECURE_JWT_PLACEHOLDERS = frozenset(
+    {
+        "changeme",
+        "change-me",
+        "secret",
+        "password",
+        "default",
+        "test",
+        "dev",
+        "development",
+        "dutchbay-dev-secret",
+        "insecure",
+        "placeholder",
+        "replace-me",
+    }
+)
+
+
+def _env_check_row(name: str, passed: bool, message: str) -> dict[str, Any]:
+    return {"name": name, "passed": bool(passed), "message": message}
+
+
+def _validate_allowed_origins(raw: str) -> tuple[bool, str]:
+    stripped = raw.strip()
+    if not stripped:
+        return (
+            False,
+            "DUTCHBAY_WEB_ALLOWED_ORIGINS must declare at least one HTTPS/HTTP origin.",
+        )
+    if "*" in stripped:
+        return False, "DUTCHBAY_WEB_ALLOWED_ORIGINS must not contain wildcard '*'."
+    valid_count = 0
+    for item in stripped.split(","):
+        candidate = item.strip().rstrip("/")
+        if not candidate:
+            continue
+        try:
+            parts = urllib.parse.urlsplit(candidate)
+        except ValueError:
+            return (
+                False,
+                "DUTCHBAY_WEB_ALLOWED_ORIGINS contains a malformed origin URL.",
+            )
+        if (
+            parts.scheme not in ("http", "https")
+            or not parts.netloc
+            or parts.username is not None
+            or parts.password is not None
+            or parts.path
+            or parts.query
+            or parts.fragment
+        ):
+            return (
+                False,
+                "DUTCHBAY_WEB_ALLOWED_ORIGINS entries must be strict RFC 6454 origins (scheme://host[:port]).",
+            )
+        valid_count += 1
+    if valid_count == 0:
+        return False, "DUTCHBAY_WEB_ALLOWED_ORIGINS contains no valid origin entries."
+    return True, f"Validated {valid_count} explicit origin(s)."
+
+
+def _validate_durable_store(source_env: Mapping[str, str]) -> tuple[bool, str]:
+    db_url = source_env.get("DUTCHBAY_DATABASE_URL", "").strip()
+    db_path = source_env.get("DUTCHBAY_WORKSPACE_DB_PATH", "").strip()
+    if db_url:
+        if ":memory:" in db_url.lower():
+            return (
+                False,
+                "DUTCHBAY_DATABASE_URL must not point to an in-memory store.",
+            )
+        return True, "Durable database URL configured via DUTCHBAY_DATABASE_URL."
+    if db_path:
+        if db_path == ":memory:" or "mode=memory" in db_path.lower():
+            return (
+                False,
+                "DUTCHBAY_WORKSPACE_DB_PATH must not use SQLite ':memory:'.",
+            )
+        return (
+            True,
+            "Durable workspace database path configured via DUTCHBAY_WORKSPACE_DB_PATH.",
+        )
+    return (
+        False,
+        "Configure DUTCHBAY_WORKSPACE_DB_PATH or DUTCHBAY_DATABASE_URL (not ':memory:') for durable revocation/workspace storage.",
+    )
+
+
+def _validate_api_users(raw: str) -> tuple[bool, str]:
+    count = 0
+    for entry in raw.split(","):
+        cleaned = entry.strip()
+        if not cleaned:
+            continue
+        username, sep, encoded = cleaned.partition(":")
+        if not (sep and username.strip() and encoded.strip()):
+            return False, "DUTCHBAY_API_USERS contains a malformed user:hash entry."
+        count += 1
+    if count == 0:
+        return (
+            False,
+            "DUTCHBAY_API_USERS must declare at least one user:pbkdf2_hash entry.",
+        )
+    return True, f"Configured {count} API user credential entry/entries."
+
+
+def verify_deployment_posture(
+    env: Mapping[str, str] | None = None,
+) -> dict[str, Any]:
+    """Evaluate production environment posture from ``env`` (defaults to ``os.environ``).
+
+    Never echoes secret values, credential hashes, or raw database DSNs into the returned report.
+    """
+    source_env: Mapping[str, str] = os.environ if env is None else env
+    checks: list[dict[str, Any]] = []
+
+    env_mode = source_env.get("DUTCHBAY_ENV", "").strip().lower()
+    is_prod = env_mode in _ENV_PRODUCTION_VALUES
+    checks.append(
+        _env_check_row(
+            "dutchbay_env_production",
+            is_prod,
+            (
+                "DUTCHBAY_ENV is set to hardened production posture."
+                if is_prod
+                else "DUTCHBAY_ENV must be set to 'production' (or 'prod')."
+            ),
+        )
+    )
+
+    jwt_secret = source_env.get("DUTCHBAY_JWT_SECRET", "").strip()
+    secret_ok = (
+        bool(jwt_secret)
+        and len(jwt_secret) >= _MIN_JWT_SECRET_CHARS
+        and jwt_secret.lower() not in _INSECURE_JWT_PLACEHOLDERS
+    )
+    checks.append(
+        _env_check_row(
+            "jwt_secret_strength",
+            secret_ok,
+            (
+                f"DUTCHBAY_JWT_SECRET meets >= {_MIN_JWT_SECRET_CHARS}-char floor and is non-placeholder."
+                if secret_ok
+                else f"DUTCHBAY_JWT_SECRET must be non-empty, >= {_MIN_JWT_SECRET_CHARS} chars, and not a known placeholder."
+            ),
+        )
+    )
+
+    raw_cookie_sec = source_env.get("DUTCHBAY_COOKIE_SECURE")
+    if raw_cookie_sec is None or not raw_cookie_sec.strip():
+        cookie_ok = is_prod
+        cookie_msg = (
+            "Secure session cookies active under production posture."
+            if cookie_ok
+            else "Set DUTCHBAY_COOKIE_SECURE=true (and DUTCHBAY_ENV=production)."
+        )
+    else:
+        token = raw_cookie_sec.strip().lower()
+        cookie_ok = token in _TRUE_TOKENS and token not in _FALSE_TOKENS
+        cookie_msg = (
+            "DUTCHBAY_COOKIE_SECURE explicitly enabled."
+            if cookie_ok
+            else "DUTCHBAY_COOKIE_SECURE must be enabled ('true'/'1') in production."
+        )
+    checks.append(_env_check_row("cookie_secure_enabled", cookie_ok, cookie_msg))
+
+    origins_ok, origins_msg = _validate_allowed_origins(
+        source_env.get("DUTCHBAY_WEB_ALLOWED_ORIGINS", "")
+    )
+    checks.append(_env_check_row("web_allowed_origins", origins_ok, origins_msg))
+
+    store_ok, store_msg = _validate_durable_store(source_env)
+    checks.append(_env_check_row("durable_workspace_store", store_ok, store_msg))
+
+    users_ok, users_msg = _validate_api_users(source_env.get("DUTCHBAY_API_USERS", ""))
+    checks.append(_env_check_row("api_users_configured", users_ok, users_msg))
+
+    failed_checks = [c["name"] for c in checks if not c["passed"]]
+    return {
+        "ok": len(failed_checks) == 0,
+        "checks": checks,
+        "failed_checks": failed_checks,
+    }
+
+
+def run_env_posture_cli(argv: Sequence[str] | None = None) -> int:
+    """JSON-first CLI entrypoint for local environment posture verification (``--env``)."""
+    args = list(sys.argv[1:] if argv is None else argv)
+    allowed_flags = {"--env", "--check-env", "--pretty", "--json"}
+    unknown = [a for a in args if a not in allowed_flags]
+    indent: int | None = 2 if "--pretty" in args else None
+    if unknown:
+        err_payload = {
+            "ok": False,
+            "checks": [
+                _env_check_row(
+                    "cli_arguments",
+                    False,
+                    f"Unsupported CLI argument(s): {', '.join(unknown)}",
+                )
+            ],
+            "failed_checks": ["cli_arguments"],
+        }
+        print(json.dumps(err_payload, indent=indent, sort_keys=True))
+        return UNREACHABLE
+    report = verify_deployment_posture()
+    print(json.dumps(report, indent=indent, sort_keys=True))
+    return OK if report["ok"] else FAILED
 
 
 class Reporter:
@@ -86,7 +309,19 @@ class Reporter:
 
     def finish(self) -> int:
         if self.as_json:
-            print(json.dumps({"ok": not self.failed, "checks": self.rows}, indent=2))
+            failed_checks = [
+                row["check"] for row in self.rows if row["status"] == _CROSS
+            ]
+            print(
+                json.dumps(
+                    {
+                        "ok": not self.failed,
+                        "checks": self.rows,
+                        "failed_checks": failed_checks,
+                    },
+                    indent=2,
+                )
+            )
         elif self.failed:
             print("\nFAILED — one or more checks did not pass.")
         else:
@@ -304,9 +539,6 @@ def check_readiness(
             )
             detail.append(versions or "no packages declared")
         if deep and status.get("deep_probed") and status.get("available"):
-            # Confirm the deep probe actually ran and every package imported. Without this a
-            # successful deep run is indistinguishable from a shallow one, which would make the
-            # flag's most important guarantee invisible.
             detail.append("all imported")
         rep.record(f"extra: {name}", bool(status.get("available")), "; ".join(detail))
 
@@ -344,6 +576,8 @@ def _parse_allow_dev_posture_override(token: str) -> bool:
 
 def main(argv: list[str]) -> int:
     raw_tokens = argv[1:]
+    if "--env" in raw_tokens or "--check-env" in raw_tokens:
+        return run_env_posture_cli(raw_tokens)
     flag_list = [a for a in raw_tokens if a.startswith("-")]
     flags = set(flag_list)
     args = [

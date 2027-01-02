@@ -39,6 +39,7 @@ class ServingSecurityLimits:
     login_max_failed_attempts: int
     login_window_seconds: float
     login_max_tracked_keys: int
+    login_max_failed_attempts_per_ip: int
 
 
 _YAML_CACHE: dict[Path, tuple[int, Mapping[str, object]]] = {}
@@ -198,11 +199,25 @@ def load_serving_security_limits(
         },
         context="jobs_audit",
     )
-    login = _require_mapping_exact_keys(
-        root["login_rate_limit"],
-        {"max_failed_attempts", "window_seconds", "max_tracked_keys"},
-        context="login_rate_limit",
-    )
+    if not isinstance(login_raw := root["login_rate_limit"], Mapping):
+        raise ValueError("login_rate_limit must be a mapping")
+    login_non_str = [k for k in login_raw if not isinstance(k, str)]
+    if login_non_str:
+        raise ValueError(
+            f"login_rate_limit keys must be strings, got {sorted(repr(k) for k in login_non_str)}"
+        )
+    login_required = {"max_failed_attempts", "window_seconds", "max_tracked_keys"}
+    login_allowed = login_required | {"max_failed_attempts_per_ip"}
+    login_actual = set(login_raw)
+    if not login_required.issubset(login_actual) or not login_actual.issubset(
+        login_allowed
+    ):
+        missing = sorted(login_required - login_actual)
+        unknown = sorted(login_actual - login_allowed)
+        raise ValueError(
+            f"login_rate_limit keys mismatch; missing={missing}, unknown={unknown}"
+        )
+    login = login_raw
     max_turb = _positive_int_env_override(
         "DUTCHBAY_MAX_NUM_TURBINES",
         _require_positive_int(
@@ -275,6 +290,18 @@ def load_serving_security_limits(
             login["max_tracked_keys"], context="login_rate_limit.max_tracked_keys"
         ),
     )
+    raw_per_ip = login.get("max_failed_attempts_per_ip")
+    base_per_ip = (
+        _require_positive_int(
+            raw_per_ip, context="login_rate_limit.max_failed_attempts_per_ip"
+        )
+        if raw_per_ip is not None
+        else login_attempts
+    )
+    login_attempts_per_ip = _positive_int_env_override(
+        "DUTCHBAY_LOGIN_MAX_FAILED_ATTEMPTS_PER_IP",
+        base_per_ip,
+    )
     return ServingSecurityLimits(
         max_num_turbines=max_turb,
         max_hub_height_m=max_hub,
@@ -286,6 +313,7 @@ def load_serving_security_limits(
         login_max_failed_attempts=login_attempts,
         login_window_seconds=login_window,
         login_max_tracked_keys=login_max_keys,
+        login_max_failed_attempts_per_ip=login_attempts_per_ip,
     )
 
 

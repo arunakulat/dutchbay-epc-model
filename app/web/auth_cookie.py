@@ -255,7 +255,10 @@ def _allowed_origins() -> frozenset[str]:
         cleaned = item.strip().rstrip("/")
         if not cleaned:
             continue
-        parts = urlsplit(cleaned)
+        try:
+            parts = urlsplit(cleaned)
+        except ValueError:
+            continue
         if (
             parts.scheme not in ("http", "https")
             or not parts.netloc
@@ -272,7 +275,10 @@ def _allowed_origins() -> frozenset[str]:
 
 
 def _origin_allowed(value: str, request: Request, *, is_origin: bool) -> bool:
-    parts = urlsplit(value.strip())
+    try:
+        parts = urlsplit(value.strip())
+    except ValueError:
+        return False
     if (
         parts.scheme not in ("http", "https")
         or not parts.netloc
@@ -316,13 +322,21 @@ def require_same_origin(request: Request) -> None:
             or opaque origin.
     """
     origin = request.headers.get("origin")
+    referer = request.headers.get("referer")
+    origin_trimmed = origin.strip() if origin is not None else ""
+    referer_trimmed = referer.strip() if referer is not None else ""
+
     if origin is not None:
-        if _origin_allowed(origin, request, is_origin=True):
+        if origin_trimmed and _origin_allowed(origin_trimmed, request, is_origin=True):
             return
-    else:
-        referer = request.headers.get("referer")
-        if referer is None or _origin_allowed(referer, request, is_origin=False):
+    elif referer is not None:
+        if referer_trimmed and _origin_allowed(
+            referer_trimmed, request, is_origin=False
+        ):
             return
+    elif not _is_production():
+        return
+
     raise HTTPException(
         status_code=status.HTTP_403_FORBIDDEN, detail="Cross-site request refused"
     )

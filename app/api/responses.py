@@ -15,9 +15,13 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import Any, Dict, Mapping, Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
-from analytics.run_identity import F5_NON_RELIANCE_NOTICE, HOLD_UNION
+from analytics.run_identity import (
+    F5_NON_RELIANCE_NOTICE,
+    HOLD_UNION,
+    check_no_hold_withdrawal,
+)
 
 #: Public API contract version (SemVer). Surfaced on ``GET /health`` and on every
 #: :class:`CaseResult`. Bump on any change to the client-facing response shape.
@@ -95,12 +99,17 @@ def extract_hold_governance_fields(
     """Extract fail-closed HOLD governance fields from a pipeline result mapping."""
     raw_holds = result.get("hold_union")
     if isinstance(raw_holds, Sequence) and not isinstance(raw_holds, (str, bytes)):
-        cleaned = tuple(str(h) for h in raw_holds if isinstance(h, str) and h.strip())
-        hold_union = cleaned if cleaned else HOLD_UNION
+        cleaned = [
+            str(h).strip() for h in raw_holds if isinstance(h, str) and h.strip()
+        ]
+        for required_hold in HOLD_UNION:
+            if required_hold not in cleaned:
+                cleaned.append(required_hold)
+        hold_union = tuple(cleaned) if cleaned else HOLD_UNION
     else:
         hold_union = HOLD_UNION
     raw_go = result.get("report_go")
-    report_go = raw_go if type(raw_go) is bool else False
+    report_go = False if hold_union else (raw_go if type(raw_go) is bool else False)
     raw_notice = result.get("non_reliance_notice")
     notice = (
         raw_notice
@@ -192,6 +201,31 @@ class CaseResult(BaseModel):
         default=F5_NON_RELIANCE_NOTICE,
         description="Canonical active-HOLD non-reliance disclosure.",
     )
+
+    @model_validator(mode="after")
+    def _enforce_active_hold_governance(self) -> "CaseResult":
+        present = {
+            h.strip() for h in self.hold_union if isinstance(h, str) and h.strip()
+        }
+        missing = [h for h in HOLD_UNION if h not in present]
+        if missing:
+            raise ValueError(
+                f"CaseResult.hold_union is missing active HOLD identifiers: {missing}"
+            )
+        if self.hold_union and self.report_go:
+            raise ValueError(
+                "CaseResult.report_go cannot be True while HOLD identifiers are active"
+            )
+        if not isinstance(self.non_reliance_notice, str) or not (
+            self.non_reliance_notice.strip()
+        ):
+            raise ValueError(
+                "CaseResult.non_reliance_notice must be a non-empty disclosure string"
+            )
+        check_no_hold_withdrawal(
+            self.non_reliance_notice, "app.api.responses.CaseResult"
+        )
+        return self
 
     @classmethod
     def from_pipeline_result(
