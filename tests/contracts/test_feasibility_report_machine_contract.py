@@ -1666,6 +1666,9 @@ def test_future_wrong_scope_source_cannot_be_marked_sufficient() -> None:
 def test_synthetic_source_must_remain_synthetic_only() -> None:
     payload = _payload(_build_package())
     payload["source_register"]["records"][0]["source_class"] = SourceClass.SYNTHETIC
+    payload["source_register"]["records"][0][
+        "authenticity_status"
+    ] = AuthenticityStatus.UNVERIFIED
     section = _first_applicable(payload)
     evidence_id = section["evidence_ids"][0]
     item = next(

@@ -58,6 +58,25 @@ class EditorialRegisterReceipt(StrictFrozenModel):
     artifact_digests: tuple[tuple[Identifier, Sha256Hex], ...]
     qualification: Literal["not_evaluated"] = "not_evaluated"
 
+    @model_validator(mode="after")
+    def _check_coverage_and_digest_reciprocity(self) -> EditorialRegisterReceipt:
+        ids = tuple(row.register_id for row in self.dispositions)
+        if len(ids) != len(REGISTER_IDS) or set(ids) != set(REGISTER_IDS):
+            raise ValueError("editorial receipt requires all 15 unique register IDs")
+        bound_artifact_ids = {
+            row.artifact_id for row in self.dispositions if row.artifact_id is not None
+        }
+        digest_artifact_ids = tuple(aid for aid, _ in self.artifact_digests)
+        if len(digest_artifact_ids) != len(set(digest_artifact_ids)):
+            raise ValueError(
+                "editorial receipt artifact_digests cannot contain duplicate artifact IDs"
+            )
+        if set(digest_artifact_ids) != bound_artifact_ids:
+            raise ValueError(
+                "editorial receipt artifact_digests must match bound disposition artifact IDs"
+            )
+        return self
+
 
 def verify_editorial_projection(
     package: FeasibilityReportPackage,

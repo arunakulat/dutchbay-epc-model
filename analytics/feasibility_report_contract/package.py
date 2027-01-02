@@ -13,8 +13,6 @@ from typing import Literal
 
 from pydantic import model_validator
 
-from analytics.feasibility_sections import load_feasibility_taxonomy
-
 from .records import (
     ActorRegister,
     ArtifactManifest,
@@ -51,6 +49,7 @@ from .records import (
     UtcDateTime,
     ValidationRegister,
 )
+from .taxonomy_identity import FEASIBILITY_SECTION_IDS
 from .vocabulary import (
     FEASIBILITY_REPORT_CONTRACT_VERSION,
     FEASIBILITY_REPORT_SCHEMA_ID,
@@ -140,6 +139,16 @@ def _require_refs(
         raise ValueError(f"{label} contains unresolved references: {missing}")
 
 
+_NON_AUTHORITATIVE_EVIDENCE_STATUSES: frozenset[EvidenceStatus] = frozenset(
+    {
+        EvidenceStatus.MISSING,
+        EvidenceStatus.SYNTHETIC_ONLY,
+        EvidenceStatus.EXTERNAL_EVIDENCE_HOLD,
+        EvidenceStatus.NOT_REQUIRED,
+    }
+)
+
+
 class FeasibilityReportPackage(StrictFrozenModel):
     """Complete immutable semantic package for one report/run identity."""
 
@@ -192,7 +201,7 @@ class FeasibilityReportPackage(StrictFrozenModel):
         return self
 
     def _validate_taxonomy_scope_and_v1_grade_boundary(self) -> None:
-        expected = load_feasibility_taxonomy().section_names
+        expected = FEASIBILITY_SECTION_IDS
         actual = tuple(section.section_id for section in self.sections)
         if actual != expected:
             raise ValueError(
@@ -1545,6 +1554,13 @@ class FeasibilityReportPackage(StrictFrozenModel):
                 )
             ):
                 raise ValueError("section lacks completed independent review findings")
+            has_open_blocking_review = any(
+                any(
+                    findings[finding].status is FindingStatus.OPEN_BLOCKING
+                    for finding in reviews[item].finding_ids
+                )
+                for item in section.review_ids
+            )
             has_accepted_review = any(
                 reviews[item].independence_status is IndependenceStatus.INDEPENDENT
                 and reviews[item].completed_at is not None
@@ -1554,13 +1570,15 @@ class FeasibilityReportPackage(StrictFrozenModel):
                 )
                 for item in section.review_ids
             )
-            if (
-                section.review_status is ReviewStatus.INDEPENDENTLY_ACCEPTED
-                and not has_accepted_review
-            ):
-                raise ValueError(
-                    "independently accepted section lacks exact accepted review"
-                )
+            if section.review_status is ReviewStatus.INDEPENDENTLY_ACCEPTED:
+                if has_open_blocking_review:
+                    raise ValueError(
+                        "independently accepted section cannot carry an open blocking review finding (one veto blocks)"
+                    )
+                if not has_accepted_review:
+                    raise ValueError(
+                        "independently accepted section lacks exact accepted review"
+                    )
             if section.applicability is Applicability.NOT_APPLICABLE:
                 for capability_id in section.capability_dispositions:
                     capability = next(
@@ -1604,11 +1622,7 @@ class FeasibilityReportPackage(StrictFrozenModel):
                         or any(
                             evidence[item].source_id is None
                             or evidence[item].sufficiency
-                            in {
-                                EvidenceStatus.MISSING,
-                                EvidenceStatus.EXTERNAL_EVIDENCE_HOLD,
-                                EvidenceStatus.NOT_REQUIRED,
-                            }
+                            in _NON_AUTHORITATIVE_EVIDENCE_STATUSES
                             for item in decision.evidence_ids
                         )
                     ):
@@ -1625,6 +1639,16 @@ class FeasibilityReportPackage(StrictFrozenModel):
             assert pack.grade_ceiling is not None
             self._validate_authority_actor(pack.owner_actor_id, "assured pack owner")
             owner_actor = actors[pack.owner_actor_id]
+            if any(
+                any(
+                    findings[finding_id].status is FindingStatus.OPEN_BLOCKING
+                    for finding_id in reviews[review_id].finding_ids
+                )
+                for review_id in pack.review_ids
+            ):
+                raise ValueError(
+                    f"assured pack {pack.pack_id} cannot carry an open blocking review finding (one veto blocks)"
+                )
             qualifying_reviews: list[ReviewRecord] = []
             for review_id in pack.review_ids:
                 review = reviews[review_id]
@@ -1660,11 +1684,7 @@ class FeasibilityReportPackage(StrictFrozenModel):
                         claims[evidence[item].claim_id].section_id in pack.section_ids
                         and evidence[item].source_id in pack.source_ids
                         and evidence[item].sufficiency
-                        not in {
-                            EvidenceStatus.MISSING,
-                            EvidenceStatus.EXTERNAL_EVIDENCE_HOLD,
-                            EvidenceStatus.NOT_REQUIRED,
-                        }
+                        not in _NON_AUTHORITATIVE_EVIDENCE_STATUSES
                         for item in review_decision.evidence_ids
                     )
                 ):
@@ -1728,11 +1748,7 @@ class FeasibilityReportPackage(StrictFrozenModel):
                     or evidence[item].source_id is None
                     or evidence[item].source_id not in pack.source_ids
                     or evidence[item].sufficiency
-                    in {
-                        EvidenceStatus.MISSING,
-                        EvidenceStatus.EXTERNAL_EVIDENCE_HOLD,
-                        EvidenceStatus.NOT_REQUIRED,
-                    }
+                    in _NON_AUTHORITATIVE_EVIDENCE_STATUSES
                     for item in decision.evidence_ids
                 ):
                     raise ValueError(
@@ -1757,11 +1773,7 @@ class FeasibilityReportPackage(StrictFrozenModel):
                 or any(
                     evidence[item].source_id is None
                     or evidence[item].sufficiency
-                    in {
-                        EvidenceStatus.MISSING,
-                        EvidenceStatus.EXTERNAL_EVIDENCE_HOLD,
-                        EvidenceStatus.NOT_REQUIRED,
-                    }
+                    in _NON_AUTHORITATIVE_EVIDENCE_STATUSES
                     for item in decision.evidence_ids
                 )
             ):
