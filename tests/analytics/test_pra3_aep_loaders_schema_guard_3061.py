@@ -216,12 +216,37 @@ def test_aep_provenance_does_not_pollute_global_approved_sources_across_runs(
         "resource": {
             "power_curve": {
                 "source_id": custom_id,
-                "approved_sources_yaml": str(dup_manifest),
+                "approved_sources_yaml": "dup_sources.yaml",
             }
         }
     }
-    with pytest.raises(AepProvenanceError, match="written twice"):
+    with pytest.raises(AepProvenanceError, match="written twice") as dup_exc:
         build_scenario_approved_sources_manifest(cfg_dup, "<dup>", repo_root=tmp_path)
+    assert str(tmp_path) not in str(dup_exc.value)
+
+    # Non-YAML / malformed file contents and resolved filesystem paths MUST NEVER be quoted!
+    non_yaml = tmp_path / "secret_table.md"
+    non_yaml.write_text(
+        "# Confidential Table\n| Field | Value |\n|---|---|\n| SecretToken99 | [unclosed: {bad |\n",
+        encoding="utf-8",
+    )
+    cfg_non_yaml: dict[str, Any] = {
+        "resource": {
+            "power_curve": {
+                "source_id": custom_id,
+                "approved_sources_yaml": "secret_table.md",
+            }
+        }
+    }
+    with pytest.raises(
+        AepProvenanceError, match="could not be read as YAML"
+    ) as bad_exc:
+        build_scenario_approved_sources_manifest(
+            cfg_non_yaml, "<non-yaml>", repo_root=tmp_path
+        )
+    msg = str(bad_exc.value)
+    for forbidden in ("| Field |", "SecretToken99", "column", str(tmp_path)):
+        assert forbidden not in msg
 
 
 @pytest.mark.parametrize(

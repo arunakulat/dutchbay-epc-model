@@ -56,7 +56,7 @@ from analytics.loader.aep_loader import (
     builtin_approved_sources_manifest,
     validate_config_aep_provenance,
 )
-from analytics.loader.unique_keys import load_unique_yaml
+from analytics.loader.unique_keys import DuplicateKeyError, load_unique_yaml
 
 logger = logging.getLogger(__name__)
 
@@ -218,7 +218,7 @@ def _verify_no_untrusted_symlinks(path: Path, raw_path: str, where: str) -> None
         if ancestor.is_symlink() and not _is_trusted_os_symlink_ancestor(ancestor):
             raise AepProvenanceError(
                 f"resource.power_curve.approved_sources_yaml {raw_path!r} must not traverse "
-                f"symlinked directory {str(ancestor)!r}{where}."
+                f"a symlinked directory{where}."
             )
         ancestor = ancestor.parent
 
@@ -393,11 +393,16 @@ def build_scenario_approved_sources_manifest(
     )
     yaml_text = _read_approved_sources_text(resolved, raw_path, where)
     try:
-        data = load_unique_yaml(yaml_text, label=resolved)
-    except (ValueError, yaml.YAMLError) as exc:
+        data = load_unique_yaml(yaml_text)
+    except DuplicateKeyError as exc:
         raise AepProvenanceError(
             f"resource.power_curve.approved_sources_yaml {raw_path!r} could not be "
             f"read as YAML{where}: {exc}"
+        ) from exc
+    except (ValueError, yaml.YAMLError) as exc:
+        raise AepProvenanceError(
+            f"resource.power_curve.approved_sources_yaml {raw_path!r} could not be "
+            f"read as YAML{where}."
         ) from exc
     if data is None:
         data = {}
