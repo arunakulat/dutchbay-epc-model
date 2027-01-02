@@ -1306,11 +1306,11 @@ def validate_config_for_v14(
     _validate_spv_commercial_structure(raw_config, errors)
 
     # 1m. Validate an optional mini-hydro block (#3015). Present-only.
-    try:
-        from analytics.hydro_wiring import validate_hydro_block_for_schema_guard
+    from analytics.hydro_wiring import validate_hydro_block_for_schema_guard
 
+    try:
         validate_hydro_block_for_schema_guard(raw_config)
-    except Exception as exc:
+    except (ValueError, TypeError, KeyError, ArithmeticError) as exc:
         errors.append(f"hydro block validation failed: {exc}")
 
     # 2. Ensure modules are imported so they can register field specs
@@ -1423,6 +1423,7 @@ def validate_config_for_v14(
                 continue
 
         value = _first_resolved_value(raw_config, paths)
+        tax_resolution_error: str | None = None
         if (
             logical_name == "corporate_tax_rate"
             and value is None
@@ -1443,10 +1444,12 @@ def validate_config_for_v14(
                     _refuse_explicit_null_tax_fields(tax_block)
                     resolved_tax = resolve_direct_tax_from_pack(raw_config)
                     value = resolved_tax.corporate_tax_rate
-            except (ValueError, TypeError, KeyError):
+            except (ValueError, TypeError, KeyError) as exc:
+                tax_resolution_error = str(exc)
                 value = None
 
         ok = True
+        validator_error: str | None = None
 
         if required and value is None:
             ok = False
@@ -1455,18 +1458,30 @@ def validate_config_for_v14(
             try:
                 if not validator(value):
                     ok = False
-            except Exception as e:
-                logger.debug(
+            except (
+                ValueError,
+                TypeError,
+                KeyError,
+                ArithmeticError,
+                RuntimeError,
+            ) as exc:
+                validator_error = f"{type(exc).__name__}: {exc}"
+                logger.warning(
                     "Validator for '%s' raised %s: %s",
                     logical_name,
-                    type(e).__name__,
-                    e,
+                    type(exc).__name__,
+                    exc,
                 )
                 ok = False
 
         if not ok:
             path_labels = [".".join(p) for p in paths] or ["<no paths>"]
-            errors.append(f"{logical_name} (paths: {', '.join(path_labels)})")
+            detail = f"{logical_name} (paths: {', '.join(path_labels)})"
+            if tax_resolution_error is not None:
+                detail = f"{detail} [jurisdiction pack resolution failed: {tax_resolution_error}]"
+            elif validator_error is not None:
+                detail = f"{detail} [validator raised {validator_error}]"
+            errors.append(detail)
 
     # 4. Raise aggregate error if any checks failed
     if errors:

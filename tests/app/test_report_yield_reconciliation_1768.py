@@ -26,13 +26,17 @@ def _case() -> CaseResult:
     return CaseResult(status="success", scenario_variant="lendercase", kpis=_KPIS)
 
 
-def _record(reference_gwh: float, **extra: Any) -> Dict[str, Any]:
+def _record(
+    reference_gwh: float, *, repo_root: Path | None = None, **extra: Any
+) -> Dict[str, Any]:
     cfg: Dict[str, Any] = {
         "project": {"capacity_mw": 100.0, "capacity_factor": 0.4},
         "expected_results": {"net_aep_p50_gwh": reference_gwh},
     }
     cfg.update(extra)
-    return build_yield_reconciliation_record(cfg, gate_applied=True)
+    return build_yield_reconciliation_record(
+        cfg, gate_applied=True, repo_root=repo_root
+    )
 
 
 def test_report_without_run_result_omits_the_table() -> None:
@@ -142,6 +146,7 @@ def test_report_shows_the_p90_row(tmp_path: Path) -> None:
     )
     record = _record(
         351.0,
+        repo_root=tmp_path,
         resource={"aep_summary_path": str(summary)},
         expected_results={"net_aep_p50_gwh": 351.0, "net_aep_p90_gwh": 301.5},
     )
@@ -178,6 +183,7 @@ def test_yield_table_long_reference_fits_a4_pdf(tmp_path: Path) -> None:
     )
     record = _record(
         351.0,
+        repo_root=tmp_path,
         resource={"aep_summary_path": str(summary)},
         expected_results={"net_aep_p50_gwh": 351.0, "net_aep_p90_gwh": 301.5},
     )

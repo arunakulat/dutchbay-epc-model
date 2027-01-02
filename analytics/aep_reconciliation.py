@@ -57,6 +57,9 @@ import copy
 import json
 import logging
 import math
+import os
+import stat
+import sys
 from functools import lru_cache
 from pathlib import Path
 from typing import Any, Mapping, Optional, TypeGuard
@@ -64,6 +67,9 @@ from typing import Any, Mapping, Optional, TypeGuard
 logger = logging.getLogger(__name__)
 
 _DEFAULTS_PATH = Path(__file__).resolve().parents[1] / "config" / "defaults.yaml"
+_MAX_AEP_SUMMARY_BYTES = (
+    10 * 1024 * 1024
+)  # arch01: 10 MiB safety cap for AEP summary JSON
 
 # GWh produced per (MW · net capacity factor): 8760 h / 1000 (kWh → GWh).
 _GWH_PER_MW_AT_CF1 = 8.760
@@ -78,7 +84,7 @@ def default_tolerance_pct() -> float:
     """The single config-sourced reconciliation tolerance (``config/defaults.yaml``)."""
     import yaml  # project core dep
 
-    data = yaml.safe_load(_DEFAULTS_PATH.read_text())
+    data = yaml.safe_load(_DEFAULTS_PATH.read_text(encoding="utf-8"))
     try:
         return float(data["defaults"]["aep_reconciliation"]["tolerance_pct"])
     except (KeyError, TypeError, ValueError) as exc:
@@ -157,14 +163,134 @@ def resolve_billed_capacity_and_factor(
     return capacity_mw, capacity_factor
 
 
-def collect_bankable_net_aep_gwh(config: Mapping[str, Any]) -> dict[str, float]:
+def _is_trusted_os_symlink_ancestor(ancestor: Path) -> bool:
+    """Allow standard macOS OS-level root/home firmlinks (/tmp, /var, ~/Downloads)."""
+    if sys.platform != "darwin":
+        return False
+    try:
+        resolved = ancestor.resolve()
+    except OSError:
+        return False
+    if ancestor.parent == Path("/") and resolved == Path("/private") / ancestor.name:
+        return True
+    home = Path.home()
+    if ancestor.parent in (home, home.resolve()) and resolved.is_relative_to(
+        Path("/Volumes")
+    ):
+        return True
+    return False
+
+
+def _allowed_aep_summary_roots(
+    repo_root: Path | None, config_path: str | None = None
+) -> tuple[Path, ...]:
+    base_root = (repo_root if repo_root is not None else _REPO_ROOT).resolve()
+    roots: list[Path] = [base_root]
+    if config_path and not config_path.startswith("<"):
+        cfg_file = Path(config_path)
+        if not cfg_file.is_symlink():
+            if cfg_file.is_file():
+                roots.append(cfg_file.resolve().parent)
+            elif cfg_file.is_dir():
+                roots.append(cfg_file.resolve())
+            elif cfg_file.parent.exists() and not cfg_file.parent.is_symlink():
+                roots.append(cfg_file.parent.resolve())
+    return tuple(roots)
+
+
+def _validate_and_resolve_aep_summary_path(
+    raw_path: str,
+    *,
+    repo_root: Path | None = None,
+    config_path: str | None = None,
+) -> Path:
+    """Reject ``..``, untrusted component/ancestor symlinks, and out-of-root paths."""
+    if "\x00" in raw_path or not raw_path.strip():
+        raise AepReconciliationError(
+            f"resource.aep_summary_path {raw_path!r} must be a non-empty path."
+        )
+    candidate = Path(raw_path)
+    if ".." in candidate.parts:
+        raise AepReconciliationError(
+            f"resource.aep_summary_path {raw_path!r} must not traverse parent directories or symlinks."
+        )
+    base_root = repo_root if repo_root is not None else _REPO_ROOT
+    if candidate.is_absolute():
+        target = candidate
+    else:
+        default_target = base_root / candidate
+        target = default_target
+        if config_path and not config_path.startswith("<"):
+            base = Path(config_path)
+            cfg_dir = (
+                base
+                if base.is_dir()
+                else base.parent if (base.is_file() or base.parent.exists()) else None
+            )
+            if cfg_dir is not None:
+                sibling = cfg_dir / candidate
+                if sibling.exists() or not default_target.exists():
+                    target = sibling
+
+    if target.is_symlink():
+        raise AepReconciliationError(
+            f"resource.aep_summary_path {raw_path!r} must not traverse parent directories or symlinks."
+        )
+    ancestor = target.parent
+    while ancestor != ancestor.parent:
+        if ancestor.is_symlink() and not _is_trusted_os_symlink_ancestor(ancestor):
+            raise AepReconciliationError(
+                f"resource.aep_summary_path {raw_path!r} must not traverse parent directories or symlinks."
+            )
+        ancestor = ancestor.parent
+
+    resolved = target.resolve(strict=False)
+    allowed_roots = _allowed_aep_summary_roots(repo_root, config_path=config_path)
+    if not any(
+        resolved == root or resolved.is_relative_to(root) for root in allowed_roots
+    ):
+        raise AepReconciliationError(
+            f"resource.aep_summary_path {raw_path!r} resolves outside allowed repository roots."
+        )
+    return target
+
+
+def _read_regular_summary_text(target: Path, raw_path: str) -> str:
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    fd: int | None = None
+    try:
+        fd = os.open(target, flags)
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode):
+            raise AepReconciliationError(
+                f"resource.aep_summary_path {raw_path!r} must resolve to a regular file."
+            )
+        if info.st_size > _MAX_AEP_SUMMARY_BYTES:
+            raise AepReconciliationError(
+                f"resource.aep_summary_path {raw_path!r} exceeds maximum allowed size."
+            )
+        payload = os.read(fd, _MAX_AEP_SUMMARY_BYTES + 1)
+        if len(payload) > _MAX_AEP_SUMMARY_BYTES:
+            raise AepReconciliationError(
+                f"resource.aep_summary_path {raw_path!r} exceeds maximum allowed size."
+            )
+        return payload.decode("utf-8")
+    finally:
+        if fd is not None:
+            os.close(fd)
+
+
+def collect_bankable_net_aep_gwh(
+    config: Mapping[str, Any],
+    *,
+    repo_root: Path | None = None,
+    config_path: str | None = None,
+) -> dict[str, float]:
     """Collect available bankable net-AEP references (GWh), labelled by source.
 
     Reads ``expected_results.net_aep_p50_gwh`` and, if present and readable, the
     ``resource.aep_summary_path`` JSON's ``net_site_aep_gwh`` (falling back to
-    ``net_aep_p50_gwh``). A declared-but-unreadable summary is *logged at WARNING* (a
-    silently-disarmed reference would itself be the silent-divergence failure mode this
-    guard exists to kill) and then skipped.
+    ``net_aep_p50_gwh``). A declared-but-unreadable summary fails loud (WIND-7).
     """
     refs: dict[str, float] = {}
 
@@ -182,11 +308,9 @@ def collect_bankable_net_aep_gwh(config: Mapping[str, Any]) -> dict[str, float]:
     if isinstance(resource, Mapping):
         path = resource.get("aep_summary_path")
         if isinstance(path, str) and path:
-            summary_path = Path(path)
-            if ".." in summary_path.parts or summary_path.is_symlink():
-                raise AepReconciliationError(
-                    f"resource.aep_summary_path {path!r} must not traverse parent directories or symlinks."
-                )
+            summary_path = _validate_and_resolve_aep_summary_path(
+                path, repo_root=repo_root, config_path=config_path
+            )
             # WIND-7 / CESSPIT: a DECLARED aep_summary_path commits the scenario to it.
             # A missing/unreadable/unparseable summary must FAIL LOUD — silently skipping
             # it disarms the AEP<->CF reconciliation this guard exists to perform, which is
@@ -199,7 +323,9 @@ def collect_bankable_net_aep_gwh(config: Mapping[str, Any]) -> dict[str, float]:
                     f"refusing to silently skip it (WIND-7)."
                 )
             try:
-                data = json.loads(summary_path.read_text())
+                data = json.loads(_read_regular_summary_text(summary_path, path))
+            except AepReconciliationError:
+                raise
             except (OSError, ValueError) as exc:
                 raise AepReconciliationError(
                     f"resource.aep_summary_path {path!r} could not be read as "
@@ -219,7 +345,12 @@ def collect_bankable_net_aep_gwh(config: Mapping[str, Any]) -> dict[str, float]:
     return refs
 
 
-def collect_bankable_net_aep_p90_gwh(config: Mapping[str, Any]) -> dict[str, float]:
+def collect_bankable_net_aep_p90_gwh(
+    config: Mapping[str, Any],
+    *,
+    repo_root: Path | None = None,
+    config_path: str | None = None,
+) -> dict[str, float]:
     """Collect available bankable net-AEP **P90** references (GWh), labelled by source.
 
     The P90 analogue of :func:`collect_bankable_net_aep_gwh`. Reads the frozen
@@ -247,14 +378,16 @@ def collect_bankable_net_aep_p90_gwh(config: Mapping[str, Any]) -> dict[str, flo
     if isinstance(resource, Mapping):
         path = resource.get("aep_summary_path")
         if isinstance(path, str) and path:
-            summary_path = Path(path)
-            if ".." in summary_path.parts or summary_path.is_symlink():
-                raise AepReconciliationError(
-                    f"resource.aep_summary_path {path!r} must not traverse parent directories or symlinks."
-                )
+            summary_path = _validate_and_resolve_aep_summary_path(
+                path, repo_root=repo_root, config_path=config_path
+            )
             if summary_path.exists():
                 try:
-                    data: Any = json.loads(summary_path.read_text())
+                    data: Any = json.loads(
+                        _read_regular_summary_text(summary_path, path)
+                    )
+                except AepReconciliationError:
+                    raise
                 except (OSError, ValueError):
                     data = None
                 if isinstance(data, Mapping):
@@ -276,7 +409,10 @@ def collect_bankable_net_aep_p90_gwh(config: Mapping[str, Any]) -> dict[str, flo
 
 
 def reconcile_frozen_p90_with_bankable_summary(
-    config: dict[str, Any], config_path: str | None = None
+    config: dict[str, Any],
+    config_path: str | None = None,
+    *,
+    repo_root: Path | None = None,
 ) -> None:
     """Fail loud if the frozen ``expected_results.net_aep_p90_gwh`` diverges from the
     bankable P90 in the ``resource.aep_summary_path`` export.
@@ -289,7 +425,9 @@ def reconcile_frozen_p90_with_bankable_summary(
     :func:`reconcile_capacity_factor_with_bankable_aep` against ``capacity_mw · CF · 8.760``;
     this restores the P50<->P90 symmetry (round-2 audit).
     """
-    refs = collect_bankable_net_aep_p90_gwh(config)
+    refs = collect_bankable_net_aep_p90_gwh(
+        config, repo_root=repo_root, config_path=config_path
+    )
     scenario_p90 = refs.get("expected_results.net_aep_p90_gwh")
     summary_key = next(
         (k for k in refs if k.endswith(":exceedance.net_aep_p90_1yr_gwh")), None
@@ -324,7 +462,10 @@ def reconcile_frozen_p90_with_bankable_summary(
 
 
 def reconcile_capacity_factor_with_bankable_aep(
-    config: dict[str, Any], config_path: str | None = None
+    config: dict[str, Any],
+    config_path: str | None = None,
+    *,
+    repo_root: Path | None = None,
 ) -> None:
     """Fail loud if ``capacity_mw · CF · 8.760`` diverges from any bankable net AEP.
 
@@ -343,13 +484,15 @@ def reconcile_capacity_factor_with_bankable_aep(
 
     # P90 first: it is independent of capacity/CF, so it must not be skipped by the
     # capacity/CF early-return below (round-2 audit).
-    reconcile_frozen_p90_with_bankable_summary(config, config_path)
+    reconcile_frozen_p90_with_bankable_summary(config, config_path, repo_root=repo_root)
 
     capacity_mw, capacity_factor = resolve_billed_capacity_and_factor(config)
     if capacity_mw is None or capacity_factor is None:
         return
 
-    references = collect_bankable_net_aep_gwh(config)
+    references = collect_bankable_net_aep_gwh(
+        config, repo_root=repo_root, config_path=config_path
+    )
     if not references:
         return
 
@@ -750,9 +893,17 @@ def _p50_comparisons(
     return rows
 
 
-def _p90_comparison(config: Mapping[str, Any], tolerance: float) -> dict[str, Any]:
+def _p90_comparison(
+    config: Mapping[str, Any],
+    tolerance: float,
+    *,
+    repo_root: Path | None = None,
+    config_path: str | None = None,
+) -> dict[str, Any]:
     """Describe the frozen-P90 comparison exactly as the gate makes it (never raises)."""
-    refs = collect_bankable_net_aep_p90_gwh(config)
+    refs = collect_bankable_net_aep_p90_gwh(
+        config, repo_root=repo_root, config_path=config_path
+    )
     frozen = refs.get("expected_results.net_aep_p90_gwh")
     summary_key = next(
         (k for k in refs if k.endswith(":exceedance.net_aep_p90_1yr_gwh")), None
@@ -792,7 +943,11 @@ def _p90_comparison(config: Mapping[str, Any], tolerance: float) -> dict[str, An
 
 
 def build_yield_reconciliation_record(
-    config: Mapping[str, Any], *, gate_applied: bool
+    config: Mapping[str, Any],
+    *,
+    gate_applied: bool,
+    repo_root: Path | None = None,
+    config_path: str | None = None,
 ) -> dict[str, Any]:
     """Describe the AEP <-> capacity-factor reconciliation for one configuration.
 
@@ -833,13 +988,17 @@ def build_yield_reconciliation_record(
             isinstance(block, Mapping) and block.get("tolerance_pct") is not None
         )
         tolerance = tolerance_pct / 100.0
-        p90 = _p90_comparison(config, tolerance)
+        p90 = _p90_comparison(
+            config, tolerance, repo_root=repo_root, config_path=config_path
+        )
         capacity_mw, capacity_factor = resolve_billed_capacity_and_factor(dict(config))
         # As in the gate, the P50 references are read only when there is a billed basis to
         # compare them with, so an unreadable summary is "not checked" exactly when the
         # gate itself would have refused it.
         references = (
-            collect_bankable_net_aep_gwh(config)
+            collect_bankable_net_aep_gwh(
+                config, repo_root=repo_root, config_path=config_path
+            )
             if capacity_mw is not None and capacity_factor is not None
             else {}
         )
