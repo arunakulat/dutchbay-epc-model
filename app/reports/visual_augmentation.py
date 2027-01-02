@@ -9,6 +9,7 @@ import io
 import json
 import math
 import re
+import sys
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
@@ -588,13 +589,34 @@ def _load(
         raise VisualAugmentationError("invalid visual policy or catalogue") from exc
 
 
+def _is_trusted_os_symlink_ancestor(ancestor: Path) -> bool:
+    if sys.platform != "darwin":  # pragma: no cover - host OS platform branch
+        return False
+    resolved = ancestor.resolve(strict=False)
+    if ancestor.parent == Path("/") and resolved == Path("/private") / ancestor.name:
+        return True
+    home = Path.home()
+    return ancestor.parent in (home, home.resolve()) and resolved.is_relative_to(
+        Path("/Volumes")
+    )
+
+
+def _verify_visual_output_root_no_symlinks(output_root: Path, root: Path) -> None:
+    if output_root.is_symlink() or root.is_symlink():
+        raise VisualAugmentationError("visual output root symlink refused")
+    ancestor = output_root.parent
+    while ancestor != ancestor.parent:
+        if ancestor.is_symlink() and not _is_trusted_os_symlink_ancestor(ancestor):
+            raise VisualAugmentationError("visual output root symlink refused")
+        ancestor = ancestor.parent
+
+
 def _persist(
     output_root: Path, manifest: VisualManifest, payloads: Mapping[str, bytes]
 ) -> Path:
     root = output_root / "visuals"
+    _verify_visual_output_root_no_symlinks(output_root, root)
     root.mkdir(parents=True, exist_ok=True)
-    if root.is_symlink():
-        raise VisualAugmentationError("visual output root symlink refused")
     dest = root / manifest.assembly_id
     data = canonical_json(manifest.model_dump(mode="json"))
     if dest.exists():

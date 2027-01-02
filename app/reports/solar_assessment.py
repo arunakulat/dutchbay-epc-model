@@ -28,6 +28,8 @@ from __future__ import annotations
 import copy
 import json
 import math
+import numbers
+import sys
 import urllib.request
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence
@@ -37,7 +39,26 @@ from analytics.analysis_ranges import (
     load_analysis_ranges_defaults,
     resolve_solar_assessment_ranges,
 )
+from analytics.reproducible_workbook import (
+    write_regular_file_bytes,
+    write_regular_file_text,
+)
+from analytics.run_identity import F5_NON_RELIANCE_NOTICE, HOLD_UNION
 from app.reports.report_config import declared_lockup_threshold
+
+_NASA_POWER_DAILY_GHI_MIN_EXCLUSIVE = (
+    0.0  # arch01: physical daily GHI lower bound (kWh/m2/day)
+)
+_NASA_POWER_DAILY_GHI_MAX_EXCLUSIVE = (
+    12.0  # arch01: physical daily GHI upper bound (kWh/m2/day)
+)
+_DAYS_PER_CLIMATOLOGY_YEAR = 365.0  # arch01: NASA POWER annualization factor (days/yr)
+_GEARING_MATCH_REL_TOL = (
+    1e-9  # arch01: relative float tolerance matching optimizer curve point
+)
+_GEARING_MATCH_ABS_TOL = (
+    1e-9  # arch01: absolute float tolerance matching optimizer curve point
+)
 
 #: The gearing and DSCR-target optimisations rank on equity NPV (#1456, #1522 A-3):
 #: ``optimize_parameter`` warns when a caller ranks on IRR.
@@ -146,12 +167,49 @@ _KPI_KEYS = (
 # ── Monte Carlo summary ────────────────────────────────────────────────────────
 
 
+def _is_bool_scalar(value: Any) -> bool:
+    return isinstance(value, bool) or (
+        type(value).__name__ in ("bool", "bool_")
+        and type(value).__module__.startswith("numpy")
+    )
+
+
+def _is_trusted_os_symlink_ancestor(ancestor: Path) -> bool:
+    if sys.platform != "darwin":  # pragma: no cover - host OS platform branch
+        return False
+    resolved = ancestor.resolve(strict=False)
+    if ancestor.parent == Path("/") and resolved == Path("/private") / ancestor.name:
+        return True
+    home = Path.home()
+    return ancestor.parent in (home, home.resolve()) and resolved.is_relative_to(
+        Path("/Volumes")
+    )
+
+
+def _ensure_safe_output_dir(directory: Path, *, label: str) -> Path:
+    if directory.is_symlink():
+        raise ValueError(f"refusing to write {label} through symlinked directory")
+    ancestor = directory.parent
+    while ancestor != ancestor.parent:
+        if ancestor.is_symlink() and not _is_trusted_os_symlink_ancestor(ancestor):
+            raise ValueError(
+                f"refusing to write {label} through symlinked ancestor directory"
+            )
+        ancestor = ancestor.parent
+    directory.mkdir(parents=True, exist_ok=True)
+    return directory
+
+
 def _defined_sample(values: Any) -> list[float]:
-    """Keep a metric's finite trial values; an undefined KPI is None, never zero (#1474)."""
+    """Keep a metric's finite real trial values; reject booleans and non-finite values (#1474)."""
     out: list[float] = []
     for value in values or []:
         if value is None:
             continue
+        if _is_bool_scalar(value) or not isinstance(value, numbers.Real):
+            raise ValueError(
+                f"Monte Carlo sample value must be a real number, not {type(value).__name__}"
+            )
         number = float(value)
         if math.isfinite(number):
             out.append(number)
@@ -556,12 +614,28 @@ def _gearing(scenario_path: str, cfg: Mapping[str, Any]) -> Dict[str, Any]:
     )
     best = None
     if opt.best is not None and cap_binds:
-        point = next(p for p in curve if p["x"] == float(opt.best.value))
-        best = {
-            "x": point["x"],
-            "realised": point["realised"],
-            "obj": float(opt.best.objective),
-        }
+        best_val = float(opt.best.value)
+        point = next(
+            (
+                p
+                for p in curve
+                if math.isclose(
+                    p["x"],
+                    best_val,
+                    rel_tol=_GEARING_MATCH_REL_TOL,
+                    abs_tol=_GEARING_MATCH_ABS_TOL,
+                )
+            ),
+            None,
+        )
+        if point is None and curve:
+            point = min(curve, key=lambda p: abs(p["x"] - best_val))
+        if point is not None:
+            best = {
+                "x": point["x"],
+                "realised": point["realised"],
+                "obj": float(opt.best.objective),
+            }
     return {
         "objective_key": OPTIMISATION_OBJECTIVE,
         "covenant": covenant,
@@ -601,8 +675,14 @@ def _dscr_targets(cfg: Mapping[str, Any], work_dir: Path) -> Dict[str, Any]:
                 "lockup": _number(k.get("lockup_threshold")),
             }
         )
+    _ensure_safe_output_dir(work_dir, label="solar_assessment_work_dir")
     path = work_dir / "dscr_sculpt_scenario.yaml"
-    path.write_text(yaml.safe_dump(sculpt, sort_keys=False), encoding="utf-8")
+    write_regular_file_text(
+        path,
+        yaml.safe_dump(sculpt, sort_keys=False),
+        encoding="utf-8",
+        label="solar_assessment_dscr_sculpt_yaml",
+    )
     opt = optimize_parameter(
         str(path),
         param_path="Financing_Terms.target_dscr",
@@ -639,7 +719,7 @@ def run_assessment(
     """
     path = str(scenario_path)
     cfg = load_scenario(path)
-    work_dir.mkdir(parents=True, exist_ok=True)
+    _ensure_safe_output_dir(work_dir, label="solar_assessment_work_dir")
     raw_project = cfg.get("project")
     project: Mapping[str, Any] = raw_project if isinstance(raw_project, Mapping) else {}
     R: Dict[str, Any] = {
@@ -679,6 +759,25 @@ def run_assessment(
 # ── maps ───────────────────────────────────────────────────────────────────────
 
 
+def _validate_nasa_power_daily_ghi(raw_ann: Any) -> float:
+    if _is_bool_scalar(raw_ann) or not isinstance(raw_ann, numbers.Real):
+        raise ValueError(
+            f"NASA POWER ALLSKY_SFC_SW_DWN ANN must be a finite real number; got {raw_ann!r}"
+        )
+    daily_ghi = float(raw_ann)
+    if not math.isfinite(daily_ghi) or not (
+        _NASA_POWER_DAILY_GHI_MIN_EXCLUSIVE
+        < daily_ghi
+        < _NASA_POWER_DAILY_GHI_MAX_EXCLUSIVE
+    ):
+        raise ValueError(
+            "NASA POWER ALLSKY_SFC_SW_DWN ANN out of physical range "
+            f"({_NASA_POWER_DAILY_GHI_MIN_EXCLUSIVE}, {_NASA_POWER_DAILY_GHI_MAX_EXCLUSIVE}) "
+            f"kWh/m2/day (got {daily_ghi!r})"
+        )
+    return daily_ghi * _DAYS_PER_CLIMATOLOGY_YEAR
+
+
 def _nasa_power_annual_ghi(lat: float, lon: float) -> float:
     url = (
         "https://power.larc.nasa.gov/api/temporal/climatology/point?"
@@ -690,7 +789,13 @@ def _nasa_power_annual_ghi(lat: float, lon: float) -> float:
         url, timeout=20
     ) as response:
         data = json.load(response)
-    return float(data["properties"]["parameter"]["ALLSKY_SFC_SW_DWN"]["ANN"]) * 365.0
+    try:
+        raw_ann = data["properties"]["parameter"]["ALLSKY_SFC_SW_DWN"]["ANN"]
+    except (KeyError, TypeError) as exc:
+        raise ValueError(
+            "NASA POWER response missing properties.parameter.ALLSKY_SFC_SW_DWN.ANN"
+        ) from exc
+    return _validate_nasa_power_daily_ghi(raw_ann)
 
 
 def make_location_map(
@@ -719,6 +824,27 @@ def make_location_map(
     ranges = _effective_solar_ranges(scenario)
     half_width = ranges.map_half_width_deg
     step_deg = ranges.map_step_deg
+    if (
+        _is_bool_scalar(step_deg)
+        or not isinstance(step_deg, numbers.Real)
+        or not math.isfinite(float(step_deg))
+        or float(step_deg) <= 0.0
+    ):
+        raise ValueError(
+            f"map_step_deg must be a positive finite real number; got {step_deg!r}"
+        )
+    if (
+        _is_bool_scalar(half_width)
+        or not isinstance(half_width, numbers.Real)
+        or not math.isfinite(float(half_width))
+        or float(half_width) < 0.0
+    ):
+        raise ValueError(
+            f"map_half_width_deg must be a non-negative finite real number; got {half_width!r}"
+        )
+    step_deg = float(step_deg)
+    half_width = float(half_width)
+    _ensure_safe_output_dir(charts, label="solar_assessment_charts")
     n = int(round(2 * half_width / step_deg)) + 1
     lats = lat - half_width + step_deg * np.arange(n)
     lons = lon - half_width + step_deg * np.arange(n)
@@ -1518,17 +1644,23 @@ def as_dbpl_document(
                 ),
             }
         )
+    active_holds = ", ".join(HOLD_UNION)
     return {
         "title": f"Solar PV assessment - {name}",
-        "banner": f"MODEL-DERIVED SCREENING | NOT A LENDER REPRESENTATION | {name}",
+        "banner": (
+            f"MODEL-DERIVED SCREENING | NO LENDER RELIANCE ({active_holds}) | {name}"
+        ),
         "document_id": f"DBAY-SPA-{Path(str(R['scenario_path'])).stem.upper()}",
         "version": "v1.0",
         "issue_date": issue_date,
         "headline_caveat": (
-            "Screening figures computed from the named scenario. They support no lender "
-            "representation, and no quarterly CFADS or intra-year DSCR figure is stated."
+            f"{F5_NON_RELIANCE_NOTICE} Screening figures computed from the named "
+            "scenario. They support no lender representation, and no quarterly CFADS "
+            "or intra-year DSCR figure is stated."
         ),
-        "section_caveat": "MODEL-DERIVED FROM THE NAMED SCENARIO / NOT A LENDER REPRESENTATION",
+        "section_caveat": (
+            f"MODEL-DERIVED FROM THE NAMED SCENARIO / NO LENDER RELIANCE ({active_holds})"
+        ),
         "first_section_number": 1,
         "sections": sections,
         "provenance_lines": tuple(provenance_lines),
@@ -1584,21 +1716,35 @@ def write_report(
     """
     from app.reports.dbpl import dbpl_render_provenance, render_dbpl_pdf
 
-    charts = out_dir / "charts"
-    charts.mkdir(parents=True, exist_ok=True)
+    _ensure_safe_output_dir(out_dir, label="solar_assessment_out_dir")
+    charts = _ensure_safe_output_dir(
+        out_dir / "charts", label="solar_assessment_charts"
+    )
     R = run_assessment(scenario_path, trials=trials, work_dir=out_dir / "work")
     figures: Dict[str, Path] = dict(make_maps(R, charts)) if draw_maps else {}
     if not draw_maps and R.get("resource"):
         R["not_run"].append({"analysis": "Maps", "reason": "not requested"})
     figures.update(make_charts(R, charts))
     results = out_dir / "results.json"
-    results.write_text(json.dumps(R, indent=1, default=float), encoding="utf-8")
+    write_regular_file_text(
+        results,
+        json.dumps(R, indent=1, default=float, allow_nan=False),
+        encoding="utf-8",
+        label="solar_assessment_results_json",
+    )
 
     doc = as_dbpl_document(
         R, figures, issue_date=issue_date, provenance_lines=dbpl_render_provenance()
     )
     html = render_html(doc)
-    (out_dir / "report.html").write_text(html, encoding="utf-8")
+    html_out = out_dir / "report.html"
+    write_regular_file_text(
+        html_out, html, encoding="utf-8", label="solar_assessment_html"
+    )
     pdf = out_dir / f"solar_assessment_{Path(str(scenario_path)).stem}.pdf"
-    pdf.write_bytes(render_dbpl_pdf(html, base_url=str(charts) + "/").pdf)
-    return {"results": results, "pdf": pdf, "html": out_dir / "report.html"}
+    write_regular_file_bytes(
+        pdf,
+        render_dbpl_pdf(html, base_url=str(charts) + "/").pdf,
+        label="solar_assessment_pdf",
+    )
+    return {"results": results, "pdf": pdf, "html": html_out}
