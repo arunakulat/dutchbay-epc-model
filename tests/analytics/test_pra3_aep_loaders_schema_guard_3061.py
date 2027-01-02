@@ -114,7 +114,9 @@ def test_aep_provenance_rejects_file_and_directory_symlinks(tmp_path: Path) -> N
         }
     }
     with pytest.raises(AepProvenanceError, match="symlink"):
-        register_scenario_approved_sources(cfg_file_link, "<file-symlink>")
+        register_scenario_approved_sources(
+            cfg_file_link, "<file-symlink>", repo_root=tmp_path
+        )
 
     # Intermediate directory symlink
     dir_link = tmp_path / "link_dir"
@@ -128,7 +130,9 @@ def test_aep_provenance_rejects_file_and_directory_symlinks(tmp_path: Path) -> N
         }
     }
     with pytest.raises(AepProvenanceError, match="symlink"):
-        register_scenario_approved_sources(cfg_dir_link, "<dir-symlink>")
+        register_scenario_approved_sources(
+            cfg_dir_link, "<dir-symlink>", repo_root=tmp_path
+        )
 
     # Directory passed instead of a regular file
     cfg_is_dir: dict[str, Any] = {
@@ -140,7 +144,23 @@ def test_aep_provenance_rejects_file_and_directory_symlinks(tmp_path: Path) -> N
         }
     }
     with pytest.raises(AepProvenanceError):
-        register_scenario_approved_sources(cfg_is_dir, "<dir-not-file>")
+        register_scenario_approved_sources(
+            cfg_is_dir, "<dir-not-file>", repo_root=tmp_path
+        )
+
+    # World-writable temp paths are NOT trusted by default without explicit repo_root / scenario config_path!
+    cfg_unanchored_tmp: dict[str, Any] = {
+        "resource": {
+            "power_curve": {
+                "source_id": "OEM_PRA3_REAL_PC",
+                "approved_sources_yaml": str(real_manifest),
+            }
+        }
+    }
+    with pytest.raises(AepProvenanceError, match="outside allowed"):
+        register_scenario_approved_sources(cfg_unanchored_tmp, "<inline>")
+    with pytest.raises(AepProvenanceError, match="outside allowed"):
+        register_scenario_approved_sources(cfg_unanchored_tmp, None)
 
 
 def test_aep_provenance_does_not_pollute_global_approved_sources_across_runs(
@@ -165,12 +185,14 @@ def test_aep_provenance_does_not_pollute_global_approved_sources_across_runs(
             }
         }
     }
-    registered = register_scenario_approved_sources(cfg_a, "<run-a>")
+    registered = register_scenario_approved_sources(
+        cfg_a, "<run-a>", repo_root=tmp_path
+    )
     assert registered == [custom_id]
     # Global registry MUST remain unpolluted!
     assert custom_id not in APPROVED_SOURCES
     # Run A passes enforce_aep_provenance via its own declared manifest:
-    enforce_aep_provenance(cfg_a, "<run-a>")
+    enforce_aep_provenance(cfg_a, "<run-a>", repo_root=tmp_path)
 
     # Subsequent unrelated Run B (which declares NO approved_sources_yaml) MUST reject custom_id!
     cfg_b: dict[str, Any] = {"resource": {"power_curve": {"source_id": custom_id}}}
@@ -199,7 +221,7 @@ def test_aep_provenance_does_not_pollute_global_approved_sources_across_runs(
         }
     }
     with pytest.raises(AepProvenanceError, match="written twice"):
-        build_scenario_approved_sources_manifest(cfg_dup, "<dup>")
+        build_scenario_approved_sources_manifest(cfg_dup, "<dup>", repo_root=tmp_path)
 
 
 @pytest.mark.parametrize(
@@ -245,8 +267,12 @@ def test_aep_reconciliation_rejects_ancestor_symlinks_and_outside_root(
         encoding="utf-8",
     )
 
-    # 1. Absolute path outside explicit repo_root
+    # 1. Absolute path outside explicit repo_root AND outside default _REPO_ROOT
     cfg_outside = {"resource": {"aep_summary_path": str(outside_json)}}
+    with pytest.raises(AepReconciliationError, match="outside allowed"):
+        collect_bankable_net_aep_gwh(cfg_outside)
+    with pytest.raises(AepReconciliationError, match="outside allowed"):
+        collect_bankable_net_aep_p90_gwh(cfg_outside)
     with pytest.raises(AepReconciliationError, match="outside allowed"):
         collect_bankable_net_aep_gwh(cfg_outside, repo_root=repo_sandbox)
     with pytest.raises(AepReconciliationError, match="outside allowed"):
@@ -602,6 +628,7 @@ def test_pra3_edge_branches_for_provenance_reconciliation_and_aep_loader(
                 }
             },
             "<bad-utf8>",
+            repo_root=tmp_path,
         )
 
     monkeypatch.setattr(aep_prov, "_MAX_APPROVED_SOURCES_BYTES", 16)
@@ -618,6 +645,7 @@ def test_pra3_edge_branches_for_provenance_reconciliation_and_aep_loader(
                 }
             },
             "<oversized>",
+            repo_root=tmp_path,
         )
     monkeypatch.undo()
 
@@ -634,6 +662,7 @@ def test_pra3_edge_branches_for_provenance_reconciliation_and_aep_loader(
                 }
             },
             "<empty>",
+            repo_root=tmp_path,
         )
         == []
     )
@@ -652,6 +681,7 @@ def test_pra3_edge_branches_for_provenance_reconciliation_and_aep_loader(
                 }
             },
             "<list-root>",
+            repo_root=tmp_path,
         )
 
     scalar_entry_yml = tmp_path / "scalar_entry.yaml"
@@ -667,6 +697,7 @@ def test_pra3_edge_branches_for_provenance_reconciliation_and_aep_loader(
                 }
             },
             "<scalar-entry>",
+            repo_root=tmp_path,
         )
 
     missing_fields_yml = tmp_path / "missing_fields.yaml"
@@ -682,6 +713,7 @@ def test_pra3_edge_branches_for_provenance_reconciliation_and_aep_loader(
                 }
             },
             "<missing-fields>",
+            repo_root=tmp_path,
         )
 
     opt_in_yml = tmp_path / "opt_in_global.yaml"
@@ -705,6 +737,7 @@ def test_pra3_edge_branches_for_provenance_reconciliation_and_aep_loader(
             },
             "<opt-in>",
             mutate_global=True,
+            repo_root=tmp_path,
         )
         assert reg_ids == ["OEM_OPTIN_PRA3_PC"]
         assert "OEM_OPTIN_PRA3_PC" in aep_loader.APPROVED_SOURCES
@@ -714,9 +747,9 @@ def test_pra3_edge_branches_for_provenance_reconciliation_and_aep_loader(
 
     # 4. Non-darwin trusted-symlink helper returns False deterministically
     monkeypatch.setattr(aep_prov.sys, "platform", "linux")
-    assert aep_prov._is_trusted_os_symlink_ancestor(Path("/tmp")) is False
+    assert aep_prov._is_trusted_os_symlink_ancestor(tmp_path) is False
     monkeypatch.setattr(aep_rec.sys, "platform", "linux")
-    assert aep_rec._is_trusted_os_symlink_ancestor(Path("/tmp")) is False
+    assert aep_rec._is_trusted_os_symlink_ancestor(tmp_path) is False
     monkeypatch.undo()
 
     # 5. aep_reconciliation blank/null-byte path, directory target, and size cap
@@ -730,15 +763,48 @@ def test_pra3_edge_branches_for_provenance_reconciliation_and_aep_loader(
     dir_target.mkdir()
     with pytest.raises(AepReconciliationError, match="regular file"):
         collect_bankable_net_aep_gwh(
-            {"resource": {"aep_summary_path": str(dir_target)}}
+            {"resource": {"aep_summary_path": str(dir_target)}},
+            repo_root=tmp_path,
         )
 
     monkeypatch.setattr(aep_rec, "_MAX_AEP_SUMMARY_BYTES", 16)
     big_sum = tmp_path / "big_summary.json"
     big_sum.write_text(json.dumps({"net_site_aep_gwh": 123.45}), encoding="utf-8")
     with pytest.raises(AepReconciliationError, match="exceeds maximum"):
-        collect_bankable_net_aep_gwh({"resource": {"aep_summary_path": str(big_sum)}})
+        collect_bankable_net_aep_gwh(
+            {"resource": {"aep_summary_path": str(big_sum)}},
+            repo_root=tmp_path,
+        )
     monkeypatch.undo()
+
+    # Also exercise config_path-anchored directory & file branches in both guards
+    rel_sum_cfg = {"resource": {"aep_summary_path": big_sum.name}}
+    assert (
+        collect_bankable_net_aep_gwh(rel_sum_cfg, config_path=str(tmp_path))[
+            f"{big_sum.name}:net_site_aep_gwh"
+        ]
+        == 123.45
+    )
+    assert (
+        collect_bankable_net_aep_gwh(
+            rel_sum_cfg, config_path=str(tmp_path / "uncreated_scen.yaml")
+        )[f"{big_sum.name}:net_site_aep_gwh"]
+        == 123.45
+    )
+    assert (
+        register_scenario_approved_sources(
+            {
+                "resource": {
+                    "power_curve": {
+                        "source_id": "OEM_TEST_PC",
+                        "approved_sources_yaml": empty_yml.name,
+                    }
+                }
+            },
+            str(tmp_path),
+        )
+        == []
+    )
 
     # 6. aep_loader CSV NaN/integral-float n_turbines/non-int n_turbines & JSON list root
     list_json = tmp_path / "list_summary.json"

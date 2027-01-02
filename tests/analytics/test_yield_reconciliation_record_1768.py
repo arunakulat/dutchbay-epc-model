@@ -44,9 +44,11 @@ BANKABLE_SCENARIOS = [
 ]
 
 
-def _gate_passes(cfg: dict[str, Any]) -> bool:
+def _gate_passes(cfg: dict[str, Any], *, repo_root: Path | None = None) -> bool:
     try:
-        reconcile_capacity_factor_with_bankable_aep(copy.deepcopy(cfg), "<test>")
+        reconcile_capacity_factor_with_bankable_aep(
+            copy.deepcopy(cfg), "<test>", repo_root=repo_root
+        )
     except AepReconciliationError:
         return False
     return True
@@ -173,8 +175,10 @@ def test_p90_comparison(tmp_path: Path) -> None:
         expected_results={"net_aep_p90_gwh": 301.5},
         resource={"aep_summary_path": str(summary)},
     )
-    assert _gate_passes(cfg)
-    record = build_yield_reconciliation_record(cfg, gate_applied=False)
+    assert _gate_passes(cfg, repo_root=tmp_path)
+    record = build_yield_reconciliation_record(
+        cfg, gate_applied=False, repo_root=tmp_path
+    )
     p90 = record["p90"]
     assert p90["status"] == "reconciled"
     assert p90["frozen_net_aep_p90_gwh"] == 301.5
@@ -183,10 +187,10 @@ def test_p90_comparison(tmp_path: Path) -> None:
     assert record["p50"]["references"][0]["source"] == f"{summary}:net_site_aep_gwh"
 
     cfg["expected_results"]["net_aep_p90_gwh"] = 330.0  # 10% off
-    assert not _gate_passes(cfg)
-    assert build_yield_reconciliation_record(cfg, gate_applied=False)["status"] == (
-        "outside_tolerance"
-    )
+    assert not _gate_passes(cfg, repo_root=tmp_path)
+    assert build_yield_reconciliation_record(
+        cfg, gate_applied=False, repo_root=tmp_path
+    )["status"] == ("outside_tolerance")
 
 
 # --- nothing to compare, or an input that cannot be read ------------------------------
@@ -212,8 +216,12 @@ def test_no_billed_basis_is_not_applicable() -> None:
 def test_unreadable_summary_is_not_checked_and_never_raises(tmp_path: Path) -> None:
     cfg = _synthetic(resource={"aep_summary_path": str(tmp_path / "missing.json")})
     with pytest.raises(AepReconciliationError):
-        reconcile_capacity_factor_with_bankable_aep(copy.deepcopy(cfg))
-    record = build_yield_reconciliation_record(cfg, gate_applied=False)
+        reconcile_capacity_factor_with_bankable_aep(
+            copy.deepcopy(cfg), repo_root=tmp_path
+        )
+    record = build_yield_reconciliation_record(
+        cfg, gate_applied=False, repo_root=tmp_path
+    )
     assert record["status"] == "not_checked"
     assert "AepReconciliationError" in record["reason"]
 
@@ -223,8 +231,10 @@ def test_unreadable_summary_without_a_billed_basis_follows_the_gate(
 ) -> None:
     """The gate reads P50 references only when there is a billed basis; so does the record."""
     cfg = {"resource": {"aep_summary_path": str(tmp_path / "missing.json")}}
-    assert _gate_passes(cfg)
-    record = build_yield_reconciliation_record(cfg, gate_applied=True)
+    assert _gate_passes(cfg, repo_root=tmp_path)
+    record = build_yield_reconciliation_record(
+        cfg, gate_applied=True, repo_root=tmp_path
+    )
     assert record["status"] == "not_applicable"
 
 
@@ -319,8 +329,10 @@ def test_non_positive_p90_is_never_within(
         expected_results={"net_aep_p90_gwh": frozen},
         resource={"aep_summary_path": str(summary)},
     )
-    assert not _gate_passes(cfg)
-    record = build_yield_reconciliation_record(cfg, gate_applied=False)
+    assert not _gate_passes(cfg, repo_root=tmp_path)
+    record = build_yield_reconciliation_record(
+        cfg, gate_applied=False, repo_root=tmp_path
+    )
     assert record["p90"]["within_tolerance"] is False
     assert record["p90"]["deviation_pct"] is None
     assert record["p90"]["note"] == "non-positive P90"

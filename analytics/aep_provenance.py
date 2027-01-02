@@ -43,7 +43,6 @@ import logging
 import os
 import stat
 import sys
-import tempfile
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
@@ -224,27 +223,26 @@ def _verify_no_untrusted_symlinks(path: Path, raw_path: str, where: str) -> None
         ancestor = ancestor.parent
 
 
-def _allowed_approved_sources_roots(config_path: str | None) -> tuple[Path, ...]:
-    roots: list[Path] = [_REPO_ROOT.resolve()]
+def _allowed_approved_sources_roots(
+    config_path: str | None, repo_root: Path | None = None
+) -> tuple[Path, ...]:
+    base_root = (repo_root if repo_root is not None else _REPO_ROOT).resolve()
+    roots: list[Path] = [base_root]
     if config_path and not config_path.startswith("<"):
         cfg_file = Path(config_path)
-        if cfg_file.exists() and not cfg_file.is_symlink():
-            roots.append(cfg_file.resolve().parent)
-    for tmp_candidate in (
-        os.environ.get("TMPDIR"),
-        tempfile.gettempdir(),
-        "/tmp",
-        "/private/tmp",
-    ):
-        if tmp_candidate:
-            try:
-                roots.append(Path(tmp_candidate).resolve())
-            except OSError:
-                continue
+        if not cfg_file.is_symlink():
+            if cfg_file.is_file():
+                roots.append(cfg_file.resolve().parent)
+            elif cfg_file.is_dir():
+                roots.append(cfg_file.resolve())
+            elif cfg_file.parent.exists() and not cfg_file.parent.is_symlink():
+                roots.append(cfg_file.parent.resolve())
     return tuple(roots)
 
 
-def _resolve_approved_sources_path(raw_path: str, config_path: str | None) -> Path:
+def _resolve_approved_sources_path(
+    raw_path: str, config_path: str | None, *, repo_root: Path | None = None
+) -> Path:
     """Resolve and strictly confine ``approved_sources_yaml`` without traversal or symlinks."""
     where = f" in '{config_path}'" if config_path else ""
     if not raw_path.strip() or "\x00" in raw_path:
@@ -258,19 +256,27 @@ def _resolve_approved_sources_path(raw_path: str, config_path: str | None) -> Pa
             f"parent-directory traversal{where}."
         )
 
+    base_root = repo_root if repo_root is not None else _REPO_ROOT
     if candidate.is_absolute():
         target = candidate
-    elif config_path and not config_path.startswith("<"):
-        base = Path(config_path)
-        target = (
-            (base.parent / candidate) if base.is_file() else (_REPO_ROOT / candidate)
-        )
     else:
-        target = _REPO_ROOT / candidate
+        default_target = base_root / candidate
+        target = default_target
+        if config_path and not config_path.startswith("<"):
+            base = Path(config_path)
+            cfg_dir = (
+                base
+                if base.is_dir()
+                else base.parent if (base.is_file() or base.parent.exists()) else None
+            )
+            if cfg_dir is not None:
+                sibling = cfg_dir / candidate
+                if sibling.exists() or not default_target.exists():
+                    target = sibling
 
     _verify_no_untrusted_symlinks(target, raw_path, where)
     resolved = target.resolve(strict=False)
-    allowed_roots = _allowed_approved_sources_roots(config_path)
+    allowed_roots = _allowed_approved_sources_roots(config_path, repo_root=repo_root)
     if not any(
         resolved == root or resolved.is_relative_to(root) for root in allowed_roots
     ):
@@ -357,6 +363,7 @@ def build_scenario_approved_sources_manifest(
     config_path: str | None = None,
     *,
     base_manifest: Mapping[str, Any] | None = None,
+    repo_root: Path | None = None,
 ) -> tuple[dict[str, Any], list[str]]:
     """Build a detached per-run approved-sources manifest without mutating global state.
 
@@ -381,7 +388,9 @@ def build_scenario_approved_sources_manifest(
             + f"; got {type(raw_path).__name__}."
         )
 
-    resolved = _resolve_approved_sources_path(raw_path, config_path)
+    resolved = _resolve_approved_sources_path(
+        raw_path, config_path, repo_root=repo_root
+    )
     yaml_text = _read_approved_sources_text(resolved, raw_path, where)
     try:
         data = load_unique_yaml(yaml_text, label=resolved)
@@ -422,6 +431,7 @@ def register_scenario_approved_sources(
     config_path: str | None = None,
     *,
     mutate_global: bool = False,
+    repo_root: Path | None = None,
 ) -> list[str]:
     """Validate a scenario's ``approved_sources_yaml`` without polluting global state.
 
@@ -434,7 +444,9 @@ def register_scenario_approved_sources(
     registration is requested.
     """
     where = f" in '{config_path}'" if config_path else ""
-    merged, registered = build_scenario_approved_sources_manifest(config, config_path)
+    merged, registered = build_scenario_approved_sources_manifest(
+        config, config_path, repo_root=repo_root
+    )
     if mutate_global and registered:
         for source_id in registered:
             APPROVED_SOURCES[source_id] = dict(merged[source_id])
@@ -454,6 +466,7 @@ def enforce_aep_provenance(
     config_path: str | None = None,
     *,
     approved_sources_manifest: dict[str, Any] | None = None,
+    repo_root: Path | None = None,
 ) -> None:
     """Fail loud if a financed scenario's AEP source is not lender-grade.
 
@@ -511,7 +524,7 @@ def enforce_aep_provenance(
         and _declared_approved_sources_yaml(config) is not None
     ):
         effective_manifest, _ = build_scenario_approved_sources_manifest(
-            config, config_path
+            config, config_path, repo_root=repo_root
         )
 
     try:
