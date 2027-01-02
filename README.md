@@ -30,14 +30,17 @@ JSON, CSV, Excel (executive and 3-sheet DFI), HTML, and DBPL-01/DBPL-02 PDF deli
 
 ## Screening status & active reliance holds
 
-Outputs from `main`—and from the upcoming `v16.0.0` product cut—are screening material. They are
+Outputs from `main`—and from the `v16.3.0` (`v16.x`) product line—are screening material. They are
 **not** cleared for Board, lender, credit-committee, or external transaction circulation.
 
 - **Published release baseline & `HOLD_UNION`:** The latest **published release** on GitHub prior
-  to the `v16.0.0` release cut is `v15.6.1` (4 October 2026). Issue
+  to the `v16.x` (`VERSION` `16.3.0`) release line is `v15.6.1` (4 October 2026). Issue
   [#1110](https://github.com/arunakulat/dutchbay-epc-model/issues/1110) and the `v15.6.1`
   reliance boundary (`analytics.run_identity.HOLD_UNION == ("#1110", "v15.6.1")`) keep the Board
-  and lender circulation `HOLD` in force across `main`.
+  and lender circulation `HOLD` in force across `main` (see also the additive software/math
+  sub-gate retirement overlay at
+  [`docs/governance/software_math_subgate_retirement_2027_01_02.md`](docs/governance/software_math_subgate_retirement_2027_01_02.md),
+  which lifts zero programme holds).
 - **Surviving deal, evidence, and qualification holds:** Active holds remain candidly preserved in
   full: **`#1110`**, **`v15.6.1`**, **`HOLD-79-80`** (unauthenticated lender term-sheet / tariff
   inputs), **`TEST-02 NOT_READY`** (`MANDATORY_HOLD_GATES = ("HOLD-79-80", "HOLD-1110", "TEST-02")`
@@ -114,21 +117,21 @@ hosts**—requires independently checkable association with the `DutchBay_EPC_Mo
   the canonical 82-rule table in
   [go_with_the_flow_rules_v3_0_clean.csv](go_with_the_flow_rules_v3_0_clean.csv).
 
-## Architecture overview (`v16.0.0` on `v14` contracts)
+## Architecture overview (`v16.3.0` on `v14` contracts)
 
-### Product version (`v16.0.0`) versus contract generation (`v14`)
+### Product version (`v16.3.0`) versus contract generation (`v14`)
 
 [`VERSION`](VERSION) holds the **product version** of the repository (advancing from the October
-`v15.6.1` published release across **`958` commits** on `main` into the **`v16.0.0`** major
+`v15.6.1` published release across the **`v16.x`** (`16.3.0`) major
 upgrade programme). By contrast, `v14` in identifiers such as `run_full_pipeline_v14.py`,
 `run_v14_pipeline`, `evaluate_with_overrides`, and `analytics.contracts_v14` denotes the
-**hardened contract and pipeline generation**, not a release number. The `v16.0.0` product runs on
+**hardened contract and pipeline generation**, not a release number. The `v16.3.0` product runs on
 the stable `v14` evaluation and contract core so manifests, downstream consumers, and audit
 records remain backward-interpretable without breaking renames. See
 [docs/VERSIONS_AND_ENTRYPOINTS.md](docs/VERSIONS_AND_ENTRYPOINTS.md) and
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
-### What's new from `v15.6.1` to `v16.0.0` (`958` commits)
+### What's new from `v15.6.1` through `v16.3.0`
 
 1. **Jurisdiction Packs, Pluggable `TaxRegime` Registry & OECD Pillar Two:**
    Scenario-bound jurisdiction resolution (`analytics/jurisdiction_packs/` ->
@@ -416,7 +419,8 @@ PIP_CONSTRAINT=constraints.txt pip install -e ".[grid]"
 - [AI Agent Gateway (`AGENTS.md`)](AGENTS.md), [`CLAUDE.md`](CLAUDE.md), and [Agent Session Routing](docs/governance/agent_session_routing.md)
 - [Rules to Follow](<Rules to follow.md>) and canonical [GWTF v3.0 Ruleset CSV](go_with_the_flow_rules_v3_0_clean.csv) (82 active rules)
 - [Architecture (`docs/ARCHITECTURE.md`)](docs/ARCHITECTURE.md) and [Pipeline Architecture](docs/PIPELINE_ARCHITECTURE.md)
-- [Versions and Supported Entrypoints](docs/VERSIONS_AND_ENTRYPOINTS.md) — product version (`v16.0.0` cut) vs `v14` contracts
+- [Versions and Supported Entrypoints](docs/VERSIONS_AND_ENTRYPOINTS.md) — product version (`v16.3.0` on `VERSION`) vs `v14` contracts
+- [Software & Mathematical Sub-Gate Retirement Overlay](docs/governance/software_math_subgate_retirement_2027_01_02.md) — additive software/math sub-gate retirement (`holds_lifted: []`, zero programme holds lifted)
 - [Module Reference](docs/MODULE_REFERENCE.md) and [Module Coverage Map](docs/MODULE_COVERAGE_MAP.md) (`0` unreached modules across 7 packages)
 - [Deprecations & Active Boundaries](docs/DEPRECATIONS.md)
 - [Global Feasibility Report Contract v1](docs/FEASIBILITY_REPORT_CONTRACT.md), [Contract Sources](docs/FEASIBILITY_REPORT_CONTRACT_SOURCES.md), and [Master Template v1](docs/GLOBAL_FEASIBILITY_REPORT_MASTER_TEMPLATE.md)
