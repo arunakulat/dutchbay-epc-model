@@ -12,7 +12,8 @@ session can verify that a re-supplied copy is the same artifact without the arti
 | Package | Manifest | Received | Files | Analysis |
 |---|---|---|---|---|
 | NSO 250 MW checklist dossier | [`NSO250MW_checklist_2026-08-21.MANIFEST.sha256`](NSO250MW_checklist_2026-08-21.MANIFEST.sha256) | 21 Aug 2026 | 72 (58 unique) | [`../reviews/NSO250MW_Checklist_Package_Ingress_Evaluation_2026-08-21.md`](../reviews/NSO250MW_Checklist_Package_Ingress_Evaluation_2026-08-21.md) |
-| OEM supply tranche — **now committed in full** | [`NSO250MW_oem_supply_2026-08-27.MANIFEST.sha256`](NSO250MW_oem_supply_2026-08-27.MANIFEST.sha256) | 27 Aug 2026 | 25 (14 certificates + 11 binaries), plus 13 derived extracts | [`../reviews/NSO250MW_Addendum01_AnnexA_Clarifications_Ingress_Evaluation_2026-08-27.md`](../reviews/NSO250MW_Addendum01_AnnexA_Clarifications_Ingress_Evaluation_2026-08-27.md) |
+| OEM supply tranche — in-repo subset | [`NSO250MW_oem_supply_2026-08-27.MANIFEST.sha256`](NSO250MW_oem_supply_2026-08-27.MANIFEST.sha256) | 27 Aug 2026 (updated 2 Jan 2027) | 16 (14 certificates + 2 text/XML model files), plus 13 derived extracts | [`../reviews/NSO250MW_Addendum01_AnnexA_Clarifications_Ingress_Evaluation_2026-08-27.md`](../reviews/NSO250MW_Addendum01_AnnexA_Clarifications_Ingress_Evaluation_2026-08-27.md) |
+| Envision compiled dynamic-model binaries (`H-07`) | [`NSO250MW_envision_dynamic_binaries_2027-01-02.MANIFEST.sha256`](NSO250MW_envision_dynamic_binaries_2027-01-02.MANIFEST.sha256) | 27 Aug 2026 (migrated 2 Jan 2027) | 9 compiled binaries (`.dll`, `.obj`, `.lib`) | Handling stated once in its header at `NSO250MW-OEM-BINARIES-HANDLING-2027-01-02`; cited here, not restated |
 | OEM archive re-supply | [`NSO250MW_Archive_2026-09-01_DEDUPLICATION_RECEIPT.md`](NSO250MW_Archive_2026-09-01_DEDUPLICATION_RECEIPT.md) | 1 Sep 2026 | 50 payload instances (48 unique), 0 new | [`../reviews/Envision_Corporate_Brochure_2603_and_Archive_Ingress_Evaluation_2026-09-01.md`](../reviews/Envision_Corporate_Brochure_2603_and_Archive_Ingress_Evaluation_2026-09-01.md) |
 | OEM commercial offers and LTL advisory issues | [`NSO250MW_Commercial_Offers_2026-09-03.MANIFEST.sha256`](NSO250MW_Commercial_Offers_2026-09-03.MANIFEST.sha256) | 3 Sep 2026, re-supplied 4 Sep | 22 entries across raw, extracts, evaluation, issues and registers | **The exception to this page's heading: documents private, but that manifest is not manifest-only — it discloses some commercial terms.** Handling stated once in its header, at `NSO250MW-OFFERS-HANDLING-2026-09-04`. Read it there; this table does not summarise it |
 
@@ -27,7 +28,7 @@ tranche. It does not extend to this package. Beyond that, the package contains m
 | Independent test-house cell bankability study | Test-house copyright; classified "CLIENT'S DISCRETION" where the client is **the battery affiliate**, not Envision |
 | Customer reference letters | Third-party operators' own letterheads (state-owned and independent operators) |
 | Certification-body certificates and test reports | Certification-body and IECEE CB scheme copyright |
-| Compiled model binaries — `.dll`, `.obj`, `.lib`, `.pscx`, `.dyr` | Envision's compiled PCS/PPC control code. `tests/fixtures/grid/envision_enpcs01_gridcode.yaml` already records that these binaries are deliberately not committed. **Publish never.** |
+| Compiled model binaries — `.dll`, `.obj`, `.lib` (distinct from plain-text/XML `.dyr`, `.pscx`) | Envision's compiled PCS/PPC control code. `tests/fixtures/grid/envision_enpcs01_gridcode.yaml` records that the ENPCS01 proprietary binaries remain uncommitted, while for the later ENPCS2520 / VSG supply tranche only the two plain-text/XML files (`.dyr`, `.pscx`) remain tracked in-repo and the nine compiled binaries (`.dll`, `.obj`, `.lib`) are manifest-only under `NSO250MW-OEM-BINARIES-HANDLING-2027-01-02`. |
 | Overseas system-operator contingency-reserve test record | Bears named individuals' signatures — personal data. **Publish never.** |
 
 If publication of any part is later desired, authorisation must be obtained **separately from the battery affiliate
@@ -64,15 +65,16 @@ recorded in `NSO250MW_Archive_2026-09-01_DEDUPLICATION_RECEIPT.md`; the complete
 mapping is retained in `NSO250MW_Archive_2026-09-01.DEDUPLICATION.csv`.
 
 
-## OEM supply tranche, 27 August 2026 — committed in full
+## OEM supply tranche, 27 August 2026 — updated 2 January 2027 (`H-07`)
 
-The tranche delivered **50 unique files**. All of them are now tracked in this repository.
+The tranche delivered **50 unique files**. Following the 2 January 2027 migration (`NSO250MW-OEM-BINARIES-HANDLING-2027-01-02`), 41 remain tracked in this repository and the 9 compiled binaries are recorded by external manifest:
 
 | Group | Count | Location |
 |---|---|---|
 | Envision-authored product, commercial and compliance documentation, plus the superseding design calculation | 25 | `../oem/envision/` |
 | Certification-body certificates and test reports | 14 | `../oem/envision/compliance_evidence/certificates/` |
-| Compiled model deliverables (`.dll`, `.obj`, `.lib`, `.pscx`, `.dyr`) | 11 | `../oem/envision/dynamic_models/` |
+| Plain-text / XML dynamic-model deliverables (`.dyr`, `.pscx`) | 2 | `../oem/envision/dynamic_models/` |
+| Compiled dynamic-model binaries (`.dll`, `.obj`, `.lib`) — manifest only from 2 Jan 2027 | 9 | [`NSO250MW_envision_dynamic_binaries_2027-01-02.MANIFEST.sha256`](NSO250MW_envision_dynamic_binaries_2027-01-02.MANIFEST.sha256) (`NSO250MW-OEM-BINARIES-HANDLING-2027-01-02`) |
 
 One further file, `Technical_Requirement_Lakdhanavi_v1.xlsx`, is neither Envision-authored nor a
 tender document; it is held at `../third_party/` with its handling question recorded rather than
@@ -121,10 +123,12 @@ Two gaps, stated rather than papered over:
 
 Both source PDFs are committed, so the gap is in the discovery aid, not in the corpus.
 
-### Compiled binaries — what can and cannot be read from them
+### Dynamic-model deliverables — what can and cannot be read from them
 
-`.dll`, `.obj` and `.lib` are compiled. `scripts/analysis/extract_oem_dynamic_models.py` recovers
-symbol and path metadata from them and is explicit that **the control law itself is not recoverable
-and no attempt is made to recover it**. The `.dyr` and `.pscx` are text and are read in full by the
-same tool. Committing the binaries makes them archivable and hash-verifiable; it does not make them
-executable in this repository's CI, which has neither PSS(R)E, PSCAD nor an Intel Fortran compiler.
+`.dll`, `.obj` and `.lib` are compiled; their control law is not recoverable and no attempt is made
+to recover it. Those 9 compiled artifacts were migrated out of `HEAD` on 2 January 2027 (`H-07`);
+their custody and handling are stated once at `NSO250MW-OEM-BINARIES-HANDLING-2027-01-02` in
+`NSO250MW_envision_dynamic_binaries_2027-01-02.MANIFEST.sha256`. The `.dyr` and `.pscx` files are
+plain text / XML, remain tracked at `../oem/envision/dynamic_models/`, and are read directly by
+`scripts/analysis/extract_oem_dynamic_models.py` without requiring PSS(R)E, PSCAD, or an Intel
+Fortran compiler.

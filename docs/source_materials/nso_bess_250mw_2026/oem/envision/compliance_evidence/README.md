@@ -7,7 +7,8 @@
 - Bidder: a Sri Lankan listed-group company; EOI supply commitment given by **an affiliated
   supply entity** on the battery affiliate's letterhead; cell certificates name the affiliate's
   cell manufacturing entity
-- Last updated: **27 August 2026**, after ingress of **Addendum No. 01, Annex A and the 76-item
+- Last updated: **2 January 2027** (`H-07`, `NSO250MW-OEM-BINARIES-HANDLING-2027-01-02`);
+  previously **27 August 2026**, after ingress of **Addendum No. 01, Annex A and the 76-item
   clarification register**
   (see [`../../../reviews/NSO250MW_Addendum01_AnnexA_Clarifications_Ingress_Evaluation_2026-08-27.md`](../../../reviews/NSO250MW_Addendum01_AnnexA_Clarifications_Ingress_Evaluation_2026-08-27.md));
   previously 21 August 2026 after the checklist dossier
@@ -33,7 +34,7 @@ checksum is added to the package manifest.
 | PSS(R)E GFM model, Sri-Lanka dynamic record | Received (in the above package) | checklist item 48 | Executable DLLs, `ENVSG_PPC_2520_260416_LKA.dyr` (`ENGFM01` + `BNPPC_GFMV3`), manual V1.4a. Manual itself states EMT is the better tool for fault ride-through |
 | PSCAD/EMTDC model | Received (in the above package) | checklist item 49 | **Grid-following variant.** Manual titled "GFL PCS"; model block labelled `GFL-PCS`; "represented with current source". Cannot demonstrate voltage-source fault behaviour |
 | Standards certificates | **Received and committed** | `certificates/` — 14 files | Cell certificates are in **the affiliate's cell manufacturing entity** name. UL 1973 is **component recognition**, not system certification. Committed 27 Aug 2026 on the project owner's explicit authority, reversing the earlier manifest-only handling; see `../../../source_packages/README.md` |
-| PSS(R)E and PSCAD model deliverables | **Received and committed** | `../dynamic_models/` — 11 files | `.dll`/`.obj`/`.lib` are compiled and their control law is not recoverable; `.dyr` and `.pscx` are text and are read by `scripts/analysis/extract_oem_dynamic_models.py`. Committed 27 Aug 2026 on the same authority, reversing the earlier publish-never handling |
+| PSS(R)E and PSCAD model deliverables | **Received; 2 text/XML files committed, 9 compiled binaries migrated 2 Jan 2027** | `../dynamic_models/` — 2 files (`.dyr`, `.pscx`); 9 compiled `.dll`/`.obj`/`.lib` binaries recorded at `../../../source_packages/NSO250MW_envision_dynamic_binaries_2027-01-02.MANIFEST.sha256` | `.dyr` and `.pscx` are plain text / XML and remain tracked in-repo for `scripts/analysis/extract_oem_dynamic_models.py`. All 11 files were committed 27 Aug 2026; on 2 Jan 2027 (`H-07`), the 9 compiled binaries were migrated out of `HEAD` (handling stated once at `NSO250MW-OEM-BINARIES-HANDLING-2027-01-02`) |
 | Fire-safety package | Received (in the above package) | checklist item 45 | Fire Protection System Specification V2.0 (header scopes **ENS-D10**, not the offered **ENS-D06G**); UL 9540A cell-level (2019) and module-level (2026) reports |
 | the independent test house cell bankability study | Received (in the above package) | checklist item 47 | Genuine third-party study, Issue D Final, 28 Jan 2026, prepared **for the battery affiliate**. Contains the 45 degree C cycle-life finding at the heart of the augmentation question |
 | Filled Volume 2 GTP | Received (in the above package) | checklist item 62 | Section 6 technical schedule, confirms the tender number. Unsigned; several rows mis-entered; no RTE, warranty, degradation or augmentation row |
