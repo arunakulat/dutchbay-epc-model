@@ -93,6 +93,7 @@ on this operational cashflow path at all.
 
 from __future__ import annotations
 
+import logging
 import math
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Tuple
@@ -128,6 +129,8 @@ SUPPORTED_BESS_REVENUE_MODELS = (
 #: Canonical schema tag for external BESS performance profile YAML files.
 BESS_PROFILE_SCHEMA = "dutchbay.bess_profile.v1"
 REPO_ROOT = Path(__file__).resolve().parents[1]
+
+logger = logging.getLogger(__name__)
 
 _MONTHS_PER_YEAR = 12.0
 _KWH_PER_MWH = 1000.0
@@ -358,11 +361,24 @@ def _separable_fade_rate(value: Any, *, tech: str, field: str) -> float:
     return coerced
 
 
-def _soh_cycles_per_year(value: Any, *, tech: str) -> float:
-    """Validate the separable model's ``cycles_per_year`` throughput; default 365.
+def _cycles_per_year(
+    value: Any,
+    *,
+    tech: str,
+    duration_h: float,
+    depth_of_discharge: Optional[float] = None,
+) -> float:
+    """Validate ``revenue.cycles_per_year``; the configured default when absent.
 
-    Positive-or-raise (CESSPIT), matching the energy-tariff / LCOS cycles validation, so the
-    equivalent-full-cycle basis cannot go non-positive. Absent ⇒ one cycle/day.
+    One reader for the export revenue and the separable aging model, so the two cannot
+    differ. A value that is there but is not a positive finite number is refused: read as
+    absent, it earned the default's revenue (#3061).
+
+    More cycles than fit in a year (each one discharges for ``duration_h`` hours at rated
+    power, less at a stated ``depth_of_discharge``, and takes at least as long to charge)
+    give a warning and still price. They are not refused, because the wind battery study
+    (``analytics.wind.wind_bess_options``) states the energy paid at its peak rate this way,
+    and that energy includes wind power that never passes through the battery.
     """
     if value is None:
         return _DEFAULT_CYCLES_PER_YEAR
@@ -370,7 +386,20 @@ def _soh_cycles_per_year(value: Any, *, tech: str) -> float:
     if coerced is None or coerced <= 0.0:
         raise ValueError(
             f"generation.technologies['{tech}'].revenue.cycles_per_year={value!r} must "
-            "be a positive number (cycles/year for the separable cycle-aging basis)."
+            "be a positive number (cycles/year)."
+        )
+    hours_per_cycle = 2.0 * duration_h
+    if depth_of_discharge is not None:
+        hours_per_cycle *= depth_of_discharge
+    if coerced * hours_per_cycle > _MAX_STANDBY_HOURS_PER_YEAR:
+        logger.warning(
+            "generation.technologies['%s'].revenue.cycles_per_year=%r does not fit in a "
+            "year: a cycle takes at least %g hours to charge and discharge, and a year has "
+            "%g. The revenue counts more energy than the battery can deliver.",
+            tech,
+            value,
+            hours_per_cycle,
+            _MAX_STANDBY_HOURS_PER_YEAR,
         )
     return coerced
 
@@ -520,6 +549,7 @@ def _resolve_soh_model(
     *,
     tech: str,
     default_depth_of_discharge: float,
+    duration_h: float,
 ) -> Tuple[str, float]:
     """Resolve the SoH degradation model and its ANNUAL fade rate (CESSPIT fail-loud).
 
@@ -600,12 +630,17 @@ def _resolve_soh_model(
         tech=tech,
         field="cycle_fade_pct_per_efc",
     )
-    cycles_per_year = _soh_cycles_per_year(revenue.get("cycles_per_year"), tech=tech)
     dod_raw = revenue.get("depth_of_discharge")
     depth_of_discharge = (
         default_depth_of_discharge
         if dod_raw is None
         else _unit_factor(dod_raw, tech=tech, field="depth_of_discharge")
+    )
+    cycles_per_year = _cycles_per_year(
+        revenue.get("cycles_per_year"),
+        tech=tech,
+        duration_h=duration_h,
+        depth_of_discharge=depth_of_discharge,
     )
     efc_per_year = cycles_per_year * depth_of_discharge
     annual = calendar + cycle * efc_per_year
@@ -807,13 +842,6 @@ def _resolve_night_peak_fields(
             f"generation.technologies['{tech}'].revenue.tariff_lkr_per_kwh must "
             "be a non-negative number (the night-peak export tariff)."
         )
-    cycles = _as_float(revenue.get("cycles_per_year"))
-    cycles = _DEFAULT_CYCLES_PER_YEAR if cycles is None else cycles
-    if cycles <= 0:
-        raise ValueError(
-            f"generation.technologies['{tech}'].revenue.cycles_per_year="
-            f"{cycles} is invalid (must be > 0)."
-        )
     rte_raw = revenue.get("round_trip_efficiency")
     if rte_raw is None:
         rte_curve = spec.get("rte_curve")
@@ -825,7 +853,19 @@ def _resolve_night_peak_fields(
             rte_raw, tech=tech, field="round_trip_efficiency"
         )
     spec["tariff_lkr_per_kwh"] = tariff
-    spec["cycles_per_year"] = cycles
+    if require_dod:
+        dod_raw = revenue.get("depth_of_discharge")
+        spec["depth_of_discharge"] = (
+            _DEFAULT_DOD_ENERGY_TARIFF
+            if dod_raw is None
+            else _unit_factor(dod_raw, tech=tech, field="depth_of_discharge")
+        )
+    spec["cycles_per_year"] = _cycles_per_year(
+        revenue.get("cycles_per_year"),
+        tech=tech,
+        duration_h=spec["duration_h"],
+        depth_of_discharge=spec.get("depth_of_discharge"),
+    )
     escalable_raw = revenue.get("escalable_om_lkr_per_kwh")
     escalable = 0.0 if escalable_raw is None else _as_float(escalable_raw)
     if escalable is None or not 0.0 <= escalable <= tariff:
@@ -835,13 +875,6 @@ def _resolve_night_peak_fields(
             f"{tariff}] (the indexed O&M part of the tariff)."
         )
     spec["escalable_om_lkr_per_kwh"] = escalable
-    if require_dod:
-        dod_raw = revenue.get("depth_of_discharge")
-        spec["depth_of_discharge"] = (
-            _DEFAULT_DOD_ENERGY_TARIFF
-            if dod_raw is None
-            else _unit_factor(dod_raw, tech=tech, field="depth_of_discharge")
-        )
 
 
 def _resolve_augmentation_events(value: Any, *, tech: str) -> List[Dict[str, Any]]:
@@ -1089,6 +1122,7 @@ def resolve_bess_specs(
             revenue,
             tech=str(name),
             default_depth_of_discharge=default_dod,
+            duration_h=sizing.duration_h,
         )
         soh_curve: Optional[Tuple[float, ...]] = None
         profile_path_str: Optional[str] = None
