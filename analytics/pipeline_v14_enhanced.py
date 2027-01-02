@@ -190,6 +190,46 @@ def _validate_config_type_and_structure(config: Any) -> dict[str, Any]:
     )
 
 
+_ENRICHED_DEBT_NUMERIC_KEYS: tuple[str, ...] = (
+    "interest_usd",
+    "balloon_resolution",
+    "cf_after_debt",
+    "cfads_usd",
+    "balloon_interest_accrued_usd",
+    "balloon_interest_paid_usd",
+    "bridge_debt_service_usd",
+    "bridge_cfads_usd",
+)
+_ENRICHED_DEBT_NULLABLE_KEYS: tuple[str, ...] = ("senior_fee_deferred_usd",)
+
+
+def _is_bool_like(value: Any) -> bool:
+    """Return True for Python ``bool`` and NumPy ``bool`` / ``bool_`` scalars."""
+    return isinstance(value, bool) or type(value).__name__ in {"bool", "bool_"}
+
+
+def _coerce_finite_non_bool(raw: Any, label: str) -> float:
+    """Convert ``raw`` to a finite float, rejecting booleans, non-numerics, NaN, and Inf."""
+    if _is_bool_like(raw):
+        raise PipelineValidationError(f"{label} must not be boolean: {raw!r}")
+    try:
+        val = float(raw)
+    except (TypeError, ValueError):
+        raise PipelineValidationError(
+            f"{label} not convertible to float: {raw}"
+        ) from None
+    if not math.isfinite(val):
+        raise PipelineValidationError(f"{label} must be finite, got: {raw!r}")
+    return val
+
+
+def _coerce_optional_enrichment_float(raw: Any, label: str) -> float:
+    """Convert an optional enrichment scalar to finite float (``None`` -> ``0.0``)."""
+    if raw is None:
+        return 0.0
+    return _coerce_finite_non_bool(raw, label)
+
+
 def _validate_annual_rows_structure(
     annual_rows: Any, require_debt_fields: bool = False
 ) -> list[dict[str, Any]]:
@@ -217,21 +257,19 @@ def _validate_annual_rows_structure(
                 f"annual_rows[{idx}] missing required keys: {missing_keys}"
             )
         for key in required_keys:
-            raw_val = row[key]
-            if isinstance(raw_val, bool) or type(raw_val).__name__ == "bool_":
-                raise PipelineValidationError(
-                    f"annual_rows[{idx}]['{key}'] must not be boolean: {raw_val!r}"
-                )
-            try:
-                f_val = float(raw_val)
-            except (TypeError, ValueError):
-                raise PipelineValidationError(
-                    f"annual_rows[{idx}]['{key}'] not convertible to float: {raw_val}"
-                ) from None
-            if not math.isfinite(f_val):
-                raise PipelineValidationError(
-                    f"annual_rows[{idx}]['{key}'] must be finite, got: {raw_val!r}"
-                )
+            _coerce_finite_non_bool(row[key], f"annual_rows[{idx}]['{key}']")
+        if require_debt_fields:
+            for opt_key in _ENRICHED_DEBT_NUMERIC_KEYS:
+                if opt_key in row:
+                    _coerce_finite_non_bool(
+                        row[opt_key], f"annual_rows[{idx}]['{opt_key}']"
+                    )
+            for nullable_key in _ENRICHED_DEBT_NULLABLE_KEYS:
+                if nullable_key in row and row[nullable_key] is not None:
+                    _coerce_finite_non_bool(
+                        row[nullable_key],
+                        f"annual_rows[{idx}]['{nullable_key}']",
+                    )
 
     first_row = annual_rows[0]
     logger.debug(
@@ -259,7 +297,7 @@ def _validate_debt_result_structure(debt_result: Any) -> dict[str, Any]:
     try:
         for scalar_key in ("min_dscr", "balloon_remaining"):
             raw_val = debt_result[scalar_key]
-            if isinstance(raw_val, bool) or type(raw_val).__name__ == "bool_":
+            if _is_bool_like(raw_val):
                 raise TypeError(f"{scalar_key} must not be boolean")
             f_val = float(raw_val)
             if not math.isfinite(f_val):
@@ -281,13 +319,68 @@ def _validate_debt_result_structure(debt_result: Any) -> dict[str, Any]:
 
 
 def _period_value(series: Sequence[Any], period_idx: int) -> float:
-    """``series[period_idx]`` as a float, 0.0 outside the series or when not numeric."""
+    """Return ``series[period_idx]`` as a finite non-bool float (0.0 outside series or None)."""
     if not 0 <= period_idx < len(series):
         return 0.0
-    try:
-        return float(series[period_idx] or 0.0)
-    except (TypeError, ValueError):
-        return 0.0
+    return _coerce_optional_enrichment_float(
+        series[period_idx], f"period_series[{period_idx}]"
+    )
+
+
+def _resolve_pipeline_bridge_treatment(
+    config: Mapping[str, Any] | None,
+    debt_result: Mapping[str, Any],
+) -> str:
+    """Resolve ``bridge_period_treatment`` fail-closed without swallowing invalid values."""
+    from finance.debt_v14 import resolve_bridge_period_treatment
+
+    if config is not None:
+        if not isinstance(config, Mapping):
+            raise PipelineValidationError(
+                f"config must be a Mapping or None, got {type(config).__name__}"
+            )
+        for sec_name in ("Financing_Terms", "debt", "financing"):
+            sec = _section_case_insensitive(config, sec_name)
+            if isinstance(sec, Mapping) and "bridge_period_treatment" in sec:
+                raw_t = sec["bridge_period_treatment"]
+                if raw_t is not None and (
+                    not isinstance(raw_t, str) or not raw_t.strip()
+                ):
+                    raise PipelineValidationError(
+                        f"Unknown bridge_period_treatment {raw_t!r}"
+                    )
+        fin_sec = _section_case_insensitive(config, "finance")
+        if isinstance(fin_sec, Mapping):
+            fin_debt = _section_case_insensitive(fin_sec, "debt")
+            if isinstance(fin_debt, Mapping) and "bridge_period_treatment" in fin_debt:
+                raw_t = fin_debt["bridge_period_treatment"]
+                if raw_t is not None and (
+                    not isinstance(raw_t, str) or not raw_t.strip()
+                ):
+                    raise PipelineValidationError(
+                        f"Unknown bridge_period_treatment {raw_t!r}"
+                    )
+        try:
+            return resolve_bridge_period_treatment(config)
+        except (TypeError, ValueError) as exc:
+            raise PipelineValidationError(str(exc)) from exc
+
+    if "bridge_period_treatment" in debt_result:
+        raw_debt_t = debt_result["bridge_period_treatment"]
+        if raw_debt_t is None:
+            return "historical_fold"
+        if not isinstance(raw_debt_t, str) or not raw_debt_t.strip():
+            raise PipelineValidationError(
+                f"Unknown bridge_period_treatment {raw_debt_t!r}"
+            )
+        try:
+            return resolve_bridge_period_treatment(
+                {"Financing_Terms": {"bridge_period_treatment": raw_debt_t}}
+            )
+        except (TypeError, ValueError) as exc:
+            raise PipelineValidationError(str(exc)) from exc
+
+    return "historical_fold"
 
 
 def _enrich_annual_rows_with_debt(
@@ -332,18 +425,9 @@ def _enrich_annual_rows_with_debt(
         except (KeyError, TypeError, ValueError):
             continue
 
-    # Resolve bridge-period treatment (#1564). Defaults to "historical_fold"
-    # for exact backward-compatible baseline scenario reproducibility.
-    treatment = "historical_fold"
-    if config is not None:
-        try:
-            from finance.debt_v14 import resolve_bridge_period_treatment
-
-            treatment = resolve_bridge_period_treatment(config)
-        except Exception:
-            treatment = "historical_fold"
-    elif "bridge_period_treatment" in debt_result:
-        treatment = str(debt_result["bridge_period_treatment"]).lower().strip()
+    # Resolve bridge-period treatment (#1564, W1-H2-M02). Defaults to "historical_fold"
+    # when omitted; fails loudly on unrecognized values instead of swallowing errors.
+    treatment = _resolve_pipeline_bridge_treatment(config, debt_result)
 
     # The "bridge" lead-in period carries real scheduled debt service but maps to no
     # operating row, so without this it was ORPHANED from the equity waterfall: ~$8.5M
@@ -359,10 +443,10 @@ def _enrich_annual_rows_with_debt(
         and int(bridge_period) not in mapped_periods
         and 0 <= int(bridge_period) < len(debt_service)
     ):
-        try:
-            bridge_extra_service = float(debt_service[int(bridge_period)] or 0.0)
-        except (TypeError, ValueError):
-            bridge_extra_service = 0.0
+        bridge_extra_service = _coerce_optional_enrichment_float(
+            debt_service[int(bridge_period)],
+            f"debt_service_total[{int(bridge_period)}]",
+        )
 
     # Bridge-period interest, folded into operating year 1 the same way as its service.
     bridge_extra_interest = 0.0
@@ -371,10 +455,10 @@ def _enrich_annual_rows_with_debt(
         and int(bridge_period) not in mapped_periods
         and 0 <= int(bridge_period) < len(interest_series)
     ):
-        try:
-            bridge_extra_interest = float(interest_series[int(bridge_period)] or 0.0)
-        except (TypeError, ValueError):
-            bridge_extra_interest = 0.0
+        bridge_extra_interest = _coerce_optional_enrichment_float(
+            interest_series[int(bridge_period)],
+            f"interest_total[{int(bridge_period)}]",
+        )
 
     # Bridge-period CFADS: in _build_cfads_timeline, bridge period CFADS is defined as
     # 0.5 * year-1 CFADS.
@@ -384,43 +468,52 @@ def _enrich_annual_rows_with_debt(
         and int(bridge_period) not in mapped_periods
         and annual_rows
     ):
-        try:
-            bridge_extra_cfads = float(debt_result.get("cfads_bridge_usd") or 0.0)
-            if bridge_extra_cfads == 0.0:
-                qs_bridge = (debt_result.get("quarterly_sculpting") or {}).get(
-                    "bridge_period"
+        bridge_extra_cfads = _coerce_optional_enrichment_float(
+            debt_result.get("cfads_bridge_usd"), "cfads_bridge_usd"
+        )
+        if bridge_extra_cfads == 0.0:
+            qs_bridge = (debt_result.get("quarterly_sculpting") or {}).get(
+                "bridge_period"
+            )
+            if (
+                isinstance(qs_bridge, Mapping)
+                and qs_bridge.get("cfads_usd") is not None
+            ):
+                bridge_extra_cfads = _coerce_finite_non_bool(
+                    qs_bridge["cfads_usd"],
+                    "quarterly_sculpting.bridge_period.cfads_usd",
                 )
-                if (
-                    isinstance(qs_bridge, Mapping)
-                    and qs_bridge.get("cfads_usd") is not None
-                ):
-                    bridge_extra_cfads = float(qs_bridge["cfads_usd"])
-            if bridge_extra_cfads == 0.0:
-                first_row_cf = annual_rows[0].get(
-                    "cfads_usd", annual_rows[0].get("cf_pre_debt", 0.0)
+        if bridge_extra_cfads == 0.0:
+            first_row_cf = annual_rows[0].get(
+                "cfads_usd", annual_rows[0].get("cf_pre_debt")
+            )
+            bridge_extra_cfads = (
+                _coerce_optional_enrichment_float(
+                    first_row_cf, "annual_rows[0]['cfads_usd']"
                 )
-                bridge_extra_cfads = float(first_row_cf or 0.0) * 0.5
-        except (TypeError, ValueError):
-            bridge_extra_cfads = 0.0
+                * 0.5
+            )
 
     enriched: list[dict[str, Any]] = []
 
     for idx, row in enumerate(annual_rows):
         out = dict(row)
-        cfads_usd = out.get("cfads_usd", out.get("cf_pre_debt", 0.0))
-        try:
-            cf_pre_debt = float(cfads_usd or 0.0)
-        except (TypeError, ValueError):
-            cf_pre_debt = 0.0
+        if "cfads_usd" in out and out["cfads_usd"] is not None:
+            cf_pre_debt = _coerce_finite_non_bool(
+                out["cfads_usd"], f"annual_rows[{idx}]['cfads_usd']"
+            )
+        else:
+            cf_pre_debt = _coerce_optional_enrichment_float(
+                out.get("cf_pre_debt"), f"annual_rows[{idx}]['cf_pre_debt']"
+            )
 
         period_idx = row_to_period.get(idx, idx)
         service = (
             debt_service[period_idx] if 0 <= period_idx < len(debt_service) else 0.0
         )
-        try:
-            debt_service_value = float(service or 0.0)
-        except (TypeError, ValueError):
-            debt_service_value = 0.0
+        debt_service_value = _coerce_optional_enrichment_float(
+            service, f"debt_service_total[{period_idx}]"
+        )
 
         # Bridge period folding logic (#1564):
         # - "historical_fold" (default): folds bridge service & interest into operating year 1
@@ -451,20 +544,18 @@ def _enrich_annual_rows_with_debt(
             if 0 <= period_idx < len(balloon_resolution)
             else 0.0
         )
-        try:
-            balloon_resolution_value = float(resolution or 0.0)
-        except (TypeError, ValueError):
-            balloon_resolution_value = 0.0
+        balloon_resolution_value = _coerce_optional_enrichment_float(
+            resolution, f"balloon_resolution[{period_idx}]"
+        )
 
         interest = (
             interest_series[period_idx]
             if 0 <= period_idx < len(interest_series)
             else 0.0
         )
-        try:
-            interest_value = float(interest or 0.0)
-        except (TypeError, ValueError):
-            interest_value = 0.0
+        interest_value = _coerce_optional_enrichment_float(
+            interest, f"interest_total[{period_idx}]"
+        )
         if idx == 0 and interest_value_bridge > 0.0:
             interest_value += interest_value_bridge
 
@@ -486,7 +577,11 @@ def _enrich_annual_rows_with_debt(
             else None
         )
         out["senior_fee_deferred_usd"] = (
-            None if deferred_value is None else float(deferred_value)
+            None
+            if deferred_value is None
+            else _coerce_finite_non_bool(
+                deferred_value, f"senior_fee_deferred_usd[{period_idx}]"
+            )
         )
         out["cf_after_debt"] = (
             cf_pre_debt - debt_service_value - balloon_resolution_value
@@ -511,7 +606,42 @@ def _cfads_fixed_point_tolerance(cfg: Mapping[str, Any]) -> float:
     """Use the same solver convergence contract as the CFADS verifier."""
     from finance.cashflow_v14 import covenant_cfads_convergence_tolerance_usd
 
-    return covenant_cfads_convergence_tolerance_usd(cfg)
+    tol = _coerce_finite_non_bool(
+        covenant_cfads_convergence_tolerance_usd(cfg),
+        "covenant_cfads_convergence_tolerance_usd",
+    )
+    if tol < 0.0:
+        raise PipelineValidationError(
+            f"covenant_cfads_convergence_tolerance_usd must be non-negative, got {tol!r}"
+        )
+    return tol
+
+
+def _max_finite_vector_delta(
+    current: Sequence[Any],
+    previous: Sequence[Any],
+    label: str,
+) -> float:
+    """Compute ``max(|now - before|)`` after verifying every element and delta is finite.
+
+    Python's ``max([0.0, float('nan')])`` returns ``0.0`` because IEEE-754 ``nan > 0.0``
+    is ``False``, which would falsely satisfy ``<= fixed_point_tol`` whenever element 0 is
+    finite and any element at ``idx >= 1`` is ``NaN`` (W1-H2-B01).
+    """
+    max_delta = 0.0
+    for idx, (now_raw, before_raw) in enumerate(zip(current, previous, strict=True)):
+        now_f = _coerce_optional_enrichment_float(now_raw, f"{label}.current[{idx}]")
+        before_f = _coerce_optional_enrichment_float(
+            before_raw, f"{label}.previous[{idx}]"
+        )
+        delta = abs(now_f - before_f)
+        if not math.isfinite(delta):
+            raise PipelineValidationError(
+                f"{label} delta[{idx}] must be finite, got {delta!r}"
+            )
+        if delta > max_delta:
+            max_delta = delta
+    return max_delta
 
 
 def _record_covenant_sizing_interest(
@@ -662,18 +792,17 @@ def _size_debt_on_levered_cfads(
             )
         )
         enriched = _enrich_annual_rows_with_debt(rows, debt_result, config=cfg)
-        cfads = [float(row.get("cfads_usd") or 0.0) for row in enriched]
+        cfads = [
+            _coerce_optional_enrichment_float(
+                row.get("cfads_usd"), f"sizing_rows[{idx}]['cfads_usd']"
+            )
+            for idx, row in enumerate(enriched)
+        ]
 
         if (
             previous_cfads is not None
             and len(previous_cfads) == len(cfads)
-            and max(
-                (
-                    abs(now - before)
-                    for now, before in zip(cfads, previous_cfads, strict=True)
-                ),
-                default=0.0,
-            )
+            and _max_finite_vector_delta(cfads, previous_cfads, "levered_cfads")
             <= fixed_point_tol
         ):
             logger.debug(
@@ -784,20 +913,29 @@ def _settle_sweep_on_waterfall_cash(
         )
         if settled is None:
             return debt_result, sizing_rows, fixed_point_iterations, 0
-        if sweep_cash is not None and len(settled) == len(sweep_cash):
-            gap = max(
-                (
-                    abs(float(now or 0.0) - float(before or 0.0))
-                    for now, before in zip(settled, sweep_cash, strict=True)
-                ),
-                default=0.0,
+        if isinstance(settled, (str, bytes)) or not isinstance(settled, Sequence):
+            raise PipelineValidationError(
+                "waterfall_sweep_cash must return a sequence or None, got "
+                f"{type(settled).__name__}"
+            )
+        settled_list: list[float | None] = []
+        for idx, val in enumerate(settled):
+            if val is None:
+                settled_list.append(None)
+            else:
+                settled_list.append(
+                    _coerce_finite_non_bool(val, f"waterfall_sweep_cash[{idx}]")
+                )
+        if sweep_cash is not None and len(settled_list) == len(sweep_cash):
+            gap = _max_finite_vector_delta(
+                settled_list, sweep_cash, "waterfall_sweep_cash"
             )
             if gap <= fixed_point_tol:
                 logger.debug(
                     "Cash sweep settled on the waterfall's cash in %d pass(es)", passes
                 )
                 return debt_result, sizing_rows, fixed_point_iterations, passes
-        sweep_cash = settled
+        sweep_cash = settled_list
         (
             debt_result,
             sizing_rows,
@@ -1069,9 +1207,18 @@ def _resolve_wacc_and_discounts(
     equity_discount: float | None = None
     drives = wacc_drives_discount_rate(wacc_cfg)
     if wacc_dict and drives:
-        project_discount = float(wacc_dict.get("wacc_nominal") or declared_discount)
-        ke = wacc_dict.get("cost_of_equity")
-        equity_discount = float(ke) if ke else None
+        raw_wacc_nom = wacc_dict.get("wacc_nominal")
+        project_discount = (
+            declared_discount
+            if raw_wacc_nom is None
+            else _coerce_finite_non_bool(raw_wacc_nom, "wacc.wacc_nominal")
+        )
+        raw_ke = wacc_dict.get("cost_of_equity")
+        equity_discount = (
+            None
+            if raw_ke is None
+            else _coerce_finite_non_bool(raw_ke, "wacc.cost_of_equity")
+        )
     elif wacc_dict:
         # A1/#45: the scenario built a WACC / cost-of-equity block but did not opt it in
         # (drives_discount_rate falsy), so the published NPV is discounted at the declared

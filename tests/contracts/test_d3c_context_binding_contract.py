@@ -77,6 +77,7 @@ _MODULE = Path(
     )
 ).resolve()
 _UTC = timezone.utc
+# 16.3.0 (#3061 PR-2A pipeline NaN convergence and zero-WACC discount hardening, DOC-02: only VERSION moved): repinned for the engine identity.
 # 16.2.3 (#3061 amounts that cannot be read or cannot be true, DOC-02: only VERSION moved): repinned for the engine identity.
 # 16.2.2 (#3061, second names): repinned for the engine identity.
 # 16.2.1 (#3061 refuse a setting written twice, DOC-02: only VERSION moved): repinned for the engine identity.
@@ -156,7 +157,7 @@ _UTC = timezone.utc
 # #1510 (post-maturity balloon carry, 15.9.0: the engine identity moved) and by #1396
 # part B (refinance canon, 15.8.0).
 _KNOWN_D3B_SUCCESS_DIGEST = (
-    "aa8748d3234deb728b3d37c3bf53c60667aa9d6d54e353a35a676817946c75bd"
+    "ce0738df91de0c7a244308dff41d4d22cf4e4529901300cdff534802961e4ec3"
 )
 _FX_RATE_INPUT_ID = (
     "input:project_case.currency_conversion.fx:lkr-to-usd:2026-08-29.rate"

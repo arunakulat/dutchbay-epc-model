@@ -205,24 +205,34 @@ def test_enrich_bad_period_map_entries_skipped() -> None:
         )
 
 
-def test_enrich_non_numeric_values_coerced_to_zero() -> None:
-    """Non-numeric cfads/service/resolution coerce to 0.0 (lines 247-248, 258-259, 272-273)."""
-    annual_rows = [{"year": 1, "cfads_usd": "junk"}]
-    debt_result = {
-        "debt_service_total": ["bad-service"],
-        "balloon_resolution": ["bad-resolution"],
-        "annual_row_debt_period_map": [{"annual_row_index": 0, "debt_period": 0}],
-    }
-    enriched = _enrich_annual_rows_with_debt(annual_rows, debt_result)
-    out = enriched[0]
-    assert out["cf_pre_debt"] == 0.0
-    assert out["debt_service_total"] == 0.0
-    assert out["balloon_resolution"] == 0.0
-    assert out["cf_after_debt"] == 0.0
+def test_enrich_non_numeric_values_refused() -> None:
+    """Non-numeric cfads/service/resolution fail closed with PipelineValidationError (W1-H2-M04)."""
+    with pytest.raises(PipelineValidationError, match="not convertible to float"):
+        _enrich_annual_rows_with_debt(
+            [{"year": 1, "cfads_usd": "junk"}],
+            {
+                "debt_service_total": [10.0],
+                "balloon_resolution": [0.0],
+                "annual_row_debt_period_map": [
+                    {"annual_row_index": 0, "debt_period": 0}
+                ],
+            },
+        )
+    with pytest.raises(PipelineValidationError, match="not convertible to float"):
+        _enrich_annual_rows_with_debt(
+            [{"year": 1, "cfads_usd": 100.0}],
+            {
+                "debt_service_total": ["bad-service"],
+                "balloon_resolution": [0.0],
+                "annual_row_debt_period_map": [
+                    {"annual_row_index": 0, "debt_period": 0}
+                ],
+            },
+        )
 
 
-def test_enrich_bridge_service_non_numeric_coerced() -> None:
-    """A non-numeric bridge service entry coerces to 0.0 (lines 237-238)."""
+def test_enrich_bridge_service_non_numeric_refused() -> None:
+    """A non-numeric bridge service entry fails closed with PipelineValidationError (W1-H2-M04)."""
     annual_rows = [{"year": 1, "cfads_usd": 100.0}]
     debt_result = {
         # index 1 is the (unmapped) bridge period and is non-numeric.
@@ -231,9 +241,8 @@ def test_enrich_bridge_service_non_numeric_coerced() -> None:
         "annual_row_debt_period_map": [{"annual_row_index": 0, "debt_period": 0}],
         "cfads_bridge_debt_period": 1,
     }
-    enriched = _enrich_annual_rows_with_debt(annual_rows, debt_result)
-    # Bridge service coerced to 0, so year-1 service is just its own period service.
-    assert enriched[0]["debt_service_total"] == 10.0
+    with pytest.raises(PipelineValidationError, match="not convertible to float"):
+        _enrich_annual_rows_with_debt(annual_rows, debt_result)
 
 
 def test_enrich_bridge_service_folds_into_year_one() -> None:
