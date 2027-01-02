@@ -133,6 +133,19 @@ def _resolve_soh(grid: Mapping[str, Any], reference_year: int | None) -> float:
 
     parsed: dict[int, float] = {}
     for raw_year, raw_soh in curve.items():
+        if isinstance(raw_year, bool) or type(raw_year).__name__ in ("bool", "bool_"):
+            raise ValueError(
+                f"BESS grid.soh_curve has a non-integer year key {raw_year!r}."
+            )
+        if isinstance(raw_year, float) or (
+            type(raw_year).__module__.startswith("numpy")
+            and getattr(getattr(raw_year, "dtype", None), "kind", "") == "f"
+        ):
+            f_year = float(raw_year)
+            if not math.isfinite(f_year) or not f_year.is_integer():
+                raise ValueError(
+                    f"BESS grid.soh_curve has a non-integer year key {raw_year!r}."
+                )
         try:
             year = int(raw_year)
         except (TypeError, ValueError):
@@ -152,6 +165,14 @@ def _resolve_soh(grid: Mapping[str, Any], reference_year: int | None) -> float:
         parsed[year] = soh
 
     if reference_year is not None:
+        if (
+            isinstance(reference_year, bool)
+            or type(reference_year).__name__ in ("bool", "bool_")
+            or not isinstance(reference_year, int)
+        ):
+            raise ValueError(
+                f"BESS reference_year must be an integer or None, got {reference_year!r}."
+            )
         if reference_year not in parsed:
             raise ValueError(
                 f"BESS grid.soh_curve has no entry for reference_year={reference_year} "

@@ -523,13 +523,14 @@ def solve_commercial_bess_lp(spec: CommercialBessLpSpec) -> CommercialBessLpResu
     if enforce_cyclic:
         lb[3 * horizon] = soc0_mwh
 
+    retention = 1.0 - self_dis
     a_eq = _build_soc_matrix(
         horizon,
         n_vars,
         eta_c=eta_c,
         eta_d=eta_d,
         dt_hours=dt,
-        retention=1.0 - self_dis,
+        retention=retention,
     )
     b_eq = np.zeros(horizon, dtype=np.float64)
     a_ub, b_ub = _build_inequality_matrix(
@@ -593,19 +594,18 @@ def solve_commercial_bess_lp(spec: CommercialBessLpSpec) -> CommercialBessLpResu
     charged_mwh = float(np.sum(p_chg) * dt)
     discharged_mwh = float(np.sum(p_dis) * dt)
     soc_delta = float(soc[-1] - soc[0])
-    residual = (discharged_mwh / rte) + soc_delta - charged_mwh
-    if soc_delta >= -_SOLVER_TOL and residual > _SOLVER_TOL:
+    self_dis_loss_mwh = (1.0 - retention) * float(np.sum(soc[:-1]))
+    residual = (
+        (discharged_mwh / rte)
+        + (soc_delta / eta_c)
+        + (self_dis_loss_mwh / eta_c)
+        - charged_mwh
+    )
+    if abs(residual) > _SOLVER_TOL:
         raise ValueError(
-            f"Energy conservation violated: residual={residual:.6g} MWh > {_SOLVER_TOL}."
+            f"Energy conservation violated: |residual|={abs(residual):.6g} MWh > {_SOLVER_TOL} "
+            f"(residual={residual:.6g} MWh)."
         )
-    if soc_delta < -_SOLVER_TOL:
-        # When ending below initial SOC, discharged <= rte * charged + eta_d * (soc0 - socT).
-        exact_rhs = rte * charged_mwh + eta_d * (float(soc[0]) - float(soc[-1]))
-        if discharged_mwh > exact_rhs + _SOLVER_TOL:
-            raise ValueError(
-                f"Energy conservation violated: discharged={discharged_mwh:.6g} > "
-                f"bound={exact_rhs:.6g} MWh."
-            )
 
     discharge_rev = float(np.sum(tou * p_dis) * _KWH_PER_MWH * dt)
     charge_cost_total = float(np.sum(chg_cost * p_chg) * _KWH_PER_MWH * dt)

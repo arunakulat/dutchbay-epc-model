@@ -111,6 +111,69 @@ def _validate_wind_speed_array(wind_speeds_ms: Any) -> np.ndarray:
     return arr
 
 
+def _validate_curve_knots(
+    wind_speeds_raw: Any,
+    powers_raw: Any,
+    *,
+    context: str = "Power curve",
+) -> Tuple[np.ndarray, np.ndarray]:
+    """Validate strictly increasing finite >= 0 wind-speed knots and matching finite >= 0 power."""
+    if _is_bool_like(wind_speeds_raw) or isinstance(wind_speeds_raw, (str, bytes)):
+        raise ValueError(
+            f"{context} wind_speed_ms must be a 1-D numeric sequence, got {type(wind_speeds_raw).__name__}"
+        )
+    if _is_bool_like(powers_raw) or isinstance(powers_raw, (str, bytes)):
+        raise ValueError(
+            f"{context} power_kw must be a 1-D numeric sequence, got {type(powers_raw).__name__}"
+        )
+
+    ws_raw = np.asarray(wind_speeds_raw)
+    pw_raw = np.asarray(powers_raw)
+    if ws_raw.ndim != 1 or pw_raw.ndim != 1 or ws_raw.size != pw_raw.size:
+        raise ValueError(
+            f"{context} wind_speed_ms and power_kw must be 1-D sequences of matching length "
+            f"(got shapes {ws_raw.shape} and {pw_raw.shape})"
+        )
+    if ws_raw.size < 2:
+        raise ValueError(
+            f"{context} contains insufficient knots: at least 2 required (got {ws_raw.size})"
+        )
+    if ws_raw.dtype.kind == "b" or pw_raw.dtype.kind == "b":
+        raise ValueError(
+            f"{context} wind_speed_ms and power_kw cannot contain boolean values"
+        )
+
+    def _to_float64(arr: np.ndarray, label: str) -> np.ndarray:
+        if arr.dtype.kind not in ("i", "u", "f"):
+            out: List[float] = []
+            for idx, item in enumerate(arr.tolist()):
+                if _is_bool_like(item) or not isinstance(
+                    item, (int, float, np.integer, np.floating)
+                ):
+                    raise ValueError(
+                        f"{context} {label} contains non-numeric or boolean entry at index {idx}: {item!r}"
+                    )
+                out.append(float(item))
+            return np.asarray(out, dtype="float64")
+        return np.asarray(arr, dtype="float64")
+
+    ws = _to_float64(ws_raw, "wind_speed_ms")
+    pw = _to_float64(pw_raw, "power_kw")
+    if not (np.all(np.isfinite(ws)) and np.all(np.isfinite(pw))):
+        raise ValueError(
+            f"{context} wind_speed_ms and power_kw must contain only finite values"
+        )
+    if np.any(ws < 0.0):
+        raise ValueError(f"{context} wind_speed_ms cannot be negative")
+    if np.any(pw < 0.0):
+        raise ValueError(f"{context} power_kw cannot be negative")
+    if not np.all(np.diff(ws) > 0.0):
+        raise ValueError(
+            f"{context} wind_speed_ms must be strictly increasing (no unsorted or duplicate knots)"
+        )
+    return ws, pw
+
+
 def _load_curve_entry(
     store_path: Path = POWER_CURVE_STORE,
     key: str = CANONICAL_CURVE_KEY,
@@ -127,7 +190,7 @@ def _load_curve_entry(
     Raises:
         KeyError: If ``key`` is not present in the store.
     """
-    store = yaml.safe_load(store_path.read_text())
+    store = yaml.safe_load(store_path.read_text(encoding="utf-8"))
     if not isinstance(store, dict) or key not in store:
         available = sorted(store) if isinstance(store, dict) else "<none>"
         raise KeyError(
@@ -146,19 +209,27 @@ def _build_base_curve(entry: Dict[str, Any]) -> pd.DataFrame:
     canonical EN-171/6.5 and Cp-only sources) simply omit the column.
     """
     pc = entry["power_curve"]
-    ws = [float(x) for x in pc["ws"]]
+    ws_arr, pw_arr = _validate_curve_knots(
+        pc["ws"], pc["power"], context="Store power_curve"
+    )
+    ws = ws_arr.tolist()
     data: Dict[str, List[float]] = {
         "wind_speed_ms": ws,
-        "power_kw": [float(x) for x in pc["power"]],
+        "power_kw": pw_arr.tolist(),
     }
     thrust = entry.get("thrust_curve")
     if thrust:
-        t_ws = [float(x) for x in thrust["ws"]]
-        t_ct = [float(x) for x in thrust["ct"]]
+        t_ws_arr, t_ct_arr = _validate_curve_knots(
+            thrust["ws"], thrust["ct"], context="Store thrust_curve"
+        )
+        t_ws = t_ws_arr.tolist()
+        t_ct = t_ct_arr.tolist()
         # Aligned to the power grid (the store writes matching grids); interpolate
         # defensively if a future source provides Ct on a different wind-speed grid.
         data["thrust_coefficient"] = (
-            t_ct if t_ws == ws else [float(c) for c in np.interp(ws, t_ws, t_ct)]
+            t_ct
+            if t_ws == ws
+            else [float(c) for c in np.interp(ws_arr, t_ws_arr, t_ct_arr)]
         )
     return pd.DataFrame(data)
 
@@ -343,12 +414,11 @@ def interpolate_power_curve(
             "curve must be a DataFrame containing 'wind_speed_ms' and 'power_kw' columns"
         )
     ws_arr = _validate_wind_speed_array(wind_speeds_ms)
-    curve_ws = np.asarray(curve["wind_speed_ms"].to_numpy(), dtype="float64")
-    curve_pw = np.asarray(curve["power_kw"].to_numpy(), dtype="float64")
-    if curve_ws.size < 2 or not (
-        np.all(np.isfinite(curve_ws)) and np.all(np.isfinite(curve_pw))
-    ):
-        raise ValueError("Power curve contains insufficient or non-finite knots")
+    curve_ws, curve_pw = _validate_curve_knots(
+        curve["wind_speed_ms"].to_numpy(),
+        curve["power_kw"].to_numpy(),
+        context="Power curve",
+    )
 
     # interp_func is one of several scipy interpolators (PchipInterpolator /
     # CubicSpline); annotate the common callable shape so both branches assign
@@ -550,19 +620,19 @@ def validate_power_curve_iec_compliance(
         Dict of validation results (rated power, monotonicity, cut-in/out).
     """
     if (
-        curve.empty
+        not isinstance(curve, pd.DataFrame)
+        or curve.empty
         or "wind_speed_ms" not in curve.columns
         or "power_kw" not in curve.columns
     ):
         raise ValueError(
             "curve must be non-empty with 'wind_speed_ms' and 'power_kw' columns"
         )
-    ws = curve["wind_speed_ms"].to_numpy(dtype=float)
-    power = curve["power_kw"].to_numpy(dtype=float)
-    if not (np.all(np.isfinite(ws)) and np.all(np.isfinite(power))):
-        raise ValueError(
-            "curve wind_speed_ms and power_kw must contain only finite values"
-        )
+    ws, power = _validate_curve_knots(
+        curve["wind_speed_ms"].to_numpy(),
+        curve["power_kw"].to_numpy(),
+        context="curve",
+    )
 
     if (
         isinstance(rated_power_tolerance_pct, bool)
