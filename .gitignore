@@ -199,6 +199,11 @@ inputs/*.zip
 # the worktrees subdirectory only, never `.claude/` as a whole.
 .claude/worktrees/
 
+# Local-only writer worktrees and local tool/license directories (never commit)
+.worktrees/
+.local/
+.licenses/
+
 # ERA5 retrieval (issue #177): NEVER commit credentials or downloaded data
 .cdsapirc
 **/cds_credentials*.yaml
