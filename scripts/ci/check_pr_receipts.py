@@ -62,18 +62,87 @@ def _strip_markup(cell: str) -> str:
 def _is_silent(cell: str) -> bool:
     """Return True when a Result cell records nothing a reviewer could act on."""
     text = _strip_markup(cell).lower()
-    if text in _SILENT_CELLS:
+    if text in _SILENT_CELLS or bool(_SEPARATOR_CELL.match(text)):
         return True
     # The template's own worked example, left in place unedited.
     return text.startswith("e.g.")
 
 
+def _has_odd_trailing_backslashes(prefix: str) -> bool:
+    """Return True when ``prefix`` ends with an odd number of backslashes."""
+    count = 0
+    idx = len(prefix) - 1
+    while idx >= 0 and prefix[idx] == "\\":
+        count += 1
+        idx -= 1
+    return (count % 2) == 1
+
+
+def _find_closing_backticks(text: str, start: int, tick_len: int) -> int:
+    """Return the index after a closing run of exactly ``tick_len`` backticks, or -1."""
+    pos = start
+    limit = len(text)
+    while pos < limit:
+        nxt = text.find("`", pos)
+        if nxt < 0:
+            return -1
+        run_end = nxt
+        while run_end < limit and text[run_end] == "`":
+            run_end += 1
+        if (run_end - nxt) == tick_len:
+            return run_end
+        pos = run_end
+    return -1
+
+
 def _split_row(line: str) -> list[str] | None:
-    """Split one markdown table row into cells, or return None if it is not a row."""
+    """Split one markdown table row into cells, respecting ``\\|`` and inline code spans."""
     stripped = line.strip()
     if not stripped.startswith("|"):
         return None
-    return [cell.strip() for cell in stripped.strip("|").split("|")]
+    content = stripped[1:]
+    if content.endswith("|") and not _has_odd_trailing_backslashes(content[:-1]):
+        content = content[:-1]
+
+    cells: list[str] = []
+    buf: list[str] = []
+    pos = 0
+    limit = len(content)
+    while pos < limit:
+        ch = content[pos]
+        if ch == "\\" and pos + 1 < limit:
+            nxt_ch = content[pos + 1]
+            if nxt_ch == "|":
+                buf.append("|")
+                pos += 2
+                continue
+            buf.append(ch)
+            buf.append(nxt_ch)
+            pos += 2
+            continue
+        if ch == "`":
+            run_end = pos
+            while run_end < limit and content[run_end] == "`":
+                run_end += 1
+            tick_len = run_end - pos
+            close_end = _find_closing_backticks(content, run_end, tick_len)
+            if close_end >= 0:
+                buf.append(content[pos:close_end])
+                pos = close_end
+            else:
+                buf.append(content[pos:run_end])
+                pos = run_end
+            continue
+        if ch == "|":
+            cells.append("".join(buf).strip())
+            buf = []
+            pos += 1
+            continue
+        buf.append(ch)
+        pos += 1
+
+    cells.append("".join(buf).strip())
+    return cells
 
 
 def _is_separator(cells: Sequence[str]) -> bool:
@@ -90,10 +159,10 @@ def find_receipts_table(body: str) -> tuple[list[list[str]], int] | None:
     Returns:
         ``(data_rows, result_index)``, or None when no such table is present.
     """
-    lines = body.splitlines()
+    lines = _without_comments(body).splitlines()
     for index, line in enumerate(lines):
         header = _split_row(line)
-        if header is None:
+        if header is None or index + 1 >= len(lines):
             continue
         lowered = [_strip_markup(cell).lower() for cell in header]
         if not any(cell.startswith("check") for cell in lowered):
@@ -103,8 +172,15 @@ def find_receipts_table(body: str) -> tuple[list[list[str]], int] | None:
         )
         if result_index is None:
             continue
+        separator = _split_row(lines[index + 1])
+        if (
+            separator is None
+            or len(separator) != len(header)
+            or not _is_separator(separator)
+        ):
+            continue
         rows: list[list[str]] = []
-        for following in lines[index + 1 :]:
+        for following in lines[index + 2 :]:
             cells = _split_row(following)
             if cells is None:
                 break

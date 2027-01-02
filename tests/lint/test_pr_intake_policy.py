@@ -500,3 +500,66 @@ def test_last_opened_uses_the_latest_reopen(
 def test_last_opened_keeps_an_unreadable_creation_time() -> None:
     reopened = [{"event": "reopened", "created_at": "2026-10-12T10:00:00Z"}]
     assert check._last_opened("", reopened) == ""
+
+
+@pytest.mark.parametrize(
+    ("repo_slug", "valid"),
+    [
+        ("arunakulat/dutchbay-epc-model", True),
+        ("owner/repo", True),
+        ("org_1/my.repo-2", True),
+        ("owner/.github", True),
+        ("a/b", True),
+        ("../repo", False),
+        ("./repo", False),
+        ("..owner/repo", False),
+        ("owner/..", False),
+        ("owner/.", False),
+        ("owner/..hidden", False),
+        ("-owner/repo", False),
+        ("owner-/repo", False),
+        ("owner/repo/extra", False),
+        ("", False),
+    ],
+)
+def test_repository_slug_rejects_dot_traversal_segments(
+    monkeypatch: pytest.MonkeyPatch, repo_slug: str, valid: bool
+) -> None:
+    """W1-H5-M04: _REPOSITORY rejects `.` and `..` traversal slugs and fails closed in main()."""
+    assert bool(check._REPOSITORY.fullmatch(repo_slug)) is valid
+    if not valid:
+        for key, value in {
+            "PR_BODY": _body(),
+            "GITHUB_REPOSITORY": repo_slug,
+            "GITHUB_TOKEN": "token",
+            "PR_NUMBER": "1355",
+            "PR_AUTHOR": "human",
+            "PR_AUTHOR_TYPE": "User",
+            "PR_CREATED_AT": _THIS_PR_OPENED,
+        }.items():
+            monkeypatch.setenv(key, value)
+        assert check.main() == 1
+
+
+def test_human_pr_rejects_bot_authored_tracker_link_comment() -> None:
+    """W1-H5-M04: A bot-authored tracker comment cannot satisfy human PR issue linkage."""
+    bot_tracker_comments = [
+        {
+            **TRACKER_COMMENTS[0],
+            "user": {"login": "github-actions[bot]", "type": "Bot"},
+        },
+        {
+            **TRACKER_COMMENTS[0],
+            "id": 6119665299,
+            "user": {"login": "dependabot[bot]", "type": "User"},
+        },
+    ]
+    code, message = _evaluate(_body(), tracker_comments=bot_tracker_comments)
+    assert code == 1
+    assert "non-bot comment" in message
+
+    # Adding a pre-PR human comment alongside the bot comments restores acceptance.
+    code_ok, msg_ok = _evaluate(
+        _body(), tracker_comments=[*bot_tracker_comments, TRACKER_COMMENTS[0]]
+    )
+    assert code_ok == 0, msg_ok
