@@ -101,6 +101,9 @@ NSO_CORPUS = SOURCE_MATERIALS / "nso_bess_250mw_2026"
 NSO_PACKAGES = NSO_CORPUS / "source_packages"
 OFFERS_MANIFEST = NSO_PACKAGES / "NSO250MW_Commercial_Offers_2026-09-03.MANIFEST.sha256"
 OEM_SUPPLY_MANIFEST = NSO_PACKAGES / "NSO250MW_oem_supply_2026-08-27.MANIFEST.sha256"
+OEM_DYNAMIC_BINARIES_MANIFEST = (
+    NSO_PACKAGES / "NSO250MW_envision_dynamic_binaries_2027-01-02.MANIFEST.sha256"
+)
 CHECKLIST_MANIFEST = NSO_PACKAGES / "NSO250MW_checklist_2026-08-21.MANIFEST.sha256"
 
 KALPITIYA_CORPUS = SOURCE_MATERIALS / "kalpitiya_60mw_2026"
@@ -130,6 +133,9 @@ NESTED_EXTERNAL: tuple[Path, ...] = (
     # The commercial offers: held in the private DutchBay_RAG corpus. Their recorded paths are
     # relative to a root that does not exist here, so they are never resolved against this tree.
     OFFERS_MANIFEST,
+    # The 9 compiled Envision PCS/PPC dynamic-model binaries (.dll/.obj/.lib), migrated out of
+    # HEAD on 2 January 2027 (H-07) into the private DutchBay_RAG corpus.
+    OEM_DYNAMIC_BINARIES_MANIFEST,
     # The Envision EN-206 wind package: held in the private DutchBay_RAG corpus, same route.
     KALPITIYA_WIND_MANIFEST,
 )
@@ -159,6 +165,20 @@ HANDLING_ANCHORS: dict[str, tuple[Path, tuple[Path, ...]]] = {
             NSO_CORPUS / "README.md",
             NSO_PACKAGES / "README.md",
             REPO_ROOT / "CHANGELOG.md",
+        ),
+    ),
+    "NSO250MW-OEM-BINARIES-HANDLING-2027-01-02": (
+        OEM_DYNAMIC_BINARIES_MANIFEST,
+        (
+            NSO_CORPUS / "README.md",
+            NSO_PACKAGES / "README.md",
+            NSO_CORPUS / "oem" / "envision" / "compliance_evidence" / "README.md",
+            OEM_SUPPLY_MANIFEST,
+            REPO_ROOT
+            / "tests"
+            / "fixtures"
+            / "grid"
+            / "envision_enpcs01_gridcode.yaml",
         ),
     ),
     "KALPITIYA60MW-WIND-HANDLING-2026-09-21": (
@@ -1323,6 +1343,35 @@ def test_negative_control_reshaped_quotation_block_is_reported(
     assert _quoted_spans(manifest, heading) == []
 
 
+FORBIDDEN_COMPILED_BINARY_SUFFIXES: frozenset[str] = frozenset(
+    {".dll", ".obj", ".lib", ".exe", ".so", ".dylib"}
+)
+
+
+def _tracked_compiled_binaries(repo_root: Path) -> list[str]:
+    """Tracked files under ``docs/source_materials`` carrying a compiled-binary suffix (H-07)."""
+    source_materials = repo_root / "docs" / "source_materials"
+    if not source_materials.is_dir():
+        return []
+    return sorted(
+        rel_path
+        for rel_path in _tracked_under(source_materials, repo_root)
+        if PurePosixPath(rel_path).suffix.lower() in FORBIDDEN_COMPILED_BINARY_SUFFIXES
+    )
+
+
+def test_no_compiled_oem_binaries_tracked() -> None:
+    """Compiled OEM binaries belong in private custody + external manifest, never in public HEAD."""
+    offending = _tracked_compiled_binaries(REPO_ROOT)
+    assert not offending, (
+        f"compiled binary artifact(s) tracked under "
+        f"{SOURCE_MATERIALS.relative_to(REPO_ROOT)}: {offending}. Store compiled binaries "
+        f"({sorted(FORBIDDEN_COMPILED_BINARY_SUFFIXES)}) in the private arunakulat/DutchBay_RAG "
+        "corpus and record their SHA-256 digests in a NESTED_EXTERNAL manifest (see "
+        "NSO250MW-OEM-BINARIES-HANDLING-2027-01-02)."
+    )
+
+
 # The map from each guard to the control that proves it fires. Written down once, here,
 # because the alternative is a count in prose that nobody re-checks: the first revision of
 # this block claimed six controls for eight guards and three guards had none.
@@ -1364,6 +1413,9 @@ GUARD_CONTROLS: dict[str, tuple[str, ...]] = {
         "test_negative_control_reshaped_quotation_block_is_reported",
         "test_negative_control_a_reproduced_span_is_found_in_both_files",
         "test_negative_control_leading_dash_spans_and_redacted_grep_failures",
+    ),
+    "test_no_compiled_oem_binaries_tracked": (
+        "test_negative_control_tracked_compiled_binary_is_reported",
     ),
 }
 
@@ -1714,3 +1766,33 @@ def test_negative_control_leading_dash_spans_and_redacted_grep_failures(
     assert stderr_canary not in str(raised_mock.value)
     assert secret_span not in repr(raised_mock.traceback[-1].frame.f_locals)
     assert stderr_canary not in repr(raised_mock.traceback[-1].frame.f_locals)
+
+
+def test_negative_control_tracked_compiled_binary_is_reported(
+    synthetic_corpus: Path,
+) -> None:
+    """H-07: Compiled binary suffixes (.dll/.obj/.lib/.exe/.so/.dylib, any case) are rejected."""
+    area = _alpha(synthetic_corpus)
+    # Plain-text / XML dynamic model files (.dyr, .pscx) remain allowed.
+    _write(area / "models" / "model.dyr", "1 'USRMDL' 'GEN' /\n")
+    _write(area / "models" / "project.pscx", '<project name="p" version="5.0" />\n')
+    _git(synthetic_corpus, "add", "-A")
+    assert _tracked_compiled_binaries(synthetic_corpus) == []
+
+    # Plant compiled binaries (including mixed/upper case) and prove the guard flags all of them.
+    _write(area / "models" / "controller.dll", "MZ-synthetic-dll\n")
+    _write(area / "models" / "UPPERCASE.OBJ", "COFF-synthetic-obj\n")
+    _write(area / "models" / "static.lib", "!<arch>\n")
+    _write(area / "models" / "runner.exe", "MZ-synthetic-exe\n")
+    _write(area / "models" / "plugin.so", "ELF-synthetic-so\n")
+    _write(area / "models" / "mac.DyLiB", "MachO-synthetic-dylib\n")
+    _git(synthetic_corpus, "add", "-A")
+
+    assert _tracked_compiled_binaries(synthetic_corpus) == [
+        "alpha_2026/models/UPPERCASE.OBJ",
+        "alpha_2026/models/controller.dll",
+        "alpha_2026/models/mac.DyLiB",
+        "alpha_2026/models/plugin.so",
+        "alpha_2026/models/runner.exe",
+        "alpha_2026/models/static.lib",
+    ]

@@ -1,12 +1,14 @@
-# NSO 250 MW — OEM supply tranche received 27 August 2026.
+# NSO 250 MW — OEM supply tranche received 27 August 2026 (in-repo subset as of 2 January 2027).
 #
-# COMMITTED IN FULL. Every file below is tracked in this repository.
+# Every file recorded below is tracked in this repository (14 Group A certificates, 2 Group B
+# text/XML dynamic-model files, and 13 Group A derived text extracts = 29 in-repo entries).
 #
-# The certification-body certificates (Group A) and the compiled Envision model binaries
-# (Group B) were held outside the repository until 27 August 2026. They are now committed on
-# the explicit written authority of the project owner, who directs that the copyright and
-# publish-never restrictions previously applied be overridden because this material forms part
-# of the bid submitted to NSO. That authority is recorded in the commit message.
+# Historical note: On 27 August 2026, Group A (14 certificates) and all 11 Group B model
+# deliverables were committed on the project owner's written authority. On 2 January 2027 (H-07),
+# the 9 compiled binaries (.dll / .obj / .lib) in Group B were migrated out of HEAD to private
+# custody and are recorded in `NSO250MW_envision_dynamic_binaries_2027-01-02.MANIFEST.sha256`;
+# see `NSO250MW-OEM-BINARIES-HANDLING-2027-01-02` in that manifest's header (cited here, not
+# restated).
 #
 # Personal data present, established by inspection rather than assumed — four individuals named
 # in professional capacity on the certificate faces, with no contact details of any kind:
@@ -35,21 +37,12 @@ f42e72f0c27c71dd346057a74820996b2b5fbb0264d01a88d805ca4619a0a94c  ../oem/envisio
 53a6a71b1a756282254938fd54865dda7b57dd7f4b8e21b769c964f51201b7f7  ../oem/envision/compliance_evidence/certificates/37_COVER_ENPCS2520_IEEE_519.pdf
 2d5757d19bee786404c800cfd0a16cad2eb1f424597dfde4026ab43af3ec6e40  ../oem/envision/compliance_evidence/certificates/38_COVER_ENPCS2520_EN_50530.pdf
 #
-# Group B — Envision compiled dynamic-model deliverables (11 files).
-#   .dll / .obj / .lib are compiled; the control law in them is not recoverable and no attempt
-#   is made to recover it. The .dyr and .pscx are text and are read by
-#   scripts/analysis/extract_oem_dynamic_models.py.
-c93333f3755632629523250be5178da46d0e9d63b3f90f1f0db694b0a90b4dbe  ../oem/envision/dynamic_models/Blackbox_PQVCmdInput_F1.obj
-15fd1031c59520482cdb509c64e4bdd28df0283b5c4c044deaf8f754fdae517b  ../oem/envision/dynamic_models/Blackbox_UniversPPC_F1.obj
-abe4a84e78d376377028b7f6db963495d38bd5483c49d118b1ea6a33dd96b59b  ../oem/envision/dynamic_models/Blackbox_UniversPPC_if15.lib
-b442967a5ed6d919b7f637e67aec3206810c6f66c79a699eb5efd6db56dee06f  ../oem/envision/dynamic_models/Blackbox_VoltageSourseSet_F1.obj
-a5b368b2117461b97a0fd2fee8fb7aa1adfb5ca1bef76eba7f742eae71d0b4de  ../oem/envision/dynamic_models/ENPPC_260415_PSSE_V35.dll
-e4a87ab114829f3a95c007868da6c81bd8ac756e588e331ef355796433cfecff  ../oem/envision/dynamic_models/ENVSG01_20260327_PSSE_V35.dll
+# Group B — Envision plain-text / XML dynamic-model deliverables retained in-repo (2 files).
+#   Read directly by `scripts/analysis/extract_oem_dynamic_models.py`. For the 9 compiled
+#   binaries migrated on 2 January 2027, see `NSO250MW-OEM-BINARIES-HANDLING-2027-01-02` in
+#   `NSO250MW_envision_dynamic_binaries_2027-01-02.MANIFEST.sha256`.
 cb528e42b8cd42f57631bcff957561c057c2ce53a0359905856af42556be6774  ../oem/envision/dynamic_models/ENVSG_PPC_2520_260416_LKA.dyr
-e81b971ddb5c1d990bf673b86cf9cce989bb32fe1348f6e835689429aaa9cddd  ../oem/envision/dynamic_models/FortranInterface_F1.obj
-b46c757368619f3f8e112b27c9486944a2e9f9f31fa2052bae741884754579b4  ../oem/envision/dynamic_models/MY_VST_PCS_F2.obj
 4117e2972bdfa19117e21b4b52e6267fd897d0109c495acb60343756389d0b44  ../oem/envision/dynamic_models/PCS2520x4_UPPC_x64_260605aBB.pscx
-96701f6d49e124f560d553ab118ff6c3411f62d894ff8c7413d2d4e0610498e6  ../oem/envision/dynamic_models/PCSControllerInterface.dll
 #
 # Group A derived text extracts (13 of 14; see the register README for the two gaps).
 0a9c40c5287dc80ee0cf92f5d3c24882f0a283d93990ed971a7204feeda2b5be  ../oem/envision/extracted/17c_CERT_IEC_62619_2022_CELL_HC-L755A.markitdown.md

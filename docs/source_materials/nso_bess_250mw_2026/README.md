@@ -56,7 +56,11 @@ Envision's BESS business to a group battery affiliate.
   Its binaries were initially **held outside this repository**, recorded by manifest only; on
   27 August 2026 the project owner reversed that restriction for the **14 certificate PDFs and
   11 compiled model binaries** (`source_packages/NSO250MW_oem_supply_2026-08-27.MANIFEST.sha256`),
-  while the remaining checklist binaries stay outside the repository. See `source_packages/README.md`.
+  while the remaining checklist binaries stay outside the repository. On 2 January 2027 (`H-07`),
+  the 9 compiled `.dll`/`.obj`/`.lib` binaries from that tranche were migrated out of `HEAD` while
+  the 2 plain-text / XML model files (`.dyr`, `.pscx`) remain tracked in-repo; handling is stated
+  once in `source_packages/NSO250MW_envision_dynamic_binaries_2027-01-02.MANIFEST.sha256` under
+  `NSO250MW-OEM-BINARIES-HANDLING-2027-01-02`. See `source_packages/README.md`.
 
 ## Package documents and roles
 
@@ -77,6 +81,7 @@ Envision's BESS business to a group battery affiliate.
 | **OEM commercial offers and LTL advisory issues, 3 Sep 2026, re-supplied 4 Sep** | `source_packages/NSO250MW_Commercial_Offers_2026-09-03.MANIFEST.sha256` | 22 entries recorded by hash; the documents are held privately. Two Envision budgetary offers of 31 August 2026 and a second OEM quotation of the same date, their extracts, the ingress evaluations, two DBPL issues to LTL, the registers that render them, and the 4 September re-supply with the comparison establishing its silent revisions. **Live unawarded bid pricing; documents private, but that manifest is not manifest-only — it discloses some terms.** Handling is stated once, in its header at `NSO250MW-OFFERS-HANDLING-2026-09-04` |
 | LTSA workbook re-supply, 3 Sep 2026 | `source_packages/NSO250MW_LTSA_Resupply_2026-09-03_DEDUPLICATION_RECEIPT.md` | Byte-identical to `oem/envision/commercial/23_LTSA_Solution.xlsx`; nothing copied. Identity establishes that the `BESS-100225-Draft` tab behind finding A7 has **not** been revised |
 | OEM archive re-supply, 1 Sep 2026 | `source_packages/NSO250MW_Archive_2026-09-01_DEDUPLICATION_RECEIPT.md` | New outer archive; all 50 payload instances already present byte-for-byte; no duplicate payload retained |
+| Envision compiled dynamic-model binaries, migrated 2 Jan 2027 (`H-07`) | `source_packages/NSO250MW_envision_dynamic_binaries_2027-01-02.MANIFEST.sha256` | Manifest only — 9 compiled `.dll`/`.obj`/`.lib` PCS/PPC binaries migrated out of `HEAD`; the 2 text/XML model files (`.dyr`, `.pscx`) remain tracked at `oem/envision/dynamic_models/`. Handling is stated once in its header at `NSO250MW-OEM-BINARIES-HANDLING-2027-01-02` |
 
 The files are stored byte-for-byte from the supplied originals. SHA-256 checksums are recorded
 in `MANIFEST.sha256`.
@@ -118,8 +123,11 @@ requirements checklist. The checklist declares 48 `Yes`, 7 `No` and 1 `Partial` 
 column or attached evidence dossier, so its declarations are not treated as verified compliance.
 
 The repository already contains a redacted, non-executable grid-code parameter fixture at
-`tests/fixtures/grid/envision_enpcs01_gridcode.yaml`; that fixture identifies the referenced PCS
-as grid-following and explicitly says the proprietary model binaries are not committed.
+`tests/fixtures/grid/envision_enpcs01_gridcode.yaml`; that fixture identifies the referenced
+ENPCS01 PCS as grid-following with its proprietary binaries uncommitted, and notes that for the
+later ENPCS2520 / VSG set only the two plain-text/XML files (`.dyr`, `.pscx`) remain tracked
+while the nine compiled binaries (`.dll`, `.obj`, `.lib`) are manifest-only under
+`NSO250MW-OEM-BINARIES-HANDLING-2027-01-02`.
 
 Initially (21 July / 6 August 2026), no certificates, type-test reports, certified
 grid-forming models, PSCAD/EMTDC model, executable PSS(R)E model, model guides, single-line
@@ -130,7 +138,10 @@ the project owner's explicit written authority reversing the earlier manifest-on
 position (`source_packages/README.md` and `source_packages/NSO250MW_oem_supply_2026-08-27.MANIFEST.sha256`),
 the **14 certification-body certificate PDFs/reports** (`oem/envision/compliance_evidence/certificates/`)
 and **11 compiled PSS(R)E and PSCAD/EMTDC model deliverables** (`oem/envision/dynamic_models/`)
-were committed in full. The evidence register in `oem/envision/compliance_evidence/README.md`
+were committed in full. On **2 January 2027** (`H-07`), the 9 compiled `.dll`/`.obj`/`.lib`
+binaries were migrated out of `HEAD` (`source_packages/NSO250MW_envision_dynamic_binaries_2027-01-02.MANIFEST.sha256`;
+see `NSO250MW-OEM-BINARIES-HANDLING-2027-01-02`), leaving the 2 plain-text / XML model
+deliverables (`.dyr`, `.pscx`) tracked at `oem/envision/dynamic_models/`. The evidence register in `oem/envision/compliance_evidence/README.md`
 tracks declarations separately from underlying artifacts, distinguishes committed vs external
 vs still-missing items (such as site-specific GFM EMT validation, SLD/BoP metering, unit/large-scale
 fire test, and uncertified standards), and does not represent an unsupported checkbox as received

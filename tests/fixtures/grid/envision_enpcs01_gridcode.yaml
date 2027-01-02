@@ -6,13 +6,16 @@
 # grid study (D1, analytics.grid.*) consumes these redacted values as reference data
 # only.
 #
-# Scope note, 27 August 2026: a LATER and DIFFERENT model set — the ENPCS2520 / VSG
-# series (ENVSG01, ENPPC, PCSControllerInterface, ENVSG_PPC_2520_260416_LKA.dyr,
-# PCS2520x4_UPPC_x64_260605aBB.pscx) — IS now committed, at
-# docs/source_materials/nso_bess_250mw_2026/oem/envision/dynamic_models/, on the
-# project owner's explicit authority. That does not change the handling of the
-# ENPCS01 set above, and none of it is executed by any test either. See
-# docs/source_materials/nso_bess_250mw_2026/source_packages/README.md.
+# Scope note, 27 August 2026 (updated 2 January 2027, H-07): for a LATER and DIFFERENT
+# model set — the ENPCS2520 / VSG series — the two plain-text / XML files
+# (ENVSG_PPC_2520_260416_LKA.dyr, PCS2520x4_UPPC_x64_260605aBB.pscx) remain tracked at
+# docs/source_materials/nso_bess_250mw_2026/oem/envision/dynamic_models/, while the 9
+# compiled binaries (ENVSG01, ENPPC, PCSControllerInterface, and .obj/.lib interface
+# objects) were migrated out of HEAD to private custody on 2 January 2027; handling is
+# stated once at NSO250MW-OEM-BINARIES-HANDLING-2027-01-02 in
+# docs/source_materials/nso_bess_250mw_2026/source_packages/NSO250MW_envision_dynamic_binaries_2027-01-02.MANIFEST.sha256.
+# That does not change the handling of the ENPCS01 set above, and none of it is executed
+# by any test either. See docs/source_materials/nso_bess_250mw_2026/source_packages/README.md.
 #
 # Units: rating in kW; per-unit (pu) on machine base unless noted; frequency in Hz;
 # time thresholds in seconds. Trip tables are ordered (setpoint @ clearing-time) pairs.

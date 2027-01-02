@@ -1,0 +1,53 @@
+# NSO 250 MW — Envision compiled PCS/PPC dynamic-model binaries migrated to private custody, 2 January 2027
+#
+# ═════════════════════════════════════════════════════════════════════════════════════════════
+# HANDLING NOTE — NSO250MW-OEM-BINARIES-HANDLING-2027-01-02
+#
+# This block is the ONLY statement of how the 9 compiled Envision dynamic-model binaries from
+# the 27 August 2026 OEM supply tranche are handled from 2 January 2027 onward. The corpus
+# README, the source_packages README, the compliance-evidence register README,
+# `NSO250MW_oem_supply_2026-08-27.MANIFEST.sha256`, and
+# `tests/fixtures/grid/envision_enpcs01_gridcode.yaml` cite the identifier above rather than
+# restating the authority, scope, custody path, or git-history limitation. `tests/lint/test_nso_corpus_manifest_integrity.py`
+# fails loudly if a second handling definition appears or if a registered referrer drops its citation.
+#
+# 1. PRIVATE CUSTODY AND OWNER AUTHORIZATION (H-07, 2 JANUARY 2027).
+#    On 2 January 2027 (`#3061#issuecomment-8311977280`), the project owner authorized
+#    migrating the 9 compiled Envision PCS/PPC dynamic-model binaries (`.dll`, `.obj`, `.lib`)
+#    out of `docs/source_materials/nso_bess_250mw_2026/oem/envision/dynamic_models/` in this
+#    public repository into the PRIVATE repository `arunakulat/DutchBay_RAG` at
+#    `corpus/nso_bess_250mw_2026_envision_dynamic_binaries/raw/`. This supersedes the 27 August
+#    2026 public-tree hosting decision strictly as to those 9 compiled binary files while
+#    preserving full SHA-256 provenance here by manifest.
+#
+# 2. SPLIT OF GROUP B DELIVERABLES (9 COMPILED MIGRATED; 2 TEXT/XML RETAINED IN-REPO).
+#    Only the 9 compiled artifacts (`3` Windows `.dll` binaries, `5` `.obj` interface objects,
+#    and `1` `.lib` static library) were removed from `HEAD` via `git rm`. The remaining 2
+#    deliverables in `oem/envision/dynamic_models/` — the ASCII PSS(R)E dynamics record
+#    `ENVSG_PPC_2520_260416_LKA.dyr` and the XML PSCAD V5 project
+#    `PCS2520x4_UPPC_x64_260605aBB.pscx`, which are read directly by
+#    `scripts/analysis/extract_oem_dynamic_models.py` — remain tracked in this repository and
+#    verified in `NSO250MW_oem_supply_2026-08-27.MANIFEST.sha256`.
+#
+# 3. CANDID GIT-HISTORY LIMITATION AND FORWARD GUARD.
+#    Removing the 9 binaries via `git rm` removes them from `HEAD` and future working trees,
+#    and `tests/lint/test_nso_corpus_manifest_integrity.py` now blocks any compiled binary
+#    suffix (`.dll`, `.obj`, `.lib`, `.exe`, `.so`, `.dylib`, case-insensitive) from being
+#    tracked anywhere under `docs/source_materials/`. Pre-migration commits in git history
+#    continue to carry the pre-migration blobs unless and until repository history is
+#    explicitly rewritten under a separate owner decision.
+# ═════════════════════════════════════════════════════════════════════════════════════════════
+#
+# Paths below are relative to `corpus/nso_bess_250mw_2026_envision_dynamic_binaries/` in the
+# private repository `arunakulat/DutchBay_RAG`.
+# Verify from that directory:  sha256sum -c MANIFEST.sha256
+#
+c93333f3755632629523250be5178da46d0e9d63b3f90f1f0db694b0a90b4dbe  raw/Blackbox_PQVCmdInput_F1.obj
+15fd1031c59520482cdb509c64e4bdd28df0283b5c4c044deaf8f754fdae517b  raw/Blackbox_UniversPPC_F1.obj
+abe4a84e78d376377028b7f6db963495d38bd5483c49d118b1ea6a33dd96b59b  raw/Blackbox_UniversPPC_if15.lib
+b442967a5ed6d919b7f637e67aec3206810c6f66c79a699eb5efd6db56dee06f  raw/Blackbox_VoltageSourseSet_F1.obj
+a5b368b2117461b97a0fd2fee8fb7aa1adfb5ca1bef76eba7f742eae71d0b4de  raw/ENPPC_260415_PSSE_V35.dll
+e4a87ab114829f3a95c007868da6c81bd8ac756e588e331ef355796433cfecff  raw/ENVSG01_20260327_PSSE_V35.dll
+e81b971ddb5c1d990bf673b86cf9cce989bb32fe1348f6e835689429aaa9cddd  raw/FortranInterface_F1.obj
+b46c757368619f3f8e112b27c9486944a2e9f9f31fa2052bae741884754579b4  raw/MY_VST_PCS_F2.obj
+96701f6d49e124f560d553ab118ff6c3411f62d894ff8c7413d2d4e0610498e6  raw/PCSControllerInterface.dll
