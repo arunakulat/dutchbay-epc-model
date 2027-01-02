@@ -50,6 +50,7 @@ EXPECTED_PAYLOAD_SHA256 = {
     "profile/generation_profile.csv": "cefa4b9e37f85e5f7774a14727bf35a43c9c3bd8b3219bd730a35aff4f36ab76",
 }
 EXPECTED_PRODUCTION_MANIFEST_SHA256 = (
+    # 16.3.0 (#3061 PR-2A pipeline NaN convergence and zero-WACC discount hardening, DOC-02: only VERSION moved).
     # 16.2.3 (#3061 amounts that cannot be read or cannot be true, DOC-02: only VERSION moved).
     # 16.2.2 (#3061, second names).
     # 16.2.1 (#3061 refuse a setting written twice, DOC-02: only VERSION moved).
@@ -127,7 +128,7 @@ EXPECTED_PRODUCTION_MANIFEST_SHA256 = (
     # and profile are byte-identical - so this moved only because the manifest
     # records which sources produced them, which is the guard working, not
     # drifting. Verified deterministic across repeated runs (MRM-01).
-    "22efc08d2cba6818e3183dfd889c3aa2e5e528ca5c32e925986cad861010ea38"
+    "529b1bd14981af058f59e5d8ac17d6ad3aac6ab0632fcc4313b083a4c1fd83ea"
 )
 
 MASTER_REDIRECT_MUTATIONS = [
