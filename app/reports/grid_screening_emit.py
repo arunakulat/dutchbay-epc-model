@@ -21,7 +21,7 @@ pipeline KPI; it only writes an additional advisory HTML artifact and echoes its
 Un-suppressible caveat
 -----------------------
 Every grid report surface carries the machine-stamped caveat
-(:data:`MANDATORY_SCREENING_CAVEAT`) and, for a marginal SCR (``< GRID_EMT_CONFIRMATION_SCR``),
+(:data:`MANDATORY_SCREENING_CAVEAT`) and, for a marginal SCR (below the limit of the run),
 an ``EMT confirmation required`` stamp. These are baked STRUCTURALLY into the template and the
 assembled model — there is no config toggle that removes them. A scenario that names its
 tender (``grid.tender_reference``) also gets the evidence recorded for that tender in
@@ -71,7 +71,6 @@ from packaging.requirements import InvalidRequirement, Requirement
 from packaging.utils import canonicalize_name
 
 from analytics.contracts_v14 import (
-    GRID_EMT_CONFIRMATION_SCR,
     QSTS_SYNTHETIC_OUTPUT_CLASS,
     SYNTHETIC_PROCESS_PROVENANCE_WARNING,
     CurtailmentShareResult,
@@ -82,6 +81,7 @@ from analytics.contracts_v14 import (
     RideThroughResult,
 )
 from analytics.grid.evaluate_grid import evaluate_grid
+from analytics.grid.screening_defaults import SCREENING_DEFAULTS, grid_strength_limits
 from analytics.reproducible_workbook import write_regular_file_text
 from analytics.scenario_loader import load_scenario_config
 
@@ -128,12 +128,17 @@ EMT_GAP_CAVEAT = (
 )
 
 #: The per-SCR EMT-confirmation stamp, applied when the screened SCR is marginal
-#: (< GRID_EMT_CONFIRMATION_SCR). Surfaced next to the SCR verdict, un-suppressibly.
-EMT_CONFIRMATION_STAMP = (
+#: (below the limit that the run used). Surfaced next to the SCR verdict, un-suppressibly.
+_EMT_CONFIRMATION_TEXT = (
     "EMT CONFIRMATION REQUIRED — SCR is marginal (< {threshold:g}); the RMS/phasor screen is "
     "not authoritative here. Confirm with an EMT (PSCAD/EMTDC) study against the utility base "
     "case before any design commitment."
-).format(threshold=GRID_EMT_CONFIRMATION_SCR)
+)
+
+#: The stamp at the shared limit, for a scenario that states none of its own.
+EMT_CONFIRMATION_STAMP = _EMT_CONFIRMATION_TEXT.format(
+    threshold=SCREENING_DEFAULTS["scr_emt_confirmation_below"]
+)
 
 #: What was learnt from real tenders, printed only for a scenario that names one of them.
 TENDER_EVIDENCE_PATH = (
@@ -474,6 +479,8 @@ class GridScreeningModel:
     # Un-suppressible caveats (echoed from module constants for template access).
     mandatory_caveat: str = MANDATORY_SCREENING_CAVEAT
     emt_gap_caveat: str = EMT_GAP_CAVEAT
+    #: Short-circuit ratio below which this run asked for EMT confirmation.
+    emt_confirmation_below: float = SCREENING_DEFAULTS["scr_emt_confirmation_below"]
     #: Evidence from the tender that the scenario names, or ``None``.
     tender_evidence: Optional[str] = None
     verification_discipline: str = VERIFICATION_DISCIPLINE
@@ -493,7 +500,7 @@ class GridScreeningModel:
     @property
     def emt_confirmation_stamp(self) -> str:
         """The per-SCR EMT-confirmation stamp text (only meaningful when required)."""
-        return EMT_CONFIRMATION_STAMP
+        return _EMT_CONFIRMATION_TEXT.format(threshold=self.emt_confirmation_below)
 
 
 # ═════════════════════════════════════════════════════════════════════════════
@@ -749,6 +756,7 @@ def build_grid_screening_model(
         poc_envelope=poc_envelope,
         freq_response=freq_response,
         curtailment=curtailment,
+        emt_confirmation_below=grid_strength_limits(grid).emt_confirmation_below,
         tender_evidence=_tender_evidence(grid),
         degraded_screens=degraded,
         dependency_provenance=GRID_DEPENDENCY_PROVENANCE,

@@ -47,7 +47,10 @@ from analytics.contracts_v14 import (
     ReactiveCapabilityResult,
 )
 from analytics.grid.reactive_screen import screen_reactive_capability
-from analytics.grid.screening_defaults import nominal_frequency_hz
+from analytics.grid.screening_defaults import (
+    grid_strength_limits,
+    nominal_frequency_hz,
+)
 from analytics.grid.short_circuit import screen_grid_strength
 
 _STUDY_PROVENANCE = (
@@ -81,7 +84,8 @@ def _require_grid_float(grid: Mapping[str, Any], key: str) -> float:
 def _run_strength_screen(
     grid: Mapping[str, Any], *, use_pandapower: bool
 ) -> GridStrengthResult:
-    """Run the D1 SCR@POC screen from the grid config's flat-core inputs."""
+    """Run the D1 SCR@POC screen from the grid config's inputs and its stated limits."""
+    limits = grid_strength_limits(grid)
     return screen_grid_strength(
         poc_voltage_kv=_require_grid_float(grid, "poc_voltage_kv"),
         source_fault_level_mva=_require_grid_float(grid, "source_fault_level_mva"),
@@ -90,8 +94,28 @@ def _run_strength_screen(
         connection_x_ohm=_require_grid_float(grid, "connection_x_ohm"),
         plant_rating_mva=_require_grid_float(grid, "plant_rating_mva"),
         nominal_frequency_hz=nominal_frequency_hz(grid),
+        scr_weak_below=limits.weak_below,
+        scr_strong_above=limits.strong_above,
+        emt_confirmation_scr=limits.emt_confirmation_below,
+        limits_note=limits.note,
+        stated_min_fault_level_mva=_stated_min_fault_level_mva(grid),
         use_pandapower=use_pandapower,
     )
+
+
+def _stated_min_fault_level_mva(grid: Mapping[str, Any]) -> float | None:
+    """The lowest fault level at the POC that the scenario states, or ``None``."""
+    thevenin = grid.get("thevenin")
+    if thevenin is None:
+        return None
+    if not isinstance(thevenin, Mapping):
+        raise ValueError(f"grid.thevenin must be a mapping, got {thevenin!r}")
+    if thevenin.get("short_circuit_mva_min") is None:
+        return None
+    try:
+        return _require_grid_float(thevenin, "short_circuit_mva_min")
+    except ValueError as exc:
+        raise ValueError(f"grid.thevenin: {exc}") from exc
 
 
 def _poc_bus_name(grid: Mapping[str, Any]) -> str | None:

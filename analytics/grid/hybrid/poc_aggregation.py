@@ -55,8 +55,6 @@ import math
 from typing import Any, Mapping, Sequence, TypeGuard
 
 from analytics.contracts_v14 import (
-    GRID_SCR_STRONG_ABOVE,
-    GRID_SCR_WEAK_BELOW,
     PocCapabilityEnvelope,
     ResourceReactiveContribution,
     grid_gfl_gfm_recommendation,
@@ -75,6 +73,7 @@ from analytics.grid.capabilities.wind import (
     resolve_wind_converter_spec,
 )
 from analytics.grid.reactive_screen import pf_to_qp_ratio
+from analytics.grid.screening_defaults import grid_strength_limits
 from analytics.grid.short_circuit import _closed_form_fault_level_mva
 
 #: The technology classes this aggregator can dispatch to a per-tech plug-in. Keyed on the
@@ -515,8 +514,6 @@ def aggregate_poc_capability(
     *,
     p_fraction: float = 1.0,
     reference_year: int | None = None,
-    scr_weak_below: float = GRID_SCR_WEAK_BELOW,
-    scr_strong_above: float = GRID_SCR_STRONG_ABOVE,
     provenance: str | None = None,
 ) -> PocCapabilityEnvelope:
     """Aggregate the resolved multi-tech resources onto one POC and emit the envelope.
@@ -535,13 +532,12 @@ def aggregate_poc_capability(
     Args:
         config: the scenario config (or at least its top-level ``grid`` block). Reads
             ``grid.poc_voltage_kv``, ``grid.source_fault_level_mva``, ``grid.resources``,
-            the grid-code ``gridcode.pf_range`` / ``pf_range``, and the collector/
-            transformer reactive-loss key.
+            the grid-code ``gridcode.pf_range`` / ``pf_range``, the collector/transformer
+            reactive-loss key, and the project's own strength limits in ``grid.scr``.
         p_fraction: POC active-power reference fraction (of each resource's rating) the
             reactive headroom + demand are evaluated at (1.0 = full export, the binding
             case). Clamped to [0, 1].
         reference_year: the BESS SoH year (``None`` = end-of-life, the binding case).
-        scr_weak_below / scr_strong_above: composite-SCR band thresholds (config-overridable).
         provenance: override the stamped provenance string.
 
     Returns:
@@ -575,13 +571,7 @@ def aggregate_poc_capability(
         raise ValueError(
             f"reference_year must be an integer or None, got {reference_year!r}."
         )
-    scr_weak_below = _require_positive(scr_weak_below, "scr_weak_below")
-    scr_strong_above = _require_positive(scr_strong_above, "scr_strong_above")
-    if scr_strong_above <= scr_weak_below:
-        raise ValueError(
-            "scr_strong_above must be > scr_weak_below, "
-            f"got ({scr_weak_below!r}, {scr_strong_above!r})."
-        )
+    limits = grid_strength_limits(grid)
     poc_kv = _require_positive(grid.get("poc_voltage_kv"), "grid.poc_voltage_kv")
     source_fault_mva = _require_positive(
         grid.get("source_fault_level_mva"), "grid.source_fault_level_mva"
@@ -647,7 +637,9 @@ def aggregate_poc_capability(
         aggregate_fault_level_mva = upstream_fault_mva
     composite_scr = aggregate_fault_level_mva / total_ibr_mva
     band = grid_scr_band(
-        composite_scr, weak_below=scr_weak_below, strong_above=scr_strong_above
+        composite_scr,
+        weak_below=limits.weak_below,
+        strong_above=limits.strong_above,
     )
 
     gross_q_available = sum(c.q_available_mvar for c in contributions)
@@ -702,7 +694,7 @@ def aggregate_poc_capability(
             f"collector/tx {q_loss:.3f}) vs demand {aggregate_q_required:.3f} Mvar → "
             f"shortfall {aggregate_q_shortfall:.3f} Mvar (STATCOM/MSC sizing for the "
             "whole plant). STATIC screen (no ANDES/EMT) — confirm the POC + PQ "
-            "requirement with the utility base case."
+            f"requirement with the utility base case. {limits.note}"
         ),
         total_rated_mw=total_rated_mw,
         active_power_basis=active_power_basis,

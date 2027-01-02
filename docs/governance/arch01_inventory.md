@@ -6,7 +6,7 @@ parameter. Each must either move to YAML config or be marked
 `# arch01: <reason>` as a technical constant (a unit conversion, a numerical
 tolerance, a fixed calendar or a presentation choice).
 
-Total: **512** in **182** files (amount 41, argument 122, constant 143, default 9, field 26, rate 142, ratio 10, year 19).
+Total: **509** in **182** files (amount 41, argument 122, constant 140, default 9, field 26, rate 142, ratio 10, year 19).
 
 | File | Hits |
 |---|---|
@@ -16,8 +16,8 @@ Total: **512** in **182** files (amount 41, argument 122, constant 143, default 
 | `analytics/grid/ride_through.py` | 14 |
 | `analytics/operational/normalization.py` | 12 |
 | `analytics/gis/landcover_roughness.py` | 11 |
-| `analytics/contracts_v14.py` | 10 |
 | `constants.py` | 8 |
+| `analytics/contracts_v14.py` | 7 |
 | `analytics/gis/rix.py` | 7 |
 | `analytics/feasibility_report_contract/context_binding.py` | 6 |
 | `analytics/sensitivity/global_sa.py` | 6 |
@@ -253,16 +253,13 @@ Total: **512** in **182** files (amount 41, argument 122, constant 143, default 
 
 | Line | Kind | Literal | Source |
 |---|---|---|---|
-| 916 | constant | `_D3B_MAX_AUTHORED_VALUES_PER_RECEIPT=2` | _D3B_MAX_AUTHORED_VALUES_PER_RECEIPT = 2 |
-| 917 | constant | `_D3B_MAX_NUMERIC_PROJECTION_RECEIPTS=1024` | _D3B_MAX_NUMERIC_PROJECTION_RECEIPTS = 1_024 |
-| 918 | constant | `_D3B_MAX_RESULT_DEPTH=128` | _D3B_MAX_RESULT_DEPTH = 128 |
-| 1329 | field | `points=2` | points: int = 2 |
-| 1457 | field | `n_iterations=1000` | n_iterations: int = 1000 |
-| 1733 | field | `reconcile_tolerance_pct=1.0` | reconcile_tolerance_pct: float = 1.0 |
-| 1770 | constant | `GRID_SCR_WEAK_BELOW=2.0` | GRID_SCR_WEAK_BELOW = 2.0 |
-| 1771 | constant | `GRID_SCR_STRONG_ABOVE=5.0` | GRID_SCR_STRONG_ABOVE = 5.0 |
-| 1775 | constant | `GRID_EMT_CONFIRMATION_SCR=3.0` | GRID_EMT_CONFIRMATION_SCR = 3.0 |
-| 4566 | field | `reconcile_tolerance=1e-09` | reconcile_tolerance: float = 1e-9 |
+| 917 | constant | `_D3B_MAX_AUTHORED_VALUES_PER_RECEIPT=2` | _D3B_MAX_AUTHORED_VALUES_PER_RECEIPT = 2 |
+| 918 | constant | `_D3B_MAX_NUMERIC_PROJECTION_RECEIPTS=1024` | _D3B_MAX_NUMERIC_PROJECTION_RECEIPTS = 1_024 |
+| 919 | constant | `_D3B_MAX_RESULT_DEPTH=128` | _D3B_MAX_RESULT_DEPTH = 128 |
+| 1330 | field | `points=2` | points: int = 2 |
+| 1458 | field | `n_iterations=1000` | n_iterations: int = 1000 |
+| 1734 | field | `reconcile_tolerance_pct=1.0` | reconcile_tolerance_pct: float = 1.0 |
+| 4559 | field | `reconcile_tolerance=1e-09` | reconcile_tolerance: float = 1e-9 |
 
 ## `analytics/core/exceedance.py`
 
@@ -337,7 +334,7 @@ Total: **512** in **182** files (amount 41, argument 122, constant 143, default 
 |---|---|---|---|
 | 104 | argument | `n_samples=200` | n_samples: int = 200, |
 | 107 | argument | `percentiles=(10, 50, 90)` | percentiles: Sequence[int] = (10, 50, 90), |
-| 163 | rate | `0.4` | factors = np.clip(rng.normal(1.0, sigma / 100.0, n_samples_checked), 0.4, 2.5) |
+| 165 | rate | `0.4` | factors = np.clip(rng.normal(1.0, sigma / 100.0, n_samples_checked), 0.4, 2.5) |
 
 ## `analytics/cost_package_statement.py`
 
@@ -350,9 +347,9 @@ Total: **512** in **182** files (amount 41, argument 122, constant 143, default 
 
 | Line | Kind | Literal | Source |
 |---|---|---|---|
-| 457 | amount | `32767` | _MAX_CELL_TEXT_UNITS = 32767 |
-| 461 | amount | `999999999999999` | _MAX_EXACT_INPUT_INTEGER = 999_999_999_999_999 |
-| 463 | amount | `9.99999999999999e+307` | _MAX_INPUT_FLOAT_MAGNITUDE = 9.99999999999999e307 |
+| 460 | amount | `32767` | _MAX_CELL_TEXT_UNITS = 32767 |
+| 464 | amount | `999999999999999` | _MAX_EXACT_INPUT_INTEGER = 999_999_999_999_999 |
+| 466 | amount | `9.99999999999999e+307` | _MAX_INPUT_FLOAT_MAGNITUDE = 9.99999999999999e307 |
 
 ## `analytics/dfi_workbook/registry.py`
 
@@ -366,14 +363,14 @@ Total: **512** in **182** files (amount 41, argument 122, constant 143, default 
 
 | Line | Kind | Literal | Source |
 |---|---|---|---|
-| 641 | argument | `confidence=0.9` | confidence: float = 0.9, |
+| 647 | argument | `confidence=0.9` | confidence: float = 0.9, |
 
 ## `analytics/executive_workbook.py`
 
 | Line | Kind | Literal | Source |
 |---|---|---|---|
-| 39 | constant | `_SUMMARY_TABLE_START_ROW=2` | _SUMMARY_TABLE_START_ROW = 2 |
-| 655 | argument | `header_row=1` | def _apply_columnar_formats(ws: Any, *, header_row: int = 1) -> None: |
+| 40 | constant | `_SUMMARY_TABLE_START_ROW=2` | _SUMMARY_TABLE_START_ROW = 2 |
+| 657 | argument | `header_row=1` | def _apply_columnar_formats(ws: Any, *, header_row: int = 1) -> None: |
 
 ## `analytics/export_helpers.py`
 
@@ -612,8 +609,8 @@ Total: **512** in **182** files (amount 41, argument 122, constant 143, default 
 
 | Line | Kind | Literal | Source |
 |---|---|---|---|
-| 405 | argument | `p_fraction=1.0` | p_fraction: float = 1.0, |
-| 502 | argument | `p_fraction=1.0` | p_fraction: float = 1.0, |
+| 404 | argument | `p_fraction=1.0` | p_fraction: float = 1.0, |
+| 501 | argument | `p_fraction=1.0` | p_fraction: float = 1.0, |
 
 ## `analytics/grid/qsts_chronological_absorption.py`
 
@@ -997,10 +994,10 @@ Total: **512** in **182** files (amount 41, argument 122, constant 143, default 
 
 | Line | Kind | Literal | Source |
 |---|---|---|---|
-| 75 | amount | `600000` | _PBKDF2_ITERATIONS = 600_000 |
-| 77 | constant | `_PBKDF2_SALT_BYTES=16` | _PBKDF2_SALT_BYTES = 16 |
-| 87 | constant | `_MIN_PROD_SECRET_LEN=32` | _MIN_PROD_SECRET_LEN = 32 |
-| 115 | constant | `_CLOCK_SKEW_SECONDS=60` | _CLOCK_SKEW_SECONDS = 60 |
+| 77 | amount | `600000` | _PBKDF2_ITERATIONS = 600_000 |
+| 79 | constant | `_PBKDF2_SALT_BYTES=16` | _PBKDF2_SALT_BYTES = 16 |
+| 89 | constant | `_MIN_PROD_SECRET_LEN=32` | _MIN_PROD_SECRET_LEN = 32 |
+| 117 | constant | `_CLOCK_SKEW_SECONDS=60` | _CLOCK_SKEW_SECONDS = 60 |
 
 ## `app/jobs/analysis_runner.py`
 
@@ -1062,21 +1059,21 @@ Total: **512** in **182** files (amount 41, argument 122, constant 143, default 
 
 | Line | Kind | Literal | Source |
 |---|---|---|---|
-| 495 | field | `register_total=15` | register_total: Literal[15] = 15 |
-| 500 | field | `section_total=20` | section_total: Literal[20] = 20 |
+| 507 | field | `register_total=15` | register_total: Literal[15] = 15 |
+| 512 | field | `section_total=20` | section_total: Literal[20] = 20 |
 
 ## `app/reports/grid_screening_emit.py`
 
 | Line | Kind | Literal | Source |
 |---|---|---|---|
-| 771 | argument | `digits=2` | def _fmt(value: Any, *, digits: int = 2, dash: str = "—") -> str: |
+| 779 | argument | `digits=2` | def _fmt(value: Any, *, digits: int = 2, dash: str = "—") -> str: |
 
 ## `app/reports/report_model.py`
 
 | Line | Kind | Literal | Source |
 |---|---|---|---|
-| 3281 | constant | `_TECH_COMPARISON_BALLOON_TOL_USD=1.0` | _TECH_COMPARISON_BALLOON_TOL_USD = 1.0 |
-| 3903 | rate | `0.005` | and abs(r.covenant_debt_service - r.scheduled_debt_service) > 0.005 |
+| 3340 | constant | `_TECH_COMPARISON_BALLOON_TOL_USD=1.0` | _TECH_COMPARISON_BALLOON_TOL_USD = 1.0 |
+| 3962 | rate | `0.005` | and abs(r.covenant_debt_service - r.scheduled_debt_service) > 0.005 |
 
 ## `app/reports/site_analysis_sections.py`
 
@@ -1139,7 +1136,7 @@ Total: **512** in **182** files (amount 41, argument 122, constant 143, default 
 
 | Line | Kind | Literal | Source |
 |---|---|---|---|
-| 132 | constant | `_HTTP_422_UNPROCESSABLE=422` | _HTTP_422_UNPROCESSABLE = 422 |
+| 203 | constant | `_HTTP_422_UNPROCESSABLE=422` | _HTTP_422_UNPROCESSABLE = 422 |
 
 ## `app/web/wizard_lender_metadata.py`
 
@@ -1177,8 +1174,8 @@ Total: **512** in **182** files (amount 41, argument 122, constant 143, default 
 
 | Line | Kind | Literal | Source |
 |---|---|---|---|
-| 1517 | rate | `0.01` | return 1e-7 if is_quarterly_sculpting_enabled(cfg) else 0.01 |
-| 1654 | rate | `0.01` | tol_usd = 1e-6 if is_quarterly_sculpting_enabled(evaluated_config) else 0.01 |
+| 1549 | rate | `0.01` | return 1e-7 if is_quarterly_sculpting_enabled(cfg) else 0.01 |
+| 1686 | rate | `0.01` | tol_usd = 1e-6 if is_quarterly_sculpting_enabled(evaluated_config) else 0.01 |
 
 ## `finance/cashflow_v14_params.py`
 
@@ -1190,7 +1187,7 @@ Total: **512** in **182** files (amount 41, argument 122, constant 143, default 
 
 | Line | Kind | Literal | Source |
 |---|---|---|---|
-| 132 | argument | `tolerance=0.01` | tolerance: float = 0.01, |
+| 136 | argument | `tolerance=0.01` | tolerance: float = 0.01, |
 
 ## `finance/cashflow_v14_tax.py`
 

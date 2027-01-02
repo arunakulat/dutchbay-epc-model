@@ -85,8 +85,22 @@ grid:
 | `thevenin.evidence` | mapping `{source_reference, source_sha256}`; **required for a `utility_provided` basis** (#1075) |
 | `allow_unvalidated_grid` | strict `bool`; **required `true` for a `screening_estimate` basis** |
 
-`scr.*` and `gridcode.*` are the lender-facing SCR thresholds and grid-code
-envelope (descriptive; carried for the report, not range-gated here).
+`scr.*` holds the project's own grid strength limits (short-circuit ratios). All are optional:
+
+| Key | Meaning | Shared figure when not stated |
+|---|---|---|
+| `scr.gfl_min` | below it a grid-following inverter is at risk (weak grid) | 2 |
+| `scr.gfl_comfortable` | above it a grid-following inverter is comfortable; must exceed `gfl_min` | 5 |
+| `scr.emt_confirmation_below` | below it an electromagnetic-transient study must confirm the screen; must not be below `gfl_min` | 3, or `gfl_min` when that is higher |
+
+The shared figures stand in `config/grid/screening_defaults.yaml`. The grid report names the
+limits it used and each shared figure among them.
+
+The screen judges the lower of two fault levels at the connection point: the one calculated
+from `source_fault_level_mva` and the connection impedance, and the stated
+`thevenin.short_circuit_mva_min`. Its notes say which one governed.
+
+`gridcode.*` is the grid-code envelope.
 
 ### Ride-through limits and tender evidence (#2698)
 
