@@ -435,11 +435,16 @@ def verify_password(password: str, encoded: str) -> bool:
 # --------------------------------------------------------------------------- #
 # JWT (HS256) — hand-rolled on stdlib hmac/hashlib.
 # --------------------------------------------------------------------------- #
+def _reject_jwt_json_constant(token: str) -> Any:
+    """Refuse non-finite JSON constants (NaN, Infinity, -Infinity) in JWT segments."""
+    raise AuthError(f"non-finite JSON constant in token: {token!r}")
+
+
 def create_access_token(
     sub: str,
     *,
     secret: str,
-    expires_in: int = _DEFAULT_TOKEN_TTL_SECONDS,
+    expires_in: int | float = _DEFAULT_TOKEN_TTL_SECONDS,
     now: Optional[int | float] = None,
     issuer: Optional[str] = None,
     audience: Optional[str] = None,
@@ -450,7 +455,7 @@ def create_access_token(
     Args:
         sub: The token subject (the authenticated username / client id).
         secret: The HMAC signing secret.
-        expires_in: Token lifetime in seconds from ``now``.
+        expires_in: Token lifetime in seconds from ``now`` (must be finite and > 0).
         now: Optional issue time (epoch seconds) for deterministic tests; defaults
             to the current wall-clock timestamp after warming any configured store.
         issuer: Optional ``iss`` claim to stamp (omitted from the payload when
@@ -463,6 +468,8 @@ def create_access_token(
     Returns:
         The compact ``header.payload.signature`` JWT string.
     """
+    if not _is_finite_timestamp(expires_in) or expires_in <= 0:
+        raise ValueError("expires_in must be a positive finite number")
     if now is not None and not _is_finite_timestamp(now):
         raise ValueError("now must be a finite numeric timestamp")
     if now is None:
@@ -473,8 +480,11 @@ def create_access_token(
         issued: int | float = _issued_after(recorded)
     else:
         issued = now
+    exp_val = issued + expires_in
+    if not math.isfinite(float(exp_val)):
+        raise ValueError("computed token exp timestamp must be finite")
     header = {"alg": _JWT_ALG, "typ": "JWT"}
-    payload: Dict[str, Any] = {"sub": sub, "iat": issued, "exp": issued + expires_in}
+    payload: Dict[str, Any] = {"sub": sub, "iat": issued, "exp": exp_val}
     token_jti = uuid.uuid4().hex if jti is None else (jti or None)
     if token_jti is not None:
         payload["jti"] = token_jti
@@ -483,8 +493,12 @@ def create_access_token(
     if audience is not None:
         payload["aud"] = audience
     segments = [
-        _b64url_encode(json.dumps(header, separators=(",", ":")).encode("utf-8")),
-        _b64url_encode(json.dumps(payload, separators=(",", ":")).encode("utf-8")),
+        _b64url_encode(
+            json.dumps(header, separators=(",", ":"), allow_nan=False).encode("utf-8")
+        ),
+        _b64url_encode(
+            json.dumps(payload, separators=(",", ":"), allow_nan=False).encode("utf-8")
+        ),
     ]
     signing_input = ".".join(segments).encode("ascii")
     signature = hmac.new(secret.encode("utf-8"), signing_input, hashlib.sha256).digest()
@@ -503,6 +517,8 @@ def decode_token_claims(
     revocation_store: Optional[TokenRevocationStore] = None,
 ) -> dict[str, Any]:
     """Validate a JWT and return its decoded claims dict, or raise :class:`AuthError`."""
+    if now is not None and not _is_finite_timestamp(now):
+        raise AuthError("invalid current timestamp")
     current: int | float = time.time() if now is None else now
     try:
         header_seg, payload_seg, sig_seg = token.split(".")
@@ -515,9 +531,15 @@ def decode_token_claims(
     ).digest()
     try:
         actual_sig = _b64url_decode(sig_seg)
-        header = json.loads(_b64url_decode(header_seg))
-        payload = json.loads(_b64url_decode(payload_seg))
-    except (binascii.Error, ValueError) as exc:
+        header = json.loads(
+            _b64url_decode(header_seg), parse_constant=_reject_jwt_json_constant
+        )
+        payload = json.loads(
+            _b64url_decode(payload_seg), parse_constant=_reject_jwt_json_constant
+        )
+    except AuthError:
+        raise
+    except (binascii.Error, UnicodeDecodeError, ValueError) as exc:
         raise AuthError("malformed token") from exc
 
     if not hmac.compare_digest(expected_sig, actual_sig):
@@ -528,16 +550,24 @@ def decode_token_claims(
         raise AuthError("malformed payload")
 
     exp = payload.get("exp")
-    if not isinstance(exp, (int, float)) or isinstance(exp, bool) or current >= exp:
+    if not _is_finite_timestamp(exp) or current >= exp:
         raise AuthError("token expired")
-    nbf = payload.get("nbf")
-    if isinstance(nbf, (int, float)) and not isinstance(nbf, bool):
+    if "nbf" in payload and payload["nbf"] is not None:
+        nbf = payload["nbf"]
+        if not _is_finite_timestamp(nbf):
+            raise AuthError("malformed nbf claim")
         if current + _CLOCK_SKEW_SECONDS < nbf:
             raise AuthError("token not yet valid")
-    iat = payload.get("iat")
-    if isinstance(iat, (int, float)) and not isinstance(iat, bool):
+    if "iat" in payload and payload["iat"] is not None:
+        iat = payload["iat"]
+        if not _is_finite_timestamp(iat):
+            raise AuthError("malformed iat claim")
         if current + _CLOCK_SKEW_SECONDS < iat:
             raise AuthError("token issued in the future")
+    if "jti" in payload and payload["jti"] is not None:
+        jti_claim = payload["jti"]
+        if not isinstance(jti_claim, str) or not jti_claim.strip():
+            raise AuthError("malformed jti claim")
     if issuer is not None and payload.get("iss") != issuer:
         raise AuthError("issuer mismatch")
     if audience is not None and payload.get("aud") != audience:
@@ -787,18 +817,21 @@ def login_for_access_token(username: str, password: str) -> str:
 
 
 class SlidingWindowLoginRateLimiter:
-    """Thread-safe, bounded-memory CWE-307 sliding-window failed-login rate limiter.
+    """Thread-safe, bounded-memory two-tier CWE-307 sliding-window failed-login rate limiter.
 
-    Tracks failed login timestamps per ``(client_ip, normalized_username)`` in an
-    LRU-ordered dictionary capped at ``max_tracked_keys`` from
-    ``config/serving/security_and_compute_limits.yaml`` so spoofed unique keys
-    cannot exhaust server memory.
+    Tracks failed login timestamps BOTH per ``(client_ip, normalized_username)`` AND
+    aggregate per ``client_ip`` in separate LRU-ordered dictionaries capped at
+    ``max_tracked_keys`` from ``config/serving/security_and_compute_limits.yaml``.
+    Flooding distinct bogus usernames from one ``client_ip`` therefore trips the
+    aggregate per-IP lockout ceiling (``max_failed_attempts_per_ip``) instead of
+    evicting ``(client_ip, "admin")`` to bypass brute-force throttling.
     """
 
     def __init__(self, *, clock: Callable[[], float] = time.monotonic) -> None:
         self._clock = clock
         self._lock = threading.Lock()
         self._failures: "OrderedDict[tuple[str, str], deque[float]]" = OrderedDict()
+        self._ip_failures: "OrderedDict[str, deque[float]]" = OrderedDict()
 
     @staticmethod
     def _normalize_key(client_ip: str, username: str) -> tuple[str, str]:
@@ -806,72 +839,120 @@ class SlidingWindowLoginRateLimiter:
         user_norm = (username or "").strip().lower()
         return (ip_norm, user_norm)
 
-    def _prune_deque(
-        self, key: tuple[str, str], *, cutoff: float
+    @staticmethod
+    def _prune_bucket(
+        table: "OrderedDict[Any, deque[float]]",
+        key: Any,
+        *,
+        cutoff: float,
     ) -> Optional[deque[float]]:
-        dq = self._failures.get(key)
+        dq = table.get(key)
         if dq is None:
             return None
         while dq and dq[0] <= cutoff:
             dq.popleft()
         if not dq:
-            del self._failures[key]
+            del table[key]
             return None
         return dq
 
+    @staticmethod
+    def _record_in_bounded_table(
+        table: "OrderedDict[Any, deque[float]]",
+        key: Any,
+        *,
+        now: float,
+        cutoff: float,
+        max_keys: int,
+    ) -> None:
+        dq = SlidingWindowLoginRateLimiter._prune_bucket(table, key, cutoff=cutoff)
+        if dq is None:
+            if len(table) >= max_keys:
+                expired_keys = [
+                    k
+                    for k, timestamps in table.items()
+                    if not timestamps or timestamps[-1] <= cutoff
+                ]
+                for k in expired_keys:
+                    del table[k]
+                while len(table) >= max_keys:
+                    table.popitem(last=False)
+            dq = deque()
+            table[key] = dq
+        dq.append(now)
+        table.move_to_end(key)
+
     def check_retry_after(self, client_ip: str, username: str) -> Optional[int]:
-        """Return ``Retry-After`` seconds if ``(client_ip, username)`` is throttled, else ``None``."""
+        """Return ``Retry-After`` seconds if ``(client_ip, username)`` or ``client_ip`` is throttled."""
         limits = load_serving_security_limits()
         key = self._normalize_key(client_ip, username)
+        ip_norm = key[0]
         with self._lock:
             now = self._clock()
             cutoff = now - limits.login_window_seconds
-            dq = self._prune_deque(key, cutoff=cutoff)
-            if dq is None or len(dq) < limits.login_max_failed_attempts:
-                return None
-            self._failures.move_to_end(key)
-            remaining = (dq[0] + limits.login_window_seconds) - now
-            return max(1, int(math.ceil(remaining)))
+            retry_candidates: list[int] = []
+
+            dq = self._prune_bucket(self._failures, key, cutoff=cutoff)
+            if dq is not None and len(dq) >= limits.login_max_failed_attempts:
+                self._failures.move_to_end(key)
+                remaining = (dq[0] + limits.login_window_seconds) - now
+                retry_candidates.append(max(1, int(math.ceil(remaining))))
+
+            ip_dq = self._prune_bucket(self._ip_failures, ip_norm, cutoff=cutoff)
+            if (
+                ip_dq is not None
+                and len(ip_dq) >= limits.login_max_failed_attempts_per_ip
+            ):
+                self._ip_failures.move_to_end(ip_norm)
+                ip_remaining = (ip_dq[0] + limits.login_window_seconds) - now
+                retry_candidates.append(max(1, int(math.ceil(ip_remaining))))
+
+            return max(retry_candidates) if retry_candidates else None
 
     def record_failure(self, client_ip: str, username: str) -> None:
-        """Record a failed credential attempt for ``(client_ip, username)`` with bounded LRU eviction."""
+        """Record a failed credential attempt in both per-(IP, user) and per-IP bounded tables."""
         limits = load_serving_security_limits()
         key = self._normalize_key(client_ip, username)
+        ip_norm = key[0]
         with self._lock:
             now = self._clock()
             cutoff = now - limits.login_window_seconds
-            dq = self._prune_deque(key, cutoff=cutoff)
-            if dq is None:
-                if len(self._failures) >= limits.login_max_tracked_keys:
-                    expired_keys = [
-                        k
-                        for k, timestamps in self._failures.items()
-                        if not timestamps or timestamps[-1] <= cutoff
-                    ]
-                    for k in expired_keys:
-                        del self._failures[k]
-                    while len(self._failures) >= limits.login_max_tracked_keys:
-                        self._failures.popitem(last=False)
-                dq = deque()
-                self._failures[key] = dq
-            dq.append(now)
-            self._failures.move_to_end(key)
+            self._record_in_bounded_table(
+                self._failures,
+                key,
+                now=now,
+                cutoff=cutoff,
+                max_keys=limits.login_max_tracked_keys,
+            )
+            self._record_in_bounded_table(
+                self._ip_failures,
+                ip_norm,
+                now=now,
+                cutoff=cutoff,
+                max_keys=limits.login_max_tracked_keys,
+            )
 
     def record_success(self, client_ip: str, username: str) -> None:
-        """Clear prior below-threshold failures on successful authentication."""
+        """Clear prior below-threshold failures for ``(client_ip, username)`` on success."""
         key = self._normalize_key(client_ip, username)
         with self._lock:
             self._failures.pop(key, None)
 
     def tracked_key_count(self) -> int:
-        """Return current tracked failure-bucket count (for bounded-memory verification)."""
+        """Return current tracked ``(client_ip, username)`` failure-bucket count."""
         with self._lock:
             return len(self._failures)
+
+    def tracked_ip_count(self) -> int:
+        """Return current tracked aggregate ``client_ip`` failure-bucket count."""
+        with self._lock:
+            return len(self._ip_failures)
 
     def reset(self) -> None:
         """Clear all recorded login failure buckets."""
         with self._lock:
             self._failures.clear()
+            self._ip_failures.clear()
 
 
 _login_rate_limiter = SlidingWindowLoginRateLimiter()

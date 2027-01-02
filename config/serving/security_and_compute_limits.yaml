@@ -11,5 +11,6 @@ jobs_audit:
   max_audit_read_limit: 200
 login_rate_limit:
   max_failed_attempts: 5
+  max_failed_attempts_per_ip: 20
   window_seconds: 60.0
   max_tracked_keys: 4096

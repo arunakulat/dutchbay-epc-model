@@ -94,8 +94,12 @@ def test_a_signed_out_login_is_refused_at_once_and_after_a_restart(
 
 
 def test_a_sign_out_counts_in_a_second_process(tmp_path: Path) -> None:
-    # Issued in the second after the one in which this test's database begins.
-    token = create_access_token("alice", secret=SECRET, now=int(time.time()) + 1)
+    # Initialize the SQLite database epoch first so an integer-second clock tick
+    # between time.time() and first DB open can never postdate the minted token.
+    recorded = ensure_revocation_store_ready()
+    token = create_access_token(
+        "alice", secret=SECRET, now=max(int(time.time()), int(recorded)) + 1
+    )
     assert _api(token) == 200
     code = (
         "import sys; from fastapi.testclient import TestClient; "
@@ -340,7 +344,9 @@ def test_boolean_and_non_numeric_iat_claims_are_refused(
             "exp": int(time.time()) + 3600,
         }
     )
-    with pytest.raises(AuthError, match="older than the sign-out records"):
+    with pytest.raises(
+        AuthError, match="malformed iat claim|older than the sign-out records"
+    ):
         decode_token(forged, secret=SECRET)
     assert _api(forged) == 401
 

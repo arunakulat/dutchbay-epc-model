@@ -1047,7 +1047,10 @@ def test_postgres_billing_store_adapter_parity_on_dbapi2_seam(
             return self._inner.rowcount
 
         def execute(self, sql: str, params: tuple[Any, ...] = ()) -> Any:
-            return self._inner.execute(sql.replace("%s", "?"), params)
+            translated = sql.replace("%s", "?")
+            if translated.rstrip().upper().endswith(" FOR UPDATE"):
+                translated = translated.rstrip()[: -len(" FOR UPDATE")]
+            return self._inner.execute(translated, params)
 
         def fetchone(self) -> Any:
             return self._inner.fetchone()

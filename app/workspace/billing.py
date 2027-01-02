@@ -850,7 +850,13 @@ class CreditLedgerEntry(BaseModel):
 
 
 class ScopedApiKey(BaseModel):
-    """Persisted metadata for a scoped API key (plaintext secret NEVER stored or exposed)."""
+    """Persisted metadata for a scoped workspace billing API key (plaintext secret NEVER stored).
+
+    NOTE (M-08): Workspace billing API keys are tenant-record, audit, and commercial-quota
+    identifiers managed under an organization's billing account; they are **NOT** bearer
+    authentication credentials for ``/v1/*`` API routes (which authenticate exclusively via
+    signed HS256 JWT bearer tokens or ``httpOnly`` session cookies).
+    """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -897,7 +903,12 @@ class ScopedApiKey(BaseModel):
 
 
 class CreatedApiKey(ScopedApiKey):
-    """One-time API key creation response including plaintext ``api_key``."""
+    """One-time API key creation response including plaintext ``api_key``.
+
+    NOTE (M-08): ``api_key`` is a workspace tenant-record / quota identifier verified via
+    :meth:`BillingStore.verify_api_key`; it is **NOT** a bearer credential for ``/v1/*``
+    route authentication (which requires JWT / session-cookie auth).
+    """
 
     api_key: str
 
@@ -1420,7 +1431,25 @@ class _SqlBillingStoreBase:
                     (BILLING_SCHEMA_VERSION, _utc_now_iso()),
                 )
 
-    def _require_org_row(self, cur: Any, org_id: str) -> str:
+    def _lock_org_row(self, cur: Any, org_id: str) -> Optional[str]:
+        """Acquire a row-level write lock on ``organizations(org_id)`` when required by the backend.
+
+        No-op on SQLite (which serializes write transactions at transaction start via
+        ``BEGIN IMMEDIATE``); overridden by :class:`PostgresBillingStore` to issue
+        ``SELECT created_at FROM organizations WHERE org_id = %s FOR UPDATE`` so concurrent
+        mutating transactions on the same organization serialize cleanly without TOCTOU
+        quota, balance, or ``seq_no`` races.
+        """
+        del cur, org_id
+        return None
+
+    def _require_org_row(
+        self, cur: Any, org_id: str, *, for_update: bool = False
+    ) -> str:
+        if for_update:
+            locked_created_at = self._lock_org_row(cur, org_id)
+            if locked_created_at is not None:
+                return locked_created_at
         cur.execute(
             self._prepare_sql("SELECT created_at FROM organizations WHERE org_id = ?"),
             (org_id,),
@@ -1753,7 +1782,7 @@ class _SqlBillingStoreBase:
         now_dt = _parse_utc_datetime(ts_iso, "now_iso")
 
         with self._transaction() as cur:
-            self._require_org_row(cur, org_id)
+            self._require_org_row(cur, org_id, for_update=True)
             active_keys = self._active_api_keys_in_cur(cur, org_id, now_dt)
             if active_keys > target_spec.max_active_api_keys:
                 raise WorkspaceConflictError(
@@ -1821,7 +1850,7 @@ class _SqlBillingStoreBase:
             checked_amount = None
 
         with self._transaction() as cur:
-            org_created_at = self._require_org_row(cur, org_id)
+            org_created_at = self._require_org_row(cur, org_id, for_update=True)
             if checked_amount is None:
                 tier, _ = self._current_tier_in_cur(cur, org_id, org_created_at)
                 checked_amount = self._catalog.tier_spec(tier).default_credit_grant
@@ -1866,7 +1895,7 @@ class _SqlBillingStoreBase:
         )
 
         with self._transaction() as cur:
-            org_created_at = self._require_org_row(cur, org_id)
+            org_created_at = self._require_org_row(cur, org_id, for_update=True)
             return self._insert_debit_in_cur(
                 cur,
                 org_id=org_id,
@@ -1916,6 +1945,12 @@ class _SqlBillingStoreBase:
         expires_at: Optional[str] = None,
         now_iso: Optional[str] = None,
     ) -> CreatedApiKey:
+        """Issue a scoped tenant-record / quota API key under ``org_id``'s plan ceiling.
+
+        NOTE (M-08): Workspace billing API keys are tenant-record and quota identifiers
+        verified via :meth:`verify_api_key`; they are **NOT** bearer authentication
+        credentials for ``/v1/*`` HTTP routes (which authenticate via JWT / cookie auth).
+        """
         clean_label = _require_non_empty(label, "label")
         if len(clean_label) > self._catalog.max_key_label_length:
             raise ValueError(
@@ -1963,7 +1998,7 @@ class _SqlBillingStoreBase:
         key_hash = hashlib.sha256(plaintext_key.encode("utf-8")).hexdigest()
 
         with self._transaction() as cur:
-            org_created_at = self._require_org_row(cur, org_id)
+            org_created_at = self._require_org_row(cur, org_id, for_update=True)
             tier, _ = self._current_tier_in_cur(cur, org_id, org_created_at)
             spec = self._catalog.tier_spec(tier)
             active_keys = self._active_api_keys_in_cur(cur, org_id, now_dt)
@@ -2166,7 +2201,7 @@ class _SqlBillingStoreBase:
         )
 
         with self._transaction() as cur:
-            org_created_at = self._require_org_row(cur, org_id)
+            org_created_at = self._require_org_row(cur, org_id, for_update=True)
             tier, _ = self._current_tier_in_cur(cur, org_id, org_created_at)
             spec = self._catalog.tier_spec(tier)
             active_hooks = self._active_webhooks_in_cur(cur, org_id)
@@ -2406,7 +2441,7 @@ class _SqlBillingStoreBase:
         engine_ver = read_engine_version()
 
         with self._transaction() as cur:
-            org_created_at = self._require_org_row(cur, org_id)
+            org_created_at = self._require_org_row(cur, org_id, for_update=True)
 
             # Check idempotent replay before charging or counting quota again.
             cur.execute(
@@ -2701,6 +2736,16 @@ class PostgresBillingStore(_SqlBillingStoreBase):
             _shared_conn=workspace_store._conn,
             _shared_lock=workspace_store._lock,
         )
+
+    def _lock_org_row(self, cur: Any, org_id: str) -> Optional[str]:
+        cur.execute(
+            "SELECT created_at FROM organizations WHERE org_id = %s FOR UPDATE",
+            (org_id,),
+        )
+        row = cur.fetchone()
+        if row is None:
+            raise WorkspaceNotFoundError(f"Organization {org_id!r} not found")
+        return str(row[0])
 
     @contextmanager
     def _transaction(self) -> Iterator[Any]:
