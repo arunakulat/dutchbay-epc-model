@@ -113,7 +113,7 @@ def _field(block: str, name: str) -> str | None:
 def _identity(value: str) -> str:
     """Reduce a session URL or label to a comparable identity."""
     found = _SESSION_ID.search(value)
-    return f"session_{found.group(1)}" if found else value.strip().lower()
+    return f"session_{found.group(1).lower()}" if found else value.strip().lower()
 
 
 def risk_class(body: str) -> str | None:
