@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable, Mapping
+from functools import lru_cache
 from typing import Any
 
 import yaml
@@ -98,18 +99,38 @@ def _refuse_case_variants(data: Any, path: str, seen: set[int]) -> None:
         _refuse_case_variants(value, _child(path, key), seen)
 
 
+@lru_cache(maxsize=1024)
+def _by_spelling(names: tuple[Any, ...]) -> dict[str, list[Any]] | None:
+    """The names under their lower-case spelling, or ``None`` if one is no text.
+
+    ``1`` and ``True`` are equal as cache keys but not as text, so such names aren't kept.
+    """
+    if not all(isinstance(name, str) for name in names):
+        return None
+    found: dict[str, list[Any]] = {}
+    for name in names:
+        found.setdefault(name.lower(), []).append(name)
+    return found
+
+
 def key_case_insensitive(mapping: Mapping[str, Any], key: str) -> Any:
     """Return the key of ``mapping`` that spells ``key`` in any capitals, or ``None``.
 
     This is the engine's one lookup for a section or term. A spelling without a value
-    (an empty YAML block) states nothing, so it does not compete with one that has.
+    (an empty YAML block) states nothing, so it does not compete with one that has. One run
+    asks this thousands of times of the same few sections, so the spellings of a set of
+    names are kept; the values are looked at each time.
 
     Raises:
         DuplicateKeyError: If two spellings hold a value. Only one of them could count, so
             choosing one would drop the other without a message.
     """
     key_lower = key.lower()
-    matches = [name for name in mapping if str(name).lower() == key_lower]
+    spellings = _by_spelling(tuple(mapping))
+    if spellings is None:
+        matches = [name for name in mapping if str(name).lower() == key_lower]
+    else:
+        matches = spellings.get(key_lower, [])
     if len(matches) < 2:
         return matches[0] if matches else None
     stated = [name for name in matches if mapping[name] is not None]

@@ -1,0 +1,465 @@
+# Places in the code that try several names, other than the names in the tables that refuse
+# two different values (finance/setting_names.py, finance/cashflow_v14_params.py and
+# finance/wacc_v14.py). tests/lint/test_setting_name_readers.py finds these places and fails
+# for one that is neither in a table nor listed here (#3061).
+#
+# Before adding a line: if the names are one setting that a person writes, put them in a table.
+reasons:
+  result: >-
+    The names are fields of a calculated result, a report or a study file that the program
+    wrote itself; no scenario states them.
+  refused: >-
+    The reader itself refuses two different values, so none of them can be ignored.
+  other: >-
+    The names are different quantities. The second is read only where the first is not stated,
+    which the reader documents.
+  label: >-
+    The names are labels or titles of something that is shown; no figure depends on which one
+    is taken.
+  outside: >-
+    The names belong to an outside file format, library or environment that this repository
+    does not choose.
+  internal: >-
+    The function takes one name for each purpose or mode; the names are not alternatives for
+    one setting.
+  toy: >-
+    One name is a constant of the simplified trial model and the other a calculated or stated
+    amount; the constant only fills in when it is absent.
+  loanform: >-
+    The loan reads only amortization_style. The report looks at the other words when that one
+    is absent, and prints a description from them.
+  weibull: >-
+    The report prints the wind distribution of the first section that states one; the
+    calculated energy does not come from this function.
+  covenant: >-
+    The names are different agreements with the lender, in order of precedence. A run states
+    its covenant in the constraints section; the others stand in when it is absent.
+readers:
+  - file: analytics/aep_reconciliation.py
+    function: collect_bankable_net_aep_gwh
+    names: net_site_aep_gwh, net_aep_p50_gwh
+    reason: result
+  - file: analytics/core/metrics.py
+    function: _derive_cfads_series
+    names: cfads_final_lkr, cfads_lkr, cfads
+    reason: result
+  - file: analytics/core/metrics.py
+    function: _derive_cfads_series
+    names: fx_rate, start_lkr_per_usd
+    reason: result
+  - file: analytics/core/metrics.py
+    function: _derive_scenario_name
+    names: scenario_name, name, id
+    reason: label
+  - file: analytics/cost_package_registers.py
+    function: _refuse_mixed_bases
+    names: price_year, cost_basis_year
+    reason: refused
+  - file: analytics/emit_selection.py
+    function: reconcile_emitter_outcomes
+    names: error, reason
+    reason: label
+  - file: analytics/executive_workbook.py
+    function: _unwrap_resource_trend_block
+    names: cashflow_export, solar_export
+    reason: result
+  - file: analytics/feasibility_sections.py
+    function: load_feasibility_taxonomy
+    names: title, name
+    reason: label
+  - file: analytics/finance/fx_tenor_screening.py
+    function: evaluate_dual_currency_screening
+    names: assumed_downside_gwh, p50_gwh
+    reason: internal
+  - file: analytics/fx_sensitivity_real.py
+    function: _extract_metrics
+    names: min_dscr, dscr_min
+    reason: result
+  - file: analytics/fx_sensitivity_real.py
+    function: _metric_from_result
+    names: kpis, baseline_kpis, metrics
+    reason: internal
+  - file: analytics/fx_sensitivity_real.py
+    function: _metric_from_result
+    names: project_returns, equity_returns
+    reason: internal
+  - file: analytics/grid/capabilities/bess.py
+    function: degrade_bess_rating
+    names: rated_mva, rated_mw
+    reason: other
+  - file: analytics/grid/grid_interface_schema.py
+    function: _validate_hybrid_ppc_block
+    names: rated_mw, rated_mva
+    reason: other
+  - file: analytics/grid/hybrid/frequency_response.py
+    function: _group_tech
+    names: tech, type
+    reason: refused
+  - file: analytics/grid/hybrid/frequency_response.py
+    function: compute_group_droop_split
+    names: rated_mw, rated_mva
+    reason: other
+  - file: analytics/grid/hybrid/poc_aggregation.py
+    function: _collector_transformer_q_loss_mvar
+    names: collector_transformer_q_loss_mvar, collector_transformer_q_loss_fraction
+    reason: refused
+  - file: analytics/grid/hybrid/poc_aggregation.py
+    function: _resolve_rated_mw
+    names: name, tech
+    reason: label
+  - file: analytics/grid/hybrid/poc_aggregation.py
+    function: _resource_tech
+    names: tech, type
+    reason: refused
+  - file: analytics/grid/ride_through.py
+    function: _solve_case
+    names: ieee14/ieee14_wt3.xlsx, ieee14/ieee14_regcp1.xlsx, ieee14/ieee14_pvd1.xlsx
+    reason: outside
+  - file: analytics/mc/covenant.py
+    function: stated_min_dscr_covenant
+    names: constraints.min_dscr_covenant, Financing_Terms.target_dscr, Financing_Terms.min_dscr, monte_carlo.min_dscr_covenant
+    reason: covenant
+  - file: analytics/mc/engine.py
+    function: _toy_metric_fallback
+    names: capex_small_units, capex_usd
+    reason: toy
+  - file: analytics/mc/engine.py
+    function: _toy_metric_fallback
+    names: opex_small_units, opex_usd_per_year
+    reason: toy
+  - file: analytics/mc/fixed_debt_coverage.py
+    function: fixed_debt_coverage_by_row
+    names: bridge_debt_period, construction_periods
+    reason: internal
+  - file: analytics/mc/held_equity_returns.py
+    function: _is_toy_fallback
+    names: kpis, equity_distribution, debt_result
+    reason: result
+  - file: analytics/mc/held_equity_returns.py
+    function: _is_toy_fallback
+    names: toy_fallback, _toy_fallback
+    reason: result
+  - file: analytics/mc/integrated_portfolio.py
+    function: admit_shared_operating
+    names: revenue_a_bps, charge_a_bps
+    reason: internal
+  - file: analytics/pipeline_v14_enhanced.py
+    function: _build_debt_covenant_snapshot
+    names: covenant_dscr, dscr
+    reason: result
+  - file: analytics/pipeline_v14_enhanced.py
+    function: _build_tranche_debt_profile
+    names: dfi_nominal, dfi_min
+    reason: other
+  - file: analytics/pipeline_v14_enhanced.py
+    function: _build_tranche_debt_profile
+    names: lkr_nominal, lkr_min
+    reason: other
+  - file: analytics/pipeline_v14_enhanced.py
+    function: _build_tranche_debt_profile
+    names: usd_nominal, usd_commercial_min
+    reason: other
+  - file: analytics/pipeline_v14_enhanced.py
+    function: _build_wacc_contract
+    names: wacc_prudential, wacc_nominal
+    reason: result
+  - file: analytics/pipeline_v14_enhanced.py
+    function: _enrich_annual_rows_with_debt
+    names: cfads_usd, cf_pre_debt
+    reason: result
+  - file: analytics/portfolio/generation_aggregator.py
+    function: _run_cfads_usd
+    names: mean_operational_cfads_usd, final_cfads_usd
+    reason: result
+  - file: analytics/run_intake_field_semantics.py
+    function: _grid_poi_sentence
+    names: fault_current_ka, fault_ka_33kv
+    reason: other
+  - file: analytics/run_intake_field_semantics.py
+    function: _grid_poi_sentence
+    names: latitude, longitude
+    reason: other
+  - file: analytics/run_intake_grid_poi.py
+    function: _append
+    names: fault_current_ka, fault_ka_33kv
+    reason: other
+  - file: analytics/run_intake_server.py
+    function: serve_intake
+    names: ephemeral_port, default_port
+    reason: internal
+  - file: analytics/run_manifest.py
+    function: git_sha
+    names: DUTCHBAY_GIT_SHA, GIT_COMMIT
+    reason: outside
+  - file: analytics/scenario_analytics.py
+    function: _build_dataframes
+    names: cfads_final_lkr, cfads_final, posttax_cfads
+    reason: result
+  - file: analytics/scenario_analytics.py
+    function: _build_dataframes
+    names: dscr_min, dscr, min_dscr
+    reason: result
+  - file: analytics/scenario_analytics.py
+    function: _export_board_comparison_charts
+    names: equity_irr, project_irr
+    reason: internal
+  - file: analytics/sensitivity/export.py
+    function: suite_to_records
+    names: label, variable_name
+    reason: label
+  - file: analytics/sensitivity/tail_risk.py
+    function: _extract_trials_from_case
+    names: trials, mc_trials
+    reason: result
+  - file: analytics/yield_consistency.py
+    function: _extract_row0_net_gwh
+    names: net_energy_gwh, net_production_gwh, production_gwh
+    reason: result
+  - file: analytics/yield_consistency.py
+    function: _extract_row0_net_gwh
+    names: net_kwh, energy_kwh
+    reason: result
+  - file: analytics/yield_consistency.py
+    function: _extract_solar_export_aep
+    names: net_aep_gwh, aep_gwh, net_site_aep_gwh
+    reason: result
+  - file: analytics/yield_consistency.py
+    function: _extract_wind_export_aep
+    names: net_site_aep_gwh, net_aep_p50_gwh, net_aep_gwh
+    reason: result
+  - file: api/pipeline_api.py
+    function: _avg_finite_dscr
+    names: raw_dscr_series, dscr_series
+    reason: result
+  - file: api/pipeline_api.py
+    function: _extract_debt
+    names: debt_service_total, total_service
+    reason: result
+  - file: api/pipeline_api.py
+    function: _extract_debt
+    names: raw_dscr_series, dscr_series
+    reason: result
+  - file: api/pipeline_api.py
+    function: run_pipeline
+    names: scenario_name, name
+    reason: label
+  - file: app/api/jobs_router.py
+    function: get_job_contract_projection
+    names: contract_projection, feasibility_contract_projection
+    reason: result
+  - file: app/api/jobs_router.py
+    function: get_job_yield_certificate
+    names: yield_consistency, yield_certificate
+    reason: result
+  - file: app/jobs/audit_ledger.py
+    function: _references
+    names: config_sha256, manifest_sha256
+    reason: result
+  - file: app/jobs/audit_ledger.py
+    function: _references
+    names: run_manifest, manifest
+    reason: result
+  - file: app/models/inputs.py
+    function: edited_fields
+    names: bess_unit, bess_1
+    reason: internal
+  - file: app/models/inputs.py
+    function: edited_fields
+    names: direct_tax_corporate_rate, corporate_tax_rate
+    reason: internal
+  - file: app/models/inputs.py
+    function: screening_context
+    names: functional_currency, currency_code
+    reason: internal
+  - file: app/reports/ann_c_accounting_statements_emit.py
+    function: emit_ann_c_accounting_statements
+    names: cents, investment_cents
+    reason: result
+  - file: app/reports/ann_c_joint_emit.py
+    function: emit_joint_ann_report
+    names: toy_fallback_count, evaluation_exception_count
+    reason: result
+  - file: app/reports/ann_c_lifecycle_emit.py
+    function: emit_lifecycle_accounting
+    names: balance_check_cents, difference_cents
+    reason: result
+  - file: app/reports/ann_c_lifecycle_emit.py
+    function: emit_lifecycle_accounting
+    names: toy_fallback_count, evaluation_exception_count
+    reason: result
+  - file: app/reports/ann_c_lifecycle_emit.py
+    function: verify_lifecycle_accounting
+    names: balance_check_cents, difference_cents
+    reason: result
+  - file: app/reports/bankability_pack_emit.py
+    function: _eval_subperiod_coverage
+    names: coverage_rows, annual_rows
+    reason: result
+  - file: app/reports/capital_structure_section.py
+    function: _infeasibility_lines
+    names: binding_summary, infeasible_reason
+    reason: result
+  - file: app/reports/cost_storage_section.py
+    function: settings_from_config
+    names: seed, capex
+    reason: internal
+  - file: app/reports/feasibility_contract_projection_emit.py
+    function: _extract_emitter_plan_summary
+    names: planned_status, status
+    reason: label
+  - file: app/reports/lender_report_emit.py
+    function: build_default_evidence_readiness_input
+    names: engine_version, model_version
+    reason: result
+  - file: app/reports/lender_report_emit.py
+    function: build_default_evidence_readiness_input
+    names: generated_at, computed_at
+    reason: result
+  - file: app/reports/lender_report_emit.py
+    function: emit_lender_report_from_pipeline
+    names: study_output, study_settings
+    reason: internal
+  - file: app/reports/lender_sensitivity_section.py
+    function: _sobol
+    names: flat_metric_reason, nan_poisoned_reason
+    reason: result
+  - file: app/reports/report_model.py
+    function: _build_resource_trend
+    names: Sen slope (m/s/decade), Sen slope (kWh/m2/decade)
+    reason: result
+  - file: app/reports/report_model.py
+    function: _extract_weibull_params
+    names: wind_resource, resource
+    reason: weibull
+  - file: app/reports/report_model.py
+    function: _scenario_is_sculpted_debt
+    names: amortization_style, amortization_type, debt_mode
+    reason: loanform
+  - file: app/reports/report_model.py
+    function: _scenario_is_sculpted_debt
+    names: amortization_style, amortization_type, repayment_type, debt_mode
+    reason: loanform
+  - file: app/reports/site_analysis_sections.py
+    function: _with_results
+    names: hold, hold_caveat
+    reason: result
+  - file: app/reports/what_if_lender_risk_section.py
+    function: _build_casper_lender_risk
+    names: scenario_name, name
+    reason: label
+  - file: app/reports/what_if_lender_risk_section.py
+    function: _build_what_if_cases
+    names: presets, value
+    reason: internal
+  - file: app/services/report_tornado.py
+    function: _to_row
+    names: label, variable_name
+    reason: label
+  - file: finance/bess_revenue.py
+    function: bol_overbuild_diagnostics
+    names: installed_energy_mwh, energy_mwh
+    reason: other
+  - file: finance/cashflow_v14_fx.py
+    function: _cip_forward_rates
+    names: lkr_nominal, lkr_min
+    reason: other
+  - file: finance/cashflow_v14_fx.py
+    function: _cip_forward_rates
+    names: usd_nominal, usd_commercial_min
+    reason: other
+  - file: finance/cashflow_v14_params.py
+    function: _resolve_opex_currency_split
+    names: usd_share, components
+    reason: refused
+  - file: finance/cashflow_v14_params.py
+    function: validate_parameters
+    names: corporate_tax_rate_pct, corporate_tax_rate, corporate_rate
+    reason: refused
+  - file: finance/cashflow_v14_tax.py
+    function: _get_enhanced_allowance_with_compat
+    names: enhanced_capital_allowance_multiple, enhanced_capital_allowance_pct
+    reason: refused
+  - file: finance/cashflow_v14_tax.py
+    function: _get_tax_rate_with_compat
+    names: corporate_rate, corporate_tax_rate_pct
+    reason: refused
+  - file: finance/cashflow_v14_tax.py
+    function: _get_tax_rate_with_compat
+    names: corporate_tax_rate, corporate_rate
+    reason: refused
+  - file: finance/equity_distribution_v14_hydra.py
+    function: _build_distribution_config
+    names: scenario_name, name
+    reason: label
+  - file: finance/equity_distribution_v14_hydra.py
+    function: _derive_equity_investment_usd
+    names: debt_total, max_debt_usd, final_debt_usd
+    reason: result
+  - file: finance/equity_distribution_v14_hydra.py
+    function: _extract_cf_pre_debt
+    names: cf_pre_debt, cfads_usd, cash_available_for_debt_service_usd
+    reason: result
+  - file: finance/equity_distribution_v14_hydra.py
+    function: _extract_cf_pre_debt
+    names: cfads_final_lkr, cfads_lkr, cfads
+    reason: result
+  - file: finance/equity_distribution_v14_hydra.py
+    function: _extract_cf_pre_debt
+    names: fx_rate, start_lkr_per_usd
+    reason: result
+  - file: finance/equity_distribution_v14_hydra.py
+    function: _extract_debt_service
+    names: debt_service_total, total_service
+    reason: result
+  - file: finance/equity_distribution_v14_hydra.py
+    function: _extract_scenario_name
+    names: scenario_name, name, id
+    reason: label
+  - file: finance/native_cost_inputs.py
+    function: normalize_native_capex
+    names: price_basis, price_basis_applied
+    reason: refused
+  - file: finance/spv_land_lease_waterfall.py
+    function: _extract_spv_cashflow_series
+    names: balloon_resolution_usd, balloon_resolution
+    reason: result
+  - file: finance/spv_land_lease_waterfall.py
+    function: _extract_spv_cashflow_series
+    names: debt_service_usd, debt_service_total
+    reason: result
+  - file: finance/spv_land_lease_waterfall.py
+    function: compute_spv_land_lease_waterfall
+    names: fallback_discount_rate, discount_rate
+    reason: other
+  - file: solar_resource/bifacial_guard.py
+    function: detect_bifacial_uplift
+    names: bifacial_gain, bifacial_gain_pct, bifacial
+    reason: refused
+  - file: solar_resource/pv_bess_sizing.py
+    function: reading_allows
+    names: max_pv_ac_plus_bess_mw, max_export_mw
+    reason: internal
+  - file: wind_resource/aep_summary.py
+    function: validate_curve_selection
+    names: source_type, type
+    reason: label
+  - file: wind_resource/era5_retrieval.py
+    function: select_nearest_era5_cell
+    names: latitude, lat
+    reason: outside
+  - file: wind_resource/era5_retrieval.py
+    function: select_nearest_era5_cell
+    names: longitude, lon
+    reason: outside
+  - file: wind_resource/power_curve_sourcing.py
+    function: add_curve_to_store
+    names: handling_id, external_only
+    reason: label
+  - file: wind_resource/power_curve_sourcing.py
+    function: from_wasp_wtg
+    names: Description, ManufacturerName
+    reason: outside
+  - file: wind_resource/resource_assurance.py
+    function: _read_study_spacing_d
+    names: t2_to_t3_spacing_D, min_spacing_D, min_spacing_d, spacing_d
+    reason: result
