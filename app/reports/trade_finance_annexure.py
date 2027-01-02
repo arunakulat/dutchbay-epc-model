@@ -5,15 +5,18 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import math
+import os
+import stat
 from dataclasses import asdict
 from datetime import date
 from functools import partial
 from pathlib import Path
 from typing import Any, Mapping
 
-import yaml
 from jinja2 import Environment, FileSystemLoader
 
+from analytics.loader.unique_keys import load_unique_json, load_unique_yaml
 from analytics.reproducible_workbook import (
     freeze_workbook_reproducible,
     normalize_xlsx_reproducible,
@@ -58,8 +61,168 @@ MIXED_NOTICE = NOTICE.replace(
 )
 
 
-def _sha(path: Path) -> str:
-    return hashlib.sha256(path.read_bytes()).hexdigest()
+_MAX_INPUT_BYTES: int = 16 * 1024 * 1024  # arch01: trade-finance input file byte cap
+_MAX_ARTIFACT_BYTES: int = (
+    512 * 1024 * 1024
+)  # arch01: emitted binary PDF/XLSX/JSON artifact streaming hash byte cap
+_READ_CHUNK_BYTES: int = 65536  # arch01: POSIX os.read chunk buffer size
+_DEFAULT_PREPARED_BY: str = "DutchBay EPC Model (automated)"
+_ALLOWED_OPTIONAL_CFG_KEYS: frozenset[str] = frozenset(
+    {"intake_record", "scenario", "prepared"}
+)
+
+
+def _is_bool_scalar(value: Any) -> bool:
+    return isinstance(value, bool) or type(value).__name__ in ("bool", "bool_")
+
+
+def _read_regular_file_bytes(
+    path: Path, *, max_bytes: int = _MAX_INPUT_BYTES, label: str = "input"
+) -> bytes:
+    """Read a regular non-symlink file once via an O_NOFOLLOW|O_NONBLOCK fd."""
+    if not isinstance(path, Path):
+        raise ValueError(f"{label} path must be a Path")
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    fd: int | None = None
+    try:
+        fd = os.open(path, flags)
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            raise ValueError(f"{label} must be a regular file")
+        if st.st_size > max_bytes:
+            raise ValueError(f"{label} exceeds {max_bytes} byte limit")
+        chunks = bytearray()
+        while len(chunks) <= max_bytes:
+            part = os.read(fd, min(_READ_CHUNK_BYTES, max_bytes + 1 - len(chunks)))
+            if not part:
+                break
+            chunks.extend(part)
+        if len(chunks) > max_bytes:
+            raise ValueError(f"{label} exceeds {max_bytes} byte limit")
+        return bytes(chunks)
+    except OSError as exc:
+        raise ValueError(f"cannot read regular non-symlink {label}: {path}") from exc
+    finally:
+        if fd is not None:
+            os.close(fd)
+
+
+def _resolve_repo_contained_path(
+    repo_root: Path,
+    raw_path: Any,
+    *,
+    label: str,
+    allow_external_regular_file: bool = False,
+) -> Path:
+    """Resolve ``raw_path`` safely within ``repo_root``, rejecting traversal and symlinks."""
+    if not isinstance(raw_path, str) or not raw_path.strip():
+        raise ValueError(f"{label} must be a non-empty file path string")
+    if "\x00" in raw_path or "://" in raw_path or "\\" in raw_path:
+        raise ValueError(f"unsafe {label} path: {raw_path!r}")
+    root_resolved = repo_root.resolve(strict=True)
+    candidate = Path(raw_path)
+    if ".." in candidate.parts:
+        raise ValueError(f"parent traversal refused in {label}: {raw_path!r}")
+    if candidate.is_absolute():
+        if candidate.is_symlink():
+            raise ValueError(f"symlink refused in {label}: {raw_path!r}")
+        for root_candidate in (repo_root, root_resolved):
+            if candidate.is_relative_to(root_candidate):
+                rel_unres = candidate.relative_to(root_candidate)
+                cursor = root_resolved
+                for part in rel_unres.parts:
+                    cursor = cursor / part
+                    if cursor.is_symlink():
+                        raise ValueError(f"symlink refused in {label}: {raw_path!r}")
+                resolved_in_root = cursor.resolve(strict=True)
+                if not resolved_in_root.is_relative_to(root_resolved):
+                    raise ValueError(f"{label} escapes repo_root: {raw_path!r}")
+                return resolved_in_root
+        if not allow_external_regular_file:
+            raise ValueError(
+                f"{label} must be a relative path within repo_root: {raw_path!r}"
+            )
+        # Verified regular non-symlink file for explicit external intake_record paths.
+        _read_regular_file_bytes(candidate, label=label)
+        return candidate.resolve(strict=True)
+    if not candidate.parts:
+        raise ValueError(f"{label} must name a file inside repo_root")
+    cursor = root_resolved
+    for part in candidate.parts:
+        cursor = cursor / part
+        if cursor.is_symlink():
+            raise ValueError(f"symlink refused in {label}: {raw_path!r}")
+    resolved = cursor.resolve(strict=True)
+    if not resolved.is_relative_to(root_resolved):
+        raise ValueError(f"{label} escapes repo_root: {raw_path!r}")
+    return resolved
+
+
+def _validate_multiplier_bounds(raw: Any, *, label: str) -> tuple[float, float]:
+    if not isinstance(raw, list) or len(raw) != 2:  # noqa: PLR2004
+        raise ValueError(f"two {label} bounds required")
+    low_raw, high_raw = raw
+    if _is_bool_scalar(low_raw) or not isinstance(low_raw, (int, float)):
+        raise ValueError(f"{label} bounds must be finite real numbers")
+    if _is_bool_scalar(high_raw) or not isinstance(high_raw, (int, float)):
+        raise ValueError(f"{label} bounds must be finite real numbers")
+    low = float(low_raw)
+    high = float(high_raw)
+    if not (math.isfinite(low) and math.isfinite(high)):
+        raise ValueError(f"{label} bounds must be finite real numbers")
+    if low < 0.0 or low > high:
+        raise ValueError(f"{label} bounds must satisfy 0 <= low <= high")
+    return (low, high)
+
+
+def _quantile(values: list[float], p: float) -> float:
+    """Linearly interpolated quantile in ``[0, 1]`` over a non-empty finite sample."""
+    if not values:
+        raise ValueError("cannot compute quantile of empty sample")
+    if _is_bool_scalar(p) or not isinstance(p, (int, float)):
+        raise ValueError(f"quantile probability must be in [0, 1], got {p!r}")
+    prob = float(p)
+    if not math.isfinite(prob) or prob < 0.0 or prob > 1.0:
+        raise ValueError(f"quantile probability must be in [0, 1], got {p!r}")
+    ordered = sorted(values)
+    pos = (len(ordered) - 1) * prob
+    low = int(pos)
+    return ordered[low] + (ordered[min(low + 1, len(ordered) - 1)] - ordered[low]) * (
+        pos - low
+    )
+
+
+def _sha(
+    path: Path, *, max_bytes: int = _MAX_ARTIFACT_BYTES, label: str = "artifact"
+) -> str:
+    """Stream-hash a regular non-symlink file via an O_NOFOLLOW|O_NONBLOCK fd."""
+    if not isinstance(path, Path):
+        raise ValueError(f"{label} path must be a Path")
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    fd: int | None = None
+    digest = hashlib.sha256()
+    total = 0
+    try:
+        fd = os.open(path, flags)
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            raise ValueError(f"{label} must be a regular file")
+        if st.st_size > max_bytes:
+            raise ValueError(f"{label} exceeds {max_bytes} byte limit")
+        while total <= max_bytes:
+            part = os.read(fd, min(_READ_CHUNK_BYTES, max_bytes + 1 - total))
+            if not part:
+                break
+            total += len(part)
+            if total > max_bytes:
+                raise ValueError(f"{label} exceeds {max_bytes} byte limit")
+            digest.update(part)
+        return digest.hexdigest()
+    except OSError as exc:
+        raise ValueError(f"cannot read regular non-symlink {label}: {path}") from exc
+    finally:
+        if fd is not None:
+            os.close(fd)
 
 
 def _strict(raw: Any, keys: set[str]) -> dict[str, Any]:
@@ -136,11 +299,26 @@ def compute(
         placeholder_debt_drawdown_pct,
     )
 
-    raw_cfg = yaml.safe_load(config_path.read_text())
-    record_path = (
-        raw_cfg.pop("intake_record", None) if isinstance(raw_cfg, dict) else None
+    raw_cfg = load_unique_yaml(
+        _read_regular_file_bytes(config_path, label="config").decode("utf-8")
     )
-    named = raw_cfg.pop("scenario", None) if isinstance(raw_cfg, dict) else None
+    if not isinstance(raw_cfg, dict):
+        raise ValueError("trade-finance config must be a YAML mapping")
+    raw_cfg = dict(raw_cfg)
+    record_path = raw_cfg.pop("intake_record", None)
+    named = raw_cfg.pop("scenario", None)
+    prepared_raw = raw_cfg.pop("prepared", None)
+    if prepared_raw is None:
+        prepared_by = _DEFAULT_PREPARED_BY
+    elif (
+        isinstance(prepared_raw, str)
+        and prepared_raw.strip()
+        and "\r" not in prepared_raw
+        and "\n" not in prepared_raw
+    ):
+        prepared_by = prepared_raw.strip()
+    else:
+        raise ValueError("prepared must be a single-line non-empty string")
     scenario_file = scenario_to_assess(scenario, named)
     cfg = _strict(
         raw_cfg,
@@ -161,23 +339,45 @@ def compute(
         cfg["monte_carlo"],
         {"trials", "seed", "fee_multiplier_bounds", "interest_multiplier_bounds"},
     )
-    bounds = mc["fee_multiplier_bounds"]
-    if not isinstance(bounds, list) or len(bounds) != 2:
-        raise ValueError("two fee bounds required")
-    ibounds = mc["interest_multiplier_bounds"]
-    if not isinstance(ibounds, list) or len(ibounds) != 2:
-        raise ValueError("two interest bounds required")
-    scenario_path = repo_root / scenario_file
-    quote_path = repo_root / cfg["quote"]
+    trials_raw = mc["trials"]
+    if _is_bool_scalar(trials_raw) or not isinstance(trials_raw, int) or trials_raw < 1:
+        raise ValueError("monte_carlo.trials must be an integer >= 1")
+    seed_raw = mc["seed"]
+    if _is_bool_scalar(seed_raw) or not isinstance(seed_raw, int):
+        raise ValueError("monte_carlo.seed must be an integer")
+    bounds = _validate_multiplier_bounds(mc["fee_multiplier_bounds"], label="fee")
+    ibounds = _validate_multiplier_bounds(
+        mc["interest_multiplier_bounds"], label="interest"
+    )
+    scenario_path = _resolve_repo_contained_path(
+        repo_root, scenario_file, label="scenario"
+    )
+    quote_path = _resolve_repo_contained_path(repo_root, cfg["quote"], label="quote")
     placeholder = load_synthetic_quote(quote_path)
     if record_path is not None:
         if intake_record is not None:
             raise ValueError("give the intake record once: in the config or as a value")
         if not isinstance(record_path, str) or not record_path.strip():
             raise ValueError("intake_record must be the path of a record file")
-        intake_record = json.loads((repo_root / record_path).read_text("utf-8"))
+        resolved_record = _resolve_repo_contained_path(
+            repo_root,
+            record_path,
+            label="intake_record",
+            allow_external_regular_file=True,
+        )
+        intake_record = load_unique_json(
+            _read_regular_file_bytes(resolved_record, label="intake_record").decode(
+                "utf-8"
+            )
+        )
         if not isinstance(intake_record, dict):
             raise ValueError("intake_record must hold a JSON object")
+    intake_record_sha: str | None = None
+    if intake_record is not None:
+        raw_sha = intake_record.get("record_sha256")
+        if not isinstance(raw_sha, str) or not raw_sha.strip():
+            raise ValueError("intake_record must carry a non-empty record_sha256")
+        intake_record_sha = raw_sha
     answers = (
         {}
         if intake_record is None
@@ -291,20 +491,14 @@ def compute(
             **common,
             trials=mc["trials"],
             seed=mc["seed"],
-            fee_multiplier_bounds=tuple(bounds),
-            interest_multiplier_bounds=tuple(ibounds),
+            fee_multiplier_bounds=bounds,
+            interest_multiplier_bounds=ibounds,
             shipment_reference_day=shipment_day,
         )
         for option in alternatives
     }
 
-    def q(values: list[float], p: float) -> float:
-        ordered = sorted(values)
-        pos = (len(ordered) - 1) * p
-        low = int(pos)
-        return ordered[low] + (
-            ordered[min(low + 1, len(ordered) - 1)] - ordered[low]
-        ) * (pos - low)
+    q = _quantile
 
     summaries: dict[str, Any] = {}
     for name, population in populations.items():
@@ -345,14 +539,13 @@ def compute(
         "synthetic_terms": {
             name: getattr(quotations.terms, name) for name in ASSUMED_TERMS
         },
-        "intake_record_sha256": (
-            None if intake_record is None else intake_record["record_sha256"]
-        ),
+        "intake_record_sha256": intake_record_sha,
         "alternatives_not_run": not_run,
         "bankable": quotations.guard.bankable,
         "quote_id": quotations.terms.evidence_ref,
         "placeholder_quote_id": quote.quote_id,
         "as_of": cfg["as_of"],
+        "prepared": prepared_by,
         "scenario": scenario_file,
         "equipment_line": asdict(line),
         "shipment_usd": base.principal_usd,
@@ -370,8 +563,8 @@ def compute(
             "seed": mc["seed"],
             "requested": mc["trials"],
             "distribution": "independent uniform fee and interest multipliers; common random numbers across alternatives; fixed baseline overlap",
-            "bounds": bounds,
-            "interest_multiplier_bounds": ibounds,
+            "bounds": list(bounds),
+            "interest_multiplier_bounds": list(ibounds),
             "summary": summaries,
             "population": {
                 name: [asdict(v) for v in pop] for name, pop in populations.items()
@@ -441,16 +634,22 @@ def _quotation_rows(data: Mapping[str, Any]) -> list[list[str]]:
     return rows
 
 
-def _display(value: float | None, unit: str) -> str:
-    if value is None:
+def _display(value: Any, unit: str) -> str:
+    if (
+        value is None
+        or _is_bool_scalar(value)
+        or not isinstance(value, (int, float))
+        or not math.isfinite(float(value))
+    ):
         return "Undefined"
-    if abs(value) < 1e-9:
-        value = 0.0
+    num = float(value)
+    if abs(num) < 1e-9:
+        num = 0.0
     if unit == "%":
-        return f"{value:.3%}"
+        return f"{num:.3%}"
     if unit == "x":
-        return f"{value:.3f}"
-    return f"{value:,.0f}"
+        return f"{num:.3f}"
+    return f"{num:,.0f}"
 
 
 def emit(data: Mapping[str, Any], output_dir: Path) -> dict[str, str]:
@@ -469,6 +668,20 @@ def emit(data: Mapping[str, Any], output_dir: Path) -> dict[str, str]:
     checked = (
         [("Quotations checked on", data["quotations_checked_on"])] if mixed else []
     )
+    prepared_raw = data.get("prepared")
+    if prepared_raw is None:
+        prepared_label = _DEFAULT_PREPARED_BY
+    elif (
+        isinstance(prepared_raw, str)
+        and prepared_raw.strip()
+        and "\r" not in prepared_raw
+        and "\n" not in prepared_raw
+    ):
+        prepared_label = prepared_raw.strip()
+    else:
+        raise ValueError("data['prepared'] must be a single-line non-empty string")
+    if output_dir.is_symlink():
+        raise ValueError(f"symlink output_dir refused: {output_dir}")
     output_dir.mkdir(parents=True, exist_ok=False)
     json_path = output_dir / "trade_finance.json"
     json_path.write_text(
@@ -643,7 +856,7 @@ def emit(data: Mapping[str, Any], output_dir: Path) -> dict[str, str]:
                 "rev": "0",
                 "date": data["as_of"],
                 "status": "Draft for R3 review",
-                "prepared": "Native ChatGPT",
+                "prepared": prepared_label,
                 "checked": "Pending",
                 "reviewed": "Pending",
                 "approved": "Not approved",
