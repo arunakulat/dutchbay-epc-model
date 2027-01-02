@@ -625,6 +625,25 @@ def test_w1_h6_m05_trade_finance_display_mc_bounds_and_truthful_prepared_attribu
     with pytest.raises(ValueError, match="exceeds 3 byte limit"):
         tfa._read_regular_file_bytes(small_file, max_bytes=3)
 
+    # Streaming artifact _sha() hashes > _MAX_INPUT_BYTES cleanly while still refusing
+    # non-Path, directories, symlinks, and files exceeding max_bytes.
+    with pytest.raises(ValueError, match="path must be a Path"):
+        tfa._sha("not_a_path")  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="must be a regular file"):
+        tfa._sha(tmp_path)
+    with pytest.raises(ValueError, match="exceeds 3 byte limit"):
+        tfa._sha(small_file, max_bytes=3)
+    sha_link = tmp_path / "sha_link.txt"
+    sha_link.symlink_to(small_file)
+    with pytest.raises(ValueError, match="cannot read regular non-symlink artifact"):
+        tfa._sha(sha_link)
+    large_artifact = tmp_path / "large_18mib.bin"
+    large_payload = b"D" * (tfa._MAX_INPUT_BYTES + 2 * 1024 * 1024)
+    large_artifact.write_bytes(large_payload)
+    import hashlib as _hashlib
+
+    assert tfa._sha(large_artifact) == _hashlib.sha256(large_payload).hexdigest()
+
     for bad_path in ("", "   ", None):
         with pytest.raises(ValueError, match="non-empty file path string"):
             tfa._resolve_repo_contained_path(ROOT, bad_path, label="scenario")

@@ -62,6 +62,9 @@ MIXED_NOTICE = NOTICE.replace(
 
 
 _MAX_INPUT_BYTES: int = 16 * 1024 * 1024  # arch01: trade-finance input file byte cap
+_MAX_ARTIFACT_BYTES: int = (
+    512 * 1024 * 1024
+)  # arch01: emitted binary PDF/XLSX/JSON artifact streaming hash byte cap
 _READ_CHUNK_BYTES: int = 65536  # arch01: POSIX os.read chunk buffer size
 _DEFAULT_PREPARED_BY: str = "DutchBay EPC Model (automated)"
 _ALLOWED_OPTIONAL_CFG_KEYS: frozenset[str] = frozenset(
@@ -189,8 +192,37 @@ def _quantile(values: list[float], p: float) -> float:
     )
 
 
-def _sha(path: Path) -> str:
-    return hashlib.sha256(_read_regular_file_bytes(path, label="artifact")).hexdigest()
+def _sha(
+    path: Path, *, max_bytes: int = _MAX_ARTIFACT_BYTES, label: str = "artifact"
+) -> str:
+    """Stream-hash a regular non-symlink file via an O_NOFOLLOW|O_NONBLOCK fd."""
+    if not isinstance(path, Path):
+        raise ValueError(f"{label} path must be a Path")
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    fd: int | None = None
+    digest = hashlib.sha256()
+    total = 0
+    try:
+        fd = os.open(path, flags)
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            raise ValueError(f"{label} must be a regular file")
+        if st.st_size > max_bytes:
+            raise ValueError(f"{label} exceeds {max_bytes} byte limit")
+        while total <= max_bytes:
+            part = os.read(fd, min(_READ_CHUNK_BYTES, max_bytes + 1 - total))
+            if not part:
+                break
+            total += len(part)
+            if total > max_bytes:
+                raise ValueError(f"{label} exceeds {max_bytes} byte limit")
+            digest.update(part)
+        return digest.hexdigest()
+    except OSError as exc:
+        raise ValueError(f"cannot read regular non-symlink {label}: {path}") from exc
+    finally:
+        if fd is not None:
+            os.close(fd)
 
 
 def _strict(raw: Any, keys: set[str]) -> dict[str, Any]:
