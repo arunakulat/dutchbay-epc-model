@@ -15,9 +15,9 @@ remaining live-endpoint qualification obligations on Role C STEWARD dispatch:
 
 Disabled by default (``enabled=False``). When enabled, ``production_activated``
 remains ``False`` until every required category has an authenticated,
-owner-approved runtime evidence submission, recovery invariants hold, and no
-active HOLD is withdrawn. Preserves ``HOLD-79-80``, ``HOLD-1110``,
-and ``TEST-02``.
+owner-approved runtime evidence submission bound to a registered record in this
+repository (#2679), recovery invariants hold, and no active HOLD is withdrawn.
+Preserves ``HOLD-79-80``, ``HOLD-1110``, and ``TEST-02``.
 """
 
 from __future__ import annotations
@@ -27,6 +27,12 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Final, Literal
 
+from analytics.audit_evidence_admission import (
+    BoundEvidence,
+    check_evidence_record,
+    refuse_lifted_hold,
+    refuse_unbound,
+)
 from analytics.run_identity import HOLD_UNION, check_no_hold_withdrawal
 
 StewardEndpointCategory = Literal[
@@ -36,6 +42,8 @@ StewardEndpointCategory = Literal[
     "external_busy_atomic_custody",
 ]
 
+GATE_ID: Final[str] = "#2268"
+_SHARED_FACTS: Final[tuple[str, ...]] = ("endpoint_identity",)
 _HEX64_RE: Final[re.Pattern[str]] = re.compile(r"^[0-9a-f]{64}$")
 
 _CATEGORY_SPECS: Final[tuple[tuple[StewardEndpointCategory, str, str], ...]] = (
@@ -87,15 +95,26 @@ class StewardEndpointEvidenceSubmission:
     )
 
     def __post_init__(self) -> None:
-        if not self.endpoint_identity.strip():
+        if (
+            not isinstance(self.endpoint_identity, str)
+            or not self.endpoint_identity.strip()
+        ):
             raise ValueError("endpoint_identity must be a non-empty string")
-        if not self.verification_summary.strip():
+        if (
+            not isinstance(self.verification_summary, str)
+            or not self.verification_summary.strip()
+        ):
             raise ValueError("verification_summary must be a non-empty string")
-        if not self.path.strip() or not self.locator.strip():
+        if (
+            not isinstance(self.path, str)
+            or not self.path.strip()
+            or not isinstance(self.locator, str)
+            or not self.locator.strip()
+        ):
             raise ValueError("path and locator must be non-empty strings")
-        if _HEX64_RE.fullmatch(self.sha256) is None:
+        if not isinstance(self.sha256, str) or _HEX64_RE.fullmatch(self.sha256) is None:
             raise ValueError("sha256 must be a 64-char lowercase hex digest")
-        if not self.hold_notice.strip():
+        if not isinstance(self.hold_notice, str) or not self.hold_notice.strip():
             raise ValueError("hold_notice must be a non-empty string")
         check_no_hold_withdrawal(
             self.hold_notice, f"steward_endpoint_evidence.{self.category}"
@@ -128,6 +147,54 @@ class StewardEndpointQualificationAssessment:
     missing_categories: tuple[StewardEndpointCategory, ...]
     owner_questions: tuple[StewardEndpointOwnerQuestion, ...]
     holds_preserved: tuple[str, ...] = HOLD_UNION
+    bound_evidence: tuple[BoundEvidence, ...] = ()
+
+    def __post_init__(self) -> None:
+        """Refuse an assessment that says more than its registered evidence supports (#2679)."""
+        lifted = refuse_lifted_hold(bankable=False, holds=self.holds_preserved)
+        if lifted is not None:
+            raise ValueError(f"assessment lifts a HOLD: {lifted}")
+        keys = tuple(item.evidence_key for item in self.bound_evidence)
+        open_categories = tuple(
+            cat for cat in REQUIRED_STEWARD_ENDPOINT_CATEGORIES if cat not in keys
+        )
+        asked = tuple(
+            (question.question_id, question.category, question.prompt)
+            for question in self.owner_questions
+        )
+        expected_questions = tuple(
+            (qid, cat, prompt)
+            for cat, qid, prompt in _CATEGORY_SPECS
+            if self.enabled and cat in open_categories
+        )
+        expected_activated = bool(
+            self.enabled and self.recovery_invariants_ok and not open_categories
+        )
+        if (
+            type(self.enabled) is not bool
+            or type(self.production_activated) is not bool
+            or type(self.recovery_invariants_ok) is not bool
+            or (keys and (not self.enabled or not self.recovery_invariants_ok))
+            or self.production_activated is not expected_activated
+            or self.verified_categories != keys
+            or self.missing_categories != open_categories
+            or asked != expected_questions
+        ):
+            raise ValueError(
+                "assessment disagrees with the Role C endpoint evidence it carries"
+            )
+        if self.bound_evidence:
+            first = dict(self.bound_evidence[0].claims)
+            refusal = refuse_unbound(
+                self.bound_evidence,
+                gate=GATE_ID,
+                evidence_keys=keys,
+                facts={name: first.get(name, "") for name in _SHARED_FACTS},
+            )
+            if refusal is not None:
+                raise ValueError(
+                    f"assessment carries unbound Role C endpoint evidence: {refusal}"
+                )
 
 
 def evaluate_steward_endpoint_qualification(
@@ -154,11 +221,12 @@ def evaluate_steward_endpoint_qualification(
         ``StewardEndpointQualificationAssessment`` with
         ``production_activated=False`` unless ``enabled=True``, recovery
         invariants pass, and all four categories have authenticated,
-        owner-approved runtime evidence.
+        owner-approved runtime evidence bound to registered repository records.
 
     Raises:
-        ValueError: On duplicate submission categories, failed recovery
-            invariants when enabled, or HOLD withdrawal attempts.
+        ValueError: On duplicate submission categories, inconsistent
+            ``endpoint_identity`` across submissions, failed recovery invariants
+            when enabled, or HOLD withdrawal attempts.
     """
     if (
         type(enabled) is not bool
@@ -203,7 +271,14 @@ def evaluate_steward_endpoint_qualification(
             )
         by_category[submission.category] = submission
 
+    for name in _SHARED_FACTS:
+        if len({getattr(item, name).strip() for item in submissions}) > 1:
+            raise ValueError(
+                f"Role C endpoint qualification submissions must share one {name}"
+            )
+
     verified: list[StewardEndpointCategory] = []
+    bound: list[BoundEvidence] = []
     missing: list[StewardEndpointCategory] = []
     questions: list[StewardEndpointOwnerQuestion] = []
 
@@ -220,7 +295,7 @@ def evaluate_steward_endpoint_qualification(
                 )
             )
             continue
-        if type(item.authenticated) is not bool or not item.authenticated:
+        if not item.authenticated:
             missing.append(category)
             questions.append(
                 StewardEndpointOwnerQuestion(
@@ -231,7 +306,7 @@ def evaluate_steward_endpoint_qualification(
                 )
             )
             continue
-        if type(item.owner_approved) is not bool or not item.owner_approved:
+        if not item.owner_approved:
             missing.append(category)
             questions.append(
                 StewardEndpointOwnerQuestion(
@@ -242,7 +317,30 @@ def evaluate_steward_endpoint_qualification(
                 )
             )
             continue
+        decision = check_evidence_record(
+            gate=GATE_ID,
+            evidence_key=category,
+            path=item.path,
+            sha256=item.sha256,
+            claims={
+                "endpoint_identity": item.endpoint_identity.strip(),
+                "verification_summary": item.verification_summary.strip(),
+                "locator": item.locator.strip(),
+            },
+        )
+        if decision.evidence is None:
+            missing.append(category)
+            questions.append(
+                StewardEndpointOwnerQuestion(
+                    question_id=qid,
+                    category=category,
+                    prompt=prompt,
+                    blocking_reason=decision.reason,
+                )
+            )
+            continue
         verified.append(category)
+        bound.append(decision.evidence)
 
     all_verified = len(verified) == len(REQUIRED_STEWARD_ENDPOINT_CATEGORIES)
     return StewardEndpointQualificationAssessment(
@@ -253,4 +351,5 @@ def evaluate_steward_endpoint_qualification(
         missing_categories=tuple(missing),
         owner_questions=tuple(questions),
         holds_preserved=HOLD_UNION,
+        bound_evidence=tuple(bound),
     )

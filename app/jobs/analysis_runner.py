@@ -328,11 +328,17 @@ def run_analysis_job(
         )
     except Exception as exc:  # noqa: BLE001 - boundary: record, don't crash worker
         logger.exception("Async analysis job %s failed", job_id)
-        store.update(
-            job_id,
-            state=JobState.FAILED,
-            error=(
-                f"{type(exc).__name__}: the analysis job failed; "
-                "see the server logs for this job id."
-            ),
-        )
+        try:
+            store.update(
+                job_id,
+                state=JobState.FAILED,
+                error=(
+                    f"{type(exc).__name__}: the analysis job failed; "
+                    "see the server logs for this job id."
+                ),
+            )
+        except KeyError:
+            logger.warning(
+                "Async analysis job %s record disappeared before failure state could be saved",
+                job_id,
+            )

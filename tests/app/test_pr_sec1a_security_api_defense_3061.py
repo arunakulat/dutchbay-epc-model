@@ -725,6 +725,8 @@ def test_h05_verify_deployment_posture_all_pass_and_fail_closed_controls(
     valid_env = {
         "DUTCHBAY_ENV": "production",
         "DUTCHBAY_JWT_SECRET": strong_secret,
+        "DUTCHBAY_JWT_ISSUER": "https://auth.dutchbay.example",
+        "DUTCHBAY_JWT_AUDIENCE": "dutchbay-api-prod",
         "DUTCHBAY_COOKIE_SECURE": "true",
         "DUTCHBAY_WEB_ALLOWED_ORIGINS": "https://app.dutchbay.example, https://dr.dutchbay.example",
         "DUTCHBAY_WORKSPACE_DB_PATH": str(tmp_path / "prod_workspace.sqlite"),

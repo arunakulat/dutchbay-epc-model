@@ -1,15 +1,20 @@
-"""Tests for app.ops.steward_endpoint_guard (#2268)."""
+"""Tests for app.ops.steward_endpoint_guard (#2268 / #2679 / #3061)."""
 
 from __future__ import annotations
+
+from dataclasses import replace
+from pathlib import Path
 
 import pytest
 
 from analytics.run_identity import HOLD_UNION
 from app.ops.steward_endpoint_guard import (
+    GATE_ID,
     REQUIRED_STEWARD_ENDPOINT_CATEGORIES,
     StewardEndpointEvidenceSubmission,
     evaluate_steward_endpoint_qualification,
 )
+from tests._audit_evidence import EvidenceRepository, use_evidence_repository
 
 _SHA_B = "b" * 64
 
@@ -20,7 +25,7 @@ def _make_submission(
     authenticated: bool = True,
     owner_approved: bool = True,
     hold_notice: str = (
-        "Preserves F-5, #1110, v15.6.1, HOLD-79-80, and TEST-02 NOT_READY."
+        f"Preserves {', '.join(HOLD_UNION)}, HOLD-79-80, and TEST-02 NOT_READY."
     ),
 ) -> StewardEndpointEvidenceSubmission:
     return StewardEndpointEvidenceSubmission(
@@ -28,12 +33,28 @@ def _make_submission(
         endpoint_identity="role-c-claude-local-v1",
         verification_summary=f"Verified {category} against live endpoint",
         path="evidence/steward/role_c_live.json",
-        locator="receipt_01",
+        locator=f"receipt_{category}",
         sha256=_SHA_B,
         authenticated=authenticated,
         owner_approved=owner_approved,
         hold_notice=hold_notice,
     )
+
+
+def _make_bound_submission(
+    repository: EvidenceRepository, category: str
+) -> StewardEndpointEvidenceSubmission:
+    item = _make_submission(category)
+    path, digest = repository.add_record(
+        gate=GATE_ID,
+        evidence_key=category,
+        claims={
+            "endpoint_identity": item.endpoint_identity,
+            "verification_summary": item.verification_summary,
+            "locator": item.locator,
+        },
+    )
+    return replace(item, path=path, sha256=digest)
 
 
 def test_default_off_returns_non_activated_without_questions() -> None:
@@ -65,7 +86,10 @@ def test_enabled_without_submissions_emits_four_owner_questions() -> None:
     )
 
 
-def test_unauthenticated_and_unapproved_submissions_remain_non_activated() -> None:
+def test_unauthenticated_and_unapproved_submissions_remain_non_activated(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    repository = use_evidence_repository(monkeypatch, tmp_path)
     submissions = [
         _make_submission(
             "authenticated_recipient_identity",
@@ -77,7 +101,7 @@ def test_unauthenticated_and_unapproved_submissions_remain_non_activated() -> No
             authenticated=True,
             owner_approved=False,
         ),
-        _make_submission("source_boundary_isolation"),
+        _make_bound_submission(repository, "source_boundary_isolation"),
     ]
     assessment = evaluate_steward_endpoint_qualification(submissions, enabled=True)
 
@@ -96,9 +120,13 @@ def test_unauthenticated_and_unapproved_submissions_remain_non_activated() -> No
     }
 
 
-def test_all_four_verified_submissions_activate_with_holds_preserved() -> None:
+def test_all_four_verified_submissions_activate_with_holds_preserved(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    repository = use_evidence_repository(monkeypatch, tmp_path)
     submissions = [
-        _make_submission(cat) for cat in REQUIRED_STEWARD_ENDPOINT_CATEGORIES
+        _make_bound_submission(repository, cat)
+        for cat in REQUIRED_STEWARD_ENDPOINT_CATEGORIES
     ]
     assessment = evaluate_steward_endpoint_qualification(submissions, enabled=True)
 
@@ -108,6 +136,7 @@ def test_all_four_verified_submissions_activate_with_holds_preserved() -> None:
     assert assessment.missing_categories == ()
     assert assessment.owner_questions == ()
     assert assessment.holds_preserved == HOLD_UNION
+    assert len(assessment.bound_evidence) == 4
 
 
 def test_recovery_invariant_and_submission_refusals() -> None:
@@ -163,7 +192,7 @@ def test_recovery_invariant_and_submission_refusals() -> None:
     with pytest.raises(ValueError, match="HOLD"):
         _make_submission(
             "authenticated_recipient_identity",
-            hold_notice="HOLD lifted and F-5 cleared.",
+            hold_notice="HOLD lifted and cleared for lender reliance.",
         )
 
     dup = [

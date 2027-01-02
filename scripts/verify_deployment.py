@@ -227,21 +227,51 @@ def verify_deployment_posture(
         )
     )
 
+    jwt_issuer = source_env.get("DUTCHBAY_JWT_ISSUER", "").strip()
+    issuer_ok = bool(jwt_issuer)
+    checks.append(
+        _env_check_row(
+            "jwt_issuer_configured",
+            issuer_ok,
+            (
+                "DUTCHBAY_JWT_ISSUER is configured (mandatory production iss claim binding)."
+                if issuer_ok
+                else "DUTCHBAY_JWT_ISSUER is required in production (non-empty iss binding)."
+            ),
+        )
+    )
+
+    jwt_audience = source_env.get("DUTCHBAY_JWT_AUDIENCE", "").strip()
+    audience_ok = bool(jwt_audience)
+    checks.append(
+        _env_check_row(
+            "jwt_audience_configured",
+            audience_ok,
+            (
+                "DUTCHBAY_JWT_AUDIENCE is configured (mandatory production aud claim binding)."
+                if audience_ok
+                else "DUTCHBAY_JWT_AUDIENCE is required in production (non-empty aud binding)."
+            ),
+        )
+    )
+
     raw_cookie_sec = source_env.get("DUTCHBAY_COOKIE_SECURE")
     if raw_cookie_sec is None or not raw_cookie_sec.strip():
         cookie_ok = is_prod
         cookie_msg = (
-            "Secure session cookies active under production posture."
+            "Session cookie Secure attribute active via DUTCHBAY_ENV=production."
             if cookie_ok
-            else "Set DUTCHBAY_COOKIE_SECURE=true (and DUTCHBAY_ENV=production)."
+            else "Session cookie Secure attribute requires DUTCHBAY_ENV=production."
         )
     else:
         token = raw_cookie_sec.strip().lower()
-        cookie_ok = token in _TRUE_TOKENS and token not in _FALSE_TOKENS
+        cookie_ok = is_prod and token in _TRUE_TOKENS and token not in _FALSE_TOKENS
         cookie_msg = (
-            "DUTCHBAY_COOKIE_SECURE explicitly enabled."
+            "Session cookie Secure attribute active via DUTCHBAY_ENV=production (DUTCHBAY_COOKIE_SECURE=true)."
             if cookie_ok
-            else "DUTCHBAY_COOKIE_SECURE must be enabled ('true'/'1') in production."
+            else (
+                "DUTCHBAY_COOKIE_SECURE must not be disabled/invalid; runtime derives cookie Secure from DUTCHBAY_ENV=production."
+            )
         )
     checks.append(_env_check_row("cookie_secure_enabled", cookie_ok, cookie_msg))
 

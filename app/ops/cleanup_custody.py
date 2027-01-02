@@ -220,8 +220,13 @@ def _validate_archive(
     reasons: list[str] = []
     if not isinstance(archive.bundle_path, str) or not archive.bundle_path.strip():
         reasons.append("archive bundle_path is empty")
-    if not _is_hex_digest(archive.bundle_sha256, 64):
-        reasons.append("archive bundle_sha256 is not a valid 64-char hex digest")
+    if (
+        not _is_hex_digest(archive.bundle_sha256, 64)
+        or archive.bundle_sha256 != archive.bundle_sha256.lower()
+    ):
+        reasons.append(
+            "archive bundle_sha256 is not a valid 64-char lowercase hex digest"
+        )
     if type(archive.strict_fsck_passed) is not bool:
         reasons.append("archive strict_fsck_passed must be a bool")
     elif not archive.strict_fsck_passed:
@@ -484,14 +489,34 @@ class RetirementAcceptance:
     accepted: bool
 
 
+def _canon_hex_if_valid(value: Any, length: int) -> Any:
+    if isinstance(value, str) and _is_hex_digest(value, length):
+        return value.lower()
+    return value
+
+
+def _canonicalize_subject_mapping(raw: dict[str, Any]) -> dict[str, Any]:
+    out: dict[str, Any] = {}
+    for k, v in raw.items():
+        if isinstance(v, dict):
+            out[k] = _canonicalize_subject_mapping(v)
+        elif k.endswith("_sha256"):
+            out[k] = _canon_hex_if_valid(v, 64)
+        elif k.endswith("_sha"):
+            out[k] = _canon_hex_if_valid(v, 40)
+        else:
+            out[k] = v
+    return out
+
+
 def superseded_writer_subject(
     record: WorktreeCustodyRecord, evidence: SupersededWriterEvidence
 ) -> str:
     """Hash the exact immutable proposed retirement, including recovery identity."""
     payload = {
         "schema": "dutchbay.cleanup.superseded-writer.v1",
-        "record": asdict(record),
-        "evidence": asdict(evidence),
+        "record": _canonicalize_subject_mapping(asdict(record)),
+        "evidence": _canonicalize_subject_mapping(asdict(evidence)),
     }
     return hashlib.sha256(
         json.dumps(
@@ -597,23 +622,75 @@ def evaluate_superseded_writer_retirement(
         "archive_restore_receipt_sha256",
         "owner_authorization_receipt_sha256",
     ):
-        if not _is_hex_digest(getattr(evidence, name), 64):
+        val64 = getattr(evidence, name)
+        if not _is_hex_digest(val64, 64) or val64 != val64.lower():
             reasons.append(f"invalid {name}")
+    orig_head_norm = (
+        evidence.original_head_sha.lower()
+        if isinstance(evidence.original_head_sha, str)
+        else ""
+    )
+    orig_tree_norm = (
+        evidence.original_tree_sha.lower()
+        if isinstance(evidence.original_tree_sha, str)
+        else ""
+    )
+    final_head_norm = (
+        evidence.final_head_sha.lower()
+        if isinstance(evidence.final_head_sha, str)
+        else ""
+    )
+    final_tree_norm = (
+        evidence.final_tree_sha.lower()
+        if isinstance(evidence.final_tree_sha, str)
+        else ""
+    )
+    squash_sha_norm = (
+        evidence.squash_sha.lower() if isinstance(evidence.squash_sha, str) else ""
+    )
+    squash_tree_norm = (
+        evidence.squash_tree_sha.lower()
+        if isinstance(evidence.squash_tree_sha, str)
+        else ""
+    )
+    prot_main_norm = (
+        evidence.protected_main_sha.lower()
+        if isinstance(evidence.protected_main_sha, str)
+        else ""
+    )
+    rec_exp_head_norm = (
+        record.expected_head_sha.lower()
+        if isinstance(record.expected_head_sha, str)
+        else None
+    )
+    rec_exp_tree_norm = (
+        record.expected_tree_sha.lower()
+        if isinstance(record.expected_tree_sha, str)
+        else None
+    )
+    rec_merged_norm = (
+        record.pr_merged_head_sha.lower()
+        if isinstance(record.pr_merged_head_sha, str)
+        else None
+    )
+    cur_main_norm = (
+        current_main_sha.lower() if isinstance(current_main_sha, str) else None
+    )
     if (
-        evidence.original_head_sha != record.expected_head_sha
-        or evidence.original_tree_sha != record.expected_tree_sha
-        or evidence.final_head_sha != record.pr_merged_head_sha
-        or evidence.original_head_sha == evidence.final_head_sha
-        or evidence.final_head_sha == evidence.squash_sha
-        or evidence.original_head_sha == evidence.squash_sha
+        orig_head_norm != rec_exp_head_norm
+        or orig_tree_norm != rec_exp_tree_norm
+        or final_head_norm != rec_merged_norm
+        or orig_head_norm == final_head_norm
+        or final_head_norm == squash_sha_norm
+        or orig_head_norm == squash_sha_norm
     ):
         reasons.append("superseded writer/final PR identity mismatch")
     if (
         type(evidence.squash_parent_count) is not int
         or evidence.squash_parent_count != 1
-        or evidence.final_tree_sha != evidence.squash_tree_sha
+        or final_tree_norm != squash_tree_norm
         or evidence.squash_on_protected_main is not True
-        or evidence.protected_main_sha != current_main_sha
+        or prot_main_norm != cur_main_norm
         or not _is_hex_digest(current_main_sha, 40)
     ):
         reasons.append("verified squash landing and current main required")
@@ -676,11 +753,15 @@ def evaluate_superseded_writer_retirement(
             if (
                 any(
                     a.accepted is not True
-                    or a.subject_sha256 != subject
+                    or not _is_hex_digest(a.subject_sha256, 64)
+                    or a.subject_sha256 != a.subject_sha256.lower()
+                    or a.subject_sha256.lower() != subject
                     or not _is_hex_digest(a.receipt_sha256, 64)
+                    or a.receipt_sha256 != a.receipt_sha256.lower()
                     for a in acceptances
                 )
-                or acceptances[0].receipt_sha256 == acceptances[1].receipt_sha256
+                or acceptances[0].receipt_sha256.lower()
+                == acceptances[1].receipt_sha256.lower()
             ):
                 reasons.append("invalid or stale independent acceptance")
     return CustodyGateDecision(record.resource_id, action, not reasons, tuple(reasons))

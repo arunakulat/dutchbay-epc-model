@@ -310,16 +310,18 @@ def require_same_origin(request: Request) -> None:
     :data:`ALLOWED_ORIGINS_ENV`) with strict RFC 6454 origin syntax (no userinfo, path,
     query, or fragment); ``Origin: null``, scheme downgrades (``http://`` to ``https://``),
     and non-HTTP origins are refused. When ``Origin`` is absent, a present ``Referer`` is
-    checked with the same scheme/host and no-userinfo rules. A request with neither header
-    is not a browser cross-site post and is allowed, so non-browser clients keep working;
-    the session cookie still has to authenticate it.
+    checked with the same scheme/host and no-userinfo rules. Under production posture
+    (:func:`app.api.auth._is_production`), a state-changing request missing *both*
+    ``Origin`` and ``Referer`` (or carrying only blank values) is refused with ``403``;
+    outside production, a headerless request is allowed so local CLI/test clients keep
+    working while the session cookie still has to authenticate it.
 
     Args:
         request: The incoming request.
 
     Raises:
         HTTPException: ``403`` when the request names a foreign, downgraded, malformed,
-            or opaque origin.
+            or opaque origin, or omits both ``Origin`` and ``Referer`` in production.
     """
     origin = request.headers.get("origin")
     referer = request.headers.get("referer")

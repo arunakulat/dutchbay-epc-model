@@ -2066,7 +2066,7 @@ class _SqlBillingStoreBase:
             else _require_iso_timestamp(now_iso, "now_iso")
         )
         with self._transaction() as cur:
-            self._require_org_row(cur, org_id)
+            self._require_org_row(cur, org_id, for_update=True)
             cur.execute(
                 self._prepare_sql(
                     "SELECT key_id, org_id, label, key_prefix, key_hash_sha256, scopes_json, "
@@ -2274,7 +2274,7 @@ class _SqlBillingStoreBase:
             else _require_iso_timestamp(now_iso, "now_iso")
         )
         with self._transaction() as cur:
-            self._require_org_row(cur, org_id)
+            self._require_org_row(cur, org_id, for_update=True)
             cur.execute(
                 self._prepare_sql(
                     "SELECT webhook_id, org_id, target_url, events_json, description, "

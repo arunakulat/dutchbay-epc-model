@@ -73,7 +73,11 @@ from app.api.auth import (
     security_posture_booleans,
 )
 from app.api.commercial_router import router as commercial_router
-from app.api.config import SYNC_ROUTE_MAX_CONCURRENCY, SYNC_ROUTE_TIMEOUT_SECONDS
+from app.api.config import (
+    SYNC_ROUTE_MAX_CONCURRENCY,
+    SYNC_ROUTE_TIMEOUT_SECONDS,
+    load_serving_security_limits,
+)
 from app.api.jobs_router import router as jobs_router
 from app.api.responses import API_CONTRACT_VERSION, CaseResult
 from app.api.screening_router import router as screening_router
@@ -702,6 +706,10 @@ async def run_sensitivity_tornado_endpoint(
 # before it is attached to the app.
 app.include_router(public_router, prefix=API_V1_PREFIX)
 
+from starlette.responses import JSONResponse  # noqa: E402
+
+from app.jobs.store import JobStoreCapacityError  # noqa: E402
+
 # Mount the HTMX wizard UI (#843) at the application root (no /v1 prefix — the versioned
 # data API owns /v1; this is the human-facing surface). The import is deliberately placed
 # HERE, at the bottom of the module: ``app.web.routes`` reuses the case-run functions defined
@@ -711,5 +719,23 @@ app.include_router(public_router, prefix=API_V1_PREFIX)
 from app.web.routes import router as web_router  # noqa: E402 — see the comment above.
 from app.web.routes import sign_out_records_unavailable  # noqa: E402
 
+
+def _job_store_capacity_exhausted(
+    _request: Request, exc: JobStoreCapacityError
+) -> JSONResponse:
+    retry_after = str(load_serving_security_limits().quota_retry_after_seconds)
+    return JSONResponse(
+        status_code=503,
+        content={
+            "detail": (
+                f"Job queue capacity ({exc.max_retained}) is temporarily saturated by "
+                "in-flight jobs; retry shortly."
+            )
+        },
+        headers={"Retry-After": retry_after},
+    )
+
+
 app.add_exception_handler(SignOutRecordsUnavailable, sign_out_records_unavailable)
+app.add_exception_handler(JobStoreCapacityError, _job_store_capacity_exhausted)  # type: ignore[arg-type]
 app.include_router(web_router)
