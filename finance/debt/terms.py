@@ -83,7 +83,7 @@ def _refuse_repeated_debt_terms(params: Mapping[str, Any]) -> None:
         _refuse_two_spellings(section, names, prefix)
     if prefix == "debt.":
         _refuse_two_spellings(section, _DEBT_SECTION_SCALAR_RATE_KEYS, prefix)
-    rates = section.get("rates")
+    rates = _section_case_insensitive(section, "rates")
     if isinstance(rates, Mapping):
         for key in _TRANCHE_RATE_KEYS:
             _refuse_two_spellings(rates, (key, f"{key}_pct"), f"{prefix}rates.")

@@ -9,7 +9,7 @@ from collections.abc import Sequence as Seq
 from dataclasses import asdict, dataclass
 from typing import Any, Dict, List, Optional, Tuple
 
-from analytics.loader.unique_keys import key_case_insensitive
+from analytics.loader.unique_keys import key_case_insensitive, lookup_case_insensitive
 
 from .cashflow_v14_contracts import CashflowParams
 from .cashflow_v14_fx import (
@@ -875,7 +875,9 @@ def refuse_any_setting_written_twice(config: Dict[str, Any]) -> None:
     from finance.setting_names import refuse_settings_written_twice
     from finance.wacc_v14 import refuse_repeated_wacc_inputs
 
-    refuse_repeated_wacc_inputs(config.get("wacc") or {})
+    wacc_block = lookup_case_insensitive(config, "wacc")
+    if wacc_block is not None:
+        refuse_repeated_wacc_inputs(wacc_block)
     refuse_settings_written_twice(config)
     for paths in _names_of_one_setting():
         resolve_first(config, *paths)
@@ -913,7 +915,7 @@ def with_overridden_names_replaced(
     )
 
     def stated(config: Mapping[str, Any], path: tuple[str, ...]) -> Any:
-        value = get_nested(dict(config), path, None)
+        value = get_nested(config, path, None)
         return None if isinstance(value, Mapping) else value
 
     for paths in _names_of_one_setting():
@@ -930,10 +932,11 @@ def with_overridden_names_replaced(
         rate = "rates" in named[0] or named[0][0] == "wacc"
         if (rate or paths in (capex, capacity_factor)) and len(named) == 1:
             value = stated(overrides, named[0])
-            number = _as_float_or_none(value)
-            if number is not None and paths == capacity_factor:
+            number = as_float(value, key=".".join(named[0]))
+            assert number is not None
+            if paths == capacity_factor:
                 value = _pct_to_decimal(number)
-            elif number is not None and rate:
+            elif rate:
                 in_percent = [
                     path[-1].endswith("_pct") for path in (named[0], others[0])
                 ]

@@ -12,6 +12,7 @@ from finance.utils import as_float, get_nested
 
 #: The names of the gearing. A scenario states one of them.
 GEARING_KEYS = ("debt_ratio", "debt_ratio_pct", "debt_pct", "leverage_pct", "gearing")
+_GEARING_KEYS_LOWER = frozenset(alias.lower() for alias in GEARING_KEYS)
 
 
 def _lookup_case_insensitive(mapping: Mapping[str, Any], key: str) -> Any:
@@ -52,9 +53,14 @@ def _refuse_two_spellings(
     """Refuse a section that states one setting under two of its accepted names.
 
     Raises:
-        ValueError: If more than one of ``keys`` holds a value, equal or not.
+        ValueError: If more than one of ``keys`` (in any casing) holds a value, equal or not.
     """
-    stated = [key for key in keys if section.get(key) is not None]
+    stated: list[str] = []
+    for canonical in keys:
+        target = canonical.lower()
+        for actual_key, val in section.items():
+            if val is not None and str(actual_key).lower() == target:
+                stated.append(str(actual_key))
     if len(stated) > 1:
         raise ValueError(
             f"{' and '.join(prefix + key for key in stated)} are one setting written "
@@ -235,13 +241,17 @@ def _config_at_debt_ratio(config: Dict[str, Any], ratio: float) -> Dict[str, Any
     cfg = copy.copy(config)
     fin_key = _case_insensitive_key(cfg, "Financing_Terms")
     fin = cfg.get(fin_key) if fin_key is not None else None
-    if isinstance(fin, dict):
-        fin = copy.copy(fin)
-        for alias in GEARING_KEYS:  # the trial ratio replaces the stated one
-            fin.pop(alias, None)
-        fin["debt_ratio"] = ratio
-        cfg[fin_key] = fin
+    if isinstance(fin, Mapping):
+        fin_copy = dict(fin)
+        for existing_key in [
+            k for k in fin_copy if str(k).lower() in _GEARING_KEYS_LOWER
+        ]:
+            del fin_copy[existing_key]
+        fin_copy["debt_ratio"] = ratio
+        cfg[fin_key] = fin_copy
     else:
+        for existing_key in [k for k in cfg if str(k).lower() in _GEARING_KEYS_LOWER]:
+            del cfg[existing_key]
         cfg["debt_ratio"] = ratio
     return cfg
 

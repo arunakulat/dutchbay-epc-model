@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Mapping
-from typing import Any, Dict, Optional, Sequence, Union
+from typing import Any, Optional, Sequence, Union
 
 from analytics.loader.unique_keys import lookup_case_insensitive
 
@@ -81,17 +81,17 @@ def as_int_or_none(value: Any) -> Optional[int]:
         return None
 
 
-def _resolve_key_case_insensitive(d: Dict[str, Any], key: str) -> Any:
+def _resolve_key_case_insensitive(d: Mapping[str, Any], key: str) -> Any:
     """The value under ``key`` in any capitals; two spellings of it are refused."""
     return lookup_case_insensitive(d, key)
 
 
 def get_nested(
-    d: Dict[str, Any],
+    d: Mapping[str, Any],
     keys: Union[str, Sequence[str]],
     default: Any = None,
 ) -> Any:
-    """Safely navigate nested dictionaries by sequence of keys.
+    """Safely navigate nested mappings by sequence of keys.
 
     Key resolution is exact first and case-insensitive second. This preserves
     canonical lower-case configs while accepting lightweight title-case test and
@@ -101,7 +101,7 @@ def get_nested(
     keys_list: Sequence[str] = [keys] if isinstance(keys, str) else keys
 
     for key in keys_list:
-        if not isinstance(current, dict):
+        if not isinstance(current, Mapping):
             return default
         current = _resolve_key_case_insensitive(current, key)
         if current is None:
@@ -154,6 +154,10 @@ def _same_statement(name_a: str, a: Any, name_b: str, b: Any) -> bool:
     ``_pct`` name is 50% and not the 0.005 that another name may state. Degradation is in
     percent under both of its names, so only equal numbers are one value there.
     """
+    from analytics.core.strict_validation import is_boolean_scalar
+
+    if is_boolean_scalar(a) != is_boolean_scalar(b):
+        return False
     if a == b:
         return True
     if name_a.lower().split(".")[-1].startswith("degradation"):
@@ -162,7 +166,7 @@ def _same_statement(name_a: str, a: Any, name_b: str, b: Any) -> bool:
         return False
     read = []
     for value in (a, b):
-        if isinstance(value, bool) or not isinstance(value, (int, float)):
+        if is_boolean_scalar(value) or not isinstance(value, (int, float)):
             return False
         read.append(value / 100.0 if abs(value) > 1.0 else value)
     return math.isclose(read[0], read[1], rel_tol=1e-12)
@@ -173,7 +177,7 @@ class OneSettingWrittenTwiceError(ValueError):
 
 
 def resolve_first(
-    cfg: Dict[str, Any],
+    cfg: Mapping[str, Any],
     *candidates: Union[str, Sequence[str]],
 ) -> Any:
     """Return the one value that the candidate paths state, or ``None``.
@@ -195,7 +199,7 @@ def resolve_first(
         section = tuple(head)
         if section not in sections:  # most candidates share a few sections
             sections[section] = get_nested(cfg, section, None) if section else cfg
-        if not isinstance(sections[section], dict):
+        if not isinstance(sections[section], Mapping):
             continue
         val = lookup_case_insensitive(sections[section], name)
         if val is not None:

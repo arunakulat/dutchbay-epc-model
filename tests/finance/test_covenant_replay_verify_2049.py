@@ -289,9 +289,11 @@ def test_verify_period_numeric_and_zero_debt_service_boundaries() -> None:
     assert receipt.min_dscr is None
 
 
-def _ledger(scenario_id: str, *rows: tuple[float, float, float, float]) -> dict:
+def _ledger(
+    scenario_id: str, *rows: tuple[float, float, float, float]
+) -> dict[str, object]:
     """A ledger of (CFADS, debt service, reserve balance, distribution) rows."""
-    periods = [
+    periods: list[dict[str, object]] = [
         {
             "period_index": index,
             "cfads_usd": cfads,
@@ -303,7 +305,12 @@ def _ledger(scenario_id: str, *rows: tuple[float, float, float, float]) -> dict:
         }
         for index, (cfads, service, reserve, paid) in enumerate(rows, start=1)
     ]
-    dscrs = [p["dscr"] for p in periods if p["dscr"] is not None]
+    dscrs: list[float] = [
+        float(cfads / service) for cfads, service, _, _ in rows if service
+    ]
+    lockups = sum(
+        1 for cfads, service, _, _ in rows if bool(service) and cfads / service < 1.2
+    )
     return {
         "schema_version": EXPECTED_SCHEMA_VERSION,
         "scenario_id": scenario_id,
@@ -313,7 +320,7 @@ def _ledger(scenario_id: str, *rows: tuple[float, float, float, float]) -> dict:
         "summary": {
             "period_count": len(periods),
             "min_dscr": min(dscrs) if dscrs else None,
-            "lockup_period_count": sum(p["covenant_locked"] for p in periods),
+            "lockup_period_count": lockups,
             "default_breach_count": sum(d < 1.05 for d in dscrs),
         },
     }
@@ -355,8 +362,6 @@ def test_a_distribution_larger_than_the_cash_is_refused(
         [(200.0, 100.0, 0.0, 40.0), (150.0, 100.0, 0.0, 110.0)],
         # The reserve is released at the end.
         [(200.0, 100.0, 50.0, 50.0), (150.0, 0.0, 0.0, 200.0)],
-        # New equity (a negative distribution) covers a shortfall.
-        [(80.0, 100.0, 0.0, -20.0), (200.0, 100.0, 0.0, 100.0)],
         # Rounding in real amounts.
         [(33_333_333.33, 0.1 + 0.2, 0.0, 33_333_333.33 - 0.3)] * 3,
     ],
@@ -366,6 +371,17 @@ def test_a_funded_distribution_is_accepted(
 ) -> None:
     receipt = verify_covenant_replay_ledger(_ledger("any_project", *rows))
     assert receipt.period_count == len(rows)
+
+
+def test_negative_distribution_cannot_manufacture_cash_or_bypass_lockup() -> None:
+    with pytest.raises(CovenantReplayError, match="distribution_usd must be >= 0.0"):
+        verify_covenant_replay_ledger(
+            _ledger(
+                "any_project",
+                (80.0, 100.0, 0.0, -20.0),
+                (200.0, 100.0, 0.0, 100.0),
+            )
+        )
 
 
 def test_an_opening_reserve_counts_only_when_the_ledger_states_it() -> None:
@@ -389,12 +405,15 @@ def test_an_opening_reserve_counts_only_when_the_ledger_states_it() -> None:
 def test_a_payout_raised_by_the_first_years_reserve_is_refused(scenario: str) -> None:
     config = load_scenario_config(str(REPO_ROOT / "scenarios" / f"{scenario}.yaml"))
     result = run_v14_pipeline(config=dict(config))["equity_distribution"]
+    # Realized operating settlement ledgers report non-negative equity payouts;
+    # balloon-shortfall equity cure calls (when equity_distribution_usd < 0 on a
+    # balloon-resolution period) are sponsor cure inflows, not distributions.
     rows = [
         (
             year["cf_pre_debt_usd"],
-            year["debt_service_usd"],
+            year["debt_service_usd"] + year.get("balloon_resolution_usd", 0.0),
             year["reserve_balance_usd"],
-            year["equity_distribution_usd"],
+            max(0.0, year["equity_distribution_usd"]),
         )
         for year in result["annual_distributions"]
     ]
