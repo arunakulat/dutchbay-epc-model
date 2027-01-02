@@ -29,7 +29,7 @@ requests==2.34.2
 # upgraded to 2.1 via dedicated ingestion upgrade dolphin (unblocking #1596/#1597).
 markitdown==0.1.10
 pdfplumber==0.11.11
-pymupdf==2.2
+pymupdf==2.3
 pre-commit==4.6.2
 # Retained report/jobs capabilities are production and audit surfaces. These exact
 # versions were migrated from the retiring 3.11 environment and cleared together
