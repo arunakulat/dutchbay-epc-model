@@ -583,12 +583,16 @@ def _size_debt_on_levered_cfads(
     build_annual_rows: Any,
     forbid_toy_fallback: bool,
     sweep_cash_usd: list[float | None] | None = None,
+    gearing_hints: dict[str, tuple[float, float, float]] | None = None,
 ) -> tuple[dict[str, Any], list[dict[str, Any]], int]:
     """Size debt against CFADS bearing the tax the SPV actually pays.
 
     ``sweep_cash_usd`` is passed to every ``plan_debt`` call: the cash a post-maturity
     cash sweep reads (see :func:`_settle_sweep_on_waterfall_cash`, #1736). It changes
     no period before maturity, so it leaves the sizing alone.
+
+    ``gearing_hints`` (read and written) holds the gearings an earlier sizing of the same
+    run solved, so that this one starts its search there. It saves time only.
 
     Returns the converged ``(debt_result, debt-enriched sizing rows, iteration count)``.
     The sizing rows carry levered tax -- the real per-operating-year debt interest
@@ -637,7 +641,8 @@ def _size_debt_on_levered_cfads(
     # _solve_gearing_for_dscr in finance.debt.sizing, re-exported by the
     # finance.debt_v14 facade). It changes where the scan starts, not which gearing
     # it returns.
-    gearing_hints: dict[str, tuple[float, float, float]] = {}
+    if gearing_hints is None:
+        gearing_hints = {}
 
     for iteration in range(1, _CFADS_FIXED_POINT_MAX_ITERATIONS + 1):
         rows = _validate_annual_rows_structure(
@@ -727,6 +732,7 @@ def _settle_sweep_on_waterfall_cash(
     debt_result: dict[str, Any],
     sizing_rows: list[dict[str, Any]],
     fixed_point_iterations: int,
+    gearing_hints: dict[str, tuple[float, float, float]],
 ) -> tuple[dict[str, Any], list[dict[str, Any]], int, int]:
     """Re-run a post-maturity cash sweep on the cash the equity waterfall holds.
 
@@ -740,7 +746,9 @@ def _settle_sweep_on_waterfall_cash(
     That cash depends on the fee and the interest the sweep pays (through tax and WHT),
     so the two are iterated to a fixed point: the sweep is re-run on the waterfall's
     cash until that cash moves by no more than ``_CFADS_FIXED_POINT_TOL_USD`` in any
-    period. Before maturity nothing changes, so the sizing is untouched.
+    period. Before maturity nothing changes, so the sizing is untouched. Each pass therefore
+    starts its gearing search at the last answer (``gearing_hints``), not at the maximum:
+    a cold search on every pass was most of the time of a run with a sweep.
 
     Returns the inputs unchanged, and ``0`` passes, unless the run has a ``cash_sweep``
     balloon path that governs a period; so every other run is byte-identical.
@@ -799,6 +807,7 @@ def _settle_sweep_on_waterfall_cash(
             build_annual_rows=build_annual_rows,
             forbid_toy_fallback=forbid_toy_fallback,
             sweep_cash_usd=sweep_cash,
+            gearing_hints=gearing_hints,
         )
 
     raise PipelineValidationError(
@@ -1737,6 +1746,7 @@ def run_v14_pipeline_enhanced(
         # sized facility and still goes only into the reporting rows below, never into
         # the sizing pass. See _size_debt_on_levered_cfads on why that boundary is left
         # where it is.
+        gearing_hints: dict[str, tuple[float, float, float]] = {}
         (
             debt_result,
             sizing_rows,
@@ -1745,6 +1755,7 @@ def run_v14_pipeline_enhanced(
             cfg,
             build_annual_rows=build_annual_rows,
             forbid_toy_fallback=_forbid_toy_fallback,
+            gearing_hints=gearing_hints,
         )
         # #1736: a post-maturity cash sweep reads the cash the equity waterfall holds,
         # so the sweep and the fee deferral share one basis with the waterfall.
@@ -1760,6 +1771,7 @@ def run_v14_pipeline_enhanced(
             debt_result=debt_result,
             sizing_rows=sizing_rows,
             fixed_point_iterations=fixed_point_iterations,
+            gearing_hints=gearing_hints,
         )
         senior_fee_lkr_series = _senior_fee_lkr_series(debt_result, sizing_rows)
 
