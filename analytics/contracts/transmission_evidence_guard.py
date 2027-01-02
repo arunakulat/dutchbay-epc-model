@@ -12,6 +12,7 @@ utility/concession transmission evidence is submitted at runtime.
 from __future__ import annotations
 
 import hashlib
+import hmac
 import json
 import math
 import re
@@ -32,6 +33,13 @@ VALID_EVIDENCE_CLASSES: frozenset[str] = frozenset(
         "synthetic_placeholder",
         "test_fixture",
         "authenticated_utility_transmission",
+    }
+)
+VALID_GUARD_STATUSES: frozenset[str] = frozenset(
+    {
+        "disabled_default_off",
+        "held_pending_authenticated_transmission",
+        "qualified_runtime_transmission",
     }
 )
 _SHA256_HEX_RE = re.compile(r"^[0-9a-f]{64}$")
@@ -201,8 +209,10 @@ class TransmissionEvidenceGuardResult:
     verified_evidence_sha256s: tuple[str, ...]
     digest_sha256: str
 
-    def to_dict(self) -> dict[str, Any]:
-        """Return a deterministic JSON-serializable dictionary."""
+    def __post_init__(self) -> None:
+        self._verify_invariants()
+
+    def _canonical_payload(self) -> dict[str, Any]:
         return {
             "schema_version": self.schema_version,
             "status": self.status,
@@ -215,8 +225,116 @@ class TransmissionEvidenceGuardResult:
             "owner_questions": [q.model_dump() for q in self.owner_questions],
             "missing_requirements": list(self.missing_requirements),
             "verified_evidence_sha256s": list(self.verified_evidence_sha256s),
-            "digest_sha256": self.digest_sha256,
         }
+
+    def _verify_invariants(self) -> None:
+        if (
+            type(self.schema_version) is not str
+            or self.schema_version != SCHEMA_VERSION
+        ):
+            raise ValueError(
+                f"result.schema_version must equal {SCHEMA_VERSION!r}; got {self.schema_version!r}"
+            )
+        if type(self.status) is not str or self.status not in VALID_GUARD_STATUSES:
+            raise ValueError(
+                f"result.status must be one of {sorted(VALID_GUARD_STATUSES)}; got {self.status!r}"
+            )
+        enabled = _require_bool(self.enabled, "result.enabled")
+        run_id = _require_non_empty_str(self.run_id, "result.run_id")
+        bankable = _require_bool(self.bankable, "result.bankable")
+        if bankable is not False:
+            raise ValueError(
+                "result.bankable must be False under active HOLD_UNION; forged bankable=True refused"
+            )
+        eligible = _require_bool(
+            self.canonical_finance_eligible, "result.canonical_finance_eligible"
+        )
+        if type(self.hold_union) is not tuple or self.hold_union != HOLD_UNION:
+            raise ValueError(
+                f"result.hold_union must equal active HOLD_UNION {HOLD_UNION!r}; got {self.hold_union!r}"
+            )
+        notice = _require_non_empty_str(
+            self.non_reliance_notice, "result.non_reliance_notice"
+        )
+        if notice != F5_NON_RELIANCE_NOTICE:
+            raise ValueError(
+                "result.non_reliance_notice must equal canonical F5_NON_RELIANCE_NOTICE"
+            )
+        check_no_hold_withdrawal(
+            notice, "transmission_evidence_guard.non_reliance_notice"
+        )
+        if type(self.owner_questions) is not tuple or not self.owner_questions:
+            raise ValueError(
+                "result.owner_questions must be a non-empty tuple of IntendedDecision records"
+            )
+        for idx, q in enumerate(self.owner_questions):
+            if type(q) is not IntendedDecision:
+                raise ValueError(
+                    f"result.owner_questions[{idx}] must be an IntendedDecision"
+                )
+        if type(self.missing_requirements) is not tuple or any(
+            type(m) is not str or not m.strip() for m in self.missing_requirements
+        ):
+            raise ValueError(
+                "result.missing_requirements must be a tuple of non-empty strings"
+            )
+        if type(self.verified_evidence_sha256s) is not tuple or any(
+            type(h) is not str or not _SHA256_HEX_RE.fullmatch(h)
+            for h in self.verified_evidence_sha256s
+        ):
+            raise ValueError(
+                "result.verified_evidence_sha256s must be a tuple of 64-char lowercase hex SHA-256 digests"
+            )
+        if type(self.digest_sha256) is not str or not _SHA256_HEX_RE.fullmatch(
+            self.digest_sha256
+        ):
+            raise ValueError(
+                "result.digest_sha256 must be a 64-character lowercase hex SHA-256 digest"
+            )
+        if self.status == "disabled_default_off":
+            if (
+                enabled
+                or eligible
+                or not self.missing_requirements
+                or self.verified_evidence_sha256s
+            ):
+                raise ValueError(
+                    "disabled_default_off status is inconsistent with enabled/eligible/evidence fields"
+                )
+        elif self.status == "held_pending_authenticated_transmission":
+            if (
+                not enabled
+                or eligible
+                or not self.missing_requirements
+                or self.verified_evidence_sha256s
+            ):
+                raise ValueError(
+                    "held_pending_authenticated_transmission status is inconsistent with enabled/eligible/evidence fields"
+                )
+        else:
+            # status == "qualified_runtime_transmission"
+            if (
+                not enabled
+                or not eligible
+                or self.missing_requirements
+                or not self.verified_evidence_sha256s
+            ):
+                raise ValueError(
+                    "qualified_runtime_transmission requires enabled=True, canonical_finance_eligible=True, "
+                    "empty missing_requirements, and non-empty verified_evidence_sha256s"
+                )
+        object.__setattr__(self, "run_id", run_id)
+        expected_digest = _compute_digest(self._canonical_payload())
+        if not hmac.compare_digest(self.digest_sha256, expected_digest):
+            raise ValueError(
+                "result.digest_sha256 does not match canonical payload digest"
+            )
+
+    def to_dict(self) -> dict[str, Any]:
+        """Return a deterministic JSON-serializable dictionary."""
+        out = self._canonical_payload()
+        out["digest_sha256"] = self.digest_sha256
+        return out
 
 
 def _build_pending_owner_questions(
@@ -270,9 +388,9 @@ def _build_qualified_owner_questions(
 
 
 def _compute_digest(payload: dict[str, Any]) -> str:
-    canonical = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode(
-        "utf-8"
-    )
+    canonical = json.dumps(
+        payload, sort_keys=True, separators=(",", ":"), allow_nan=False
+    ).encode("utf-8")
     return hashlib.sha256(canonical).hexdigest()
 
 
@@ -399,7 +517,14 @@ def require_authenticated_transmission_for_finance(
     """Refuse finance promotion unless authenticated transmission evidence is verified."""
     if type(result) is not TransmissionEvidenceGuardResult:
         raise TypeError("result must be a TransmissionEvidenceGuardResult")
-    if not result.canonical_finance_eligible:
+    result._verify_invariants()
+    if (
+        not result.canonical_finance_eligible
+        or result.status != "qualified_runtime_transmission"
+        or not result.enabled
+        or result.missing_requirements
+        or not result.verified_evidence_sha256s
+    ):
         raise PermissionError(
             f"Transmission evidence not qualified for canonical finance reliance "
             f"(status={result.status}, missing={list(result.missing_requirements)})"

@@ -21,9 +21,9 @@ from pydantic import (
     model_validator,
 )
 
-from analytics.feasibility_sections import load_feasibility_taxonomy
 from analytics.run_modes import RunMode
 
+from .taxonomy_identity import FEASIBILITY_SECTION_IDS
 from .vocabulary import (
     FEASIBILITY_REPORT_CONTRACT_VERSION,
     FEASIBILITY_REPORT_SCHEMA_ID,
@@ -537,6 +537,17 @@ class SourceRecord(StrictFrozenModel):
             raise ValueError("source requires explicit section_ids")
         if not self.quality_checks:
             raise ValueError("source requires at least one quality check")
+        if self.source_class in {
+            SourceClass.SYNTHETIC,
+            SourceClass.MISSING,
+        } and self.authenticity_status in {
+            AuthenticityStatus.VERIFIED,
+            AuthenticityStatus.AUTHENTICATED,
+        }:
+            raise ValueError(
+                f"source_class={self.source_class.value!r} cannot pair with "
+                f"authenticity_status={self.authenticity_status.value!r}"
+            )
         return self
 
 
@@ -1158,7 +1169,7 @@ class SectionRecord(StrictFrozenModel):
     @field_validator("section_id")
     @classmethod
     def _known_section_id(cls, value: str) -> str:
-        if value not in load_feasibility_taxonomy().section_names:
+        if value not in FEASIBILITY_SECTION_IDS:
             raise ValueError(
                 "section_id is not present in the feasibility taxonomy SSOT"
             )

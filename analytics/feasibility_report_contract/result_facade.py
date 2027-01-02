@@ -573,6 +573,9 @@ for _path, _disposition in (
     # declares bess_economics.enabled: true; held as an opaque artifact (section 20), since
     # no scenario KPI or report observation reads it.
     (("full_result", "bess_project_economics"), ResultPathDisposition.OPAQUE_ARTIFACT),
+    # Shared BESS SPV CFADS fold receipt; held as an opaque artifact (section 20),
+    # matching its D3C_ARTIFACT_ONLY_PATHS declaration.
+    (("full_result", "bess_spv_cfads_fold"), ResultPathDisposition.OPAQUE_ARTIFACT),
     # #1780: the EPC construction margin. Present only when a scenario declares an epc
     # block; an opaque artifact (section 20), since no scenario KPI or observation reads it.
     (("full_result", "epc_margin"), ResultPathDisposition.OPAQUE_ARTIFACT),
@@ -976,23 +979,72 @@ D3C_KNOWN_REFUSED_PATHS: Final[Mapping[tuple[str, ...], tuple[str, ...]]] = (
 
 D3C_SECTION_IDS: Final[tuple[str, ...]] = FEASIBILITY_SECTION_IDS
 
-for _declared_route in D3C_RESULT_FIELD_ROUTES:
-    if any(
-        section_id not in D3C_SECTION_IDS for section_id in _declared_route.section_ids
-    ):  # pragma: no cover - import-time static invariant
-        raise RuntimeError("D3C result route references a non-taxonomy section")
-    for _declared_path in (
-        _declared_route.source_path,
-        *_declared_route.mirror_paths,
+
+def _verify_static_result_table_parity(
+    *,
+    routes: tuple[ResultFieldRoute, ...],
+    dispositions: Mapping[tuple[str, ...], ResultPathDisposition],
+    inspected_keys: Mapping[tuple[str, ...], frozenset[str]],
+    artifact_only_paths: Mapping[tuple[str, ...], tuple[str, ...]],
+    known_refused_paths: Mapping[tuple[str, ...], tuple[str, ...]],
+    section_ids: tuple[str, ...],
+) -> None:
+    """Enforce closed disposition/container/section parity across all D3C static tables."""
+    for route in routes:
+        if any(section_id not in section_ids for section_id in route.section_ids):
+            raise RuntimeError("D3C result route references a non-taxonomy section")
+        for path in (route.source_path, *route.mirror_paths):
+            container = path[:-1]
+            if (
+                container not in inspected_keys
+                or path[-1] not in inspected_keys[container]
+            ):
+                raise RuntimeError(
+                    "D3C result route lacks a closed inspected-container catalogue"
+                )
+    for table_name, table, expected_disposition in (
+        (
+            "D3C_ARTIFACT_ONLY_PATHS",
+            artifact_only_paths,
+            ResultPathDisposition.OPAQUE_ARTIFACT,
+        ),
+        (
+            "D3C_KNOWN_REFUSED_PATHS",
+            known_refused_paths,
+            ResultPathDisposition.KNOWN_REFUSED,
+        ),
     ):
-        _declared_container = _declared_path[:-1]
-        if (
-            _declared_container not in D3C_INSPECTED_LAYER_KEYS
-            or _declared_path[-1] not in D3C_INSPECTED_LAYER_KEYS[_declared_container]
-        ):  # pragma: no cover - import-time static invariant
-            raise RuntimeError(
-                "D3C result route lacks a closed inspected-container catalogue"
-            )
+        for path, bound_sections in table.items():
+            if not bound_sections or any(
+                section_id not in section_ids for section_id in bound_sections
+            ):
+                raise RuntimeError(
+                    f"{table_name} path {path!r} references a non-taxonomy section"
+                )
+            container = path[:-1]
+            if (
+                path not in dispositions
+                or container not in inspected_keys
+                or path[-1] not in inspected_keys[container]
+            ):
+                raise RuntimeError(
+                    f"{table_name} path {path!r} lacks a closed inspected-container catalogue"
+                )
+            if dispositions[path] is not expected_disposition:
+                raise RuntimeError(
+                    f"{table_name} path {path!r} has disposition {dispositions[path]!r}; "
+                    f"expected {expected_disposition!r}"
+                )
+
+
+_verify_static_result_table_parity(
+    routes=D3C_RESULT_FIELD_ROUTES,
+    dispositions=D3C_RESULT_PATH_DISPOSITIONS,
+    inspected_keys=D3C_INSPECTED_LAYER_KEYS,
+    artifact_only_paths=D3C_ARTIFACT_ONLY_PATHS,
+    known_refused_paths=D3C_KNOWN_REFUSED_PATHS,
+    section_ids=D3C_SECTION_IDS,
+)
 
 
 _SECTION_DEPENDENCIES: Final[Mapping[str, tuple[str, ...]]] = MappingProxyType(

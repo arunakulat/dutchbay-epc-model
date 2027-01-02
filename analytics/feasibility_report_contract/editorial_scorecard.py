@@ -13,9 +13,8 @@ from typing import Final, Literal
 
 from pydantic import model_validator
 
-from analytics.feasibility_sections import load_feasibility_taxonomy
-
 from .editorial_projection import EditorialRegisterReceipt
+from .taxonomy_identity import FEASIBILITY_SECTION_IDS
 from .vocabulary import Identifier, NonEmptyText, Sha256Hex, StrictFrozenModel
 
 MANDATORY_HOLD_GATES: Final[tuple[str, ...]] = (
@@ -49,7 +48,7 @@ class SectionCrosswalk(StrictFrozenModel):
 
     @model_validator(mode="after")
     def _check_canonical_sections(self) -> SectionCrosswalk:
-        expected = tuple(load_feasibility_taxonomy().section_names)
+        expected = FEASIBILITY_SECTION_IDS
         actual = tuple(row.section_id for row in self.rows)
         if len(actual) != len(expected) or set(actual) != set(expected):
             raise ValueError(
