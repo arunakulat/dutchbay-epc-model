@@ -10,7 +10,23 @@ from typing import Any
 import pytest
 import yaml
 
+from tests.lint._test_suite_workflow import (
+    copy_test_suite_workflow_mapping,
+    load_test_suite_workflow_mapping,
+)
+
 ROOT = Path(__file__).resolve().parents[2]
+
+
+def _ci_workflow_yaml(file: str, *, mutable: bool = False) -> dict[str, Any]:
+    if file == "test-suite.yml":
+        return (
+            copy_test_suite_workflow_mapping()
+            if mutable
+            else load_test_suite_workflow_mapping()
+        )
+    return yaml.safe_load((ROOT / ".github/workflows" / file).read_text())
+
 
 ROUTING = (
     "- **Checkpoint routing.** Use canonical allowlisted hook readiness, final-byte "
@@ -243,7 +259,7 @@ def check_ci_step(
 def test_ci_type_step_preserved(
     file: str, job: str, name: str, command: str, advisory: bool
 ) -> None:
-    doc = yaml.safe_load((ROOT / ".github/workflows" / file).read_text())
+    doc = _ci_workflow_yaml(file)
     check_ci_step(doc, job, name, command, advisory)
 
 
@@ -254,7 +270,7 @@ def test_ci_type_step_preserved(
 def test_ci_type_step_mutations_rejected(
     file: str, job: str, name: str, command: str, advisory: bool, mutation: str
 ) -> None:
-    doc = yaml.safe_load((ROOT / ".github/workflows" / file).read_text())
+    doc = _ci_workflow_yaml(file, mutable=True)
     check_ci_step(doc, job, name, command, advisory)
     j = doc["jobs"][job]
     step = next(s for s in j["steps"] if s.get("name") == name)

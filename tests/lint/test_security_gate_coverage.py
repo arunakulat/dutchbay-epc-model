@@ -163,10 +163,15 @@ import pytest
 import yaml
 from packaging.utils import canonicalize_name
 
+from tests.lint._test_suite_workflow import (
+    TEST_SUITE_WORKFLOW_PATH,
+    copy_test_suite_workflow_mapping,
+)
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 MAKEFILE = REPO_ROOT / "Makefile"
 WORKFLOW = REPO_ROOT / ".github" / "workflows" / "security-audit.yml"
-TEST_SUITE_WORKFLOW = REPO_ROOT / ".github" / "workflows" / "test-suite.yml"
+TEST_SUITE_WORKFLOW = TEST_SUITE_WORKFLOW_PATH
 TOOLING_PINS = REPO_ROOT / ".github" / "requirements-security-tooling.txt"
 TOOLING_PINS_REF = ".github/requirements-security-tooling.txt"
 TOOLING_INSTALL = f"pip install -r {TOOLING_PINS_REF}"
@@ -2012,8 +2017,7 @@ def test_the_hygiene_guard_does_not_over_reject(path: Path) -> None:
 
 
 def _test_suite() -> Workflow:
-    loaded: Workflow = yaml.safe_load(TEST_SUITE_WORKFLOW.read_text(encoding="utf-8"))
-    return loaded
+    return copy_test_suite_workflow_mapping()
 
 
 def _mutate_merge_gate(

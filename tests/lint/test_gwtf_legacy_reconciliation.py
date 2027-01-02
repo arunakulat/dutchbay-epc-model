@@ -10,6 +10,7 @@ import pytest
 import yaml
 
 from tests.lint._git_env_fixture import clean_host_git_config  # noqa: F401
+from tests.lint._test_suite_workflow import load_test_suite_workflow_text
 
 pytestmark = pytest.mark.usefixtures("clean_host_git_config")
 
@@ -201,7 +202,11 @@ def _load_r10_surface() -> tuple[dict[str, dict[str, str]], str, str, dict[str, 
     precommit_text = (ROOT / ".pre-commit-config.yaml").read_text(encoding="utf-8")
     dev_docs_text = (ROOT / "docs/DEVELOPMENT.md").read_text(encoding="utf-8")
     workflow_texts = {
-        workflow: (ROOT / ".github/workflows" / workflow).read_text(encoding="utf-8")
+        workflow: (
+            load_test_suite_workflow_text()
+            if workflow == "test-suite.yml"
+            else (ROOT / ".github/workflows" / workflow).read_text(encoding="utf-8")
+        )
         for workflow in REQUIRED_R10_CI_MYPY_WORKFLOWS
     }
     return rules, precommit_text, dev_docs_text, workflow_texts

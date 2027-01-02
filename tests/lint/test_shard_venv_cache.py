@@ -20,9 +20,14 @@ from typing import Any
 
 import yaml
 
+from tests.lint._test_suite_workflow import (
+    TEST_SUITE_WORKFLOW_PATH,
+    load_test_suite_workflow_mapping,
+)
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 WORKFLOWS = REPO_ROOT / ".github" / "workflows"
-SUITE_PATH = WORKFLOWS / "test-suite.yml"
+SUITE_PATH = TEST_SUITE_WORKFLOW_PATH
 WARM_PATH = WORKFLOWS / "test-env-cache.yml"
 INSTALL_SCRIPT = REPO_ROOT / "scripts" / "ci" / "install_test_env.sh"
 CACHE_PATH = "${{ env.pythonLocation }}"
@@ -34,6 +39,8 @@ INSTALL_INPUTS = (
 
 
 def _load(path: Path) -> dict[str, Any]:
+    if path.resolve() == SUITE_PATH.resolve():
+        return load_test_suite_workflow_mapping()
     loaded: dict[str, Any] = yaml.safe_load(path.read_text(encoding="utf-8"))
     return loaded
 

@@ -11,18 +11,20 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-import yaml
+from tests.lint._test_suite_workflow import (
+    TEST_SUITE_WORKFLOW_PATH,
+    load_test_suite_workflow_mapping,
+)
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-WORKFLOW_PATH = REPO_ROOT / ".github" / "workflows" / "test-suite.yml"
+WORKFLOW_PATH = TEST_SUITE_WORKFLOW_PATH
 
 #: Minutes. Shard 3 completed in 24m46s on run 48664300619 (#2364).
 SHARD_TIMEOUT_MINUTES = 35
 
 
 def _jobs() -> dict[str, Any]:
-    loaded: dict[str, Any] = yaml.safe_load(WORKFLOW_PATH.read_text(encoding="utf-8"))
-    jobs: dict[str, Any] = loaded["jobs"]
+    jobs: dict[str, Any] = load_test_suite_workflow_mapping()["jobs"]
     return jobs
 
 

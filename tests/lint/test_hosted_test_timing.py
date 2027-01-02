@@ -20,6 +20,7 @@ from scripts.ci.hosted_test_timing import (
     scope_group_tag,
     strip_scope_group_suffix,
 )
+from tests.lint._test_suite_workflow import load_test_suite_workflow_text
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -253,9 +254,7 @@ def test_pinned_splitter_partitions_real_collection(tmp_path: Path) -> None:
 def test_workflow_uses_overlay_without_deselecting_required_suite() -> None:
     import yaml
 
-    workflow = yaml.safe_load(
-        (ROOT / ".github/workflows/test-suite.yml").read_text(encoding="utf-8")
-    )
+    workflow = yaml.safe_load(load_test_suite_workflow_text())
     run = next(
         step["run"]
         for step in workflow["jobs"]["test"]["steps"]

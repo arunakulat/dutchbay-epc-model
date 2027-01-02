@@ -15,10 +15,15 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-import yaml
+
+from tests.lint._test_suite_workflow import (
+    TEST_SUITE_WORKFLOW_PATH,
+    load_test_suite_workflow_mapping,
+    load_test_suite_workflow_text,
+)
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-WORKFLOW_PATH = REPO_ROOT / ".github" / "workflows" / "test-suite.yml"
+WORKFLOW_PATH = TEST_SUITE_WORKFLOW_PATH
 
 #: The single matrix leg the coverage gate runs on. Pinned by
 #: :func:`test_coverage_gate_matrix_is_single_legged` — the `enforced` output is a job
@@ -27,14 +32,13 @@ PYTHON_VERSION = "3.12"
 
 
 def _workflow_text() -> str:
-    return WORKFLOW_PATH.read_text(encoding="utf-8")
+    return load_test_suite_workflow_text()
 
 
 def _workflow() -> dict[str, Any]:
     # NB: PyYAML parses the bare `on:` key as the boolean True (YAML 1.1). Harmless here —
     # nothing below reads it — but it is why this helper never indexes the trigger block.
-    loaded: dict[str, Any] = yaml.safe_load(_workflow_text())
-    return loaded
+    return load_test_suite_workflow_mapping()
 
 
 def _step_run(job: str, step_id_or_name: str) -> str:

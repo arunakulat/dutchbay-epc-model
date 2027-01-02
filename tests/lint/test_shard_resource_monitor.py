@@ -15,16 +15,20 @@ import time
 from pathlib import Path
 from typing import Any
 
-import yaml
+from tests.lint._test_suite_workflow import (
+    TEST_SUITE_WORKFLOW_PATH,
+    load_test_suite_workflow_mapping,
+)
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-WORKFLOW_PATH = REPO_ROOT / ".github" / "workflows" / "test-suite.yml"
+WORKFLOW_PATH = TEST_SUITE_WORKFLOW_PATH
 SCRIPT = REPO_ROOT / "scripts" / "ci" / "shard_resource_monitor.sh"
 
 
 def _steps() -> list[dict[str, Any]]:
-    loaded: dict[str, Any] = yaml.safe_load(WORKFLOW_PATH.read_text(encoding="utf-8"))
-    steps: list[dict[str, Any]] = loaded["jobs"]["test"]["steps"]
+    steps: list[dict[str, Any]] = load_test_suite_workflow_mapping()["jobs"]["test"][
+        "steps"
+    ]
     return steps
 
 

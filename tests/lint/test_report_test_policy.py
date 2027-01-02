@@ -14,6 +14,7 @@ import yaml
 from conftest import REPORT_TEST_POLICY_PATH, _load_report_test_policy
 
 from analytics.contracts_v14 import SYNTHETIC_PROCESS_PROVENANCE_WARNING
+from tests.lint._test_suite_workflow import load_test_suite_workflow_text
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 RULESET = REPO_ROOT / "go_with_the_flow_rules_v3_0_clean.csv"
@@ -794,9 +795,7 @@ def test_issue1072_warning_routing_and_finance_refusals_remain_ordinary() -> Non
 def test_local_and_python312_ci_qualification_targets_are_explicit() -> None:
     """Pin the separate local, scheduled/manual, and release report gates."""
     makefile = (REPO_ROOT / "Makefile").read_text(encoding="utf-8")
-    workflow = (REPO_ROOT / ".github/workflows/test-suite.yml").read_text(
-        encoding="utf-8"
-    )
+    workflow = load_test_suite_workflow_text()
     release = (REPO_ROOT / ".github/workflows/release-run.yml").read_text(
         encoding="utf-8"
     )

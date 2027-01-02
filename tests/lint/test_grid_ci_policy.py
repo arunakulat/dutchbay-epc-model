@@ -12,9 +12,14 @@ from pathlib import Path
 import pytest
 
 from scripts.ci.classify_grid_study_paths import load_policy, requires_grid_study
+from tests.lint._test_suite_workflow import (
+    TEST_SUITE_WORKFLOW_PATH,
+    load_test_suite_workflow_mapping,
+    load_test_suite_workflow_text,
+)
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-WORKFLOW_PATH = REPO_ROOT / ".github" / "workflows" / "test-suite.yml"
+WORKFLOW_PATH = TEST_SUITE_WORKFLOW_PATH
 
 
 @pytest.mark.parametrize(
@@ -86,7 +91,7 @@ def test_policy_schema_is_exact_and_json_first_cli_writes_actions_output(
 
 
 def test_workflow_binds_pr_head_and_blocks_summary_on_grid_failure() -> None:
-    workflow = WORKFLOW_PATH.read_text(encoding="utf-8")
+    workflow = load_test_suite_workflow_text()
     grid_job = workflow.split("  grid-study:\n", maxsplit=1)[1]
 
     assert (
@@ -135,9 +140,7 @@ def test_gwtf_and_agents_require_independent_qsts_ci() -> None:
 
 def _workflow_step_run(job: str, step_name: str) -> str:
     """Return the ``run`` script of one named step in the test-suite workflow."""
-    import yaml
-
-    workflow = yaml.safe_load(WORKFLOW_PATH.read_text(encoding="utf-8"))
+    workflow = load_test_suite_workflow_mapping()
     for step in workflow["jobs"][job]["steps"]:
         if step.get("name") == step_name:
             return str(step["run"])
