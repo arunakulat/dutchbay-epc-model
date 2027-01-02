@@ -1762,25 +1762,17 @@ class SharedPoiCurtailmentResult(ContractMixin):
 # ---------------------------------------------------------------------------
 # Grid interconnection strength (advisory; issue #872)
 # ---------------------------------------------------------------------------
-# SCR-band thresholds for the grid-following (GFL) vs grid-forming (GFM) screen.
-# Common design practice / IEEE Std 2800 territory: SCR < ~2 is weak (GFM likely
-# required), SCR > ~5 is strong (GFL comfortable), the band between is marginal
-# (GFM may be prudent; confirm with a dynamic study). These are SCREENING defaults,
-# overridable per-site via the `grid` config block — the config values win when
-# provided (CESSPIT: no silent magic constant downstream).
-GRID_SCR_WEAK_BELOW = 2.0
-GRID_SCR_STRONG_ABOVE = 5.0
-# Below this SCR an EMT (PSCAD/EMTP) confirmation is mandated before the screen can
-# feed any interconnection decision — RMS/positive-sequence screening is not trusted
-# for weak-grid IBR stability. Centralized here so nothing downstream re-derives it.
-GRID_EMT_CONFIRMATION_SCR = 3.0
+# The short-circuit ratios that separate weak, marginal and strong are INPUTS here: the
+# screens read a project's own limits from its ``grid.scr`` block and take the shared ones of
+# config/grid/screening_defaults.yaml for what it does not state
+# (analytics.grid.screening_defaults.grid_strength_limits). This module holds no default.
 
 
 def grid_scr_band(
     scr: float,
     *,
-    weak_below: float = GRID_SCR_WEAK_BELOW,
-    strong_above: float = GRID_SCR_STRONG_ABOVE,
+    weak_below: float,
+    strong_above: float,
 ) -> str:
     """Band an SCR value into ``"weak" | "marginal" | "strong"``.
 
@@ -1824,7 +1816,7 @@ class GridStrengthResult(ContractMixin):
        never the utility-accepted bankable connection study (CEB/NSCC require PSS/E or
        PowerFactory against their confidential grid base case). ``bankable`` therefore
        defaults to ``False``; ``emt_confirmation_required`` is set whenever the SCR is
-       low enough (``< GRID_EMT_CONFIRMATION_SCR``) that RMS/positive-sequence
+       low enough (below the confirmation limit) that RMS/positive-sequence
        screening cannot be trusted and an EMT (PSCAD/EMTP) study is mandated.
 
     Use :meth:`from_screen` to construct one — it applies the min-case rule, the
@@ -1854,9 +1846,9 @@ class GridStrengthResult(ContractMixin):
         fault_level_poc_max_mva: float | None = None,
         method: str = "closed_form",
         provenance: str = "",
-        weak_below: float = GRID_SCR_WEAK_BELOW,
-        strong_above: float = GRID_SCR_STRONG_ABOVE,
-        emt_confirmation_scr: float = GRID_EMT_CONFIRMATION_SCR,
+        weak_below: float,
+        strong_above: float,
+        emt_confirmation_scr: float,
         notes: str = "",
     ) -> "GridStrengthResult":
         """Build the advisory result from a MIN-case short-circuit screen.
@@ -4871,9 +4863,6 @@ __all__ = [
     "FreqResponseResult",
     "grid_scr_band",
     "grid_gfl_gfm_recommendation",
-    "GRID_SCR_WEAK_BELOW",
-    "GRID_SCR_STRONG_ABOVE",
-    "GRID_EMT_CONFIRMATION_SCR",
     "IrrBridgeComponent",
     "ProjectEquityIrrBridge",
     "DebtTrancheMix",

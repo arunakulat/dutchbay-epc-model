@@ -31,6 +31,9 @@ def _strength() -> GridStrengthResult:
         plant_rating_mva=10.0,
         fault_level_poc_max_mva=22.0,
         method="pandapower_iec60909",
+        weak_below=2.0,
+        strong_above=5.0,
+        emt_confirmation_scr=3.0,
     )
 
 

@@ -66,6 +66,7 @@
   <tr><td>EMT confirmation required?</td><td>{{ 'YES — marginal SCR' if m.study.strength.emt_confirmation_required else 'no' }}</td></tr>
   <tr><td>Bankable?</td><td>NO — advisory screening only</td></tr>
 </table>
+<p class="meta">{{ m.study.strength.notes }}</p>
 
 {# ── D3 reactive / PQ-box ────────────────────────────────────────────────── #}
 <h2>2 · Reactive capability (PQ box / Mvar shortfall) @ POC</h2>

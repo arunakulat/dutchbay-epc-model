@@ -354,6 +354,9 @@ def test_d3_grid_study_contracts_are_importable_and_serializable() -> None:
         scr_min=3.5,
         fault_level_poc_min_mva=560.0,
         plant_rating_mva=160.0,
+        weak_below=2.0,
+        strong_above=5.0,
+        emt_confirmation_scr=3.0,
     )
     study = GridStudyResult(
         strength=strength,

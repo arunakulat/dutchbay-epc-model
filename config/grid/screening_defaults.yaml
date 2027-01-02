@@ -78,3 +78,21 @@ defaults:
     scenario_key: the fault_current_pu argument of the PV screen
     source: >-
       ASSUMPTION. Current limit of a grid-following PV inverter; real firmware limits lie near 1.1 to 1.2. Not a synchronous machine.
+  scr_weak_below:
+    value: 2.0
+    unit: ratio of fault level to plant rating
+    scenario_key: grid.scr.gfl_min
+    source: >-
+      ASSUMPTION. Common design practice: below a short-circuit ratio of about 2 a grid is weak and a grid-following inverter is at risk. Not a utility requirement.
+  scr_strong_above:
+    value: 5.0
+    unit: ratio of fault level to plant rating
+    scenario_key: grid.scr.gfl_comfortable
+    source: >-
+      ASSUMPTION. Common design practice: above a short-circuit ratio of about 5 a grid-following inverter is comfortable. Not a utility requirement.
+  scr_emt_confirmation_below:
+    value: 3.0
+    unit: ratio of fault level to plant rating
+    scenario_key: grid.scr.emt_confirmation_below
+    source: >-
+      ASSUMPTION. Common design practice: below a short-circuit ratio of about 3 a phasor screen is not trusted and an electromagnetic-transient study must confirm it. A weak limit above this value takes its place.

@@ -24,16 +24,23 @@ import pytest
 
 from analytics.config_schema import get_required_fields
 from analytics.contracts_v14 import (
-    GRID_EMT_CONFIRMATION_SCR,
-    GRID_SCR_STRONG_ABOVE,
-    GRID_SCR_WEAK_BELOW,
     GridStrengthResult,
     grid_gfl_gfm_recommendation,
     grid_scr_band,
 )
 from analytics.grid import ride_through_poc, short_circuit
 from analytics.grid.grid_interface_schema import GRID_INTERFACE_MODULE
+from analytics.grid.screening_defaults import SCREENING_DEFAULTS
 from analytics.schema_guard import ConfigValidationError, validate_config_for_v14
+
+GRID_SCR_WEAK_BELOW = SCREENING_DEFAULTS["scr_weak_below"]
+GRID_SCR_STRONG_ABOVE = SCREENING_DEFAULTS["scr_strong_above"]
+GRID_EMT_CONFIRMATION_SCR = SCREENING_DEFAULTS["scr_emt_confirmation_below"]
+_LIMITS = {
+    "weak_below": GRID_SCR_WEAK_BELOW,
+    "strong_above": GRID_SCR_STRONG_ABOVE,
+    "emt_confirmation_scr": GRID_EMT_CONFIRMATION_SCR,
+}
 
 # --------------------------------------------------------------------------- #
 # CASPER — optional deps are NOT imported at import time; guards fail loud.     #
@@ -126,12 +133,18 @@ def test_screen_rejects_nonpositive_plant_rating() -> None:
 # --------------------------------------------------------------------------- #
 
 
+def _band(scr: float) -> str:
+    return grid_scr_band(
+        scr, weak_below=GRID_SCR_WEAK_BELOW, strong_above=GRID_SCR_STRONG_ABOVE
+    )
+
+
 def test_scr_banding_thresholds() -> None:
-    assert grid_scr_band(1.0) == "weak"
-    assert grid_scr_band(GRID_SCR_WEAK_BELOW) == "marginal"  # boundary: not < weak
-    assert grid_scr_band(4.0) == "marginal"
-    assert grid_scr_band(GRID_SCR_STRONG_ABOVE) == "marginal"  # boundary: not > strong
-    assert grid_scr_band(9.0) == "strong"
+    assert _band(1.0) == "weak"
+    assert _band(GRID_SCR_WEAK_BELOW) == "marginal"  # boundary: not < weak
+    assert _band(4.0) == "marginal"
+    assert _band(GRID_SCR_STRONG_ABOVE) == "marginal"  # boundary: not > strong
+    assert _band(9.0) == "strong"
 
 
 def test_gfl_gfm_recommendation_maps_each_band() -> None:
@@ -148,6 +161,7 @@ def test_from_screen_applies_min_case_and_caveats() -> None:
         fault_level_poc_max_mva=320.0,
         method="pandapower_iec60909",
         provenance="test",
+        **_LIMITS,
     )
     assert res.scr == 2.5
     assert res.fault_level_case == "iec60909_min"
@@ -161,7 +175,10 @@ def test_from_screen_applies_min_case_and_caveats() -> None:
 
 def test_grid_strength_result_is_frozen_and_dumps() -> None:
     res = GridStrengthResult.from_screen(
-        scr_min=6.0, fault_level_poc_min_mva=100.0, plant_rating_mva=16.5
+        scr_min=6.0,
+        fault_level_poc_min_mva=100.0,
+        plant_rating_mva=16.5,
+        **_LIMITS,
     )
     with pytest.raises(FrozenInstanceError):
         res.scr = 1.0  # type: ignore[misc]  # frozen dataclass
