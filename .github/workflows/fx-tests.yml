@@ -166,14 +166,16 @@ jobs:
     steps:
       - name: Check test results
         run: |
-          if [ "${{ needs.fx-tests.result }}" == "failure" ]; then
-            echo "FX Integration Tests failed"
+          gate() {
+            if [ "$2" == "success" ]; then
+              return 0
+            fi
+            echo "::error::$1 did not succeed (result=$2); blocking FX Test Summary"
             exit 1
-          fi
-          if [ "${{ needs.smoke-test.result }}" == "failure" ]; then
-            echo "Smoke Tests failed"
-            exit 1
-          fi
+          }
+          gate "FX Integration Tests" "${{ needs.fx-tests.result }}"
+          gate "FX Code Quality Checks" "${{ needs.code-quality.result }}"
+          gate "Smoke Tests" "${{ needs.smoke-test.result }}"
           echo "All tests passed"
       - name: Post to GitHub
         if: always()

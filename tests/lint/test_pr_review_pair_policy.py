@@ -105,7 +105,7 @@ def test_an_accepting_pair_on_the_head_passes() -> None:
     """The positive case: both roles, bound to the head, from two non-writers."""
     code, message = _verdict(_pair())
     assert code == 0, message
-    assert DOMAIN in message and ASSURANCE in message
+    assert DOMAIN.lower() in message and ASSURANCE.lower() in message
 
 
 @pytest.mark.parametrize(
@@ -199,7 +199,7 @@ def test_r3_needs_the_same_pair() -> None:
 
 def test_writer_sessions_read_every_trailer() -> None:
     """Every Claude-Session trailer on the pull request's commits is a writer."""
-    assert check.writer_sessions(COMMITS) == {WRITER}
+    assert check.writer_sessions(COMMITS) == {WRITER.lower()}
 
 
 def _workflow() -> dict[Any, Any]:
@@ -402,6 +402,48 @@ def test_a_capitalised_session_prefix_still_matches_the_writer() -> None:
     capitalised = "Session_" + WRITER.split("_", 1)[1]
     code, message = _verdict([_record("domain", capitalised), _pair()[1]])
     assert code == 1 and "wrote a commit here" in message
+
+
+def test_mixed_case_session_id_blocks_self_approval_and_dual_lane_bypass() -> None:
+    """W1-H5-B01: `session_ABC123456` and `session_abc123456` normalize to one identity."""
+    mixed_commits = [
+        {
+            "commit": {
+                "message": "feat: change (#1900)\n\nClaude-Session: session_ABC123456\n"
+            }
+        }
+    ]
+    # 1. Self-approval bypass attempt via lowercase reviewer vs uppercase commit trailer
+    code_self, msg_self = _verdict(
+        [
+            _record("domain", "session_abc123456", comment_id=1),
+            _record("assurance", "session_DEF789012", comment_id=2),
+        ],
+        commits=mixed_commits,
+    )
+    assert code_self == 1
+    assert "wrote a commit here" in msg_self
+
+    # 2. Single-reviewer dual-lane bypass attempt via mixed-case session_<id>
+    code_dual, msg_dual = _verdict(
+        [
+            _record("domain", "session_def789012", comment_id=1),
+            _record("assurance", "session_DEF789012", comment_id=2),
+        ],
+        commits=mixed_commits,
+    )
+    assert code_dual == 1
+    assert "two distinct reviewers" in msg_dual
+
+    # 3. Positive control: two distinct non-writer sessions pass regardless of casing
+    code_ok, msg_ok = _verdict(
+        [
+            _record("domain", "session_DEF789012", comment_id=1),
+            _record("assurance", "session_GHI345678", comment_id=2),
+        ],
+        commits=mixed_commits,
+    )
+    assert code_ok == 0, msg_ok
 
 
 @pytest.mark.parametrize(

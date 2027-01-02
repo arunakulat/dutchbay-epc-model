@@ -50,7 +50,9 @@ _TRACKER_COMMENT = re.compile(
 _BASE = re.compile(r"^Base SHA:[ \t]*([0-9a-f]{40})[ \t]*$", re.MULTILINE)
 _SWEEP = re.compile(r"^Open PR sweep:[ \t]*([^\r\n]+)$", re.MULTILINE)
 _RECORDED = re.compile(r"^Recorded before edits:[ \t]*([^\r\n]+)$", re.MULTILINE)
-_REPOSITORY = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
+_REPOSITORY = re.compile(
+    r"^[A-Za-z0-9](?:[A-Za-z0-9_-]{0,37}[A-Za-z0-9])?/(?!\.\.?$)(?!\.\.)[A-Za-z0-9_.-]{1,100}$"
+)
 
 
 def _references(body: str, number: int) -> bool:
@@ -211,10 +213,19 @@ def evaluate(
                     "INTAKE-01: a bot PR needs post-creation non-bot triage naming this PR.",
                 )
         if not bot_author and not _references(tracker.get("body") or "", issue_number):
+            human_linked = [
+                comment for comment in linked_comments if _human_comment(comment)
+            ]
+            if not human_linked:
+                return (
+                    1,
+                    f"INTAKE-01: tracker link on #{tracker.get('number', TRACKER_NUMBER)} "
+                    "must be recorded by a non-bot comment.",
+                )
             try:
                 if not any(
                     _timestamp(comment["created_at"]) <= _timestamp(created_at)
-                    for comment in linked_comments
+                    for comment in human_linked
                 ):
                     return 1, "INTAKE-01: tracker link was added after this PR."
             except (KeyError, TypeError, ValueError):

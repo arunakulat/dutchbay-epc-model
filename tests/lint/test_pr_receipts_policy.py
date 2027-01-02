@@ -159,3 +159,87 @@ def test_comments_are_removed_in_one_pass() -> None:
     started = time.perf_counter()
     check.evaluate(_body(f"| Tests | `pytest` | {'<!--' * 30_000} |\n"))
     assert time.perf_counter() - started < 5.0
+
+
+@pytest.mark.parametrize(
+    ("crafted_body", "expected"),
+    [
+        pytest.param(
+            "## Verification\n\n<!--\n"
+            + _TABLE_HEADER
+            + "| Focused tests | `pytest -q` | `12 passed` |\n-->\n",
+            "no verification receipts table",
+            id="html-commented-table",
+        ),
+        pytest.param(
+            _body("| Focused tests | `pytest` <!-- | `12 passed` --> | |\n"),
+            "silent Result cells",
+            id="inline-comment-hiding-pipe",
+        ),
+        pytest.param(
+            _body("| Focused tests | `echo a | b` | |\n"),
+            "silent Result cells",
+            id="pipe-inside-inline-code-span",
+        ),
+        pytest.param(
+            _body("| Focused tests | ``echo `a` | b`` | |\n"),
+            "silent Result cells",
+            id="pipe-inside-double-backtick-code-span",
+        ),
+        pytest.param(
+            _body("| Focused tests | echo a \\| b | |\n"),
+            "silent Result cells",
+            id="escaped-pipe-with-blank-result",
+        ),
+        pytest.param(
+            _body("| Focused tests | `unclosed |\n"),
+            "silent Result cells",
+            id="unclosed-backtick-with-missing-result",
+        ),
+        pytest.param(
+            _body("| Focused tests | echo a \\|\n"),
+            "silent Result cells",
+            id="trailing-escaped-pipe-missing-result",
+        ),
+        pytest.param(
+            "## Verification\n\n| Check | Command run | Result |\n"
+            "| Focused tests | `pytest -q` | `12 passed` |\n",
+            "no verification receipts table",
+            id="missing-separator-row",
+        ),
+        pytest.param(
+            "## Verification\n\n| Check | Command run | Result |\n|---|---|\n"
+            "| Focused tests | `pytest -q` | `12 passed` |\n",
+            "no verification receipts table",
+            id="mismatched-separator-column-count",
+        ),
+        pytest.param(
+            "## Verification\n\n| Focused tests | `pytest -q` | `12 passed` |\n",
+            "no verification receipts table",
+            id="headerless-pipe-line",
+        ),
+        pytest.param(
+            _body("| Focused tests | `pytest -q` | `---` |\n"),
+            "silent Result cells",
+            id="dash-separator-token-in-result",
+        ),
+    ],
+)
+def test_adversarial_receipt_bypasses_fail_closed(
+    crafted_body: str, expected: str
+) -> None:
+    """W1-H5-B02: HTML comments, code-span pipes, escaped pipes, and missing separators fail."""
+    code, message = check.evaluate(crafted_body)
+    assert code == 1
+    assert expected in message, message
+
+
+def test_valid_tables_with_code_pipes_escaped_pipes_and_prior_pipe_prose_pass() -> None:
+    """Legitimate commands containing pipes or escaped characters pass when Result is filled."""
+    prose_prefix = "## Notes\n| Check note | Result summary |\nNot a table.\n\n"
+    valid_body = prose_prefix + _body(
+        "| Pipe cmd | `pytest -q | tail -n 1` | `12 passed` |\n",
+        "| Escaped pipe | echo a \\| b \\\\c | `ok` |\n",
+    )
+    code, message = check.evaluate(valid_body)
+    assert code == 0, message
