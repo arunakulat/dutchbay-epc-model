@@ -76,6 +76,31 @@ def default_fx_lkr_per_usd() -> float:
         ) from exc
 
 
+def default_var_shock_fraction(path: Path = _DEFAULTS_PATH) -> float:
+    """The shared exchange-rate shock behind VaR, for a scenario that states none (#2697)."""
+    import yaml  # project core dep; imported here to keep module import light
+
+    raw = yaml.safe_load(path.read_text(encoding="utf-8"))
+    defaults = raw.get("defaults") if isinstance(raw, Mapping) else None
+    block = defaults.get("fx_risk") if isinstance(defaults, Mapping) else None
+    value = block.get("var_shock_fraction") if isinstance(block, Mapping) else None
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, (int, float))
+        or not math.isfinite(value)
+        or value <= 0
+    ):
+        raise ValueError(
+            f"{path}: defaults.fx_risk.var_shock_fraction must be a number above zero, "
+            f"got {value!r}"
+        )
+    logger.info(
+        "fx.uncertainty_pct is not stated: the VaR shock is the shared default %g",
+        value,
+    )
+    return float(value)
+
+
 #: Shared settings for an ``fx.source`` block that does not declare its own (ARCH-01).
 FX_SOURCE_DEFAULTS_PATH = (
     Path(__file__).resolve().parents[2] / "config" / "fx" / "source_defaults.yaml"

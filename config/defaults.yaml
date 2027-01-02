@@ -24,6 +24,7 @@
 #   fx_reference                  -> analytics.fx.fx_fetch.default_fx_lkr_per_usd
 #   cost_reference                -> analytics.cost.{cost_basis,estimate_class,benchmark,contingency}
 #   fx_calibration                -> analytics.fx.fx_calibration
+#   fx_risk                       -> analytics.fx.fx_fetch.default_var_shock_fraction
 #   dscr_sensitivity              -> analytics.dscr_sensitivity
 #   global_sensitivity            -> scripts.run_global_sensitivity
 #   aep_reconciliation            -> analytics.aep_reconciliation
@@ -173,6 +174,11 @@ defaults:
   # ═══════════════════════════════════════════════════════════════════
   fx_calibration:
     horizon_years: 1.0                 # default calibration horizon when monte_carlo.fx_calibration omits it
+
+  # The exchange-rate shock behind the value-at-risk figures, for a scenario that states no
+  # `fx.uncertainty_pct`. ASSUMPTION: one conventional 5% move, not a project's volatility.
+  fx_risk:
+    var_shock_fraction: 0.05
 
   dscr_sensitivity:
     perturbation_range_pct: 20.0       # default +/- percentage sweep when sensitivity block omits it
@@ -532,6 +538,21 @@ defaults:
       map_step_deg: 0.5
     mcdm_suitability:
       cr_acceptance_threshold: 0.10
+    # The standard one-way (tornado) drivers. `bands_pct` move a driver by a percentage of the
+    # scenario's own value; `bands_absolute` replace a driver whose base is often 0. A scenario
+    # states its own band driver by driver under analysis_ranges.one_way_sensitivity.
+    # ASSUMPTIONS: conventional screening bands. The curtailment band is 0 to 13% on top of the
+    # roughly 2% already inside the capacity factor.
+    one_way_sensitivity:
+      bands_pct:
+        capex.usd_total: [-10.0, 10.0]
+        opex.usd_per_year: [-15.0, 15.0]
+        project.capacity_factor: [-10.0, 10.0]
+        tariff.lkr_per_kwh: [-10.0, 10.0]
+        tax.corporate_tax_rate: [-20.0, 20.0]
+        Financing_Terms.tenor_years: [-20.0, 20.0]
+      bands_absolute:
+        project.curtailment_pct: [0.0, 0.13]
 
 # ═══════════════════════════════════════════════════════════════════
 # VERSION CONTROL

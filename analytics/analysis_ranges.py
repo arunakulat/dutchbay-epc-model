@@ -8,6 +8,7 @@ factor sweeps, and MCDM AHP consistency threshold in ``config/defaults.yaml``
 
 from __future__ import annotations
 
+import logging
 import math
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -15,6 +16,8 @@ from pathlib import Path
 from typing import Any, Mapping, Optional, Tuple
 
 import yaml
+
+logger = logging.getLogger(__name__)
 
 _DEFAULTS_PATH = Path(__file__).resolve().parents[1] / "config" / "defaults.yaml"
 
@@ -26,6 +29,7 @@ _SECTIONS = frozenset(
         "lender_sensitivity",
         "solar_assessment",
         "mcdm_suitability",
+        "one_way_sensitivity",
     }
 )
 
@@ -114,6 +118,14 @@ class McdmSuitabilityRanges:
 
 
 @dataclass(frozen=True)
+class OneWaySensitivityRanges:
+    """Bands of the standard one-way drivers of :mod:`analytics.core.sensitivity_runner`."""
+
+    bands_pct: Mapping[str, Tuple[float, float]]
+    bands_absolute: Mapping[str, Tuple[float, float]]
+
+
+@dataclass(frozen=True)
 class AnalysisRangesDefaults:
     """Complete validated bundle of ``defaults.analysis_ranges`` from ``config/defaults.yaml``."""
 
@@ -123,6 +135,7 @@ class AnalysisRangesDefaults:
     lender_sensitivity: LenderSensitivityRanges
     solar_assessment: SolarAssessmentRanges
     mcdm_suitability: McdmSuitabilityRanges
+    one_way_sensitivity: OneWaySensitivityRanges
 
 
 def _is_bool_like(value: Any) -> bool:
@@ -566,6 +579,27 @@ def _parse_mcdm_suitability(
     return McdmSuitabilityRanges(cr_acceptance_threshold=cr)
 
 
+def _parse_one_way_sensitivity(
+    block: Mapping[str, Any], *, source: str
+) -> OneWaySensitivityRanges:
+    keys = frozenset({"bands_pct", "bands_absolute"})
+    _reject_unknown_keys(block, keys, source=source)
+    _require_keys(block, keys, source=source)
+
+    def bands(name: str) -> dict[str, Tuple[float, float]]:
+        raw = _require_mapping(block[name], source=f"{source}.{name}")
+        return {
+            str(driver): _bounds_pair(
+                pair, source=f"{source}.{name}.{driver}", strict_less=True
+            )
+            for driver, pair in raw.items()
+        }
+
+    return OneWaySensitivityRanges(
+        bands_pct=bands("bands_pct"), bands_absolute=bands("bands_absolute")
+    )
+
+
 def load_analysis_ranges_defaults(
     path: Optional[Path] = None,
 ) -> AnalysisRangesDefaults:
@@ -621,6 +655,13 @@ def load_analysis_ranges_defaults(
                 source=f"{src}.mcdm_suitability",
             ),
             source=f"{src}.mcdm_suitability",
+        ),
+        one_way_sensitivity=_parse_one_way_sensitivity(
+            _require_mapping(
+                block["one_way_sensitivity"],
+                source=f"{src}.one_way_sensitivity",
+            ),
+            source=f"{src}.one_way_sensitivity",
         ),
     )
 
@@ -892,6 +933,43 @@ def resolve_mcdm_suitability_ranges(
     return _parse_mcdm_suitability(merged, source="analysis_ranges.mcdm_suitability")
 
 
+def resolve_one_way_sensitivity_ranges(
+    scenario: Optional[Mapping[str, Any]] = None,
+    *,
+    defaults_path: Optional[Path] = None,
+) -> OneWaySensitivityRanges:
+    """Return the one-way bands: the scenario's own, driver by driver, else the shared ones.
+
+    Raises:
+        ValueError: The scenario names a driver that is not a standard one, or a band that
+            is not a pair of rising numbers.
+    """
+    shared = load_analysis_ranges_defaults(defaults_path).one_way_sensitivity
+    source = "analysis_ranges.one_way_sensitivity"
+    stated = _scenario_section_override(scenario, "one_way_sensitivity") or {}
+    names = ("bands_pct", "bands_absolute")
+    _reject_unknown_keys(stated, frozenset(names), source=source)
+    merged: dict[str, dict[str, Any]] = {}
+    not_stated: list[str] = []
+    for name in names:
+        base = getattr(shared, name)
+        block = stated.get(name)
+        own = _require_mapping(
+            {} if block is None else block, source=f"{source}.{name}"
+        )
+        merged[name] = _merge_section_dict(
+            base, own, allowed_keys=frozenset(base), source=f"{source}.{name}"
+        )
+        not_stated += [driver for driver in base if own.get(driver) is None]
+    if not_stated:
+        logger.info(
+            "One-way sensitivity bands from the shared defaults, not stated by the "
+            "scenario: %s",
+            ", ".join(not_stated),
+        )
+    return _parse_one_way_sensitivity(merged, source=source)
+
+
 def validate_cr_threshold(value: Any, *, source: str = "cr_threshold") -> float:
     """Validate an explicit AHP consistency-ratio threshold in ``(0, 1]``."""
     cr = _finite_number(value, source=source)
@@ -907,6 +985,7 @@ __all__ = [
     "FxSensitivityRanges",
     "LenderSensitivityRanges",
     "McdmSuitabilityRanges",
+    "OneWaySensitivityRanges",
     "ParetoAxisRange",
     "SolarAssessmentRanges",
     "load_analysis_ranges_defaults",
@@ -916,6 +995,7 @@ __all__ = [
     "resolve_fx_sensitivity_ranges",
     "resolve_lender_sensitivity_ranges",
     "resolve_mcdm_suitability_ranges",
+    "resolve_one_way_sensitivity_ranges",
     "resolve_solar_assessment_ranges",
     "validate_cr_threshold",
 ]

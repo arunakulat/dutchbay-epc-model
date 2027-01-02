@@ -19,6 +19,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, List, Mapping, Optional, Sequence
 
+from analytics.analysis_ranges import resolve_one_way_sensitivity_ranges
 from analytics.contracts_v14 import ParameterRangeConfig, SensitivitySuite
 from analytics.scenario_loader import load_scenario_config
 from analytics.sensitivity.engine import (
@@ -49,24 +50,24 @@ from analytics.sensitivity.engine import (
 # ``total_idc_usd`` and ``max_debt_usd`` are unchanged (#1487 item 2; KPI-neutral
 # disclosure per owner Path A ruling, 2026-11-30).
 #
-# (config_key, label, low_pct, high_pct)
-_DEFAULT_DRIVERS: tuple[tuple[str, str, float, float], ...] = (
-    ("capex.usd_total", "CAPEX", -10.0, 10.0),
-    ("opex.usd_per_year", "OPEX", -15.0, 15.0),
-    ("project.capacity_factor", "Capacity Factor", -10.0, 10.0),
-    ("tariff.lkr_per_kwh", "Tariff", -10.0, 10.0),
-    ("tax.corporate_tax_rate", "Corporate Tax Rate", -20.0, 20.0),
-    ("Financing_Terms.tenor_years", "Debt Tenor", -20.0, 20.0),
-)
+# The bands stand in config/defaults.yaml (analysis_ranges.one_way_sensitivity) and a
+# scenario states its own there, driver by driver (ARCH-01, #2697).
+_DRIVER_LABELS: Mapping[str, str] = {
+    "capex.usd_total": "CAPEX",
+    "opex.usd_per_year": "OPEX",
+    "project.capacity_factor": "Capacity Factor",
+    "tariff.lkr_per_kwh": "Tariff",
+    "tax.corporate_tax_rate": "Corporate Tax Rate",
+    "Financing_Terms.tenor_years": "Debt Tenor",
+}
 
-# ABSOLUTE-band drivers (config_key, label, low_value, high_value). Used for levers whose
-# base value is 0 (a relative band on 0 is flat), e.g. the incremental financed
+# ABSOLUTE-band drivers. Used for levers whose base value is 0 (a relative band on 0 is flat), e.g. the incremental financed
 # curtailment stress: base 0.0, swept 0 -> 13% (= 2-15% total grid curtailment over the
 # ~2% physical curtailment already embedded in capacity_factor). Driver is emitted only
 # when the key is present in the config (project.curtailment_pct).
-_DEFAULT_ABSOLUTE_DRIVERS: tuple[tuple[str, str, float, float], ...] = (
-    ("project.curtailment_pct", "Grid Curtailment (incremental)", 0.0, 0.13),
-)
+_ABSOLUTE_DRIVER_LABELS: Mapping[str, str] = {
+    "project.curtailment_pct": "Grid Curtailment (incremental)",
+}
 
 
 def _get_nested(cfg: Mapping[str, Any], dotted_key: str) -> Optional[float]:
@@ -106,7 +107,9 @@ def _default_parameters(cfg: Mapping[str, Any]) -> List[ParameterRangeConfig]:
     CAPEX driver shocks ``capex.input.amount`` when CAPEX is authored natively.
     """
     params: List[ParameterRangeConfig] = []
-    for default_key, label, low_pct, high_pct in _DEFAULT_DRIVERS:
+    bands = resolve_one_way_sensitivity_ranges(cfg)
+    for default_key, label in _DRIVER_LABELS.items():
+        low_pct, high_pct = bands.bands_pct[default_key]
         config_key = _driver_key(cfg, default_key)
         base = _get_nested(cfg, config_key)
         if base is None:
@@ -120,7 +123,8 @@ def _default_parameters(cfg: Mapping[str, Any]) -> List[ParameterRangeConfig]:
                 label=label,
             )
         )
-    for config_key, label, low_value, high_value in _DEFAULT_ABSOLUTE_DRIVERS:
+    for config_key, label in _ABSOLUTE_DRIVER_LABELS.items():
+        low_value, high_value = bands.bands_absolute[config_key]
         base = _get_nested(cfg, config_key)
         if base is None:
             continue
