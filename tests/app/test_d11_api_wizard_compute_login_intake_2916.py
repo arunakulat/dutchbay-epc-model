@@ -258,6 +258,10 @@ def test_wizard_compute_routes_enforce_504_timeout(
         resp = authed_client.post(wizard_path, data=_valid_wizard_form())
         assert resp.status_code == 504
         assert "time limit" in resp.text
+        # The page shows it: a fragment, and not one that blames the inputs.
+        assert resp.headers["content-type"].startswith("text/html")
+        assert "The run took too long" in resp.text
+        assert "correct the inputs" not in resp.text
     finally:
         release.set()
 

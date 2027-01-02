@@ -16,7 +16,9 @@ Header posture
 * ``X-Frame-Options: DENY`` **and** the CSP ``frame-ancestors 'none'`` directive —
   belt-and-braces clickjacking defence (the legacy header for old engines, the CSP
   directive for modern ones).
-* ``Referrer-Policy: no-referrer`` — never leak an internal URL in the ``Referer``.
+* ``Referrer-Policy: same-origin`` — never send an internal URL to another site. Not
+  ``no-referrer``: under that policy browsers send ``Origin: null`` with a form post, even
+  to the page's own site, and :func:`app.web.auth_cookie.require_same_origin` refuses it.
 * ``Content-Security-Policy`` — a minimal policy for the HTMX wizard: same-origin by
   default, with ``'unsafe-inline'`` still permitted for scripts **and** styles because
   the wizard ships an inline bootstrap ``<script>`` (``base.html.j2`` /
@@ -71,7 +73,7 @@ _CONTENT_SECURITY_POLICY = (
 _STATIC_SECURITY_HEADERS: dict[str, str] = {
     "x-content-type-options": "nosniff",
     "x-frame-options": "DENY",
-    "referrer-policy": "no-referrer",
+    "referrer-policy": "same-origin",
     "content-security-policy": _CONTENT_SECURITY_POLICY,
 }
 

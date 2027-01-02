@@ -1,0 +1,20 @@
+# Settings for scripts/local_web_service.py: the web service on one Mac, for its owner (#788).
+# The listening address is not a setting. It is always 127.0.0.1, so no other device can connect.
+schema_version: dutchbay_local_web_service_v1
+web_port: 8080
+# Not 6379, so that a Redis started for something else is left alone.
+redis_port: 6380
+# Private folder for the settings file, job data, saved workspaces and logs.
+state_dir: ~/.local/state/dutchbay-web
+min_password_length: 9
+generated_secret_bytes: 48
+start_timeout_seconds: 60.0
+stop_timeout_seconds: 20.0
+# How often to look again while waiting, and how long one look may take.
+poll_seconds: 0.2
+probe_timeout_seconds: 2.0
+# How long the web app waits for one run or report. Its own default of 120 is too short for
+# scenarios that need about three minutes; on one Mac nobody else is waiting.
+run_time_limit_seconds: 300.0
+jwt_issuer: dutchbay-epc-model
+jwt_audience: dutchbay-web-local

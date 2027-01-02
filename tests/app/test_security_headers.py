@@ -53,7 +53,7 @@ def test_csp_pins_same_origin_defaults_and_anti_clickjacking() -> None:
 def test_required_static_headers_present_hsts_is_not_static() -> None:
     assert _STATIC_SECURITY_HEADERS["x-content-type-options"] == "nosniff"
     assert _STATIC_SECURITY_HEADERS["x-frame-options"] == "DENY"
-    assert _STATIC_SECURITY_HEADERS["referrer-policy"] == "no-referrer"
+    assert _STATIC_SECURITY_HEADERS["referrer-policy"] == "same-origin"
     assert (
         _STATIC_SECURITY_HEADERS["content-security-policy"] == _CONTENT_SECURITY_POLICY
     )
@@ -83,7 +83,7 @@ def test_security_headers_present_in_dev(monkeypatch: pytest.MonkeyPatch) -> Non
     assert resp.status_code == 200
     assert resp.headers["x-content-type-options"] == "nosniff"
     assert resp.headers["x-frame-options"] == "DENY"
-    assert resp.headers["referrer-policy"] == "no-referrer"
+    assert resp.headers["referrer-policy"] == "same-origin"
     assert "default-src 'self'" in resp.headers["content-security-policy"]
     # dev never pins http://localhost with HSTS.
     assert "strict-transport-security" not in resp.headers

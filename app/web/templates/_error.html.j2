@@ -13,6 +13,9 @@
       by contract (``ConfigValidationError`` / ``AepProvenanceError`` /
       ``AepReconciliationError``).
 
+  ``timed_out`` is set when a run passed the server's time limit (HTTP 504): the
+  fragment then says so and does not ask for other inputs.
+
   The route returns this fragment with HTTP 200 or 422 for bad user input — never
   a 500 — so htmx swaps it in place of the results.
 
@@ -22,16 +25,28 @@
 <article class="results-panel results-panel--error" role="alert">
   <header class="results-panel__header">
     <h2 class="results-panel__title results-panel__title--error">
-      Could not run the case
+      {% if timed_out %}The run took too long{% else %}Could not run the case{% endif %}
+
     </h2>
   </header>
 
   <div class="banner banner--error">
+    {% if timed_out %}
+    The results are not shown. Your inputs are not the reason.
+    {% else %}
     Please correct the inputs below and run again.
+    {% endif %}
   </div>
 
   {% if message %}
   <p class="error-summary">{{ message }}</p>
+  {% endif %}
+
+  {% if timed_out %}
+  <p class="error-summary">
+    The calculation is still finishing on the server. Wait a few minutes before you try
+    again, because a second run beside it makes both slower.
+  </p>
   {% endif %}
 
   {% if field_errors %}

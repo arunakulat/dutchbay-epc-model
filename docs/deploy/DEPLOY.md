@@ -3,10 +3,11 @@
 Deployment scaffolding for the DutchBay EPC model web service (issue #845; web
 service roadmap #788; durable job backend #663).
 
-This document is the operator runbook for two targets:
+This document is the operator runbook for three targets:
 
-1. A local Docker Compose stack for development and smoke testing.
-2. A production deployment to Fly.io.
+1. A local run on one Mac, without Docker.
+2. A local Docker Compose stack for development and smoke testing.
+3. A production deployment to Fly.io.
 
 It describes user-run steps only. No step in this runbook is executed by CI or by
 the model; the commands below are run by the operator.
@@ -44,6 +45,35 @@ The async job path is engaged only when `DUTCHBAY_JOBS_BACKEND=redis`; with the 
 `memory` backend the API runs jobs in-process and the worker is idle (`app/jobs/config.py`,
 `JOBS_BACKEND`). A deployment that serves the async ERA5 path sets the backend to `redis`
 and runs the worker process.
+
+## Local run on a Mac, without Docker
+
+`scripts/local_web.sh` runs the web process, the worker and Redis on one Mac for its
+owner. All three listen on `127.0.0.1` only, so no other device can connect. It needs the
+governed Python environment and Redis (`brew install redis`).
+
+1. Choose a user name and type a password. This also makes a new signing secret:
+
+   ```
+   scripts/local_web.sh set-login
+   ```
+
+2. Start, look, and stop:
+
+   ```
+   scripts/local_web.sh start
+   scripts/local_web.sh status
+   scripts/local_web.sh stop
+   ```
+
+   Open `http://127.0.0.1:8080` on the same Mac. `start` returns once all three
+   processes answer. If a port is in use it starts nothing and names the port.
+
+Settings, job data, saved workspaces and logs are in `~/.local/state/dutchbay-web`, which
+only the owner can open. The password is stored as a hash. Ports and time limits are in
+`config/serving/local_web_service.yaml`; a run or report may take five minutes there
+(`run_time_limit_seconds`). Nothing starts by itself after the Mac restarts.
+This is the development posture described below, not a model for a deployment.
 
 ## Local run (Docker Compose)
 
