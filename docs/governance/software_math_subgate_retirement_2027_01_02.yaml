@@ -1,0 +1,348 @@
+# Additive software & mathematical sub-gate retirement overlay (#3061, 2027-01-02).
+#
+# Governance notice:
+#   - Retires ONLY verified software, schema, and mathematical verifier sub-gates across 4 families.
+#   - Zero programme HOLDs are withdrawn: holds_lifted == [], report_go=false, bankable=false,
+#     board_release_ready=false, release_authorized=false.
+#   - Surviving active HOLDs (#1110, v15.6.1, HOLD-79-80, TEST-02 NOT_READY, #924, Met Mast 617725)
+#     remain in full force; all outputs remain non-bankable screening material with no lender
+#     reliance and no covenant, IC, or Board release authority.
+
+schema_version: dutchbay_software_math_subgate_retirement_v1
+date_utc: "2027-01-02"
+base_commit: "11e2e85b98af12b52fb29d1438b5dbb7d59727d5"
+product_version: "16.3.0"
+work_item: "https://github.com/arunakulat/dutchbay-epc-model/issues/3061#issuecomment-8312485203"
+authority: >-
+  Project Owner explicit authorization (2027-01-02) + independent 3rd-party verification
+  by Grok Build (grok-4.7-medium) + governed Python 3.12 pytest execution
+holds_lifted: []
+surviving_holds_preserved:
+  - "#1110"
+  - "v15.6.1"
+  - "HOLD-79-80"
+  - "TEST-02 NOT_READY"
+  - "#924"
+  - "Met Mast 617725"
+report_go: false
+bankable: false
+board_release_ready: false
+release_authorized: false
+non_reliance_notice: >-
+  HOLD (#1110, v15.6.1): Non-reliance notice — these are model outputs for internal
+  engineering and screening review only; #1110 and v15.6.1 remain in force with no
+  lender reliance and no covenant, IC, or Board release authority, and no quarterly
+  CFADS or intra-year DSCR figure may be used for covenant purposes.
+
+live_verification_totals:
+  test_files_count: 32
+  total_tests_passed: 1106
+  total_tests_failed: 0
+  verified_at_commit: "11e2e85b98af12b52fb29d1438b5dbb7d59727d5"
+
+subgate_families:
+  - family_id: "TEST-02-CAMP-SOFTWARE-LOTS"
+    title: "TEST-02 CAMP Software Lots"
+    subgate_disposition: "RETIRED_SOFTWARE_ONLY"
+    programme_hold_disposition: "HELD_OPEN"
+    live_pytest_passed_count: 310
+    verified_modules:
+      - module_path: "scripts/camp_runtime/__init__.py"
+        verified_symbols:
+          - "materialize"
+          - "verify_candidate"
+          - "scenario"
+      - module_path: "scripts/camp_launch_parity.py"
+        verified_symbols:
+          - "canonical"
+          - "pinned"
+          - "write"
+      - module_path: "scripts/camp_ops_supervisor.py"
+        verified_symbols:
+          - "ENTRY_SHA"
+          - "Blocked"
+          - "NotAdopted"
+      - module_path: "scripts/camp_ops_observability.py"
+        verified_symbols:
+          - "verify_acceptance_linkage"
+          - "verify_reg02_shadow"
+          - "compute_phase_metrics"
+          - "select_adaptive_rate"
+          - "preflight_cutover"
+      - module_path: "scripts/camp_ops_gateway.py"
+        verified_symbols:
+          - "bounded_agent_file"
+          - "require_boundary"
+          - "checked_source"
+      - module_path: "scripts/camp_reconstruction/__init__.py"
+        verified_symbols:
+          - "digest"
+          - "unique"
+          - "private_dir"
+      - module_path: "scripts/camp_provenance/__init__.py"
+        verified_symbols:
+          - "DISPOSITIONS"
+          - "canonical"
+          - "private_dir"
+      - module_path: "scripts/camp_git_lineage.py"
+        verified_symbols:
+          - "MAX_COMMITS"
+          - "canonical"
+          - "private_dir"
+      - module_path: "scripts/camp_action_queue.py"
+        verified_symbols:
+          - "Refused"
+          - "NotStarted"
+          - "parse"
+      - module_path: "analytics/camp_clean_room_guard.py"
+        verified_symbols:
+          - "CampCleanRoomGuardError"
+          - "CampCleanRoomReceipt"
+          - "evaluate_camp_clean_room_guard"
+    verified_tests:
+      - test_path: "tests/lint/test_camp_runtime.py"
+        passed_count: 9
+      - test_path: "tests/lint/test_camp_launch_parity.py"
+        passed_count: 12
+      - test_path: "tests/lint/test_camp_ops_supervisor.py"
+        passed_count: 53
+      - test_path: "tests/lint/test_camp_ops_observability.py"
+        passed_count: 11
+      - test_path: "tests/lint/test_camp_ops_gateway.py"
+        passed_count: 63
+      - test_path: "tests/lint/test_camp_reconstruction.py"
+        passed_count: 18
+      - test_path: "tests/lint/test_camp_provenance.py"
+        passed_count: 18
+      - test_path: "tests/lint/test_camp_git_lineage.py"
+        passed_count: 11
+      - test_path: "tests/lint/test_camp_action_queue.py"
+        passed_count: 71
+      - test_path: "tests/lint/test_camp_throughput.py"
+        passed_count: 11
+      - test_path: "tests/analytics/test_camp_clean_room_guard_2402.py"
+        passed_count: 33
+    remaining_software_boundaries: []
+    remaining_external_and_operational_gates_held:
+      - "Programme TEST-02 remains NOT_READY (test_02_status == 'NOT_READY' in scripts/camp_ops_observability.py)."
+      - "Live unattended multi-cycle CAMP operational soak and supervisor production cutover remain unexecuted."
+      - "original_ten_certified remains false and programme_release_authority remains NONE_MATRIX_ONLY."
+
+  - family_id: "ISSUE-1110-ENGINE-CONTROL-GUARD-SUBGATES"
+    title: "#1110 Engine-Level Control & Guard Sub-Gates"
+    subgate_disposition: "RETIRED_SOFTWARE_ONLY"
+    programme_hold_disposition: "HELD_OPEN"
+    live_pytest_passed_count: 193
+    verified_modules:
+      - module_path: "analytics/p01_completion_guard.py"
+        verified_symbols:
+          - "MANDATORY_HOLD_GATES"
+          - "P01CompletionGuardError"
+          - "P01CompletionReceipt"
+          - "evaluate_p01_completion_guard"
+      - module_path: "analytics/p02_adjudication_guard.py"
+        verified_symbols:
+          - "P02AdjudicationGuardError"
+          - "P02AdjudicationReceipt"
+          - "load_finding_population"
+      - module_path: "analytics/p03_claim_object_guard.py"
+        verified_symbols:
+          - "P03ClaimObjectGateError"
+          - "P03ClaimObjectDecision"
+          - "load_p03_population"
+      - module_path: "analytics/camp_clean_room_guard.py"
+        verified_symbols:
+          - "CampCleanRoomGuardError"
+          - "CampCleanRoomReceipt"
+          - "evaluate_camp_clean_room_guard"
+      - module_path: "analytics/audit_evidence_admission.py"
+        verified_symbols:
+          - "AuditEvidenceRegisterError"
+          - "AuditEvidenceAdmission"
+          - "load_admissions"
+          - "check_evidence_record"
+      - module_path: "analytics/bankability_readiness.py"
+        verified_symbols:
+          - "BankabilityReadinessError"
+          - "BankabilityReadinessSummary"
+          - "build_bankability_readiness_summary"
+          - "verify_bankability_readiness_summary"
+      - module_path: "analytics/run_identity.py"
+        verified_symbols:
+          - "HOLD_UNION"
+          - "F5_NON_RELIANCE_NOTICE"
+          - "check_no_hold_withdrawal"
+          - "verify_consumer_matrix"
+      - module_path: "scripts/run_1110_cloud_review_verification.sh"
+        verified_symbols: []
+    verified_tests:
+      - test_path: "tests/analytics/test_p01_completion_guard_1160.py"
+        passed_count: 36
+      - test_path: "tests/analytics/test_p02_adjudication_guard_1161.py"
+        passed_count: 10
+      - test_path: "tests/analytics/test_p03_claim_object_guard_1162.py"
+        passed_count: 29
+      - test_path: "tests/analytics/test_audit_evidence_admission_2679.py"
+        passed_count: 61
+      - test_path: "tests/contracts/test_pr1c_contracts_release_gates_3061.py"
+        passed_count: 13
+      - test_path: "tests/lint/test_active_hold_wording_2541.py"
+        passed_count: 10
+      - test_path: "tests/lint/test_cloud_audit_review_sandbox.py"
+        passed_count: 34
+    remaining_software_boundaries: []
+    remaining_external_and_operational_gates_held:
+      - "All 23 programme gates in docs/audit/2026-08-controlled-successor/registers/programme_gate_ledger.v1.json remain pending (pending_count == 23, release_status == 'HOLD')."
+      - "config/qualification/audit_evidence_admissions.yaml remains empty (admissions: []) awaiting authenticated external audit records."
+      - "Independent clean-room recovery (P01 / #1160), 111-finding independent adjudication (P02 / #1161), and release disposition sign-off (P03 / #1162) remain unexecuted."
+      - "F5-02 transaction evidence gates (P06 and L03) and external MRM sign-off (#2295) remain open."
+      - "HOLD_UNION == ('#1110', 'v15.6.1') remains active across every output surface."
+
+  - family_id: "ISSUE-924-1991-CFADS-COMPLETENESS-MATH-SUBGATES"
+    title: "#924 / #1991 CFADS Completeness & Independent Verifier Math Sub-Gates"
+    subgate_disposition: "RETIRED_SOFTWARE_AND_MATH_ONLY"
+    programme_hold_disposition: "HELD_OPEN"
+    live_pytest_passed_count: 186
+    verified_modules:
+      - module_path: "analytics/mc/fixed_debt_coverage.py"
+        verified_symbols:
+          - "fixed_debt_coverage_by_row"
+          - "freeze_committed_model_schedule"
+          - "committed_interest_fixed_debt_min_dscr"
+          - "committed_base_dscr_tolerance"
+      - module_path: "analytics/cfads_qualification_verify.py"
+        verified_symbols:
+          - "CfadsQualificationError"
+          - "CfadsQualificationReceipt"
+          - "verify_fixed_debt_cfads_qualification"
+          - "verify_monte_carlo_trial_completeness"
+      - module_path: "analytics/mc/engine.py"
+        verified_symbols:
+          - "MonteCarloConfigError"
+          - "MonteCarloEngine"
+          - "run_monte_carlo_analysis"
+      - module_path: "analytics/finance/p90_recomputed_downside.py"
+        verified_symbols:
+          - "p90_energy_ratio"
+          - "resolve_p90_basis"
+          - "p90_production_config"
+          - "recomputed_p90_downside"
+      - module_path: "analytics/cfads_evidence_submission_guard.py"
+        verified_symbols:
+          - "CfadsEvidenceGuardError"
+          - "CfadsEvidenceGuardReceipt"
+          - "evaluate_cfads_evidence_guard"
+      - module_path: "analytics/run_intake.py"
+        verified_symbols:
+          - "RunIntakeError"
+          - "IntakeCatalog"
+    verified_tests:
+      - test_path: "tests/analytics/test_fixed_debt_coverage_completeness_1991.py"
+        passed_count: 37
+      - test_path: "tests/analytics/test_cfads_qualification_verify_1991.py"
+        passed_count: 6
+      - test_path: "tests/analytics/test_cfads_evidence_submission_guard_1991.py"
+        passed_count: 4
+      - test_path: "tests/analytics/test_feasibility_inputs_1991.py"
+        passed_count: 139
+    remaining_software_boundaries: []
+    remaining_external_and_operational_gates_held:
+      - "Programme qualification hold #924 (tracked via #1991) remains open."
+      - "External CFADS evidence category covenant_row_completeness remains unadmitted."
+      - "External CFADS evidence category effective_resource_source (including Met Mast 617725 raw 10-minute observations) remains unadmitted."
+      - "External CFADS evidence category grid_feeder_evidence (#1075 / #1076 / #1077 / #1078) remains unadmitted."
+      - "External CFADS evidence category financial_reliance_clearance remains unadmitted."
+
+  - family_id: "ISSUE-1629-NATIVE-CAPEX-FX-FEE-SOFTWARE-SUBGATES"
+    title: "#1629 Blue Whale Native-CAPEX / FX / Fee Software Sub-Gates"
+    subgate_disposition: "RETIRED_SCOPED_SOFTWARE_SUBGATES_ONLY"
+    programme_hold_disposition: "HELD_OPEN"
+    live_pytest_passed_count: 417
+    verified_modules:
+      - module_path: "finance/native_cost_inputs.py"
+        verified_symbols: []
+      - module_path: "analytics/mc/engine.py"
+        verified_symbols:
+          - "MonteCarloEngine"
+          - "run_monte_carlo_analysis"
+      - module_path: "analytics/core/sensitivity_runner.py"
+        verified_symbols: []
+      - module_path: "api/pipeline_api.py"
+        verified_symbols: []
+      - module_path: "app/api/responses.py"
+        verified_symbols:
+          - "API_CONTRACT_VERSION"
+          - "CaseResult"
+      - module_path: "finance/currency_cost_contract_verify.py"
+        verified_symbols:
+          - "CurrencyCostContractError"
+          - "CurrencyCostVerificationReport"
+          - "verify_currency_cost_contract"
+      - module_path: "finance/native_currency_fx_guard.py"
+        verified_symbols:
+          - "NativeCurrencyFxGuardError"
+          - "NativeCurrencyFxReceipt"
+          - "evaluate_native_currency_fx_guard"
+      - module_path: "finance/lender_terms_intake_guard.py"
+        verified_symbols:
+          - "LenderTermsIntakeGuardError"
+          - "LenderTermsIntakeReceipt"
+          - "evaluate_lender_terms_intake_guard"
+      - module_path: "analytics/lender_terms.py"
+        verified_symbols:
+          - "LenderTermsError"
+          - "validate_block"
+          - "tested_range"
+      - module_path: "finance/debt/upfront_fee.py"
+        verified_symbols:
+          - "UpfrontFeePayment"
+          - "resolve_upfront_fee_payment"
+          - "upfront_fee_cash"
+          - "equity_paid_upfront_fee_usd"
+      - module_path: "finance/cashflow_v14_params.py"
+        verified_symbols:
+          - "OpexCurrencySplit"
+          - "opex_component_amounts_usd"
+          - "refuse_authored_usd_fx_reference"
+          - "refuse_any_setting_written_twice"
+      - module_path: "finance/cost_input_currency.py"
+        verified_symbols:
+          - "opex_currency_is_supported"
+          - "capex_currency_is_supported"
+          - "has_usd_capex"
+          - "validate_cost_input_currencies"
+    verified_tests:
+      - test_path: "tests/finance/test_native_capex_input.py"
+        passed_count: 106
+      - test_path: "tests/analytics/test_native_capex_overrides.py"
+        passed_count: 31
+      - test_path: "tests/analytics/test_mc_trial_path_dry_run_1629.py"
+        passed_count: 14
+      - test_path: "tests/analytics/test_native_capex_web_api.py"
+        passed_count: 4
+      - test_path: "tests/finance/test_currency_cost_contract_verify_1629.py"
+        passed_count: 12
+      - test_path: "tests/finance/test_native_currency_fx_guard_1629.py"
+        passed_count: 28
+      - test_path: "tests/analytics/test_lender_terms_1629.py"
+        passed_count: 120
+      - test_path: "tests/finance/test_upfront_fee_cash_1629.py"
+        passed_count: 32
+      - test_path: "tests/finance/test_opex_finite_component_1629.py"
+        passed_count: 5
+      - test_path: "tests/finance/test_cost_input_currency.py"
+        passed_count: 65
+    remaining_software_boundaries:
+      - "Native local-currency OPEX, equipment, fee, and reserve ingestion beyond scoped native-CAPEX inputs remains explicitly refused until separately authored."
+      - "Manifest schema 1.1 Dolphin 3B/3C native-cost projection fields remain outside the retired #1629 native-CAPEX sub-gate scope."
+      - "Enhanced returns block, headline battery metrics, and ANN-C 15-package cost-package register repricing (finance_eligible: false) remain separate opt-in boundaries."
+      - "Batch analytics refuses native CAPEX with capex.price_basis, and batch manifest stays schema 1.0 with no native_capex block (test_batch_analytics_native_matches_usd, test_declared_boundaries_fail_closed)."
+      - "solve_for_min_capex_given_irr_floor refuses native scenarios (conflicts with capex.input)."
+      - "optimize_capex_contingency refuses native scenarios."
+      - "run_multi_tech_tornado refuses native scenarios (capex.usd_total is required to couple)."
+      - "CHANGELOG.md records analysing FX risk on native LKR CAPEX as an open #1629 design question."
+    remaining_external_and_operational_gates_held:
+      - "HOLD-79-80 (unauthenticated lender term-sheet and tariff inputs) remains active."
+      - "Executed/signed PPA tariff schedule remains unadmitted."
+      - "Executed lender term sheet and facility commitment evidence remain unadmitted."
+      - "Authenticated bank/CBSL FX quotations and hedging confirmations remain unadmitted."
