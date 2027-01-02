@@ -37,7 +37,6 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal, Optional, Union
 
-import yaml
 from pydantic import Field, StrictBool, StrictFloat, StrictInt, model_validator
 
 from analytics.feasibility_report_contract.project_case import JurisdictionSubject
@@ -52,6 +51,7 @@ from analytics.feasibility_report_contract.vocabulary import (
     Sha256Hex,
     StrictFrozenModel,
 )
+from analytics.loader.unique_keys import DuplicateKeyError, load_unique_yaml
 
 JURISDICTION_PACK_SCHEMA_ID: Literal["dutchbay.jurisdiction_pack.v1"] = (
     "dutchbay.jurisdiction_pack.v1"
@@ -316,11 +316,15 @@ def load_pack_file(path: Path) -> JurisdictionPack:
 
     Raises:
         FileNotFoundError: If the file does not exist.
-        ValueError: If the file is not a mapping or fails validation.
+        ValueError: If the file is not a mapping, repeats a key, or fails validation.
     """
-    payload = _pack_json(Path(path).read_text(encoding="utf-8"))
+    target = Path(path)
+    try:
+        payload = _pack_json(target.read_text(encoding="utf-8"))
+    except DuplicateKeyError as exc:
+        raise DuplicateKeyError(f"{target}: {exc}") from exc
     if payload is None:
-        raise ValueError(f"{path}: a jurisdiction pack must be a YAML mapping")
+        raise ValueError(f"{target}: a jurisdiction pack must be a YAML mapping")
     # Validate afresh on every load; only immutable serialization is shared.
     # Strict JSON mode retains the original date/enum and scalar-type semantics.
     return JurisdictionPack.model_validate_json(payload)
@@ -334,10 +338,10 @@ def _pack_json(text: str) -> Optional[str]:
     identity. No path/mtime cache, shared model instance, tax resolution, engine
     result or failed parsing exception is retained. Bound memory by entry count.
     """
-    data = yaml.safe_load(text)
+    data = load_unique_yaml(text)
     if not isinstance(data, dict):
         return None
-    return json.dumps(data, default=_json_default)
+    return json.dumps(data, default=_json_default, allow_nan=False)
 
 
 def _json_default(value: object) -> str:

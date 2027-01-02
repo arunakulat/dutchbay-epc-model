@@ -40,20 +40,29 @@ contract and failure message single-purpose (CCCDIR).
 from __future__ import annotations
 
 import logging
+import os
+import stat
+import sys
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 from typing import Any, Mapping
 
+import yaml
+
 from analytics.loader.aep_loader import (
     APPROVED_SOURCES,
-    register_approved_source,
+    IEC_STANDARDS,
+    builtin_approved_sources_manifest,
     validate_config_aep_provenance,
 )
+from analytics.loader.unique_keys import load_unique_yaml
 
 logger = logging.getLogger(__name__)
 
-_DEFAULTS_PATH = Path(__file__).resolve().parents[1] / "config" / "defaults.yaml"
+_REPO_ROOT = Path(__file__).resolve().parents[1]
+_DEFAULTS_PATH = _REPO_ROOT / "config" / "defaults.yaml"
+_MAX_APPROVED_SOURCES_BYTES = 1024 * 1024  # arch01: 1 MiB safety cap for YAML manifest
 
 
 class AepProvenanceError(ValueError):
@@ -78,18 +87,33 @@ class ProvenancePolicy:
     allow_placeholder: bool
 
 
+def _require_strict_bool(block: Mapping[str, Any], key: str, prefix: str) -> bool:
+    if key not in block:
+        raise KeyError(key)
+    value = block[key]
+    if not isinstance(value, bool):
+        raise ValueError(f"{prefix}.{key} must be a boolean; got {value!r}")
+    return value
+
+
 @lru_cache(maxsize=1)
 def default_provenance_policy() -> ProvenancePolicy:
     """The single config-sourced provenance policy (``config/defaults.yaml``)."""
-    import yaml  # project core dep
-
-    data = yaml.safe_load(_DEFAULTS_PATH.read_text())
+    data = load_unique_yaml(
+        _DEFAULTS_PATH.read_text(encoding="utf-8"), label=_DEFAULTS_PATH
+    )
     try:
         block = data["defaults"]["aep_provenance"]
+        if not isinstance(block, Mapping):
+            raise TypeError("defaults.aep_provenance must be a mapping")
         return ProvenancePolicy(
-            enforce=bool(block["enforce"]),
-            require_source_id=bool(block["require_source_id"]),
-            allow_placeholder=bool(block["allow_placeholder"]),
+            enforce=_require_strict_bool(block, "enforce", "defaults.aep_provenance"),
+            require_source_id=_require_strict_bool(
+                block, "require_source_id", "defaults.aep_provenance"
+            ),
+            allow_placeholder=_require_strict_bool(
+                block, "allow_placeholder", "defaults.aep_provenance"
+            ),
         )
     except (KeyError, TypeError) as exc:
         raise ValueError(
@@ -103,10 +127,7 @@ def _resolve_bool(block: Mapping[str, Any], key: str, fallback: bool) -> bool:
     """Read a strictly-boolean override from a scenario block, else the fallback."""
     if key not in block:
         return fallback
-    value = block[key]
-    if not isinstance(value, bool):
-        raise ValueError(f"aep_provenance.{key} must be a boolean; got {value!r}")
-    return value
+    return _require_strict_bool(block, key, "aep_provenance")
 
 
 def resolve_provenance_policy(config: Mapping[str, Any]) -> ProvenancePolicy:
@@ -169,70 +190,196 @@ def _declared_approved_sources_yaml(config: Mapping[str, Any]) -> Any:
     return value
 
 
-def _resolve_approved_sources_path(raw_path: str, config_path: str | None) -> Path:
-    """Resolve the approved-sources YAML path relative to the SCENARIO file.
+def _is_trusted_os_symlink_ancestor(ancestor: Path) -> bool:
+    """Allow standard macOS OS-level root/home firmlinks (/tmp, /var, ~/Downloads)."""
+    if sys.platform != "darwin":
+        return False
+    try:
+        resolved = ancestor.resolve()
+    except OSError:
+        return False
+    if ancestor.parent == Path("/") and resolved == Path("/private") / ancestor.name:
+        return True
+    home = Path.home()
+    if ancestor.parent in (home, home.resolve()) and resolved.is_relative_to(
+        Path("/Volumes")
+    ):
+        return True
+    return False
 
-    An absolute ``raw_path`` is used as-is. A relative ``raw_path`` resolves against the
-    directory of the scenario file (``config_path``) so a project can ship its
-    approved-sources manifest alongside its scenario (e.g.
-    ``resource.power_curve.approved_sources_yaml: approved_sources.yaml``). When
-    ``config_path`` is absent or not a real on-disk file (an INLINE config submitted over
-    the API / gateway, where ``config_path`` is ``"<inline>"`` or None), a relative path
-    resolves against the current working directory as a documented fallback — committed
-    scenarios never declare this key, so this path is inert for byte-identical economics.
-    """
+
+def _verify_no_untrusted_symlinks(path: Path, raw_path: str, where: str) -> None:
+    if path.is_symlink():
+        raise AepProvenanceError(
+            f"resource.power_curve.approved_sources_yaml {raw_path!r} must not be a symlink{where}."
+        )
+    ancestor = path.parent
+    while ancestor != ancestor.parent:
+        if ancestor.is_symlink() and not _is_trusted_os_symlink_ancestor(ancestor):
+            raise AepProvenanceError(
+                f"resource.power_curve.approved_sources_yaml {raw_path!r} must not traverse "
+                f"symlinked directory {str(ancestor)!r}{where}."
+            )
+        ancestor = ancestor.parent
+
+
+def _allowed_approved_sources_roots(
+    config_path: str | None, repo_root: Path | None = None
+) -> tuple[Path, ...]:
+    base_root = (repo_root if repo_root is not None else _REPO_ROOT).resolve()
+    roots: list[Path] = [base_root]
+    if config_path and not config_path.startswith("<"):
+        cfg_file = Path(config_path)
+        if not cfg_file.is_symlink():
+            if cfg_file.is_file():
+                roots.append(cfg_file.resolve().parent)
+            elif cfg_file.is_dir():
+                roots.append(cfg_file.resolve())
+            elif cfg_file.parent.exists() and not cfg_file.parent.is_symlink():
+                roots.append(cfg_file.parent.resolve())
+    return tuple(roots)
+
+
+def _resolve_approved_sources_path(
+    raw_path: str, config_path: str | None, *, repo_root: Path | None = None
+) -> Path:
+    """Resolve and strictly confine ``approved_sources_yaml`` without traversal or symlinks."""
+    where = f" in '{config_path}'" if config_path else ""
+    if not raw_path.strip() or "\x00" in raw_path:
+        raise AepProvenanceError(
+            f"resource.power_curve.approved_sources_yaml {raw_path!r} must be a non-empty path{where}."
+        )
     candidate = Path(raw_path)
+    if ".." in candidate.parts:
+        raise AepProvenanceError(
+            f"resource.power_curve.approved_sources_yaml {raw_path!r} must not contain '..' "
+            f"parent-directory traversal{where}."
+        )
+
+    base_root = repo_root if repo_root is not None else _REPO_ROOT
     if candidate.is_absolute():
-        return candidate
-    if config_path:
-        base = Path(config_path)
-        if base.is_file():
-            return base.parent / candidate
-    return candidate
+        target = candidate
+    else:
+        default_target = base_root / candidate
+        target = default_target
+        if config_path and not config_path.startswith("<"):
+            base = Path(config_path)
+            cfg_dir = (
+                base
+                if base.is_dir()
+                else base.parent if (base.is_file() or base.parent.exists()) else None
+            )
+            if cfg_dir is not None:
+                sibling = cfg_dir / candidate
+                if sibling.exists() or not default_target.exists():
+                    target = sibling
+
+    _verify_no_untrusted_symlinks(target, raw_path, where)
+    resolved = target.resolve(strict=False)
+    allowed_roots = _allowed_approved_sources_roots(config_path, repo_root=repo_root)
+    if not any(
+        resolved == root or resolved.is_relative_to(root) for root in allowed_roots
+    ):
+        raise AepProvenanceError(
+            f"resource.power_curve.approved_sources_yaml {raw_path!r} resolves outside "
+            f"allowed repository/scenario roots{where}."
+        )
+    return target
 
 
-def register_scenario_approved_sources(
-    config: dict[str, Any], config_path: str | None = None
-) -> list[str]:
-    """Register a scenario's per-project approved AEP sources before the provenance guard.
+def _read_approved_sources_text(path: Path, raw_path: str, where: str) -> str:
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    fd: int | None = None
+    try:
+        fd = os.open(path, flags)
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode):
+            raise AepProvenanceError(
+                f"resource.power_curve.approved_sources_yaml {raw_path!r} is declared"
+                + where
+                + " but does not resolve to a readable regular file."
+            )
+        if info.st_size > _MAX_APPROVED_SOURCES_BYTES:
+            raise AepProvenanceError(
+                f"resource.power_curve.approved_sources_yaml {raw_path!r} exceeds maximum "
+                f"manifest size ({_MAX_APPROVED_SOURCES_BYTES} bytes){where}."
+            )
+        raw_bytes = os.read(fd, _MAX_APPROVED_SOURCES_BYTES + 1)
+        if len(raw_bytes) > _MAX_APPROVED_SOURCES_BYTES:
+            raise AepProvenanceError(
+                f"resource.power_curve.approved_sources_yaml {raw_path!r} exceeds maximum "
+                f"manifest size ({_MAX_APPROVED_SOURCES_BYTES} bytes){where}."
+            )
+        return raw_bytes.decode("utf-8")
+    except FileNotFoundError as exc:
+        raise AepProvenanceError(
+            f"resource.power_curve.approved_sources_yaml {raw_path!r} is declared"
+            + where
+            + " but does not resolve to a readable file. A declared "
+            "approved-sources manifest must load — refusing to silently skip it (CESSPIT)."
+        ) from exc
+    except (OSError, UnicodeDecodeError) as exc:
+        raise AepProvenanceError(
+            f"resource.power_curve.approved_sources_yaml {raw_path!r} could not be "
+            f"read as UTF-8 YAML{where}."
+        ) from exc
+    finally:
+        if fd is not None:
+            os.close(fd)
 
-    Config-first provenance widening (ARCH-01 / CESSPIT): when a scenario declares the
-    optional ``resource.power_curve.approved_sources_yaml``, load that YAML manifest and
-    register each ``{source_id: {type, description, iec_standard, ...}}`` entry into the
-    process-global ``APPROVED_SOURCES`` — so a project can vet + admit its own turbine /
-    source provenance from config instead of editing the code registry. Each entry is
-    schema-validated by ``aep_loader.register_approved_source`` (required
-    type/description/known IEC standard) and, with the default ``overwrite=False``, cannot
-    silently replace a built-in entry (a duplicate ``source_id`` with DIFFERING metadata
-    raises) — so config-driven widening admits new sources but cannot weaken the placeholder
-    / curve-key cross-check controls on the existing ones. Re-registering an EXACT-duplicate
-    entry (identical metadata) is idempotent — a no-op — so this seam is safe to run twice
-    on the same config (the path-based API request registers once at load and once at the
-    api boundary).
 
-    Runs at AUTHORED-scenario LOAD time and at the inline-config boundaries, immediately
-    BEFORE :func:`enforce_aep_provenance`, so the widened manifest is in force for every
-    live provenance guard (``enforce_aep_provenance``, ``validate_curve_selection``,
-    ``validate_config_aep_provenance``). No-op when the key is absent (the common case —
-    committed scenarios do not declare it, preserving byte-identical economics).
+def _validate_project_source_entry(
+    source_id: str,
+    meta: Any,
+    baseline_manifest: Mapping[str, Any],
+) -> dict[str, Any]:
+    if not isinstance(meta, Mapping):
+        raise TypeError(
+            f"Approved source {source_id!r} metadata must be a mapping; got {type(meta).__name__}"
+        )
+    required = ("type", "description", "iec_standard")
+    missing = [k for k in required if k not in meta]
+    if missing:
+        raise ValueError(
+            f"Approved source {source_id!r} is missing required field(s): {missing}"
+        )
+    if meta["iec_standard"] not in IEC_STANDARDS:
+        raise ValueError(
+            f"Approved source {source_id!r} names unknown IEC standard "
+            f"{meta['iec_standard']!r}; valid: {sorted(IEC_STANDARDS)}"
+        )
+    normalized = dict(meta)
+    existing = baseline_manifest.get(source_id)
+    if existing is not None and normalized != dict(existing):
+        raise ValueError(
+            f"Approved source {source_id!r} already registered "
+            "(pass overwrite=True to replace)."
+        )
+    return normalized
 
-    Args:
-        config: Parsed scenario config mapping.
-        config_path: The scenario file path, used to resolve a relative YAML path and to
-            annotate errors. ``"<inline>"`` / None for inline configs.
 
-    Returns:
-        The list of ``source_id`` values registered (empty when the key is absent).
+def build_scenario_approved_sources_manifest(
+    config: Mapping[str, Any],
+    config_path: str | None = None,
+    *,
+    base_manifest: Mapping[str, Any] | None = None,
+    repo_root: Path | None = None,
+) -> tuple[dict[str, Any], list[str]]:
+    """Build a detached per-run approved-sources manifest without mutating global state.
 
-    Raises:
-        AepProvenanceError: If the key is declared but is not a string, or the resolved
-            YAML is missing / unreadable / malformed, or an entry fails schema validation
-            (CESSPIT — a declared manifest must load; no silent skip).
+    Validates ``resource.power_curve.approved_sources_yaml`` (when declared) with strict
+    path containment, symlink rejection, UTF-8 decoding, unique-key YAML parsing, and
+    built-in entry immutability, returning ``(merged_manifest, registered_ids)``.
     """
     where = f" in '{config_path}'" if config_path else ""
+    seed = (
+        {sid: dict(meta) for sid, meta in base_manifest.items()}
+        if base_manifest is not None
+        else {sid: dict(meta) for sid, meta in APPROVED_SOURCES.items()}
+    )
     raw_path = _declared_approved_sources_yaml(config)
     if raw_path is None:
-        return []
+        return seed, []
 
     if not isinstance(raw_path, str):
         raise AepProvenanceError(
@@ -241,67 +388,76 @@ def register_scenario_approved_sources(
             + f"; got {type(raw_path).__name__}."
         )
 
-    resolved = _resolve_approved_sources_path(raw_path, config_path)
-    if not resolved.is_file():
-        raise AepProvenanceError(
-            f"resource.power_curve.approved_sources_yaml {raw_path!r} is declared"
-            + where
-            + " but does not resolve to a readable file. A declared "
-            "approved-sources manifest must load — refusing to silently skip it (CESSPIT)."
-        )
-
-    import yaml  # project core dep
-
+    resolved = _resolve_approved_sources_path(
+        raw_path, config_path, repo_root=repo_root
+    )
+    yaml_text = _read_approved_sources_text(resolved, raw_path, where)
     try:
-        data = yaml.safe_load(resolved.read_text()) or {}
-    except (OSError, yaml.YAMLError) as exc:
+        data = load_unique_yaml(yaml_text, label=resolved)
+    except (ValueError, yaml.YAMLError) as exc:
         raise AepProvenanceError(
             f"resource.power_curve.approved_sources_yaml {raw_path!r} could not be "
-            f"read as YAML{where}."
+            f"read as YAML{where}: {exc}"
         ) from exc
+    if data is None:
+        data = {}
     if not isinstance(data, dict):
         raise AepProvenanceError(
             f"resource.power_curve.approved_sources_yaml {raw_path!r} must be a mapping "
             f"of source_id -> metadata{where}; got {type(data).__name__}."
         )
 
+    builtin = builtin_approved_sources_manifest()
     registered: list[str] = []
     for raw_id, meta in data.items():
         source_id = str(raw_id)
-        # Idempotent re-registration: this seam can run twice for a path-based API request
-        # (once inside load_scenario_config, once at the api.pipeline_api boundary on the
-        # same cfg). An EXACT-duplicate entry (identical metadata to what is already in the
-        # manifest) is a no-op, so the second pass does not spuriously raise. A DIFFERING
-        # entry for an existing source_id still raises via register_approved_source's
-        # duplicate refusal below — a project cannot silently overwrite a built-in control.
-        existing = APPROVED_SOURCES.get(source_id)
-        if (
-            existing is not None
-            and isinstance(meta, Mapping)
-            and dict(meta) == existing
-        ):
-            registered.append(source_id)
-            continue
         try:
-            register_approved_source(source_id, meta)
+            # Always protect code-owned built-ins AND any already-present differing entry.
+            combined_guard = {**seed, **builtin}
+            normalized = _validate_project_source_entry(source_id, meta, combined_guard)
         except (TypeError, ValueError) as exc:
-            # ValueError covers every per-entry schema failure (missing field, unknown IEC
-            # standard, differing-duplicate id); TypeError covers a non-mapping meta value.
-            # Re-raise as this module's error type with the offending config for a single,
-            # actionable message.
             raise AepProvenanceError(
                 f"resource.power_curve.approved_sources_yaml {raw_path!r} could not be "
                 f"loaded{where}: {exc}"
             ) from exc
+        seed[source_id] = normalized
         registered.append(source_id)
 
-    logger.debug(
-        "AEP provenance: registered %d project source(s) from %s%s: %s",
-        len(registered),
-        raw_path,
-        where,
-        registered,
+    return seed, registered
+
+
+def register_scenario_approved_sources(
+    config: dict[str, Any],
+    config_path: str | None = None,
+    *,
+    mutate_global: bool = False,
+    repo_root: Path | None = None,
+) -> list[str]:
+    """Validate a scenario's ``approved_sources_yaml`` without polluting global state.
+
+    By default (``mutate_global=False``), validates the scenario's declared manifest and
+    returns the list of admitted ``source_id`` values while keeping process-global
+    ``APPROVED_SOURCES`` untouched so one scenario/request cannot widen provenance
+    approval for subsequent unrelated runs in the same process. :func:`enforce_aep_provenance`
+    automatically resolves the detached per-scenario manifest when ``approved_sources_yaml``
+    is declared on ``config``. Pass ``mutate_global=True`` only when explicit process-wide
+    registration is requested.
+    """
+    where = f" in '{config_path}'" if config_path else ""
+    merged, registered = build_scenario_approved_sources_manifest(
+        config, config_path, repo_root=repo_root
     )
+    if mutate_global and registered:
+        for source_id in registered:
+            APPROVED_SOURCES[source_id] = dict(merged[source_id])
+    if registered:
+        logger.debug(
+            "AEP provenance: validated %d project source(s) from %s%s: %s",
+            len(registered),
+            _declared_approved_sources_yaml(config),
+            where,
+            registered,
+        )
     return registered
 
 
@@ -310,6 +466,7 @@ def enforce_aep_provenance(
     config_path: str | None = None,
     *,
     approved_sources_manifest: dict[str, Any] | None = None,
+    repo_root: Path | None = None,
 ) -> None:
     """Fail loud if a financed scenario's AEP source is not lender-grade.
 
@@ -361,10 +518,19 @@ def enforce_aep_provenance(
             "provenance-checked."
         )
 
+    effective_manifest = approved_sources_manifest
+    if (
+        effective_manifest is None
+        and _declared_approved_sources_yaml(config) is not None
+    ):
+        effective_manifest, _ = build_scenario_approved_sources_manifest(
+            config, config_path, repo_root=repo_root
+        )
+
     try:
         block = validate_config_aep_provenance(
             config,
-            manifest=approved_sources_manifest,
+            manifest=effective_manifest,
             allow_placeholder=policy.allow_placeholder,
         )
     except (KeyError, ValueError) as exc:
@@ -386,6 +552,7 @@ def enforce_aep_provenance(
 __all__ = [
     "AepProvenanceError",
     "ProvenancePolicy",
+    "build_scenario_approved_sources_manifest",
     "default_provenance_policy",
     "resolve_provenance_policy",
     "register_scenario_approved_sources",

@@ -233,7 +233,8 @@ def _write_project_manifest(tmp_path: Path, meta: dict | None = None) -> Path:
 def test_register_widens_manifest_for_project_source(
     restore_approved_sources, tmp_path: Path
 ) -> None:
-    """A source that lives ONLY in the project YAML is admitted before the guard runs."""
+    """A source that lives ONLY in the project YAML is admitted per-scenario without leaking globally."""
+    from analytics.aep_provenance import build_scenario_approved_sources_manifest
     from analytics.loader.aep_loader import validate_source_manifest
 
     manifest = _write_project_manifest(tmp_path)
@@ -250,15 +251,26 @@ def test_register_widens_manifest_for_project_source(
             }
         }
     }
-    registered = register_scenario_approved_sources(cfg, "<project>")
+    registered = register_scenario_approved_sources(
+        cfg, str(tmp_path / "project_scenario.yaml")
+    )
     assert registered == [PROJECT_SOURCE_ID]
-    assert validate_source_manifest(PROJECT_SOURCE_ID) is True
+    # Process-global APPROVED_SOURCES stays clean across independent runs!
+    assert validate_source_manifest(PROJECT_SOURCE_ID) is False
+    detached_manifest, _ = build_scenario_approved_sources_manifest(
+        cfg, str(tmp_path / "project_scenario.yaml")
+    )
+    assert (
+        validate_source_manifest(PROJECT_SOURCE_ID, manifest=detached_manifest) is True
+    )
 
-    # After registration, both live guards accept the project source.
-    enforce_aep_provenance(cfg, "<project>")  # must not raise
+    # Both live guards accept the project source via its detached manifest.
+    enforce_aep_provenance(
+        cfg, str(tmp_path / "project_scenario.yaml")
+    )  # must not raise
     from wind_resource.aep_summary import validate_curve_selection
 
-    selection = validate_curve_selection(cfg)
+    selection = validate_curve_selection(cfg, manifest=detached_manifest)
     assert selection["source_id"] == PROJECT_SOURCE_ID
     assert selection["curve_key"] == "iea_reference_10mw"
 
@@ -304,8 +316,9 @@ def test_double_registration_of_identical_entry_is_idempotent(
             }
         }
     }
-    first = register_scenario_approved_sources(cfg, "<pass1>")
-    second = register_scenario_approved_sources(cfg, "<pass2>")  # must not raise
+    scen_path = str(tmp_path / "project_scenario.yaml")
+    first = register_scenario_approved_sources(cfg, scen_path)
+    second = register_scenario_approved_sources(cfg, scen_path)  # must not raise
     assert first == [PROJECT_SOURCE_ID]
     assert second == [PROJECT_SOURCE_ID]
 
@@ -370,7 +383,7 @@ def test_missing_manifest_fails_loud(tmp_path: Path) -> None:
         }
     }
     with pytest.raises(AepProvenanceError, match="does not resolve to a readable file"):
-        register_scenario_approved_sources(cfg, "<missing>")
+        register_scenario_approved_sources(cfg, str(tmp_path / "missing_scenario.yaml"))
 
 
 def test_malformed_manifest_entry_fails_loud(
@@ -389,7 +402,9 @@ def test_malformed_manifest_entry_fails_loud(
         }
     }
     with pytest.raises(AepProvenanceError, match="could not be loaded"):
-        register_scenario_approved_sources(cfg, "<bad-entry>")
+        register_scenario_approved_sources(
+            cfg, str(tmp_path / "bad_entry_scenario.yaml")
+        )
 
 
 def test_project_manifest_cannot_overwrite_builtin(
@@ -421,7 +436,9 @@ def test_project_manifest_cannot_overwrite_builtin(
         }
     }
     with pytest.raises(AepProvenanceError, match="already registered"):
-        register_scenario_approved_sources(cfg, "<override-attempt>")
+        register_scenario_approved_sources(
+            cfg, str(tmp_path / "override_attempt_scenario.yaml")
+        )
 
 
 def test_non_string_manifest_path_raises_clean_error() -> None:
