@@ -94,7 +94,7 @@ sections:
 technology:
   - [capacity_factor, capacity_factor_pct]
   - [opex_usd_per_year, opex_usd, opex_annual_usd]
-  - [wacc.cost_of_equity, wacc.target_equity_return]
+  - [wacc.cost_of_equity_pct, wacc.target_equity_return_pct, wacc.cost_of_equity, wacc.target_equity_return]
 tax_allowance:
   - [enhanced_capital_allowance_multiple, enhanced_capital_allowance_pct]
 simulation_drivers:

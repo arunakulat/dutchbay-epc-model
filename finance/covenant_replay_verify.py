@@ -15,10 +15,42 @@ import os
 import stat
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Final, Mapping
+from typing import Any, Final, Mapping
 
 EXPECTED_SCHEMA_VERSION: Final[str] = "r10-covenant-replay-v1"
 DEFAULT_MAX_LEDGER_BYTES: Final[int] = 10 * 1024 * 1024
+_REQUIRED_ROOT_KEYS: Final[frozenset[str]] = frozenset(
+    {
+        "schema_version",
+        "scenario_id",
+        "lockup_dscr_threshold",
+        "default_dscr_threshold",
+        "periods",
+        "summary",
+    }
+)
+_ALLOWED_ROOT_KEYS: Final[frozenset[str]] = _REQUIRED_ROOT_KEYS | frozenset(
+    {"opening_reserve_balance_usd"}
+)
+_REQUIRED_PERIOD_KEYS: Final[frozenset[str]] = frozenset(
+    {
+        "period_index",
+        "cfads_usd",
+        "debt_service_usd",
+        "dscr",
+        "covenant_locked",
+        "reserve_balance_usd",
+        "distribution_usd",
+    }
+)
+_REQUIRED_SUMMARY_KEYS: Final[frozenset[str]] = frozenset(
+    {
+        "period_count",
+        "min_dscr",
+        "lockup_period_count",
+        "default_breach_count",
+    }
+)
 
 
 class CovenantReplayError(ValueError):
@@ -68,13 +100,45 @@ def _reject_nonfinite_constant(token: str) -> object:
     raise CovenantReplayError(f"Non-finite JSON constant not permitted: {token!r}")
 
 
+def _is_boolean_scalar(value: object) -> bool:
+    return isinstance(value, bool) or (
+        type(value).__name__ in ("bool", "bool_")
+        and type(value).__module__.startswith("numpy")
+    )
+
+
+def _require_closed_key_set(
+    mapping: Mapping[Any, object],
+    *,
+    required_keys: frozenset[str],
+    allowed_keys: frozenset[str],
+    label: str,
+) -> None:
+    non_str = [repr(k) for k in mapping if not isinstance(k, str)]
+    if non_str:
+        raise CovenantReplayError(
+            f"{label} keys must all be strings (got {', '.join(non_str)})"
+        )
+    actual = {str(k) for k in mapping}
+    unknown = sorted(actual - allowed_keys)
+    if unknown:
+        raise CovenantReplayError(
+            f"{label} contains unknown keys: {', '.join(repr(k) for k in unknown)}"
+        )
+    missing = sorted(required_keys - actual)
+    if missing:
+        raise CovenantReplayError(
+            f"{label} is missing required keys: {', '.join(repr(k) for k in missing)}"
+        )
+
+
 def _require_strict_int(
     value: object,
     name: str,
     *,
     min_value: int | None = None,
 ) -> int:
-    if type(value) is not int:
+    if _is_boolean_scalar(value) or type(value) is not int:
         raise CovenantReplayError(f"{name} must be an int (got {type(value).__name__})")
     if min_value is not None and value < min_value:
         raise CovenantReplayError(f"{name} must be >= {min_value} (got {value})")
@@ -94,7 +158,7 @@ def _require_finite_float(
     min_value: float | None = None,
     strictly_positive: bool = False,
 ) -> float:
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
+    if _is_boolean_scalar(value) or not isinstance(value, (int, float)):
         raise CovenantReplayError(
             f"{name} must be a finite number (got {type(value).__name__})"
         )
@@ -142,6 +206,12 @@ def _parse_period_row(
     prefix = f"periods[{expected_index - 1}]"
     if not isinstance(raw, Mapping):
         raise CovenantReplayError(f"{prefix} must be a mapping")
+    _require_closed_key_set(
+        raw,
+        required_keys=_REQUIRED_PERIOD_KEYS,
+        allowed_keys=_REQUIRED_PERIOD_KEYS,
+        label=prefix,
+    )
 
     period_index = _require_strict_int(
         raw.get("period_index"), f"{prefix}.period_index", min_value=1
@@ -159,7 +229,7 @@ def _parse_period_row(
         raw.get("reserve_balance_usd"), f"{prefix}.reserve_balance_usd", min_value=0.0
     )
     distribution = _require_finite_float(
-        raw.get("distribution_usd"), f"{prefix}.distribution_usd"
+        raw.get("distribution_usd"), f"{prefix}.distribution_usd", min_value=0.0
     )
     covenant_locked = _require_strict_bool(
         raw.get("covenant_locked"), f"{prefix}.covenant_locked"
@@ -256,6 +326,12 @@ def verify_covenant_replay_ledger(
             f"schema_version must be {EXPECTED_SCHEMA_VERSION!r} "
             f"(got {schema_version!r})"
         )
+    _require_closed_key_set(
+        payload,
+        required_keys=_REQUIRED_ROOT_KEYS,
+        allowed_keys=_ALLOWED_ROOT_KEYS,
+        label="payload",
+    )
     scenario_id = _require_nonempty_str(payload.get("scenario_id"), "scenario_id")
     lockup_threshold = _require_finite_float(
         payload.get("lockup_dscr_threshold"),
@@ -313,6 +389,12 @@ def verify_covenant_replay_ledger(
     summary = payload.get("summary")
     if not isinstance(summary, Mapping):
         raise CovenantReplayError("summary must be a mapping")
+    _require_closed_key_set(
+        summary,
+        required_keys=_REQUIRED_SUMMARY_KEYS,
+        allowed_keys=_REQUIRED_SUMMARY_KEYS,
+        label="summary",
+    )
 
     summary_periods = _require_strict_int(
         summary.get("period_count"), "summary.period_count", min_value=1

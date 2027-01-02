@@ -67,6 +67,7 @@ from analytics.core.strict_validation import (
     require_finite_real,
     require_strict_bool,
 )
+from analytics.loader.unique_keys import key_case_insensitive
 from finance.cashflow_v14_tax import (
     _get_tax_rate_with_compat,
     _lookup_case_insensitive,
@@ -297,19 +298,38 @@ def refuse_repeated_wacc_inputs(wacc_cfg: Mapping[str, Any]) -> None:
     message and moved the project NPV (#3061).
 
     Raises:
-        ValueError: If two names of one input state different values; both are named.
+        ValueError: If ``wacc_cfg`` (or ``wacc.build_up``) is not a mapping, if a numeric
+            WACC input is a boolean, or if two names of one input state different values.
     """
-    build_up = wacc_cfg.get("build_up")
+    if not isinstance(wacc_cfg, Mapping):
+        raise ValueError(
+            f"wacc configuration must be a mapping (got {type(wacc_cfg).__name__})"
+        )
+    build_up = _lookup_case_insensitive(wacc_cfg, "build_up")
+    if build_up is not None and not isinstance(build_up, Mapping):
+        raise ValueError(
+            f"wacc.build_up must be a mapping (got {type(build_up).__name__})"
+        )
     sections = [("wacc.", wacc_cfg, _WACC_INPUT_NAMES)]
     if isinstance(build_up, Mapping):
         sections.append(("wacc.build_up.", build_up, _BUILD_UP_NAMES))
     for prefix, section, groups in sections:
         for names in groups:
-            stated = [
-                (name, section[name], _as_read(name, section[name]))
-                for name in names
-                if section.get(name) is not None
-            ]
+            stated: list[tuple[str, Any, Any]] = []
+            for canonical_name in names:
+                actual_key = key_case_insensitive(section, canonical_name)
+                if actual_key is None:
+                    continue
+                raw_val = section[actual_key]
+                if raw_val is None:
+                    continue
+                if is_boolean_scalar(raw_val):
+                    raise ValueError(
+                        f"Invalid {prefix}{actual_key}: boolean {raw_val!r} is not a numeric WACC input"
+                    )
+                stated.append(
+                    (str(actual_key), raw_val, _as_read(canonical_name, raw_val))
+                )
             for name, value, read in stated[1:]:
                 first, first_value, first_read = stated[0]
                 same = (
@@ -329,9 +349,10 @@ def _refuse_two_debt_costs(wacc_cfg: Mapping[str, Any]) -> None:
     """Refuse a cost of debt that is not the base rate plus the margin beside it."""
 
     def read(key: str) -> Any:
-        for name in (f"{key}_pct", key):
-            if wacc_cfg.get(name) is not None:
-                return _as_read(name, wacc_cfg[name])
+        for canonical_name in (f"{key}_pct", key):
+            actual_key = key_case_insensitive(wacc_cfg, canonical_name)
+            if actual_key is not None and wacc_cfg[actual_key] is not None:
+                return _as_read(canonical_name, wacc_cfg[actual_key])
         return None
 
     parts = [read(key) for key in ("cost_of_debt", "base_rate", "margin")]

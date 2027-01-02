@@ -13,6 +13,7 @@ from __future__ import annotations
 
 from typing import Any, Final, Iterator, Mapping, Sequence
 
+from analytics.core.strict_validation import is_boolean_scalar
 from analytics.loader.unique_keys import lookup_case_insensitive
 from finance.cashflow_v14_utils import OneSettingWrittenTwiceError, resolve_first
 
@@ -76,7 +77,12 @@ ALLOWANCE_NAMES: Final = (
 TECHNOLOGY_NAMES: Final[tuple[tuple[tuple[str, ...], ...], ...]] = (
     (("capacity_factor",), ("capacity_factor_pct",)),
     (("opex_usd_per_year",), ("opex_usd",), ("opex_annual_usd",)),
-    (("wacc", "cost_of_equity"), ("wacc", "target_equity_return")),
+    (
+        ("wacc", "cost_of_equity_pct"),
+        ("wacc", "target_equity_return_pct"),
+        ("wacc", "cost_of_equity"),
+        ("wacc", "target_equity_return"),
+    ),
 )
 
 #: Names inside each driver of ``monte_carlo.parameters``, or ``params``.
@@ -91,7 +97,11 @@ DRIVER_NAMES: Final[tuple[tuple[str, ...], ...]] = (
 def _refuse_two(place: str, stated: Sequence[tuple[str, Any]]) -> None:
     """Refuse different values under two names, neither of which is a percentage."""
     for name, value in stated[1:]:
-        if value != stated[0][1]:
+        first_value = stated[0][1]
+        if (
+            is_boolean_scalar(value) != is_boolean_scalar(first_value)
+            or value != first_value
+        ):
             raise OneSettingWrittenTwiceError(
                 f"{place}{stated[0][0]} and {place}{name} are one setting written twice; "
                 "keep one."
@@ -121,7 +131,7 @@ def refuse_settings_written_twice(config: Mapping[str, Any]) -> None:
         found = [(name, lookup_case_insensitive(config, name)) for name in names]
         _refuse_two("", [(name, section) for name, section in found if section])
     for paths in (*EQUITY_AMOUNT_NAMES, *SIDE_NAMES, *CHECKED_NAMES):
-        resolve_first(dict(config), *paths)
+        resolve_first(config, *paths)
 
     tax = lookup_case_insensitive(config, "tax")
     if isinstance(tax, Mapping):
@@ -141,7 +151,7 @@ def refuse_settings_written_twice(config: Mapping[str, Any]) -> None:
             continue
         for paths in TECHNOLOGY_NAMES:
             try:
-                resolve_first(dict(block), *paths)
+                resolve_first(block, *paths)
             except ValueError as exc:
                 raise OneSettingWrittenTwiceError(
                     f"generation.technologies.{technology}: {exc}"
