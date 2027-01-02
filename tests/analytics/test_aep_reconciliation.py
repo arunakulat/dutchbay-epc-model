@@ -336,7 +336,9 @@ def test_json_only_source_catches_divergence(tmp_path: Path) -> None:
         "resource": {"aep_summary_path": str(summary)},
     }
     with pytest.raises(AepReconciliationError, match="net_site_aep_gwh"):
-        reconcile_capacity_factor_with_bankable_aep(cfg, "json-only")
+        reconcile_capacity_factor_with_bankable_aep(
+            cfg, str(tmp_path / "json_only_scenario.yaml")
+        )
 
 
 def test_config_default_missing_raises(tmp_path: Path, monkeypatch) -> None:

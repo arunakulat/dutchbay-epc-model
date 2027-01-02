@@ -20,13 +20,16 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
-from datetime import datetime
+import math
+import numbers
+from datetime import datetime, timezone
 from pathlib import Path
 from types import MappingProxyType
 from typing import Any, Dict, List, Mapping, Optional, cast
 
 import pandas as pd
-import yaml
+
+from analytics.loader.unique_keys import load_unique_json, load_unique_yaml
 
 logger = logging.getLogger(__name__)
 
@@ -50,7 +53,7 @@ APPROVED_SOURCES_CONFIG = (
 
 def _load_approved_sources(path: Path) -> Dict[str, Dict[str, Any]]:
     """Read the approved source registry, failing loud on a malformed file."""
-    loaded = yaml.safe_load(path.read_text(encoding="utf-8"))
+    loaded = load_unique_yaml(path.read_text(encoding="utf-8"), label=path)
     sources = loaded.get("sources") if isinstance(loaded, dict) else None
     if not isinstance(sources, dict) or not sources:
         raise ValueError(f"{path} must declare a non-empty 'sources' mapping")
@@ -146,10 +149,10 @@ def load_approved_sources_from_yaml(path: str, *, overwrite: bool = False) -> Li
     instead of editing this module (each entry is validated by
     :func:`register_approved_source`).
     """
-    import yaml
-
-    with open(path) as f:
-        data = yaml.safe_load(f) or {}
+    target = Path(path)
+    data = load_unique_yaml(target.read_text(encoding="utf-8"), label=target)
+    if data is None:
+        data = {}
     if not isinstance(data, dict):
         raise ValueError(
             f"Approved-sources YAML {path} must be a mapping of source_id -> metadata."
@@ -170,8 +173,44 @@ def compute_checksum_sha256(data: Dict[str, Any]) -> str:
     Returns:
         64-character hex string (SHA-256 hash)
     """
-    json_str = json.dumps(data, sort_keys=True, ensure_ascii=False)
+    json_str = json.dumps(data, sort_keys=True, ensure_ascii=False, allow_nan=False)
     return hashlib.sha256(json_str.encode("utf-8")).hexdigest()
+
+
+def _is_boolean_scalar(value: Any) -> bool:
+    return isinstance(value, bool) or type(value).__name__ == "bool_"
+
+
+def _require_finite_real_scalar(value: Any, field_name: str) -> float:
+    if _is_boolean_scalar(value) or not isinstance(value, numbers.Real):
+        raise ValueError(
+            f"{field_name} must be a finite real number (not bool); got {value!r}"
+        )
+    scalar = float(value)
+    if not math.isfinite(scalar):
+        raise ValueError(f"{field_name} must be finite; got {value!r}")
+    return scalar
+
+
+def _require_positive_int_scalar(value: Any, field_name: str) -> int:
+    if _is_boolean_scalar(value):
+        raise ValueError(f"{field_name} must be a positive integer, not bool")
+    if isinstance(value, numbers.Integral):
+        ival = int(value)
+    elif isinstance(value, numbers.Real):
+        fval = float(value)
+        if not math.isfinite(fval) or not fval.is_integer():
+            raise ValueError(
+                f"{field_name} must be a positive whole integer; got {value!r}"
+            )
+        ival = int(fval)
+    else:
+        raise ValueError(
+            f"{field_name} must be a positive whole integer; got {value!r}"
+        )
+    if ival <= 0:
+        raise ValueError(f"{field_name} must be > 0; got {ival}")
+    return ival
 
 
 def load_aep_from_summary(path: str, validate_manifest: bool = True) -> Dict[str, Any]:
@@ -215,11 +254,16 @@ def load_aep_from_summary(path: str, validate_manifest: bool = True) -> Dict[str
         raise FileNotFoundError(f"AEP summary not found: {path}")
 
     # Load based on file type
-    if file_path.suffix == ".json":
-        with open(file_path) as f:
-            data = json.load(f)
-    elif file_path.suffix == ".csv":
-        df = pd.read_csv(file_path)
+    suffix = file_path.suffix.lower()
+    if suffix == ".json":
+        loaded_json = load_unique_json(
+            file_path.read_text(encoding="utf-8"), label=file_path
+        )
+        if not isinstance(loaded_json, dict):
+            raise ValueError(f"AEP summary JSON root must be a mapping: {path}")
+        data = loaded_json
+    elif suffix == ".csv":
+        df = pd.read_csv(file_path, encoding="utf-8")
         if len(df) != 1:
             raise ValueError(f"Expected 1 row in CSV, got {len(df)}")
         data = df.iloc[0].to_dict()
@@ -237,6 +281,38 @@ def load_aep_from_summary(path: str, validate_manifest: bool = True) -> Dict[str
     missing = [f for f in required_fields if f not in data]
     if missing:
         raise ValueError(f"Missing required fields: {missing}")
+
+    capacity_factor = _require_finite_real_scalar(
+        data["capacity_factor"], "capacity_factor"
+    )
+    if not (0.0 <= capacity_factor <= 1.0):
+        raise ValueError(f"capacity_factor must lie in [0, 1]; got {capacity_factor!r}")
+    net_site_aep_gwh = _require_finite_real_scalar(
+        data["net_site_aep_gwh"], "net_site_aep_gwh"
+    )
+    if net_site_aep_gwh < 0.0:
+        raise ValueError(f"net_site_aep_gwh must be >= 0; got {net_site_aep_gwh!r}")
+    n_turbines = _require_positive_int_scalar(data["n_turbines"], "n_turbines")
+    rated_power_kw = _require_finite_real_scalar(
+        data["rated_power_kw"], "rated_power_kw"
+    )
+    if rated_power_kw <= 0.0:
+        raise ValueError(f"rated_power_kw must be > 0; got {rated_power_kw!r}")
+    source_id_raw = data["source_id"]
+    if not isinstance(source_id_raw, str) or not source_id_raw.strip():
+        raise ValueError("source_id must be a non-empty string")
+    if "gross_aep_gwh" in data and data["gross_aep_gwh"] is not None:
+        gross_aep_gwh = _require_finite_real_scalar(
+            data["gross_aep_gwh"], "gross_aep_gwh"
+        )
+        if gross_aep_gwh < 0.0:
+            raise ValueError(f"gross_aep_gwh must be >= 0; got {gross_aep_gwh!r}")
+        data["gross_aep_gwh"] = gross_aep_gwh
+
+    data["capacity_factor"] = capacity_factor
+    data["net_site_aep_gwh"] = net_site_aep_gwh
+    data["n_turbines"] = n_turbines
+    data["rated_power_kw"] = rated_power_kw
 
     # Validate source manifest
     if validate_manifest:
@@ -264,7 +340,7 @@ def load_aep_from_summary(path: str, validate_manifest: bool = True) -> Dict[str
         "aep_source_id": data["source_id"],
         "derived_from": data.get("derived_from", []),
         "iec_standard_version": data.get("iec_standard", "Unknown"),
-        "validation_date": datetime.now().isoformat(),
+        "validation_date": datetime.now(timezone.utc).isoformat(),
         "checksum_sha256": compute_checksum_sha256(data),
         "file_path": str(file_path.absolute()),
     }
@@ -324,11 +400,12 @@ def export_provenance_report(aep_data: Dict[str, Any], output_path: str) -> None
     output_file = Path(output_path)
     provenance = aep_data.get("provenance", {})
 
-    if output_file.suffix == ".json":
-        with open(output_file, "w") as f:
-            json.dump(provenance, f, indent=2)
-    elif output_file.suffix == ".md":
-        with open(output_file, "w") as f:
+    suffix = output_file.suffix.lower()
+    if suffix == ".json":
+        with open(output_file, "w", encoding="utf-8") as f:
+            json.dump(provenance, f, indent=2, allow_nan=False)
+    elif suffix == ".md":
+        with open(output_file, "w", encoding="utf-8") as f:
             f.write("# AEP Provenance Report\n\n")
             f.write(f"**Source ID**: `{provenance.get('aep_source_id')}`\n\n")
             f.write(f"**Net AEP**: {aep_data['net_site_aep_gwh']:.2f} GWh\n\n")
@@ -338,6 +415,10 @@ def export_provenance_report(aep_data: Dict[str, Any], output_path: str) -> None
             )
             f.write(f"**Validation Date**: {provenance.get('validation_date')}\n\n")
             f.write(f"**IEC Standard**: {provenance.get('iec_standard_version')}\n\n")
+    else:
+        raise ValueError(
+            f"Unsupported provenance report format: {output_file.suffix!r} (expected .json or .md)"
+        )
 
     logger.info(f"Provenance report exported to {output_file}")
 

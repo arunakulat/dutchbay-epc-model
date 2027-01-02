@@ -219,6 +219,7 @@ def test_p4a_dbpl_yield_reconciliation_no_right_clipping(tmp_path: Path) -> None
             "resource": {"aep_summary_path": str(summary)},
         },
         gate_applied=True,
+        repo_root=tmp_path,
     )
     ctx = build_report_context(
         _case({"project_irr": 0.11, "equity_irr": 0.14, "min_dscr": 1.35}),

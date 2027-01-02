@@ -176,9 +176,20 @@ def load_unique_yaml(text: str | bytes, label: object = None) -> Any:
     )
 
 
+def _reject_non_finite_json_constant(token: str) -> Any:
+    raise ValueError(f"JSON must not contain non-finite constant {token!r}")
+
+
 def load_unique_json(text: str, label: object = None) -> Any:
-    """``json.loads`` that refuses a setting written twice; see :func:`load_unique_yaml`."""
-    return _labelled(lambda: json.loads(text, object_pairs_hook=_unique_pairs), label)
+    """``json.loads`` that refuses duplicate keys and non-finite ``NaN``/``Infinity``."""
+    return _labelled(
+        lambda: json.loads(
+            text,
+            object_pairs_hook=_unique_pairs,
+            parse_constant=_reject_non_finite_json_constant,
+        ),
+        label,
+    )
 
 
 def _labelled(read: Callable[[], Any], label: object) -> Any:
