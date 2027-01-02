@@ -1,0 +1,22 @@
+title: Follow the live tracker registry after a roll-over
+theme: operations-and-continuity
+status: active
+recorded: '2027-01-02'
+applies_when: A stored rule file, skill, handover or memory names a tracker as current
+failure: After the roadmap tracker rolled, several first-read files still named the
+  predecessor as the place to post new intake and cleanup comments.
+practice: Read config/trackers.json and post new comments on the last issue of each
+  lineage. Treat a remembered successor number as a claim to check.
+rules:
+- INTAKE-01
+- CLEANUP-01
+- SPECTRUM-01
+coverage: partial
+check:
+  kind: review
+sources:
+- grok
+evidence:
+- '#3061'
+- '#3062'
+- config/trackers.json
