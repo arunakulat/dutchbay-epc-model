@@ -201,6 +201,7 @@ class WorkspaceStore(Protocol):
 
     def revoke_token(self, token: RevokedToken) -> RevokedToken: ...
     def is_token_revoked(self, jti: str) -> bool: ...
+    def recorded_since(self) -> float: ...
     def purge_expired_revocations(
         self, *, now_epoch: Optional[float] = None
     ) -> int: ...
@@ -311,6 +312,7 @@ class _SqlWorkspaceStoreBase:
 
     def __init__(self) -> None:
         self._lock = threading.RLock()
+        self._recorded_since: Optional[float] = None
 
     def _prepare_sql(self, sql: str) -> str:
         if self._placeholder == "?":
@@ -877,6 +879,20 @@ class _SqlWorkspaceStoreBase:
                 (jti,),
             )
             return cur.fetchone() is not None
+
+    def recorded_since(self) -> float:
+        """Epoch seconds at which this database began, so its first possible sign-out."""
+        with self._lock:
+            if self._recorded_since is None:
+                with self._read_cursor() as cur:
+                    cur.execute("SELECT MIN(applied_at) FROM schema_migrations")
+                    row = cur.fetchone()
+                if row is None or row[0] is None:
+                    raise WorkspaceError(
+                        "schema_migrations is empty; cannot determine recorded_since"
+                    )
+                self._recorded_since = datetime.fromisoformat(str(row[0])).timestamp()
+            return self._recorded_since
 
     def purge_expired_revocations(self, *, now_epoch: Optional[float] = None) -> int:
         cutoff = time.time() if now_epoch is None else float(now_epoch)

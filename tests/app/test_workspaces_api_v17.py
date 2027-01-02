@@ -544,7 +544,7 @@ def test_jwt_jti_revocation_across_workspaces_and_jobs_and_legacy_tokens(
         decode_token(tok1, secret=_SECRET)
 
 
-def test_in_memory_revocation_store_lru_and_expiry() -> None:
+def test_in_memory_revocation_store_bound_and_expiry() -> None:
     now = [1000.0]
     store = InMemoryRevocationStore(max_entries=2, clock=lambda: now[0])
     store.revoke_token(
@@ -557,12 +557,15 @@ def test_in_memory_revocation_store_lru_and_expiry() -> None:
             jti="j2", subject="a", revoked_at="2026-12-29T00:00:00Z", expires_at=1200.0
         )
     )
-    store.revoke_token(
-        RevokedToken(
-            jti="j3", subject="a", revoked_at="2026-12-29T00:00:00Z", expires_at=1300.0
-        )
+    third = RevokedToken(
+        jti="j3", subject="a", revoked_at="2026-12-29T00:00:00Z", expires_at=1300.0
     )
-    # LRU evicted j1
+    # A full store never forgets a sign-out that still matters: it refuses the new one.
+    with pytest.raises(RuntimeError, match="full"):
+        store.revoke_token(third)
+    assert store.is_token_revoked("j1")
+    now[0] = 1150.0  # j1 has expired, so its place is free
+    store.revoke_token(third)
     assert not store.is_token_revoked("j1")
     assert store.is_token_revoked("j2")
     assert store.is_token_revoked("j3")

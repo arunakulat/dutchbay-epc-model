@@ -341,10 +341,18 @@ synchronous-route variables in `app/api/config.py`; CDS variables in
   a substitute for the `docker-build` workflow, and it cannot detect a fault the runtime
   does not surface. It also cannot check an instance that is down; an unreachable host
   exits `2`, distinctly from a failed check.
-- **User-held operational concerns.** Token revocation and a `jti` denylist, the choice
-  of secret store, and TLS termination are operator responsibilities and are not
-  implemented in code (`app/api/auth.py` module docstring; tracked on #858). A leaked
-  token remains valid until its `exp`; no code-only change revokes it.
+- **Signing out.** A sign-out is recorded, and a signed-out token is refused from then on.
+  - With `DUTCHBAY_WORKSPACE_DB_PATH` set, the records are in the workspace database. Every
+    request reads it, so a sign-out counts at once in every process that shares the file and
+    after a restart. If the database cannot be read, nobody is let in and requests answer
+    `503`.
+  - Without it, the records are in the memory of one process. **They are forgotten at a
+    restart**, so tokens issued before the restart are refused and everyone signs in again.
+    Run more than one web process only with the database set: otherwise a sign-out counts
+    only in the process that received it.
+- **User-held operational concerns.** Key rotation, the choice of secret store, and TLS
+  termination are operator responsibilities and are not implemented in code
+  (`app/api/auth.py` module docstring; tracked on #858).
 
 ## Provenance
 

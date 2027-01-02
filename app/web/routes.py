@@ -50,7 +50,7 @@ from typing import Any, Callable, Dict, Optional, TypeVar, cast
 from urllib.parse import parse_qsl
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 from pydantic import ValidationError
 
@@ -91,6 +91,7 @@ from app.web.auth_cookie import (
     require_same_origin,
     require_web_user,
     set_session_cookie,
+    sign_out_session,
 )
 from app.web.wizard_lender_metadata import (
     load_wizard_lender_metadata,
@@ -521,8 +522,14 @@ async def login_submit(request: Request) -> Response:
     include_in_schema=False,
     dependencies=[Depends(require_same_origin)],
 )
-def logout() -> Response:
-    """Clear the session cookie and redirect to the login page."""
+def logout(request: Request) -> Response:
+    """Sign the session out in the records, then clear the cookie and go to the login page.
+
+    Raises:
+        SignOutRecordsUnavailable: If the sign-out could not be recorded; the cookie is
+            kept and the page says so, so the visitor can try again.
+    """
+    sign_out_session(request)
     response = RedirectResponse(url="/login", status_code=status.HTTP_303_SEE_OTHER)
     clear_session_cookie(response)
     return response
@@ -974,6 +981,19 @@ def _login_failure() -> HTMLResponse:
     )
 
 
+def sign_out_records_unavailable(request: Request, exc: Exception) -> Response:
+    """Answer a :class:`SignOutRecordsUnavailable`: a page for a browser, JSON for the API."""
+    detail = str(getattr(exc, "detail", exc))
+    code = status.HTTP_503_SERVICE_UNAVAILABLE
+    if request.headers.get("HX-Request"):
+        return _message_error_fragment(detail, status_code=code)
+    if "text/html" in request.headers.get("accept", ""):
+        return HTMLResponse(
+            content=_render("login.html.j2", error=detail), status_code=code
+        )
+    return JSONResponse(content={"detail": detail}, status_code=code)
+
+
 def _login_throttled(exc: Exception) -> HTMLResponse:
     """Render the login page with a ``429`` status and ``Retry-After`` header (no cookie set)."""
     raw_headers = getattr(exc, "headers", None)
@@ -1010,8 +1030,9 @@ def _is_bad_credentials(exc: Exception) -> bool:
 
 
 def _is_server_misconfig(exc: Exception) -> bool:
-    """Return whether ``exc`` is a ``500`` server-misconfiguration (must not be swallowed)."""
-    return getattr(exc, "status_code", None) == status.HTTP_500_INTERNAL_SERVER_ERROR
+    """Return whether ``exc`` is a server-side ``5xx`` (must not be swallowed)."""
+    code = getattr(exc, "status_code", None)
+    return isinstance(code, int) and code >= status.HTTP_500_INTERNAL_SERVER_ERROR
 
 
 def _engine_error_fragment(exc: Exception) -> HTMLResponse:

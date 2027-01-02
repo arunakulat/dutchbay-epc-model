@@ -42,9 +42,14 @@ Every authentication failure is a 401 with a ``WWW-Authenticate: Bearer`` challe
 the token *subject* is what the API binds each :class:`~app.jobs.models.JobRecord` to
 for per-client isolation.
 
-Out of code scope (user-held ops, tracked on #858): token revocation / ``jti`` denylist /
-rotation, the secret store choice, and transport (TLS) termination — a leaked token stays
-valid until ``exp`` and no code-only change can revoke it.
+A sign-out records the token's ``jti`` in the active :class:`TokenRevocationStore`, which every
+validation reads. With ``DUTCHBAY_WORKSPACE_DB_PATH`` set that store is the workspace database,
+so a sign-out counts at once in every process that shares it and after a restart. If the
+records cannot be read, no token is accepted (503). A store that starts empty cannot know of
+earlier sign-outs, so tokens issued before it began are refused and their users sign in again.
+
+Out of code scope (user-held ops, tracked on #858): key rotation, the secret store choice, and
+transport (TLS) termination.
 """
 
 from __future__ import annotations
@@ -60,7 +65,15 @@ import threading
 import time
 import uuid
 from collections import OrderedDict, deque
-from typing import Any, Callable, Dict, Optional, Protocol, runtime_checkable
+from typing import (
+    Any,
+    Callable,
+    Dict,
+    Optional,
+    Protocol,
+    TypeGuard,
+    runtime_checkable,
+)
 
 from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import OAuth2PasswordBearer
@@ -115,8 +128,36 @@ _INSECURE_SECRET_VALUES = frozenset(
 #: whose clock is a few seconds fast is not spuriously rejected, while a wildly future-dated
 #: (forged) token still is. Symmetric with typical JWT-library defaults.
 _CLOCK_SKEW_SECONDS = 60
-#: Maximum in-memory revocation entries retained before LRU eviction.
+#: Maximum sign-outs the in-memory store holds at a time; past it, sign-outs are refused.
 _DEFAULT_REVOCATION_MAX_ENTRIES = 10_000  # arch01: bounded LRU denylist capacity
+#: When this process started, in epoch seconds.
+_PROCESS_STARTED_AT = time.time()
+#: Sub-millisecond tie window for microsecond-truncated DB timestamps vs time.time().
+_SUBSECOND_CLOCK_TIE_SECONDS = (
+    1e-3  # arch01: sub-millisecond wall-clock rounding tie window
+)
+
+
+def _is_finite_timestamp(value: Any) -> TypeGuard[int | float]:
+    """Return ``True`` iff ``value`` is a finite ``int`` or ``float`` (excluding ``bool``)."""
+    if isinstance(value, bool):
+        return False
+    if isinstance(value, int):
+        return True
+    if isinstance(value, float):
+        return math.isfinite(value)
+    return False
+
+
+def _issued_after(recorded: Optional[float]) -> float:
+    """Sample wall-clock issue time, breaking sub-millisecond ties after ``recorded``."""
+    issued = time.time()
+    if (
+        recorded is not None
+        and issued <= recorded <= issued + _SUBSECOND_CLOCK_TIE_SECONDS
+    ):
+        return math.nextafter(recorded, math.inf)
+    return issued
 
 
 @runtime_checkable
@@ -125,10 +166,27 @@ class TokenRevocationStore(Protocol):
 
     def revoke_token(self, token: RevokedToken) -> Any: ...
     def is_token_revoked(self, jti: str) -> bool: ...
+    def recorded_since(self) -> float: ...
+
+
+class SignOutRecordsUnavailable(HTTPException):
+    """The sign-out records cannot be read or written, so no login can be trusted (503)."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=(
+                "The sign-in records cannot be reached, so nobody can be let in or signed "
+                "out right now. Please try again in a few minutes."
+            ),
+        )
 
 
 class InMemoryRevocationStore:
-    """Thread-safe, expiry-pruned, LRU-bounded in-memory JWT ``jti`` denylist."""
+    """Thread-safe, expiry-pruned, bounded in-memory JWT ``jti`` denylist.
+
+    It is lost when the process stops, so it is for one process without a database.
+    """
 
     def __init__(
         self,
@@ -141,6 +199,10 @@ class InMemoryRevocationStore:
         self._lock = threading.RLock()
         self._revoked: "OrderedDict[str, float]" = OrderedDict()
 
+    def recorded_since(self) -> float:
+        """The records begin with the process."""
+        return _PROCESS_STARTED_AT
+
     def _prune_locked(self, now_epoch: float) -> int:
         expired = [jti for jti, exp in self._revoked.items() if exp <= now_epoch]
         for jti in expired:
@@ -151,9 +213,12 @@ class InMemoryRevocationStore:
         with self._lock:
             now_epoch = self._clock()
             self._prune_locked(now_epoch)
-            if token.jti not in self._revoked:
-                while len(self._revoked) >= self._max_entries:
-                    self._revoked.popitem(last=False)
+            if (
+                token.jti not in self._revoked
+                and len(self._revoked) >= self._max_entries
+            ):
+                # Dropping a live entry would let a signed-out login back in.
+                raise RuntimeError("the in-memory sign-out records are full")
             self._revoked[token.jti] = float(token.expires_at)
             self._revoked.move_to_end(token.jti)
         return token
@@ -176,12 +241,97 @@ class InMemoryRevocationStore:
 _default_revocation_store = InMemoryRevocationStore()
 _active_revocation_store: TokenRevocationStore = _default_revocation_store
 _revocation_lock = threading.RLock()
+_durable_store_provider: Optional[Callable[[], Optional[TokenRevocationStore]]] = None
+
+
+def set_durable_store_provider(
+    provider: Callable[[], Optional[TokenRevocationStore]],
+) -> None:
+    """Name the function that returns the database store, or ``None`` when none is set.
+
+    The workspace router registers it on import, so the first request of a new process
+    already reads the database.
+    """
+    global _durable_store_provider
+    _durable_store_provider = provider
 
 
 def get_revocation_store() -> TokenRevocationStore:
-    """Return the active process-wide JWT revocation store."""
+    """Return the JWT revocation store in force: injected, database, or in-memory.
+
+    Raises:
+        SignOutRecordsUnavailable: If a database is set but cannot be opened.
+    """
     with _revocation_lock:
-        return _active_revocation_store
+        if _active_revocation_store is not _default_revocation_store:
+            return _active_revocation_store
+    try:
+        durable = _durable_store_provider() if _durable_store_provider else None
+    except Exception as exc:  # noqa: BLE001 - whatever fails, nobody is let in
+        raise SignOutRecordsUnavailable() from exc
+    return durable if durable is not None else _default_revocation_store
+
+
+def ensure_revocation_store_ready() -> float:
+    """Open the active revocation store and return its validated ``recorded_since`` epoch.
+
+    Raises:
+        SignOutRecordsUnavailable: If the store cannot be opened or reports an invalid
+            ``recorded_since`` timestamp.
+    """
+    store = get_revocation_store()
+    try:
+        recorded = store.recorded_since()
+    except Exception as exc:  # noqa: BLE001 - whatever fails, nobody is let in
+        raise SignOutRecordsUnavailable() from exc
+    if not _is_finite_timestamp(recorded):
+        raise SignOutRecordsUnavailable()
+    return float(recorded)
+
+
+def record_sign_out(token: RevokedToken) -> None:
+    """Record a sign-out in the store in force.
+
+    Raises:
+        SignOutRecordsUnavailable: If the sign-out could not be recorded.
+    """
+    store = get_revocation_store()
+    try:
+        store.revoke_token(token)
+    except (
+        Exception
+    ) as exc:  # noqa: BLE001 - never report a sign-out that did not happen
+        raise SignOutRecordsUnavailable() from exc
+
+
+def _refuse_signed_out(
+    payload: Dict[str, Any], store: TokenRevocationStore, *, check_age: bool
+) -> None:
+    """Refuse a token that was signed out, or that is older than the sign-out records."""
+    jti = payload.get("jti")
+    if not isinstance(jti, str) or not jti:
+        return
+    issued = payload.get("iat")
+    try:
+        revoked = store.is_token_revoked(jti)
+        recorded = store.recorded_since()
+    except Exception as exc:  # noqa: BLE001 - whatever fails, nobody is let in
+        raise SignOutRecordsUnavailable() from exc
+    if not _is_finite_timestamp(recorded):
+        raise SignOutRecordsUnavailable()
+    if revoked:
+        raise AuthError("token revoked")
+    if check_age:
+        if not _is_finite_timestamp(issued):
+            raise AuthError("token is older than the sign-out records")
+        # Whole-second integer iat claims cannot prove ordering within the second the
+        # records began, so they must postdate math.floor(recorded); sub-second float
+        # iat claims are compared directly against the store's recorded_since instant.
+        since: int | float = (
+            math.floor(recorded) if isinstance(issued, int) else float(recorded)
+        )
+        if issued <= since:
+            raise AuthError("token is older than the sign-out records")
 
 
 def configure_revocation_store(store: TokenRevocationStore) -> None:
@@ -290,7 +440,7 @@ def create_access_token(
     *,
     secret: str,
     expires_in: int = _DEFAULT_TOKEN_TTL_SECONDS,
-    now: Optional[int] = None,
+    now: Optional[int | float] = None,
     issuer: Optional[str] = None,
     audience: Optional[str] = None,
     jti: Optional[str] = None,
@@ -302,7 +452,7 @@ def create_access_token(
         secret: The HMAC signing secret.
         expires_in: Token lifetime in seconds from ``now``.
         now: Optional issue time (epoch seconds) for deterministic tests; defaults
-            to the current time.
+            to the current wall-clock timestamp after warming any configured store.
         issuer: Optional ``iss`` claim to stamp (omitted from the payload when
             ``None`` so tokens stay backward-compatible with issuer-agnostic
             deployments).
@@ -313,7 +463,16 @@ def create_access_token(
     Returns:
         The compact ``header.payload.signature`` JWT string.
     """
-    issued = int(time.time()) if now is None else now
+    if now is not None and not _is_finite_timestamp(now):
+        raise ValueError("now must be a finite numeric timestamp")
+    if now is None:
+        try:
+            recorded: Optional[float] = ensure_revocation_store_ready()
+        except SignOutRecordsUnavailable:
+            recorded = None
+        issued: int | float = _issued_after(recorded)
+    else:
+        issued = now
     header = {"alg": _JWT_ALG, "typ": "JWT"}
     payload: Dict[str, Any] = {"sub": sub, "iat": issued, "exp": issued + expires_in}
     token_jti = uuid.uuid4().hex if jti is None else (jti or None)
@@ -337,14 +496,14 @@ def decode_token_claims(
     token: str,
     *,
     secret: str,
-    now: Optional[int] = None,
+    now: Optional[int | float] = None,
     issuer: Optional[str] = None,
     audience: Optional[str] = None,
     check_revocation: bool = True,
     revocation_store: Optional[TokenRevocationStore] = None,
 ) -> dict[str, Any]:
     """Validate a JWT and return its decoded claims dict, or raise :class:`AuthError`."""
-    current = int(time.time()) if now is None else now
+    current: int | float = time.time() if now is None else now
     try:
         header_seg, payload_seg, sig_seg = token.split(".")
         signing_input = f"{header_seg}.{payload_seg}".encode("ascii")
@@ -387,15 +546,16 @@ def decode_token_claims(
     if not isinstance(sub, str) or not sub:
         raise AuthError("missing subject")
     if check_revocation:
-        jti = payload.get("jti")
-        if isinstance(jti, str) and jti:
-            store = (
+        # A caller that passes its own ``now`` is not on the wall clock the records use.
+        _refuse_signed_out(
+            payload,
+            (
                 revocation_store
                 if revocation_store is not None
                 else get_revocation_store()
-            )
-            if store.is_token_revoked(jti):
-                raise AuthError("token revoked")
+            ),
+            check_age=now is None,
+        )
     return dict(payload)
 
 
@@ -403,7 +563,7 @@ def decode_token(
     token: str,
     *,
     secret: str,
-    now: Optional[int] = None,
+    now: Optional[int | float] = None,
     issuer: Optional[str] = None,
     audience: Optional[str] = None,
 ) -> str:
@@ -591,7 +751,7 @@ def authenticate_user(username: str, password: str) -> Optional[str]:
 
 
 def login_for_access_token(username: str, password: str) -> str:
-    """Authenticate credentials and mint an access token, or raise 401.
+    """Authenticate credentials and mint an access token, or raise 401/500/503.
 
     Args:
         username: The submitted username.
@@ -602,7 +762,9 @@ def login_for_access_token(username: str, password: str) -> str:
 
     Raises:
         HTTPException: 401 if the credentials are invalid; 500 (via
-            :func:`_jwt_secret`) if the signing secret is unconfigured.
+            :func:`_jwt_secret`) if the signing secret is unconfigured; 503
+            (:class:`SignOutRecordsUnavailable`) if a configured durable sign-out
+            store cannot be opened or queried.
     """
     subject = authenticate_user(username, password)
     if subject is None:
@@ -611,11 +773,16 @@ def login_for_access_token(username: str, password: str) -> str:
             detail="Incorrect username or password",
             headers={"WWW-Authenticate": "Bearer"},
         )
+    secret = _jwt_secret()
+    issuer = _jwt_issuer()
+    audience = _jwt_audience()
+    recorded = ensure_revocation_store_ready()
     return create_access_token(
         subject,
-        secret=_jwt_secret(),
-        issuer=_jwt_issuer(),
-        audience=_jwt_audience(),
+        secret=secret,
+        now=_issued_after(recorded),
+        issuer=issuer,
+        audience=audience,
     )
 
 
