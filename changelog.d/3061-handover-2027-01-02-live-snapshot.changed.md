@@ -1,0 +1,1 @@
+- Record the 2 January 2027 session handover after `VERSION` `16.2.3` and the roadmap tracker roll to #3061, and add the lesson that agents must follow `config/trackers.json` rather than a remembered successor (#3061).
