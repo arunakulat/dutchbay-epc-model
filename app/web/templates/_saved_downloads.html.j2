@@ -1,0 +1,27 @@
+{#
+  Reports of a scenario saved in the user's account, made from its saved revision.
+#}
+{% macro revision_inputs() -%}
+  <input type="hidden" name="scenario_id" value="{{ saved.scenario_id }}" />
+  <input type="hidden" name="revision_id" value="{{ saved.revision_id }}" />
+{%- endmacro %}
+    <div class="download-actions">
+      <form
+        class="download-form"
+        method="post"
+        action="/wizard/new-scenario/report.html"
+        target="_blank"
+        rel="noopener"
+      >
+        {{ revision_inputs() }}
+        <button class="btn btn--secondary" type="submit">Open HTML report</button>
+      </form>
+      <form class="download-form" method="post" action="/wizard/new-scenario/report.pdf">
+        {{ revision_inputs() }}
+        <button class="btn btn--secondary" type="submit">Download PDF</button>
+      </form>
+      <form class="download-form" method="post" action="/wizard/new-scenario/report.xlsx">
+        {{ revision_inputs() }}
+        <button class="btn btn--secondary" type="submit">Download workbook</button>
+      </form>
+    </div>

@@ -16,7 +16,7 @@
 
 "use strict";
 
-const CACHE_VERSION = "dutchbay-shell-v1";
+const CACHE_VERSION = "dutchbay-shell-v3";
 const OFFLINE_URL = "/offline";
 const PRECACHE_ASSETS = [
   OFFLINE_URL,

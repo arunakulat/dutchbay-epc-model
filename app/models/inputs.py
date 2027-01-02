@@ -102,8 +102,8 @@ _OVERRIDE_FIELD_PATHS: Dict[str, Tuple[str, str]] = {
 }
 
 _NO_HYDRO_SCENARIO = (
-    "mini hydro needs a mini hydro base scenario, and conf/web_base_scenarios.yaml offers "
-    "none yet; a wind farm's costs and energy cannot stand in for one"
+    "mini hydro needs a mini hydro base scenario; the costs and energy of another "
+    "technology cannot stand in for one"
 )
 
 #: Words, not figures: they name the project and are not expected to move the result.
@@ -301,6 +301,26 @@ def technology_catalog(repo_root: Optional[Path] = None) -> Dict[str, Dict[str, 
     return {str(k): dict(v) for k, v in techs.items()}
 
 
+def hydro_capacity_mw(
+    gross_head_m: float,
+    flow_m3s: float,
+    *,
+    efficiency: float,
+    head_loss: float,
+    repo_root: Optional[Path] = None,
+) -> float:
+    """Hydraulic power in MW: efficiency x density x gravity x net head x flow."""
+    physics = load_south_asia_presets(repo_root)["hydro_defaults"]
+    net_head = float(gross_head_m) * (1.0 - float(head_loss))
+    return (
+        float(efficiency)
+        * float(physics["water_density_kg_m3"])
+        * float(physics["gravity_m_s2"])
+        * net_head
+        * float(flow_m3s)
+    ) / float(physics["watts_per_mw"])
+
+
 @lru_cache(maxsize=None)
 def _raw_scenario_header(path: Path) -> Dict[str, Any]:
     """Read raw YAML scenario metadata without executing heavy resource/wake validators."""
@@ -308,12 +328,22 @@ def _raw_scenario_header(path: Path) -> Dict[str, Any]:
     return loaded if isinstance(loaded, dict) else {}
 
 
+class NoOwnScenarioError(ValueError):
+    """The country has no offered scenario of its own for the technology."""
+
+
 def default_variant_for(
     technology: str,
     jurisdiction: str = "LK",
     repo_root: Optional[Path] = None,
 ) -> str:
-    """Resolve the default committed scenario variant for ``(technology, jurisdiction)``."""
+    """The scenario that opens first for one country and technology, always its own.
+
+    Raises:
+        NoOwnScenarioError: the country has no such scenario. Another country's scenario
+            never stands in for it.
+        ValueError: the country or the technology is unknown.
+    """
     countries = south_asia_countries(repo_root)
     if jurisdiction not in countries:
         raise ValueError(
@@ -323,45 +353,47 @@ def default_variant_for(
     if technology not in techs:
         raise ValueError(f"unknown technology {technology!r}; use one of {list(techs)}")
 
-    offered = variant_scenario_paths(repo_root)
-    by_tech = countries[jurisdiction].get("default_scenario_by_technology")
-    if isinstance(by_tech, dict) and technology in by_tech:
-        variant = str(by_tech[technology])
-        if variant not in offered:
-            raise ValueError(
-                f"preset variant {variant!r} is missing from conf/web_base_scenarios.yaml"
-            )
-        return variant
-
-    explicit_tech_variant = techs[technology].get("default_scenario_variant")
-    if isinstance(explicit_tech_variant, str) and explicit_tech_variant:
-        if explicit_tech_variant not in offered:
-            raise ValueError(
-                f"preset variant {explicit_tech_variant!r} is missing from "
-                "conf/web_base_scenarios.yaml"
-            )
-        return explicit_tech_variant
-
-    if technology == "wind":
-        if (
-            countries[jurisdiction].get("functional_currency") == "LKR"
-            and "lendercase" in offered
-        ):
-            return "lendercase"
-        if "basecase" in offered:
-            return "basecase"
-
-    for variant in offered:
-        if infer_technology_for_variant(variant, repo_root) == technology:
-            return variant
-
-    if technology == "mini_hydro":
-        raise ValueError(_NO_HYDRO_SCENARIO)
-
-    raise ValueError(
-        f"no offered scenario in conf/web_base_scenarios.yaml matches "
-        f"technology {technology!r}"
+    own = [
+        variant
+        for variant in variant_scenario_paths(repo_root)
+        if scenario_jurisdiction(variant, repo_root) == jurisdiction
+        and infer_technology_for_variant(variant, repo_root) == technology
+    ]
+    chosen = (countries[jurisdiction].get("default_scenario_by_technology") or {}).get(
+        technology
     )
+    if chosen is not None:
+        if chosen not in own:
+            raise ValueError(
+                f"preset variant {chosen!r} is not an offered {technology} scenario of "
+                f"{countries[jurisdiction]['label']}"
+            )
+        return str(chosen)
+    for preferred in ("lendercase", "basecase"):
+        if preferred in own:
+            return preferred
+    if own:
+        return own[0]
+    raise NoOwnScenarioError(
+        f"{countries[jurisdiction]['label']} has no {technology} scenario of its own yet. "
+        "Begin a new one in the web wizard; no other country's scenario is used instead."
+    )
+
+
+def scenario_jurisdiction(
+    variant: str, repo_root: Optional[Path] = None
+) -> Optional[str]:
+    """The country code of an offered scenario, from its own ``project.jurisdiction``."""
+    root = repo_root if repo_root is not None else _REPO_ROOT
+    header = _raw_scenario_header(root / variant_scenario_paths(root)[variant])
+    declared = (header.get("project") or {}).get("jurisdiction")
+    if not isinstance(declared, str):
+        return None
+    bindings = root / "conf" / "jurisdiction_scenario_bindings.yaml"
+    entry = load_scenario_binding_registry(
+        bindings if repo_root is not None and bindings.is_file() else None
+    ).entry_for(declared)
+    return entry.jurisdiction_code if entry is not None else None
 
 
 def infer_technology_for_variant(
@@ -856,6 +888,19 @@ class ProjectInputs(BaseModel):
                     f"unknown scenario {self.scenario_variant!r}; "
                     f"use one of {list(offered)}"
                 )
+            country = scenario_jurisdiction(self.scenario_variant)
+            if country is None:
+                raise ValueError(
+                    f"scenario {self.scenario_variant!r} does not state its country "
+                    "in project.jurisdiction"
+                )
+            if "jurisdiction" not in self.model_fields_set:
+                object.__setattr__(self, "jurisdiction", country)
+            elif country != self.jurisdiction:
+                raise ValueError(
+                    f"scenario {self.scenario_variant!r} belongs to {country}, not to "
+                    f"{self.jurisdiction}: one country's figures are not used for another"
+                )
         else:
             object.__setattr__(
                 self,
@@ -993,21 +1038,17 @@ class ProjectInputs(BaseModel):
             and self.hydro_design_flow_m3s is not None
         ):
             hydro = load_south_asia_presets(repo_root)["hydro_defaults"]
-            eta = (
-                float(self.hydro_efficiency)
-                if self.hydro_efficiency is not None
-                else float(hydro["default_overall_efficiency"])
+            return hydro_capacity_mw(
+                self.hydro_gross_head_m,
+                self.hydro_design_flow_m3s,
+                efficiency=(
+                    self.hydro_efficiency
+                    if self.hydro_efficiency is not None
+                    else hydro["default_overall_efficiency"]
+                ),
+                head_loss=hydro["default_head_loss_fraction"],
+                repo_root=repo_root,
             )
-            net_head = float(self.hydro_gross_head_m) * (
-                1.0 - float(hydro["default_head_loss_fraction"])
-            )
-            return (
-                eta
-                * float(hydro["water_density_kg_m3"])
-                * float(hydro["gravity_m_s2"])
-                * net_head
-                * float(self.hydro_design_flow_m3s)
-            ) / float(hydro["watts_per_mw"])
         if self.technology == "hybrid" and self.solar_capacity_mw is not None:
             scenario = _committed_scenario(self.base_scenario_path(repo_root))
             techs = (scenario.get("generation") or {}).get("technologies")
@@ -1143,7 +1184,14 @@ class ProjectInputs(BaseModel):
         derived_mw = self._derive_capacity_mw(repo_root=repo_root)
         effective_mw = (
             float(self.capacity_mw)
-            if "capacity_mw" in self.model_fields_set and self.capacity_mw is not None
+            if "capacity_mw" in self.model_fields_set
+            and self.capacity_mw is not None
+            and not (
+                # The form sends the scenario's own capacity along with a head and flow.
+                self.technology == "mini_hydro"
+                and derived_mw is not None
+                and self.capacity_mw == held.get("capacity_mw")
+            )
             else (
                 derived_mw
                 if derived_mw is not None
@@ -1164,14 +1212,6 @@ class ProjectInputs(BaseModel):
         )
         if self.technology == "solar" and self.solar_capacity_factor is not None:
             effective_cf = float(self.solar_capacity_factor)
-        elif (
-            self.technology == "mini_hydro"
-            and "capacity_factor" not in self.model_fields_set
-            and self.hydro_gross_head_m is not None
-            and self.hydro_design_flow_m3s is not None
-        ):
-            hydro = load_south_asia_presets()["hydro_defaults"]
-            effective_cf = float(hydro["default_capacity_factor"])
         if effective_cf is not None:
             project["capacity_factor"] = effective_cf
         if self.project_life_years is not None:
@@ -1332,6 +1372,27 @@ class ProjectInputs(BaseModel):
             proj["capacity_mw"] = float(solar_blk["capacity_mw"])
             proj["capacity_factor"] = float(solar_blk["capacity_factor"])
             self._sync_unpinned_expected_results(merged, proj)
+            return
+
+        if self.technology == "mini_hydro":
+            hydro = [
+                blk
+                for blk in techs.values()
+                if isinstance(blk, dict) and "hydro" in str(blk.get("type", "")).lower()
+            ]
+            if len(hydro) == 1 and any(
+                hydro[0].get(key) != proj.get(key)
+                for key in ("capacity_mw", "capacity_factor")
+            ):
+                hydro[0]["capacity_mw"] = float(proj["capacity_mw"])
+                hydro[0]["capacity_factor"] = float(proj["capacity_factor"])
+                hydro[0]["aep_gwh"] = (
+                    hydro[0]["capacity_mw"]
+                    * hydro[0]["capacity_factor"]
+                    * HOURS_PER_YEAR
+                    * MWH_TO_GWH
+                )
+                self._sync_unpinned_expected_results(merged, proj)
             return
 
         if self.technology == "hybrid":

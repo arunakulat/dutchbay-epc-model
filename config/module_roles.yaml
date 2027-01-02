@@ -1710,6 +1710,11 @@ modules:
   role_description: Customer-facing wizard input Pydantic model bridging form parameters
     to v14 scenarios.
   excel_representation: non_model_adapter
+- module_path: app.models.new_scenario
+  pipeline_stage: reporting_delivery
+  role_description: Turns a web user's answers and a country's jurisdiction pack into a
+    full v14 scenario, and refuses missing or wrong answers.
+  excel_representation: non_model_adapter
 - module_path: app.ops.cleanup_custody
   pipeline_stage: governance
   role_description: Fail-closed CLEANUP-01 worktree custody reconciliation and archive-gated
@@ -2118,6 +2123,16 @@ modules:
   role_description: Computes bounded one-way tornado sensitivity blocks for lender
     report annexes.
   excel_representation: non_model_adapter
+- module_path: app.services.tax_rules_left_out
+  pipeline_stage: reporting_delivery
+  role_description: Says in plain words which tax rules of a scenario's country the
+    finance model does not apply; calculates no tax.
+  excel_representation: non_model_adapter
+- module_path: app.services.saved_scenarios
+  pipeline_stage: reporting_delivery
+  role_description: Keeps the scenarios a web user began in that user's own account of
+    the workspace store, as unchangeable revisions.
+  excel_representation: non_model_adapter
 - module_path: app.web.auth_cookie
   pipeline_stage: reporting_delivery
   role_description: Signed cookie-based session gate for the HTMX web wizard routes.
@@ -2144,6 +2159,14 @@ modules:
     - report
   notes: The wizard PDF route delegates to app.api.main.run_case_report_pdf and propagates
     its HTTP 503 when the [report] backend is unavailable.
+- module_path: app.web.scenario_routes
+  pipeline_stage: reporting_delivery
+  role_description: Web pages to begin, save, reopen, run and report a new scenario
+    from a country's own jurisdiction pack.
+  excel_representation: non_model_adapter
+  optional_extras:
+  - api
+  extra_mode: required
 - module_path: app.web.wizard_lender_metadata
   pipeline_stage: reporting_delivery
   role_description: "Config-first #2295 lender-term help text, synthetic examples, and non-authoritative evidence-tier selector metadata for the HTMX web wizard."

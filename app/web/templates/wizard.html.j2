@@ -66,8 +66,12 @@
       <label class="field__label" for="scenario_choice">Base scenario (optional override)</label>
       <select class="field__input" id="scenario_choice" name="scenario_variant">
         <option value="">Auto-select default for country &amp; technology</option>
-        {% for name, label in scenarios.items() %}
-        <option value="{{ name }}"{% if name == variant %} selected{% endif %}>{{ label }}</option>
+        {% for code, info in countries.items() if code in scenario_countries.values() %}
+        <optgroup label="{{ info.label }}" data-country="{{ code }}">
+          {% for name, label in scenarios.items() if scenario_countries[name] == code %}
+          <option value="{{ name }}"{% if name == variant %} selected{% endif %}>{{ label }}</option>
+          {% endfor %}
+        </optgroup>
         {% endfor %}
       </select>
       <p class="field__hint">
@@ -75,7 +79,10 @@
       </p>
     </div>
     <button class="btn btn--primary" type="submit">Open scenario</button>
+    <button class="btn btn--secondary" type="submit" formaction="/wizard/new-scenario">Begin a new scenario</button>
   </form>
+
+  {% include "_saved_scenarios.html.j2" %}
 
   {% if variant %}
 
@@ -104,20 +111,16 @@
         <div class="field">
           <label class="field__label" for="jurisdiction">Country / Jurisdiction</label>
           <select class="field__input" id="jurisdiction" name="jurisdiction">
-            {% for code, info in countries.items() %}
-            <option value="{{ code }}"{% if code == selected_country %} selected{% endif %}>{{ info.label }} — {{ info.status_badge }}</option>
-            {% endfor %}
+            <option value="{{ selected_country }}" selected>{{ country_info.label }} — {{ country_info.status_badge }}</option>
           </select>
           <p class="field__hint">{{ country_info.disclosure }}</p>
         </div>
         <div class="field">
           <label class="field__label" for="technology">Technology</label>
           <select class="field__input" id="technology" name="technology">
-            {% for slug, info in technologies.items() %}
-            <option value="{{ slug }}"{% if slug == selected_technology %} selected{% endif %}>{{ info.label }}</option>
-            {% endfor %}
+            <option value="{{ selected_technology }}" selected>{{ technologies[selected_technology].label }}</option>
           </select>
-          <p class="field__hint">Step 2 shows engineering inputs for the selected technology.</p>
+          <p class="field__hint">To change the country or technology, open another scenario above.</p>
         </div>
       </div>
 
@@ -375,7 +378,7 @@
             step="any"
             inputmode="decimal"
           />
-          <p class="field__hint">Combined hydraulic sizing uses config-first defaults.</p>
+          <p class="field__hint">Used with the head to work out the capacity.</p>
         </div>
       </div>
 
@@ -412,7 +415,7 @@
       <div class="field-row">
         <div class="field">
           <label class="field__label" for="ppa_price_lkr_per_kwh"
-            >PPA price (LKR/kWh)</label
+            >PPA price ({{ country_info.functional_currency }}/kWh)</label
           >
           <input
             class="field__input"
@@ -487,7 +490,7 @@
 
       <div class="field">
         <label class="field__label" for="fx_start_lkr_per_usd"
-          >Start FX (LKR per USD)</label
+          >Start FX ({{ country_info.functional_currency }} per USD)</label
         >
         <input
           class="field__input"
@@ -634,63 +637,39 @@
 </section>
 
 <script>
-  // Minimal, dependency-free step navigation and technology-group visibility
-  // for the multi-tech wizard form. htmx handles the actual submit.
+  // Dependency-free helpers for the wizard form. htmx handles the actual submit.
   (function () {
     "use strict";
-    var steps = Array.prototype.slice.call(
-      document.querySelectorAll(".wizard-step")
-    );
-    var tabs = Array.prototype.slice.call(
-      document.querySelectorAll("[data-step-tab]")
-    );
-    if (!steps.length) {
-      return;
-    }
-    var current = 0;
+{% include "_wizard_steps.js.j2" %}
 
-    function show(index) {
-      current = Math.max(0, Math.min(index, steps.length - 1));
-      steps.forEach(function (step, i) {
-        step.classList.toggle("is-active", i === current);
-      });
-      tabs.forEach(function (tab, i) {
-        tab.classList.toggle("is-active", i === current);
+    // Offer only the chosen country's own scenarios.
+    var country = document.getElementById("preset_jurisdiction");
+    var choice = document.getElementById("scenario_choice");
+    function offerOwnScenarios() {
+      choice.querySelectorAll("optgroup").forEach(function (group) {
+        var other = group.getAttribute("data-country") !== country.value;
+        group.hidden = other;
+        group.disabled = other;
+        if (other && group.contains(choice.selectedOptions[0])) {
+          choice.value = "";
+        }
       });
     }
-
-    var techSelect = document.getElementById("technology");
-    var techGroups = Array.prototype.slice.call(
-      document.querySelectorAll("[data-tech-group]")
-    );
-    function syncTechGroups() {
-      if (!techSelect) {
-        return;
-      }
-      var selected = techSelect.value || "wind";
-      techGroups.forEach(function (group) {
-        var allowed = (group.getAttribute("data-tech-group") || "").split(/\s+/);
-        group.style.display = allowed.indexOf(selected) !== -1 ? "" : "none";
-      });
-    }
-    if (techSelect) {
-      techSelect.addEventListener("change", syncTechGroups);
-      syncTechGroups();
-    }
-
-    document.addEventListener("click", function (event) {
-      var target = event.target;
-      if (!(target instanceof Element)) {
-        return;
-      }
-      if (target.closest("[data-next]")) {
-        show(current + 1);
-      } else if (target.closest("[data-back]")) {
-        show(current - 1);
-      }
+    country.addEventListener("change", offerOwnScenarios);
+    offerOwnScenarios();
+    // A chosen scenario would win over a newly chosen technology.
+    document.getElementById("preset_technology").addEventListener("change", function () {
+      choice.value = "";
     });
 
-    show(0);
+    // Show only the fields of the loaded scenario's technology.
+    var technology = document.getElementById("technology");
+    if (technology) {
+      document.querySelectorAll("[data-tech-group]").forEach(function (group) {
+        var allowed = group.getAttribute("data-tech-group").split(/\s+/);
+        group.style.display = allowed.indexOf(technology.value) !== -1 ? "" : "none";
+      });
+    }
   })();
 </script>
 {% endblock %}

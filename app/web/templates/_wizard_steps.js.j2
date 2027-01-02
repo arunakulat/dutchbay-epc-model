@@ -1,0 +1,33 @@
+    // Step navigation, shared by the wizard and the new scenario form.
+    (function () {
+      var steps = Array.prototype.slice.call(document.querySelectorAll(".wizard-step"));
+      var tabs = Array.prototype.slice.call(document.querySelectorAll("[data-step-tab]"));
+      if (!steps.length) {
+        return;
+      }
+      var current = 0;
+
+      function show(index) {
+        current = Math.max(0, Math.min(index, steps.length - 1));
+        steps.forEach(function (step, i) {
+          step.classList.toggle("is-active", i === current);
+        });
+        tabs.forEach(function (tab, i) {
+          tab.classList.toggle("is-active", i === current);
+        });
+      }
+
+      document.addEventListener("click", function (event) {
+        var target = event.target;
+        if (!(target instanceof Element)) {
+          return;
+        }
+        if (target.closest("[data-next]")) {
+          show(current + 1);
+        } else if (target.closest("[data-back]")) {
+          show(current - 1);
+        }
+      });
+
+      show(0);
+    })();

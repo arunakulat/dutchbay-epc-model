@@ -75,6 +75,11 @@ def get_workspace_store() -> WorkspaceStore:
         return _workspace_store
 
 
+def workspace_store_is_kept() -> bool:
+    """Whether saved work outlives this server process (a database file or service)."""
+    return _workspace_store_configured or _configured_db_target() != ":memory:"
+
+
 def configure_workspace_store(store: WorkspaceStore) -> None:
     """Inject a custom :class:`WorkspaceStore` and wire JWT revocation to it."""
     global _workspace_store, _workspace_store_configured, _workspace_db_target

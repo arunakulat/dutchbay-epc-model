@@ -1,0 +1,136 @@
+# What the web wizard asks when a user begins a new scenario (#3061, 31 December 2026).
+#
+# The owner's rule: a country without a scenario of its own gets a new one, based on that
+# country's pack for jurisdiction and tax. So this file holds no price, cost, yield, rate or
+# loan term. A new scenario takes from the pack:
+#   project.jurisdiction, the currency, and the six direct tax values;
+# and it asks the user for everything else, one entry under `questions` for each figure.
+#
+# Each question:
+#   id      name of the form field
+#   step    which page of the form shows it
+#   part    the plant part it belongs to (wind, solar, mini_hydro, bess); left out: always asked
+#   parts   asked when the scenario has any of these parts
+#   when    asked only while another answer has one of the given values
+#   type    text, number, whole or choice
+#   percent the user types a percentage and the scenario stores a fraction (5 becomes 0.05)
+#   path    where the scenario holds the answer; without one, the form uses it to calculate
+#   min, max, above   limits of the typed value; `above` is a limit that is itself refused
+#   optional          the scenario is complete without it
+# {currency} and {country} in a text are filled from the country's pack.
+schema_id: dutchbay.web_new_scenario.v1
+
+steps:
+  - {id: site, title: "Site and timing"}
+  - {id: plant, title: "Plant"}
+  - {id: money, title: "Price, cost and exchange rate"}
+  - {id: loan, title: "Loan and returns"}
+  - {id: tax, title: "Tax"}
+
+parts:
+  wind: {label: "Wind", block: wind, type: wind}
+  solar: {label: "Solar PV", block: solar, type: solar}
+  mini_hydro: {label: "Mini hydro", block: mini_hydro, type: hydro}
+  bess: {label: "Battery", block: bess_unit, type: bess}
+
+# A hybrid has at least this many parts, ticked by the user.
+hybrid_min_parts: 2
+
+questions:
+  # --- Site and timing ---
+  - {id: site_name, step: site, type: text, label: "Scenario name", path: project.name}
+  - {id: location, step: site, type: text, label: "Location", path: project.location, optional: true}
+  - {id: cod_year, step: site, type: whole, min: 2000, max: 2100, label: "First year of operation", path: project.cod_year}
+  - {id: construction_years, step: site, type: whole, min: 1, max: 15, label: "Construction time (years)", path: timeline.construction_years}
+  - {id: project_life_years, step: site, type: whole, min: 1, max: 60, label: "Operating life (years)", path: project.life_years}
+
+  # --- Plant ---
+  - {id: wind_capacity_mw, step: plant, part: wind, type: number, above: 0, label: "Wind capacity (MW)"}
+  - {id: wind_capacity_factor, step: plant, part: wind, type: number, percent: true, above: 0, max: 100, label: "Wind capacity factor (%)", hint: "Net of all losses, as delivered to the grid."}
+  - {id: wind_degradation, step: plant, part: wind, type: number, min: 0, max: 100, label: "Wind output lost each year (%)"}
+  - {id: solar_capacity_mw, step: plant, part: solar, type: number, above: 0, label: "Solar AC capacity (MW)"}
+  - {id: solar_capacity_factor, step: plant, part: solar, type: number, percent: true, above: 0, max: 100, label: "Solar capacity factor (%)", hint: "Net of all losses, on the AC capacity."}
+  - {id: solar_degradation, step: plant, part: solar, type: number, min: 0, max: 100, label: "Solar output lost each year (%)"}
+  - id: hydro_sizing
+    step: plant
+    part: mini_hydro
+    type: choice
+    label: "Mini hydro size"
+    choices: {capacity: "I know the capacity", head_flow: "Work it out from head and flow"}
+  - {id: mini_hydro_capacity_mw, step: plant, part: mini_hydro, when: {hydro_sizing: [capacity]}, type: number, above: 0, label: "Mini hydro capacity (MW)"}
+  - {id: hydro_gross_head_m, step: plant, part: mini_hydro, when: {hydro_sizing: [head_flow]}, type: number, above: 0, max: 2000, label: "Gross head (m)"}
+  - {id: hydro_design_flow_m3s, step: plant, part: mini_hydro, when: {hydro_sizing: [head_flow]}, type: number, above: 0, max: 1000, label: "Design flow (m³/s)"}
+  - {id: hydro_head_loss, step: plant, part: mini_hydro, when: {hydro_sizing: [head_flow]}, type: number, percent: true, min: 0, max: 99, label: "Head lost in the waterway (%)"}
+  - {id: hydro_efficiency, step: plant, part: mini_hydro, when: {hydro_sizing: [head_flow]}, type: number, percent: true, above: 0, max: 100, label: "Overall efficiency (%)"}
+  - {id: mini_hydro_capacity_factor, step: plant, part: mini_hydro, type: number, percent: true, above: 0, max: 100, label: "Mini hydro capacity factor (%)", hint: "Net of losses and of any energy given free to the state. The model does not check it against river flow."}
+  - {id: mini_hydro_degradation, step: plant, part: mini_hydro, type: number, min: 0, max: 100, label: "Mini hydro output lost each year (%)"}
+  - {id: bess_power_mw, step: plant, part: bess, type: number, above: 0, label: "Battery power (MW)"}
+  - {id: bess_energy_mwh, step: plant, part: bess, type: number, above: 0, label: "Battery energy (MWh)"}
+  - {id: bess_fade, step: plant, part: bess, type: number, percent: true, min: 0, max: 99, label: "Battery capacity lost each year (%)", path: generation.technologies.bess_unit.revenue.mdsc_fade_pct_annual}
+  - {id: bess_availability, step: plant, part: bess, type: number, percent: true, above: 0, max: 100, label: "Battery availability (%)", path: generation.technologies.bess_unit.revenue.availability_factor}
+
+  # --- Price, cost and exchange rate ---
+  - {id: ppa_price, step: money, parts: [wind, solar, mini_hydro], type: number, above: 0, label: "Energy price ({currency}/kWh)", path: tariff.lkr_per_kwh, hint: "One price for all energy the plant sells."}
+  - {id: ppa_term_years, step: money, parts: [wind, solar, mini_hydro], type: whole, min: 1, max: 40, label: "Length of the power purchase agreement (years)", path: tariff.ppa_term_years}
+  - id: bess_revenue
+    step: money
+    part: bess
+    type: choice
+    label: "How the battery is paid"
+    path: generation.technologies.bess_unit.revenue.model
+    choices: {capacity_charge: "A monthly charge for its capacity", energy_tariff: "A price for the energy it delivers"}
+  - {id: bess_capacity_charge, step: money, part: bess, when: {bess_revenue: [capacity_charge]}, type: number, above: 0, label: "Battery capacity charge ({currency} per MW per month)", path: generation.technologies.bess_unit.revenue.capacity_charge_lkr_per_mw_month}
+  - {id: bess_price, step: money, part: bess, when: {bess_revenue: [energy_tariff]}, type: number, above: 0, label: "Battery energy price ({currency}/kWh)", path: generation.technologies.bess_unit.revenue.tariff_lkr_per_kwh}
+  - {id: bess_cycles, step: money, part: bess, when: {bess_revenue: [energy_tariff]}, type: number, above: 0, label: "Battery cycles per year", path: generation.technologies.bess_unit.revenue.cycles_per_year}
+  - {id: bess_efficiency, step: money, part: bess, when: {bess_revenue: [energy_tariff]}, type: number, percent: true, above: 0, max: 100, label: "Battery round-trip efficiency (%)", path: generation.technologies.bess_unit.revenue.round_trip_efficiency}
+  - {id: bess_contract_years, step: money, part: bess, type: whole, min: 1, max: 60, label: "Length of the battery contract (years)", path: generation.technologies.bess_unit.revenue.contract_years}
+  - {id: capex_total_usd, step: money, type: number, above: 0, label: "Total cost to build (USD)", path: capex.usd_total}
+  - {id: bess_capex_usd, step: money, part: bess, type: number, above: 0, label: "Battery's share of that cost (USD)", path: generation.technologies.bess_unit.capex_usd}
+  - {id: opex_annual_usd, step: money, type: number, min: 0, label: "Yearly operating cost (USD)", path: opex.usd_per_year}
+  - {id: opex_escalation, step: money, type: number, percent: true, min: 0, max: 100, label: "Yearly rise in operating cost (%)", path: opex.escalation_pct}
+  - {id: revenue_levy, step: money, type: number, percent: true, min: 0, max: 100, label: "Levies on revenue (%)", path: statutory.social_services_levy_pct, hint: "Enter 0 if none applies. The country's pack does not cover levies on revenue."}
+  - {id: fx_start, step: money, type: number, above: 0, label: "Exchange rate at the start ({currency} per USD)", path: fx.start_lkr_per_usd}
+  - {id: fx_yearly_fall, step: money, type: number, percent: true, min: -50, max: 100, label: "Yearly fall of {currency} against USD (%)", path: fx.annual_depr, hint: "Enter 0 for a fixed rate, or a negative figure if it rises."}
+  - {id: cash_haircut, step: money, type: number, percent: true, min: 0, max: 99, label: "Safety cut on the project's cash flow (%)", path: risk_adjustment.cfads_haircut_pct, hint: "Enter 0 for none."}
+
+  # --- Loan and returns ---
+  - {id: debt_ratio, step: loan, type: number, percent: true, above: 0, max: 100, label: "Largest loan (% of cost)", path: Financing_Terms.debt_ratio}
+  - {id: target_dscr, step: loan, type: number, above: 0, label: "Cash cover the loan is sized to (target DSCR)", path: Financing_Terms.target_dscr, hint: "The loan is reduced until yearly cash covers its payments this many times."}
+  - {id: min_dscr, step: loan, type: number, above: 0, label: "Lowest cash cover the lender accepts (DSCR)", path: Financing_Terms.min_dscr}
+  - {id: downside_energy, step: loan, type: number, percent: true, above: 0, max: 100, label: "Cash flow in a very poor year (% of a normal year)", path: Financing_Terms.dscr_p99_downside_factor, hint: "The P99 case. It is used for the lender's check of the loan size."}
+  - {id: tenor_years, step: loan, type: whole, min: 1, max: 40, label: "Loan term (years)", path: Financing_Terms.tenor_years}
+  - {id: grace_years, step: loan, type: whole, min: 0, max: 20, label: "Years of interest only", path: Financing_Terms.interest_only_years}
+  - {id: local_loan_share, step: loan, type: number, percent: true, min: 0, max: 100, label: "Part of the loan in {currency} (%)", path: Financing_Terms.mix.lkr_max, hint: "The rest is in USD."}
+  - {id: local_loan_rate, step: loan, type: number, percent: true, min: 0, max: 100, label: "Interest on the {currency} loan (% a year)", path: Financing_Terms.rates.lkr_nominal, optional: true, hint: "Leave blank if the whole loan is in USD."}
+  - {id: usd_loan_rate, step: loan, type: number, percent: true, min: 0, max: 100, label: "Interest on the USD loan (% a year)", path: Financing_Terms.rates.usd_nominal, optional: true, hint: "Leave blank if the whole loan is in {currency}."}
+  - {id: upfront_fee, step: loan, type: number, percent: true, min: 0, max: 100, label: "Loan arrangement fee (%)", path: Financing_Terms.fees.upfront_pct}
+  - {id: reserve_months, step: loan, type: number, min: 0, max: 60, label: "Loan payments kept in reserve (months)", path: Financing_Terms.reserves.dsra_months}
+  - {id: max_balloon, step: loan, type: number, percent: true, min: 0, max: 100, label: "Largest part of the loan left unpaid at the end (%)", path: constraints.max_balloon_pct}
+  - {id: discount_rate, step: loan, type: number, percent: true, above: 0, max: 100, label: "Discount rate (%)", path: returns.project_discount_rate}
+
+  # --- Tax: only what the pack does not say ---
+  - {id: plant_share, step: tax, type: number, percent: true, min: 0, max: 100, label: "Part of the cost that is plant and machinery (%)", path: tax.plant_capex_share, hint: "The rest is written off as buildings and civil works."}
+  - {id: tax_holiday_years, step: tax, type: whole, min: 0, max: 60, label: "Tax holiday granted to this project (years)", path: tax.tax_holiday_years, hint: "Enter 0 for none. It depends on the project's own approval, so the pack does not set it."}
+
+# Methods, not figures, that every new scenario starts with. The form lists each `text`. An
+# entry with a text alone says what the model does when a scenario does not say otherwise.
+settings:
+  - {text: "The cost and the loan are drawn in equal parts over the construction years."}
+  - {path: tariff.tariff_type, value: fixed, text: "The energy price stays the same for the whole agreement."}
+  - {path: fx.enabled, value: true}
+  - {path: fx.mode, value: deterministic, text: "The exchange rate moves by the same percentage each year."}
+  - {path: fx.base_currency, value: USD}
+  - {path: Financing_Terms.debt_sizing, value: dual_dscr}
+  - {path: Financing_Terms.amortization_style, value: auto}
+  - {path: Financing_Terms.balloon_treatment, value: cash_sweep, text: "Spare cash repays any loan left at the end of its term."}
+  - {path: Financing_Terms.enforce_hard_covenants, value: false}
+  - {path: tax.tax_holiday_route, value: none}
+  - {path: tax.tax_holiday_start_year, value: 1}
+  - {path: tax.depreciation_method, value: straight_line, text: "Tax depreciation is in equal yearly parts, from the first year of operation."}
+  - {path: tax.depreciation_start_year, value: 1}
+  - {path: tax.enhanced_allowance_applies, value: false, text: "No extra tax allowance on the investment."}
+  - {path: tax.enhanced_capital_allowance_multiple, value: 1.0}
+  - {path: tax.interest_deductibility, value: true, text: "Loan interest is deducted before tax, in full. Interest during construction is not."}
+  - {path: tax.wht_on_interest_enabled, value: true, text: "Tax is withheld on interest and dividends at the pack's rates."}
+  - {path: tax.wht_on_dividends_enabled, value: true}
+  - {path: tax.wht_gross_up, value: false}

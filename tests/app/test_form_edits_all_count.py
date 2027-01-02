@@ -12,9 +12,9 @@ import app.api.main as api_main
 from app.api.auth import create_access_token
 from app.models.inputs import (
     _ALL_TECH_SPECIFIC_FIELDS,
+    NoOwnScenarioError,
     ProjectInputs,
     default_variant_for,
-    variant_scenario_paths,
 )
 from app.reports.report_orchestration import (
     ORDINARY_REPORT_SENSITIVITY_PROFILE,
@@ -126,40 +126,55 @@ def test_the_scenarios_own_figures_are_no_edits(variant: str) -> None:
 
 
 @pytest.mark.parametrize("jurisdiction", ["LK", "NP"])
-def test_mini_hydro_is_refused_until_a_hydro_scenario_is_offered(
+def test_mini_hydro_never_runs_on_another_plants_scenario(
     client: TestClient, jurisdiction: str
 ) -> None:
     head_and_flow = {"hydro_gross_head_m": 100.0, "hydro_design_flow_m3s": 5.0}
-    for extra in ({}, head_and_flow, {"scenario_variant": "lendercase"}):
+    for extra in ({}, head_and_flow):
         answer = _post(
             client, technology="mini_hydro", jurisdiction=jurisdiction, **extra
         )
         assert answer.status_code == 422, answer.text
-        assert "needs a mini hydro base scenario" in answer.text
-    with pytest.raises(ValueError, match="needs a mini hydro base scenario"):
+        assert "no mini_hydro scenario of its own" in answer.text
+    for wind_farm in ("lendercase", "basecase"):
+        answer = _post(
+            client,
+            technology="mini_hydro",
+            jurisdiction=jurisdiction,
+            scenario_variant=wind_farm,
+            **head_and_flow,
+        )
+        assert answer.status_code == 422, answer.text
+        # Nepal is told first that the wind farm is another country's.
+        if jurisdiction == "LK":
+            assert "needs a mini hydro base scenario" in answer.text
+    with pytest.raises(NoOwnScenarioError):
         default_variant_for("mini_hydro", jurisdiction)
 
 
-def test_a_hydro_scenario_is_accepted_once_it_is_offered(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    offered = {
-        **variant_scenario_paths(),
-        "nepal": "scenarios/nepal_mini_hydro_screening.yaml",
-    }
-    monkeypatch.setattr(
-        "app.models.inputs.variant_scenario_paths", lambda _root=None: offered
-    )
-    inputs = ProjectInputs(technology="mini_hydro", jurisdiction="NP")
-    assert inputs.scenario_variant == "nepal"
-    edited = inputs.model_copy(update={"hydro_efficiency": 0.5})
-    assert "hydro_efficiency" in edited.edited_fields()
+def test_mini_hydro_figures_count_on_a_hydro_scenario(client: TestClient) -> None:
+    place = {"technology": "mini_hydro", "jurisdiction": "BT"}
+    head_and_flow = {"hydro_gross_head_m": 100.0, "hydro_design_flow_m3s": 5.0}
+    values = set()
+    for extra in ({}, head_and_flow, {**head_and_flow, "hydro_efficiency": 0.95}):
+        answer = client.post("/v1/cases", json={**place, **extra})
+        assert answer.status_code == 200, answer.text
+        values.add(answer.json()["kpis"]["project_npv"])
+    assert len(values) == 3
+    # The efficiency alone sizes nothing, so it is refused by name.
+    alone = _post(client, **place, hydro_efficiency=0.95)
+    assert alone.status_code == 400, alone.text
+    assert "hydro_efficiency" in alone.text
 
 
-def test_the_wizard_says_why_it_cannot_open_mini_hydro(client: TestClient) -> None:
+def test_the_wizard_begins_a_new_scenario_for_mini_hydro(client: TestClient) -> None:
     from app.web.auth_cookie import COOKIE_NAME
 
     client.cookies.set(COOKIE_NAME, create_access_token("alice", secret=SECRET))
-    page = client.get("/wizard", params={"technology": "mini_hydro"})
-    assert page.status_code == 422
-    assert "needs a mini hydro base scenario" in page.text
+    page = client.get(
+        "/wizard", params={"technology": "mini_hydro"}, follow_redirects=False
+    )
+    assert page.status_code == 303
+    assert page.headers["location"] == (
+        "/wizard/new-scenario?jurisdiction=LK&technology=mini_hydro"
+    )

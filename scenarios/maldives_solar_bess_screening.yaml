@@ -78,7 +78,7 @@ fx:
   enabled: true
   mode: deterministic
   base_currency: USD
-  quote_currency: LKR
+  quote_currency: MVR
   rates:
     lkr_per_usd: 15.42
   # MMA managed USD/MVR peg band reference (15.42 MVR/USD).

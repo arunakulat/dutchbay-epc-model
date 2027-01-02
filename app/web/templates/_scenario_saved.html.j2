@@ -1,0 +1,16 @@
+{# What the save button answers. #}
+<article class="results-panel" role="status">
+  <header class="results-panel__header">
+    <h2 class="results-panel__title">Saved: {{ saved.name }}</h2>
+  </header>
+  <p class="note">
+    {% if saved.complete %}
+    The scenario is complete. You can run it now, or open it again later from the wizard page.
+    {% else %}
+    Some answers are still missing. You can go on now, or open it again later from the wizard page.
+    {% endif %}
+    {% if not kept %}
+    This server keeps scenarios only until it restarts.
+    {% endif %}
+  </p>
+</article>

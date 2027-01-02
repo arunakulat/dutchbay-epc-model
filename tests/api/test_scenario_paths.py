@@ -356,6 +356,11 @@ FORMS = {
     "/wizard/report.html": "the typed fields of the published case routes",
     "/wizard/report.pdf": "the typed fields of the published case routes",
     "/wizard/report.xlsx": "the typed fields of the published case routes",
+    "/wizard/new-scenario/save": "numbers, choices, a scenario name and a place name",
+    "/wizard/new-scenario/run": "numbers, choices, a scenario name and a place name",
+    "/wizard/new-scenario/report.html": "the ids of a saved scenario",
+    "/wizard/new-scenario/report.pdf": "the ids of a saved scenario",
+    "/wizard/new-scenario/report.xlsx": "the ids of a saved scenario",
     "/screening/badges": "numbers and choices",
     "/screening/qc": "the text of a file, in the form itself",
 }

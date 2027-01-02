@@ -1,0 +1,9 @@
+{# The id of the saved scenario that the form shows; replaces the field already there. #}
+<input
+  type="hidden"
+  id="scenario_id"
+  name="scenario_id"
+  value="{{ scenario_id }}"
+  {% if not first_time %}hx-swap-oob="true"{% endif %}
+
+/>

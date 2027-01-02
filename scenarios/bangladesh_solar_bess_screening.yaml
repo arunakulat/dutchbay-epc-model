@@ -76,7 +76,7 @@ fx:
   enabled: true
   mode: deterministic
   base_currency: USD
-  quote_currency: LKR
+  quote_currency: BDT
   rates:
     lkr_per_usd: 120.00
   # Domestic functional-currency slot represents 120.00 BDT/USD with 3.5%/yr BDT drift.

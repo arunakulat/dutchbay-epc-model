@@ -49,6 +49,7 @@ class RiskFacts:
     fx_direction: str = UNKNOWN  # depreciation | appreciation | flat | unknown
     indexed_share_pct: Optional[float] = None
     index_basis: Optional[str] = None
+    currency: str = "local currency"
 
 
 @dataclass(frozen=True)
@@ -181,18 +182,26 @@ def risk_facts(
         fx_direction=_fx_direction(scenario_config),
         indexed_share_pct=share,
         index_basis=basis,
+        currency=scenario_currency(scenario_config),
     )
+
+
+def scenario_currency(scenario_config: Optional[Mapping[str, Any]]) -> str:
+    """The scenario's own currency: ``fx.quote_currency``, or LKR where it states none."""
+    fx = (scenario_config or {}).get("fx")
+    stated = fx.get("quote_currency") if isinstance(fx, Mapping) else None
+    return str(stated or "LKR").strip().upper()
 
 
 def _phrase(wording: RiskRegisterWording, fact: RiskFactKey, facts: RiskFacts) -> str:
-    """The configured phrase for one fact, with the indexed share filled in."""
+    """The configured phrase for one fact, with the currency and indexed share filled in."""
     value: str = getattr(facts, fact)
     phrase = wording.phrases[fact][value]
-    if facts.indexed_share_pct is None or facts.index_basis is None:
-        return phrase
-    return phrase.replace("{indexed_share}", f"{facts.indexed_share_pct:.1f}%").replace(
-        "{index_basis}", wording.index_bases[facts.index_basis]
-    )
+    if facts.index_basis is not None:
+        phrase = phrase.replace("{index_basis}", wording.index_bases[facts.index_basis])
+    if facts.indexed_share_pct is not None:
+        phrase = phrase.replace("{indexed_share}", f"{facts.indexed_share_pct:.1f}%")
+    return phrase.replace("{currency}", facts.currency)
 
 
 def resolve_risk_register(
@@ -268,4 +277,5 @@ __all__ = [
     "RiskNotApplicable",
     "resolve_risk_register",
     "risk_facts",
+    "scenario_currency",
 ]

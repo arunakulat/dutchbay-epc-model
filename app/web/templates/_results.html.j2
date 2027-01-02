@@ -169,6 +169,7 @@
     {% if surface.reliance_notice %}
     <p class="note reliance-notice">{{ surface.reliance_notice }}</p>
     {% endif %}
+    {% include "_tax_rules_left_out.html.j2" %}
   </header>
 
   {# ---- KPI cards ---- #}
@@ -508,6 +509,9 @@
       Each download re-runs the same inputs and returns the full report,
       including the Monte-Carlo distribution chart not shown above.
     </p>
+    {% if saved %}
+    {% include "_saved_downloads.html.j2" %}
+    {% else %}
     <div class="download-actions">
       <form
         class="download-form"
@@ -528,5 +532,6 @@
         <button class="btn btn--secondary" type="submit">Download workbook</button>
       </form>
     </div>
+    {% endif %}
   </section>
 </article>

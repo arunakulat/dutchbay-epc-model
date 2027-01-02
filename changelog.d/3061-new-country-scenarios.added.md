@@ -1,0 +1,2 @@
+- **Begin a new scenario for a country in the web wizard (#3061).** When a country has no scenario of its own for a technology, the wizard opens a new one at once. Jurisdiction, currency and direct tax come from the country's pack; every other figure is asked for and none is filled in. A hybrid can have any two or more of wind, solar, battery and mini hydro. The scenario is saved under the signed-in user and can be reopened, run and reported.
+- The wizard now offers the screening scenarios of India, Bangladesh, Pakistan, Bhutan and the Maldives, each in its own currency.

@@ -47,7 +47,7 @@ import csv
 import json
 from pathlib import Path
 from typing import Any, Callable, Dict, Optional, TypeVar, cast
-from urllib.parse import parse_qsl
+from urllib.parse import parse_qsl, urlencode
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from fastapi.responses import HTMLResponse, RedirectResponse
@@ -74,18 +74,23 @@ from app.api.screening_router import (
     MeasurementQcRequest,
     ScreeningBadgesRequest,
 )
+from app.api.workspaces_router import get_workspace_store
 from app.models.inputs import (
     CaseRequestInputs,
+    NoOwnScenarioError,
     ProjectInputs,
     WindFarmInputs,
     default_variant_for,
     infer_technology_for_variant,
     scenario_form_values,
+    scenario_jurisdiction,
     scenario_labels,
     south_asia_countries,
     technology_catalog,
     variant_scenario_paths,
 )
+from app.services.saved_scenarios import list_saved_scenarios
+from app.services.tax_rules_left_out import tax_rules_heading, tax_rules_left_out_of
 from app.web.auth_cookie import (
     clear_session_cookie,
     require_same_origin,
@@ -194,6 +199,7 @@ templates = Jinja2Templates(directory=str(_TEMPLATE_DIR))
 templates.env.autoescape = True
 templates.env.trim_blocks = True
 templates.env.lstrip_blocks = True
+templates.env.globals["tax_rules_heading"] = tax_rules_heading
 
 router = APIRouter(tags=["web"])
 
@@ -537,8 +543,12 @@ def wizard_page(
     technology: str = "",
     jurisdiction: str = "",
     subject: str = Depends(require_web_user),
-) -> HTMLResponse:
-    """Render the multi-step wizard, filled with the chosen scenario or preset figures."""
+) -> Response:
+    """Render the multi-step wizard, filled with the chosen scenario's own figures.
+
+    A country without a scenario of its own for the technology goes to the form for a new
+    one (:mod:`app.web.scenario_routes`).
+    """
     countries = south_asia_countries()
     technologies = technology_catalog()
     if scenario_variant and scenario_variant not in variant_scenario_paths():
@@ -557,12 +567,24 @@ def wizard_page(
             status_code=status.HTTP_404_NOT_FOUND,
         )
 
-    selected_country = jurisdiction or "LK"
+    own_country = scenario_jurisdiction(scenario_variant) if scenario_variant else None
+    # A chosen scenario decides the country: one country's figures are never shown as
+    # another's.
+    selected_country = own_country or jurisdiction or "LK"
     if not scenario_variant and (technology or jurisdiction):
         selected_technology = technology or "wind"
         try:
             resolved_variant = default_variant_for(
                 selected_technology, selected_country
+            )
+        except NoOwnScenarioError:
+            # Begin a new one at once, from the country's own pack.
+            query = urlencode(
+                {"jurisdiction": selected_country, "technology": selected_technology}
+            )
+            return RedirectResponse(
+                url=f"/wizard/new-scenario?{query}",
+                status_code=status.HTTP_303_SEE_OTHER,
             )
         except ValueError as exc:
             return _message_error_fragment(
@@ -570,7 +592,7 @@ def wizard_page(
             )
     else:
         resolved_variant = scenario_variant
-        selected_technology = technology or (
+        selected_technology = (
             infer_technology_for_variant(resolved_variant)
             if resolved_variant
             else "wind"
@@ -581,6 +603,10 @@ def wizard_page(
             "wizard.html.j2",
             lender_metadata=load_wizard_lender_metadata(),
             scenarios=scenario_labels(),
+            scenario_countries={
+                name: scenario_jurisdiction(name) for name in variant_scenario_paths()
+            },
+            saved_scenarios=list_saved_scenarios(get_workspace_store(), subject),
             countries=countries,
             technologies=technologies,
             selected_country=selected_country,
@@ -677,6 +703,7 @@ async def wizard_run(
             lender_metadata=lender_metadata,
             hold_union=HOLD_UNION,
             screening_context=screening_context,
+            left_out=tax_rules_left_out_of(inputs.to_scenario_config()),
         )
     )
 
