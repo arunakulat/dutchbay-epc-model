@@ -440,7 +440,8 @@ def optimize_bess_dispatch(inputs: BessMilpDispatchInput) -> BessMilpResult:
             row_lb[row_e] = 0.0
             row_ub[row_e] = 0.0
 
-    # 5. Physical reserve energy backing: r[t] * dt / eta_d - s_start[t] <= -s_min
+    # 5. Physical reserve + active discharge energy backing:
+    #    d[t] / eta_d + r[t] * dt / eta_d - s_start[t] <= -s_min
     #    Append as a separate block of `horizon` rows cleanly after the main 5*T rows.
     res_start_row = n_rows
     n_rows_with_res = n_rows + horizon
@@ -450,6 +451,7 @@ def optimize_bess_dispatch(inputs: BessMilpDispatchInput) -> BessMilpResult:
     for t in range(horizon):
         base = t * _VARS_PER_STEP
         r_res = res_start_row + t
+        add_entry(r_res, base + _IDX_DISCHARGE, inv_eta_d)
         add_entry(r_res, base + _IDX_RES, reserve_energy_coeff)
         if t == 0:
             row_ub[r_res] = s_init - s_min
@@ -486,6 +488,8 @@ def optimize_bess_dispatch(inputs: BessMilpDispatchInput) -> BessMilpResult:
     x = np.asarray(result.x, dtype=float)
     steps: list[BessMilpStep] = []
     max_mass_err = 0.0
+    max_res_over = 0.0
+    max_poc_over = 0.0
     sim_count = 0
     total_exp_rev = 0.0
     total_imp_cost = 0.0
@@ -519,6 +523,12 @@ def optimize_bess_dispatch(inputs: BessMilpDispatchInput) -> BessMilpResult:
             + d_raw * inv_eta_d
         )
         max_mass_err = max(max_mass_err, ren_err, soc_err)
+        res_backing_over = (
+            d_raw * inv_eta_d + r_raw * reserve_energy_coeff - (s_start_raw - s_min)
+        )
+        max_res_over = max(max_res_over, res_backing_over)
+        poc_over = (e_ren_raw + d_raw + c_grid_raw) - inputs.poc_limit_mw[t] * dt
+        max_poc_over = max(max_poc_over, poc_over)
 
         c_ren = _clean_zero(c_ren_raw)
         c_grid = _clean_zero(c_grid_raw)
@@ -568,6 +578,24 @@ def optimize_bess_dispatch(inputs: BessMilpDispatchInput) -> BessMilpResult:
         raise BessMilpInfeasibleError(
             f"Post-solve energy mass-balance residual ({max_mass_err:.3e} MWh) "
             f"exceeds ENERGY_TOLERANCE_MWH ({ENERGY_TOLERANCE_MWH:.3e})."
+        )
+    if max_res_over > ENERGY_TOLERANCE_MWH:
+        raise BessMilpInfeasibleError(
+            f"Post-solve discharge + reserve energy backing violation ({max_res_over:.3e} MWh) "
+            f"exceeds ENERGY_TOLERANCE_MWH ({ENERGY_TOLERANCE_MWH:.3e})."
+        )
+    if max_poc_over > ENERGY_TOLERANCE_MWH:
+        raise BessMilpInfeasibleError(
+            f"Post-solve POC envelope violation ({max_poc_over:.3e} MWh) "
+            f"exceeds ENERGY_TOLERANCE_MWH ({ENERGY_TOLERANCE_MWH:.3e})."
+        )
+    if (
+        inputs.max_total_discharge_mwh is not None
+        and total_dis > inputs.max_total_discharge_mwh + ENERGY_TOLERANCE_MWH
+    ):
+        raise BessMilpInfeasibleError(
+            f"Post-solve total discharge ({total_dis:.6g} MWh) exceeds "
+            f"max_total_discharge_mwh ({inputs.max_total_discharge_mwh:.6g} MWh)."
         )
 
     total_net_rev = total_exp_rev - total_imp_cost + total_anc_rev - total_deg_cost

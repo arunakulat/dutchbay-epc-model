@@ -6,6 +6,7 @@ import calendar
 import copy
 import hashlib
 import logging
+import math
 import random
 from dataclasses import asdict
 from pathlib import Path
@@ -47,18 +48,40 @@ def _battery_block(config: dict[str, Any], technology: str) -> dict[str, Any]:
     return cast(dict[str, Any], config["generation"]["technologies"][technology])
 
 
+def _require_nonneg_finite_capex(raw: object, label: str) -> float:
+    """Validate a finite non-negative non-boolean CAPEX scalar in USD."""
+    if isinstance(raw, (bool, np.bool_)) or not isinstance(
+        raw, (int, float, np.integer, np.floating)
+    ):
+        raise ValueError(
+            f"{label} is required and must be a finite non-negative number (got {raw!r})"
+        )
+    numeric = float(raw)
+    if not math.isfinite(numeric) or numeric < 0.0:
+        raise ValueError(f"{label} must be finite and >= 0.0 (got {raw!r})")
+    return numeric
+
+
 def _battery_capex_usd(config: dict[str, Any], technology: str) -> float:
     """The battery's own cost: the project total only when it is the whole project."""
     technologies = config["generation"]["technologies"]
     if len(technologies) == 1:
-        return float(config["capex"]["usd_total"])
+        capex_block = config.get("capex")
+        raw_total = (
+            capex_block.get("usd_total") if isinstance(capex_block, dict) else None
+        )
+        return _require_nonneg_finite_capex(raw_total, "capex.usd_total")
     cost = technologies[technology].get("capex_usd")
-    if isinstance(cost, bool) or not isinstance(cost, (int, float)):
+    if isinstance(cost, (bool, np.bool_)) or not isinstance(
+        cost, (int, float, np.integer, np.floating)
+    ):
         raise ValueError(
             f"generation.technologies['{technology}'].capex_usd is required to assess "
             "one battery in a plant with other technologies"
         )
-    return float(cost)
+    return _require_nonneg_finite_capex(
+        cost, f"generation.technologies['{technology}'].capex_usd"
+    )
 
 
 def synthetic_request(
@@ -288,7 +311,7 @@ def assess_synthetic_bess(
     source = (repository_root / spec.base_scenario).resolve()
     if not source.is_relative_to(repository_root.resolve()):
         raise ValueError("Base scenario must remain within the repository")
-    base = load_unique_yaml(source.read_text(), source.name)
+    base = load_unique_yaml(source.read_text(encoding="utf-8"), source.name)
     baseline, pipeline = evaluate_synthetic_case(base, spec)
     historical = copy.deepcopy(base)
     historical["project"]["name"] = "SYNTHETIC_NOT_CONTRACTUAL legacy-model comparison"
