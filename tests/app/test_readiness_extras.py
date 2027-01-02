@@ -102,6 +102,7 @@ def test_deep_probe_reports_importability() -> None:
 
 def test_deep_probe_catches_a_broken_native_dependency(
     monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     """The case this exists for: WeasyPrint installed, pango/cairo missing from the image."""
     from app.ops import extras as ops_extras
@@ -115,6 +116,10 @@ def test_deep_probe_catches_a_broken_native_dependency(
 
     monkeypatch.setattr(ops_extras.importlib, "import_module", selective)
     report = _body(deep=True)["extras"]["report"]
+    # The page answers without a login: it names the kind of error, the log has the text.
+    errors = {p["distribution"]: p["import_error"] for p in report["packages"]}
+    assert errors["weasyprint"] == "OSError; see the server log"
+    assert "OSError: cannot load library 'libpango-1.0.so.0'" in caplog.text
     assert report["available"] is False
     assert "weasyprint" in report["broken"]
     assert _body(deep=True)["extras_available"] is False
@@ -125,6 +130,7 @@ def test_deep_probe_catches_a_broken_native_dependency(
 
 def test_route_stays_up_when_the_probe_itself_fails(
     monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     import app.api.main as main
 
@@ -142,7 +148,8 @@ def test_route_stays_up_when_the_probe_itself_fails(
     # A failed probe reports UNKNOWN, never a vacuous "all available" from an empty mapping.
     assert body["extras"] == {}
     assert body["extras_available"] is False
-    assert "metadata store unreadable" in body["extras_error"]
+    assert body["extras_error"] == "RuntimeError; see the server log"
+    assert "metadata store unreadable" in caplog.text
 
 
 def test_security_posture_is_strictly_boolean_and_never_echoes_env_values(
