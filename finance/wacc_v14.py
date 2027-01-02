@@ -62,7 +62,11 @@ from collections.abc import Mapping
 from dataclasses import asdict, dataclass
 from typing import Any, Dict, List, Optional, Tuple
 
-from analytics.core.strict_validation import is_boolean_scalar, require_finite_real
+from analytics.core.strict_validation import (
+    is_boolean_scalar,
+    require_finite_real,
+    require_strict_bool,
+)
 from finance.cashflow_v14_tax import (
     _get_tax_rate_with_compat,
     _lookup_case_insensitive,
@@ -653,6 +657,19 @@ def build_wacc_build_up(
         inflation_rate=inflation_rate,
         prudential_spread_bps=prudential_bps_checked,
     )
+
+
+def wacc_drives_discount_rate(wacc_cfg: Mapping[str, Any]) -> bool:
+    """Return whether the scenario discounts at its WACC (``wacc.drives_discount_rate``).
+
+    The one reader of the switch, so the pipeline, the metrics and the reports agree. Absent
+    means no. Anything but ``true`` or ``false`` is refused: the text ``"false"`` counted as
+    true and moved the discount rate (#3061).
+    """
+    flag = wacc_cfg.get("drives_discount_rate")
+    if flag is None:
+        return False
+    return require_strict_bool(flag, "wacc.drives_discount_rate")
 
 
 def resolve_cost_of_equity(wacc_cfg: Dict[str, Any]) -> float:

@@ -34,6 +34,7 @@ from .cashflow_v14_utils import (
     _as_float_or_none,
     _pct_to_decimal,
     _resolve_first,
+    as_float,
     as_int,
     as_int_or_none,
     as_path_tuples,
@@ -94,6 +95,59 @@ def _resolve_self_curtailment_composed(
     return composed
 
 
+def _stated_number(
+    raw: Dict[str, Any], *paths: tuple[str, ...] | str
+) -> tuple[float | None, str]:
+    """Return the first stated number among ``paths`` and the key that states it.
+
+    An absent or null setting gives ``None``. A setting that is there but is not a finite
+    number (``"2.5%"``, ``true``, ``.nan``) is refused and named: read as absent, a loss,
+    levy or haircut became zero and the result improved without a message (#3061).
+    """
+    # Refuses one setting that is stated differently under two names.
+    _resolve_first(raw, *paths)
+    for path in paths:
+        value = _resolve_first(raw, path)
+        if value is not None:
+            key = path if isinstance(path, str) else ".".join(path)
+            return as_float(value, key=key), key
+    return None, ""
+
+
+def _stated_rate(
+    raw: Dict[str, Any],
+    *paths: tuple[str, ...] | str,
+    lowest: float = 0.0,
+) -> float:
+    """Return a stated rate as a decimal from ``lowest`` to 1, or 0 when none is stated.
+
+    A negative loss, levy, fee or haircut adds cash, so it is refused. Only an escalation
+    may be negative, and passes its own ``lowest``.
+    """
+    value, key = _stated_number(raw, *paths)
+    if value is None:
+        return 0.0
+    try:
+        rate = _pct_to_decimal(value)
+    except ValueError as exc:
+        raise ValueError(f"{key}: {value!r} is above 100 percent") from exc
+    if rate is None or rate < lowest:
+        floor = (
+            "a loss, levy, fee or haircut must be 0 or more"
+            if lowest == 0.0
+            else f"the lowest escalation is {lowest:g}, a decimal"
+        )
+        raise ValueError(f"{key}: {value!r} is out of range; {floor}")
+    return rate
+
+
+def _opex_escalation(raw: Dict[str, Any]) -> float:
+    """Return the single-rate opex escalation; negative means falling costs."""
+    return _stated_rate(
+        raw, *OPEX_ESCALATION_PATHS, lowest=_LOWEST_ESCALATION_PCT / 100.0
+    )
+
+
 def _resolve_fx_start(raw: Dict[str, Any]) -> float:
     """Resolve a start FX rate for USD tariff translation.
 
@@ -104,8 +158,10 @@ def _resolve_fx_start(raw: Dict[str, Any]) -> float:
     """
     from analytics.fx.fx_fetch import default_fx_lkr_per_usd
 
-    fx_start = _as_float_or_none(_resolve_first(raw, *FX_START_PATHS))
-    if fx_start is not None and fx_start > 0:
+    fx_start, key = _stated_number(raw, *FX_START_PATHS)
+    if fx_start is not None:
+        if fx_start <= 0:
+            raise ValueError(f"{key}: {fx_start!r} must be above 0")
         return fx_start
     return default_fx_lkr_per_usd()
 
@@ -415,6 +471,10 @@ def _share(value: Any, where: str) -> float:
     return out
 
 
+#: The steepest yearly fall any escalation may state, in percent.
+_LOWEST_ESCALATION_PCT = -50.0  # arch01: the bound the currency-split rates already had
+
+
 def _rate_pct(block: Mapping[str, Any], key: str, *, required: bool) -> float | None:
     """Return ``block[key]`` (a percent) as a decimal, or raise.
 
@@ -431,7 +491,7 @@ def _rate_pct(block: Mapping[str, Any], key: str, *, required: bool) -> float | 
             )
         return None
     pct = _finite(block[key], where)
-    if not -50.0 <= pct <= 100.0:
+    if not _LOWEST_ESCALATION_PCT <= pct <= 100.0:
         raise ValueError(
             f"{where} must be a percent per year in [-50, 100]; got {pct!r}"
         )
@@ -600,9 +660,9 @@ def _resolve_opex_currency_split(raw: Mapping[str, Any]) -> OpexCurrencySplit | 
     # Every spelling the single-rate reader in _build_cashflow_params accepts, read
     # under that reader's own convention (pct_to_decimal), so the two cannot disagree
     # unseen.
-    legacy = _as_float_or_none(_resolve_first(dict(raw), *OPEX_ESCALATION_PATHS))
+    legacy, _ = _stated_number(dict(raw), *OPEX_ESCALATION_PATHS)
     if legacy is not None:
-        legacy_dec = _pct_to_decimal(legacy) or 0.0
+        legacy_dec = _opex_escalation(dict(raw))
         if not math.isclose(legacy_dec, lkr_escalation, rel_tol=0.0, abs_tol=1e-12):
             raise ValueError(
                 "the single-rate opex escalation (opex.escalation_pct or an alias) and "
@@ -1017,12 +1077,12 @@ def _build_cashflow_params(raw: Dict[str, Any]) -> CashflowParams:
 
     # Path lists centralised in cashflow_v14_utils so the AEP reconciliation guard
     # reconciles EXACTLY the capacity / capacity_factor this engine bills off.
-    capacity_mw = _as_float_or_none(_resolve_first(raw, *CAPACITY_MW_PATHS))
+    capacity_mw, _ = _stated_number(raw, *CAPACITY_MW_PATHS)
 
-    capacity_factor_raw = _as_float_or_none(_resolve_first(raw, *CAPACITY_FACTOR_PATHS))
+    capacity_factor_raw, _ = _stated_number(raw, *CAPACITY_FACTOR_PATHS)
     capacity_factor = _pct_to_decimal(capacity_factor_raw)
 
-    degradation_pct_raw = _as_float_or_none(_resolve_first(raw, *DEGRADATION_PATHS))
+    degradation_pct_raw, _ = _stated_number(raw, *DEGRADATION_PATHS)
     if degradation_pct_raw is None:
         # A1/#92/#109: a missing degradation input means NO turbine aging — the most
         # optimistic possible assumption. Keep the 0.0 default (byte-identical; every banked
@@ -1048,14 +1108,12 @@ def _build_cashflow_params(raw: Dict[str, Any]) -> CashflowParams:
                 degradation,
             )
 
-    grid_loss_raw = _as_float_or_none(_resolve_first(raw, *GRID_LOSS_PATHS))
-    grid_loss_pct = _pct_to_decimal(grid_loss_raw) or 0.0
+    grid_loss_pct = _stated_rate(raw, *GRID_LOSS_PATHS)
 
     # Incremental financed grid-curtailment haircut (default 0.0 → byte-identical; the
     # physical/embedded curtailment is already in the bankable net AEP / capacity_factor).
     # First-class risk lever: stressed by the tornado + Monte-Carlo (see sensitivity_runner).
-    curtailment_raw = _as_float_or_none(_resolve_first(raw, *CURTAILMENT_PATHS))
-    curtailment_pct = _pct_to_decimal(curtailment_raw) or 0.0
+    curtailment_pct = _stated_rate(raw, *CURTAILMENT_PATHS)
 
     # D6b (#885) — the SOLE KPI-mover of grid-epic #870, DEFAULT-OFF. ONLY when the explicit
     # finance-wiring opt-in (grid.qsts.finance_wiring.enabled: true) is set AND a real QSTS
@@ -1072,8 +1130,7 @@ def _build_cashflow_params(raw: Dict[str, Any]) -> CashflowParams:
     # downtime, applied after curtailment. Distinct from curtailment_pct (economic dispatch
     # curtailment). Do not also declare resource.losses.grid_availability_pct for the same
     # downtime (that reduces the AEP summary) or the haircut double-counts.
-    grid_outage_raw = _as_float_or_none(_resolve_first(raw, *GRID_OUTAGE_PATHS))
-    grid_outage_pct = _pct_to_decimal(grid_outage_raw) or 0.0
+    grid_outage_pct = _stated_rate(raw, *GRID_OUTAGE_PATHS)
 
     # #1403: months of operating year 1 with no grid export (a sub-year grid-connection
     # delay). Absent -> 0.0, and production skips the scaling at 0.0 (byte-identical).
@@ -1084,25 +1141,18 @@ def _build_cashflow_params(raw: Dict[str, Any]) -> CashflowParams:
 
     tariff_lkr_per_kwh = _resolve_tariff_lkr_per_kwh(raw)
 
-    raw_opex_usd_per_year = _resolve_first(raw, *OPEX_USD_PER_YEAR_PATHS)
-    opex_usd_per_year = _as_float_or_none(raw_opex_usd_per_year)
+    opex_usd_per_year, _ = _stated_number(raw, *OPEX_USD_PER_YEAR_PATHS)
 
     # Annual O&M escalation (USD-real inflation), e.g. opex.escalation_pct: 2.5 -> 0.025.
     # Optional; defaults to 0.0 (flat USD) so existing scenarios are unchanged. The LKR
     # opex then escalates further via the per-year FX curve (inflation AND FX effects).
-    opex_escalation_pct = (
-        _pct_to_decimal(_as_float_or_none(_resolve_first(raw, *OPEX_ESCALATION_PATHS)))
-        or 0.0
-    )
+    opex_escalation_pct = _opex_escalation(raw)
 
-    success_fee_raw = _as_float_or_none(_resolve_first(raw, *SUCCESS_FEE_PATHS))
-    success_fee_pct = _pct_to_decimal(success_fee_raw) or 0.0
+    success_fee_pct = _stated_rate(raw, *SUCCESS_FEE_PATHS)
 
-    env_surcharge_raw = _as_float_or_none(_resolve_first(raw, *ENV_SURCHARGE_PATHS))
-    env_surcharge_pct = _pct_to_decimal(env_surcharge_raw) or 0.0
+    env_surcharge_pct = _stated_rate(raw, *ENV_SURCHARGE_PATHS)
 
-    social_levy_raw = _as_float_or_none(_resolve_first(raw, *SOCIAL_LEVY_PATHS))
-    social_levy_pct = _pct_to_decimal(social_levy_raw) or 0.0
+    social_levy_pct = _stated_rate(raw, *SOCIAL_LEVY_PATHS)
 
     # NOTE: the corporate tax RATE and the tax-detail inputs (enhanced_capital_allowance_multiple,
     # depreciation_years, tax_holiday_years, tax_holiday_start_year) are resolved + validated
@@ -1113,8 +1163,7 @@ def _build_cashflow_params(raw: Dict[str, Any]) -> CashflowParams:
     # live TaxConfig — so they were removed (CCCDIR). The config KEY is still required + range-
     # validated for the whole config in validate_parameters() below.
 
-    risk_haircut_raw = _as_float_or_none(_resolve_first(raw, *RISK_HAIRCUT_PATHS))
-    risk_haircut_pct = _pct_to_decimal(risk_haircut_raw) or 0.0
+    risk_haircut_pct = _stated_rate(raw, *RISK_HAIRCUT_PATHS)
 
     # #738: unrecoverable input VAT on O&M — resolved via the single indirect-tax
     # authority (finance.import_levies; strict decimals, fail-loud). The effective
@@ -1222,6 +1271,14 @@ def validate_parameters(config: Dict[str, Any]) -> List[str]:
     """Validate cashflow parameters from configuration."""
     errors: List[str] = []
 
+    def _number(name: str, *paths: tuple[str, ...] | str) -> float | None:
+        """Read a number, turning an unreadable one into an error that names its key."""
+        try:
+            return _stated_number(config, *paths)[0]
+        except ValueError as exc:
+            errors.append(f"{name}: {exc}")
+            return None
+
     def _pct_or_raw(raw: float | None) -> float | None:
         """Normalize a rate for validation, degrading to the raw value on failure.
 
@@ -1236,16 +1293,14 @@ def validate_parameters(config: Dict[str, Any]) -> List[str]:
         except ValueError:
             return raw
 
-    tax_rate_raw = _as_float_or_none(
-        _resolve_first(
-            config,
-            ("tax", "corporate_tax_rate_pct"),
-            ("tax", "corporate_tax_rate"),
-            ("tax", "corporate_rate"),
-            ("project", "corporate_tax_rate_pct"),
-            "corporate_tax_rate_pct",
-            "corporate_tax_rate",
-        )
+    tax_rate_raw = _number(
+        "corporate_tax_rate",
+        ("tax", "corporate_tax_rate_pct"),
+        ("tax", "corporate_tax_rate"),
+        ("tax", "corporate_rate"),
+        ("project", "corporate_tax_rate_pct"),
+        "corporate_tax_rate_pct",
+        "corporate_tax_rate",
     )
     if tax_rate_raw is None:
         from finance.cashflow_v14_tax import (
@@ -1282,28 +1337,11 @@ def validate_parameters(config: Dict[str, Any]) -> List[str]:
     except ValueError as e:
         errors.append(f"project_life_years: {e}")
 
-    capacity_mw = _as_float_or_none(
-        _resolve_first(
-            config,
-            ("project", "capacity_mw"),
-            ("project", "capacity"),
-            "capacity_mw",
-        )
-    )
+    capacity_mw = _number("capacity_mw", *CAPACITY_MW_PATHS)
     if capacity_mw is None or capacity_mw <= 0:
         errors.append(f"capacity_mw: {capacity_mw} invalid (must be > 0)")
 
-    cf_raw = _as_float_or_none(
-        _resolve_first(
-            config,
-            ("project", "capacity_factor_pct"),
-            ("project", "capacity_factor"),
-            ("production", "capacity_factor_net"),
-            ("production", "capacity_factor"),
-            "capacity_factor_pct",
-            "capacity_factor",
-        )
-    )
+    cf_raw = _number("capacity_factor", *CAPACITY_FACTOR_PATHS)
     if cf_raw is None:
         errors.append("capacity_factor: missing (required field)")
     else:
@@ -1320,22 +1358,11 @@ def validate_parameters(config: Dict[str, Any]) -> List[str]:
     if tariff is None or tariff < 0:
         errors.append(f"tariff_lkr_per_kwh: {tariff} invalid (must be >= 0)")
 
-    opex = _as_float_or_none(
-        _resolve_first(
-            config,
-            ("opex", "usd_per_year"),
-            ("opex", "annual_opex_usd"),
-            ("costs", "opex_usd_per_year"),
-            ("costs", "opex_annual_usd"),
-            "opex_usd_per_year",
-        )
-    )
+    opex = _number("opex_usd_per_year", *OPEX_USD_PER_YEAR_PATHS)
     if opex is None or opex < 0:
         errors.append(f"opex_usd_per_year: {opex} invalid (must be >= 0)")
 
-    degradation_raw = _as_float_or_none(
-        _resolve_first(config, ("project", "degradation_pct"), "degradation_pct")
-    )
+    degradation_raw = _number("degradation_pct", *DEGRADATION_PATHS)
     if degradation_raw is not None:
         if degradation_raw < 0:
             errors.append(
@@ -1346,23 +1373,13 @@ def validate_parameters(config: Dict[str, Any]) -> List[str]:
                 f"degradation_pct: {degradation_raw}% implausibly high (>30%/year). Check units."
             )
 
-    grid_loss_raw = _as_float_or_none(
-        _resolve_first(config, ("project", "grid_loss_pct"), "grid_loss_pct")
-    )
+    grid_loss_raw = _number("grid_loss_pct", *GRID_LOSS_PATHS)
     if grid_loss_raw is not None:
         loss = _pct_or_raw(grid_loss_raw)
         if loss and not (0.0 <= loss < 1.0):
             errors.append(f"grid_loss_pct: {loss} out of range (must be 0.0-1.0)")
 
-    risk_haircut_raw = _as_float_or_none(
-        _resolve_first(
-            config,
-            ("risk_adjustment", "cfads_haircut_pct"),
-            ("risk_adjustment", "risk_haircut_pct"),
-            ("risk", "haircut_pct"),
-            "risk_haircut_pct",
-        )
-    )
+    risk_haircut_raw = _number("risk_haircut_pct", *RISK_HAIRCUT_PATHS)
     if risk_haircut_raw is not None:
         risk = _pct_or_raw(risk_haircut_raw)
         if risk and not (0.0 <= risk < 1.0):
@@ -1429,6 +1446,19 @@ def validate_parameters(config: Dict[str, Any]) -> List[str]:
                     f"fx.spread_bps: {spread_bps_raw!r} invalid "
                     "(must be finite and >= 0 basis points)"
                 )
+
+    for paths, lowest in (
+        (CURTAILMENT_PATHS, 0.0),
+        (GRID_OUTAGE_PATHS, 0.0),
+        (SUCCESS_FEE_PATHS, 0.0),
+        (ENV_SURCHARGE_PATHS, 0.0),
+        (SOCIAL_LEVY_PATHS, 0.0),
+        (OPEX_ESCALATION_PATHS, _LOWEST_ESCALATION_PCT / 100.0),
+    ):
+        try:
+            _stated_rate(config, *paths, lowest=lowest)
+        except ValueError as exc:
+            errors.append(str(exc))
 
     if errors:
         error_msg = "Configuration validation failed:\n" + "\n".join(

@@ -371,10 +371,6 @@ readers:
     function: _resolve_opex_currency_split
     names: usd_share, components
     reason: refused
-  - file: finance/cashflow_v14_params.py
-    function: validate_parameters
-    names: corporate_tax_rate_pct, corporate_tax_rate, corporate_rate
-    reason: refused
   - file: finance/cashflow_v14_tax.py
     function: _get_enhanced_allowance_with_compat
     names: enhanced_capital_allowance_multiple, enhanced_capital_allowance_pct
