@@ -38,6 +38,7 @@ Serve with: ``uvicorn app.api.main:app``.
 from __future__ import annotations
 
 import asyncio
+import logging
 import os
 import platform
 import re
@@ -190,7 +191,28 @@ def _distribution_version() -> str | None:
         return None
 
 
+logger = logging.getLogger(__name__)
+
 _READINESS_ENV_KEYS = ("CDSAPI_URL", "CDSAPI_KEY")
+
+
+def _without_error_text(extra: str, status: dict[str, Any]) -> dict[str, Any]:
+    """Keep the kind of each package error and write its text to the server log only.
+
+    The route answers without a login, and the text can hold paths of the server.
+    """
+    for package in status["packages"]:
+        for key in ("import_error", "marker_error"):
+            text = package.get(key)
+            if text:
+                logger.warning(
+                    "Extra %s, package %s: %s", extra, package["distribution"], text
+                )
+                kind = str(text).split(":", 1)[0]
+                package[key] = (
+                    f"{kind if kind.isidentifier() else 'error'}; see the server log"
+                )
+    return status
 
 
 @app.get("/health/readiness", tags=["ops"])
@@ -229,13 +251,15 @@ def readiness(deep: bool = False) -> dict[str, Any]:
     # wrong. A probe failure degrades to an explicit error record, never a 5xx.
     try:
         extras: dict[str, Any] = {
-            st.extra: st.as_dict() for st in probe_extras(deep=deep)
+            st.extra: _without_error_text(st.extra, st.as_dict())
+            for st in probe_extras(deep=deep)
         }
         extras_error: Optional[str] = None
     except (
         Exception
     ) as exc:  # noqa: BLE001 - a diagnostic must never be the thing that breaks
-        extras, extras_error = {}, f"{type(exc).__name__}: {exc}"[:200]
+        logger.warning("The readiness probe of the extras failed", exc_info=True)
+        extras, extras_error = {}, f"{type(exc).__name__}; see the server log"
     return {
         "status": "ok",
         "contract_version": API_CONTRACT_VERSION,

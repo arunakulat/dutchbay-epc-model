@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib.util
+import time
 from pathlib import Path
 from typing import Any
 
@@ -149,3 +150,12 @@ def test_workflow_passes_the_body_through_the_environment() -> None:
     ]
     expected = ["PR_BODY: ${{ github.event.pull_request.body }}"] * 2
     assert references == expected, references
+
+
+def test_comments_are_removed_in_one_pass() -> None:
+    assert check._without_comments("a<!-- b -->c<!--\nd-->e") == "ace"
+    assert check._without_comments("a<!-- b") == "a<!-- b"
+    assert check._without_comments("a --> b <!-->c") == "a --> b <!-->c"
+    started = time.perf_counter()
+    check.evaluate(_body(f"| Tests | `pytest` | {'<!--' * 30_000} |\n"))
+    assert time.perf_counter() - started < 5.0
