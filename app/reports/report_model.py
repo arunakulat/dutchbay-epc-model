@@ -901,8 +901,8 @@ class InteractionGridBlock(BaseModel):
     param_b_label: str
     b_labels: List[str]
     rows: List[InteractionGridRow]
-    base_metric: float
-    max_abs_interaction: float
+    base_metric: Optional[float] = None
+    max_abs_interaction: Optional[float] = None
     #: True when the metric is an IRR/return ratio shown as a percentage (drives cell formatting);
     #: NPV/dollar metrics render as USD. Mirrors the CapitalRiskMetricRow unit convention.
     is_ratio_metric: bool
@@ -1917,6 +1917,63 @@ class ReportContext(BaseModel):
         return value
 
 
+def _is_bool_scalar(value: Any) -> bool:
+    """Return True for Python ``bool`` and NumPy ``bool`` / ``bool_`` scalars."""
+    return isinstance(value, bool) or (
+        type(value).__name__ in ("bool", "bool_")
+        and type(value).__module__.startswith("numpy")
+    )
+
+
+def _finite_real_or_none(value: Any) -> Optional[float]:
+    """Return ``float(value)`` for a finite non-bool real number, else ``None``."""
+    if value is None or _is_bool_scalar(value) or not isinstance(value, (int, float)):
+        return None
+    parsed = float(value)
+    return parsed if math.isfinite(parsed) else None
+
+
+def _strict_balloon_breach_flag(value: Any) -> Optional[bool]:
+    """Parse ``balloon_covenant_breach`` strictly (accepts bool or exact numeric 0.0 / 1.0)."""
+    if value is None:
+        return None
+    if _is_bool_scalar(value):
+        return bool(value)
+    if isinstance(value, (int, float)) and math.isfinite(float(value)):
+        numeric = float(value)
+        if numeric == 1.0:
+            return True
+        if numeric == 0.0:
+            return False
+    return None
+
+
+def _require_finite_float(value: Any, *, field_name: str) -> float:
+    """Require a finite non-bool real number, raising ``ValueError`` otherwise."""
+    parsed = _finite_real_or_none(value)
+    if parsed is None:
+        raise ValueError(f"{field_name} must be a finite real number; got {value!r}")
+    return parsed
+
+
+def _require_strict_int(value: Any, *, field_name: str) -> int:
+    """Require a non-bool integer (or integral finite float from tabular outputs)."""
+    if _is_bool_scalar(value):
+        raise ValueError(f"{field_name} must be an integer; got {value!r}")
+    if isinstance(value, int):
+        return int(value)
+    if isinstance(value, float) and math.isfinite(value) and value.is_integer():
+        return int(value)
+    raise ValueError(f"{field_name} must be an integer; got {value!r}")
+
+
+def _require_strict_bool(value: Any, *, field_name: str) -> bool:
+    """Require a literal ``bool`` (or NumPy ``bool_``), raising ``ValueError`` otherwise."""
+    if not _is_bool_scalar(value):
+        raise ValueError(f"{field_name} must be a boolean; got {value!r}")
+    return bool(value)
+
+
 def _build_kpi_rows(
     kpis: Mapping[str, Optional[float]], config: ReportConfig
 ) -> List[KpiRow]:
@@ -1925,15 +1982,15 @@ def _build_kpi_rows(
     for spec in config.kpi_table:
         if spec.key not in kpis:
             continue
-        raw = kpis[spec.key]
-        if raw is None or not math.isfinite(float(raw)):
-            # #1436: present but None/non-finite is the engine saying "undefined" (an IRR
-            # with no root), not absent; show it as such rather than crash or print nan/0.00%.
+        value = _finite_real_or_none(kpis[spec.key])
+        if value is None:
+            # #1436: present but None/non-finite/non-real is the engine saying "undefined"
+            # (an IRR with no root), not absent; show it as such rather than crash or
+            # coerce bool/NaN into 100.00%/0.00%/nan.
             rows.append(
                 KpiRow(key=spec.key, label=spec.label, value=None, display="undefined")
             )
             continue
-        value = float(raw)
         rows.append(
             KpiRow(
                 key=spec.key,
@@ -2067,9 +2124,9 @@ def _build_verdict(
     # report and engine must not be two sources of truth for the same covenant). Fall back to
     # the report-config ceiling only when the engine did not publish a balloon breach flag,
     # and keep balloon_within_limit=None (unevaluated, fail-closed) when both are absent.
-    balloon_breach = kpis.get("balloon_covenant_breach")
+    balloon_breach = _strict_balloon_breach_flag(kpis.get("balloon_covenant_breach"))
     if balloon_breach is not None:
-        balloon_within_limit: Optional[bool] = not bool(balloon_breach)
+        balloon_within_limit: Optional[bool] = not balloon_breach
     elif balloon_pct is not None:
         balloon_within_limit = balloon_pct <= covenants.max_balloon_pct
     else:
@@ -2190,7 +2247,7 @@ def _build_ic_summary(
     """
     flags: List[RedFlag] = []
 
-    min_dscr = kpis.get("min_dscr")
+    min_dscr = _finite_real_or_none(kpis.get("min_dscr"))
     if min_dscr is not None and not verdict.dscr_covenant_met:
         flags.append(
             RedFlag(
@@ -2204,11 +2261,11 @@ def _build_ic_summary(
             )
         )
 
-    balloon_pct = kpis.get("balloon_pct")
-    balloon_breach = kpis.get("balloon_covenant_breach")
+    balloon_pct = _finite_real_or_none(kpis.get("balloon_pct"))
+    balloon_breach = _strict_balloon_breach_flag(kpis.get("balloon_covenant_breach"))
     if (
         balloon_breach is not None or balloon_pct is not None
-    ) and not verdict.balloon_within_limit:
+    ) and verdict.balloon_within_limit is False:
         if balloon_breach is not None:
             # The engine judged it against the scenario's own covenant (CCCDIR).
             detail = (
@@ -2235,8 +2292,8 @@ def _build_ic_summary(
             )
         )
 
-    equity_irr = kpis.get("equity_irr")
-    equity_npv = kpis.get("equity_npv")
+    equity_irr = _finite_real_or_none(kpis.get("equity_irr"))
+    equity_npv = _finite_real_or_none(kpis.get("equity_npv"))
     negative_parts: List[str] = []
     # Strict < 0 (matching the NPV part below): a break-even equity IRR of exactly
     # 0.0 — reachable from a genuine break-even waterfall (finance/irr.py returns
@@ -2257,8 +2314,8 @@ def _build_ic_summary(
             )
         )
 
-    project_irr = kpis.get("project_irr")
-    hurdle = kpis.get("discount_rate_used")
+    project_irr = _finite_real_or_none(kpis.get("project_irr"))
+    hurdle = _finite_real_or_none(kpis.get("discount_rate_used"))
     if project_irr is not None and hurdle is not None and not verdict.project_viable:
         flags.append(
             RedFlag(
@@ -3249,15 +3306,13 @@ def _build_capital_risk(
     )
 
 
-def _finite_or_none(value: Optional[float]) -> Optional[float]:
-    """Map a None or non-finite (NaN / inf) value to ``None`` so templates never render NaN.
+def _finite_or_none(value: Any) -> Optional[float]:
+    """Map a None, boolean, or non-finite (NaN / inf) value to ``None`` so templates never render NaN.
 
     A failed interaction cell must never be zero-filled or silently substituted (#657): ``None``
     surfaces as an em-dash and is separately counted in the block's ``n_failed_cells`` disclosure.
     """
-    if value is None:
-        return None
-    return value if math.isfinite(value) else None
+    return _finite_real_or_none(value)
 
 
 def _build_interaction_grid(
@@ -3279,7 +3334,8 @@ def _build_interaction_grid(
         return None
     grid = interaction_grid
     meta = grid.metadata
-    max_abs = float(grid.max_abs_interaction)
+    max_abs = _finite_or_none(grid.max_abs_interaction)
+    base_metric = _finite_or_none(grid.base_metric)
     # A ratio/return metric (IRR) renders as a percentage; an NPV metric renders as USD. Same
     # unit convention as CapitalRiskMetricRow so the template never mixes a dollar and a ratio.
     is_ratio = "npv" not in grid.metric_name.lower()
@@ -3288,17 +3344,27 @@ def _build_interaction_grid(
     for i, row_label in enumerate(grid.a_labels):
         cells: List[InteractionGridCell] = []
         for j in range(len(grid.b_labels)):
-            raw = _finite_or_none(float(grid.values[i][j]))
-            inter = _finite_or_none(float(grid.interaction[i][j]))
-            # Signed heatmap shade in [-1, 1]; None (neutral) for a failed cell or a flat grid.
-            if inter is None or max_abs <= 0.0:
+            raw = _finite_or_none(grid.values[i][j])
+            inter = _finite_or_none(grid.interaction[i][j])
+            # Signed heatmap shade in [-1, 1]; None (neutral) for a failed cell or a flat/NaN grid.
+            if inter is None or max_abs is None or max_abs <= 0.0:
                 intensity: Optional[float] = None
             else:
-                intensity = max(-1.0, min(1.0, inter / max_abs))
+                ratio = inter / max_abs
+                intensity = max(-1.0, min(1.0, ratio)) if math.isfinite(ratio) else None
             cells.append(
                 InteractionGridCell(value=raw, interaction=inter, intensity=intensity)
             )
         rows.append(InteractionGridRow(label=row_label, cells=cells))
+
+    raw_base_mismatch = meta.get("base_mismatch", False)
+    base_mismatch = (
+        _require_strict_bool(
+            raw_base_mismatch, field_name="interaction_grid.metadata.base_mismatch"
+        )
+        if raw_base_mismatch is not None
+        else False
+    )
 
     return InteractionGridBlock(
         metric_name=grid.metric_name,
@@ -3308,13 +3374,19 @@ def _build_interaction_grid(
         param_b_label=str(meta.get("param_b_label", grid.param_b_name)),
         b_labels=list(grid.b_labels),
         rows=rows,
-        base_metric=float(grid.base_metric),
+        base_metric=base_metric,
         max_abs_interaction=max_abs,
         is_ratio_metric=is_ratio,
-        n_failed_cells=int(meta.get("n_failed_cells", 0)),
-        base_mismatch=bool(meta.get("base_mismatch", False)),
+        n_failed_cells=_require_strict_int(
+            meta.get("n_failed_cells", 0),
+            field_name="interaction_grid.metadata.n_failed_cells",
+        ),
+        base_mismatch=base_mismatch,
         unresolved_drivers=list(meta.get("unresolved_drivers", []) or []),
-        n_evaluations=int(meta.get("n_evaluations", 0)),
+        n_evaluations=_require_strict_int(
+            meta.get("n_evaluations", 0),
+            field_name="interaction_grid.metadata.n_evaluations",
+        ),
         base_config_path=str(meta.get("base_config_path", "<unknown>")),
         ranges_note=meta.get("ranges_note"),
     )
@@ -3748,13 +3820,6 @@ def _build_per_tech_chapters(
     )
 
 
-def _is_bool_scalar(value: Any) -> bool:
-    return isinstance(value, bool) or (
-        type(value).__name__ in ("bool", "bool_")
-        and type(value).__module__.startswith("numpy")
-    )
-
-
 def _resolve_opening_cash_usd(debt_result: Mapping[str, Any]) -> float:
     """Resolve COD opening cash (funded DSRA at close) as a finite non-boolean real scalar."""
     funding = debt_result.get("funding")
@@ -3965,7 +4030,7 @@ def _waterfall_block(
 
 
 def _parse_optional_trend_float(value: Any) -> Optional[float]:
-    if value is None or isinstance(value, bool):
+    if value is None or _is_bool_scalar(value):
         return None
     try:
         parsed = float(value)
@@ -3975,15 +4040,24 @@ def _parse_optional_trend_float(value: Any) -> Optional[float]:
 
 
 def _parse_trend_bool(value: Any) -> bool:
-    if isinstance(value, bool):
-        return value
+    if _is_bool_scalar(value):
+        return bool(value)
     if isinstance(value, str):
         norm = value.strip().lower()
         if norm in {"true", "yes", "1", "significant"}:
             return True
         if norm in {"false", "no", "0", "not significant"}:
             return False
-    return bool(value)
+    raise ValueError(
+        f"unrecognized trend boolean value {value!r}; expected bool or explicit true/false token"
+    )
+
+
+def _require_trend_float(value: Any, *, field_name: str) -> float:
+    parsed = _parse_optional_trend_float(value)
+    if parsed is None:
+        raise ValueError(f"{field_name} must be a finite real number; got {value!r}")
+    return parsed
 
 
 def _build_grid_screen_summary(
@@ -4003,68 +4077,88 @@ def _build_grid_screen_summary(
         )
     reactive = getattr(study, "reactive", None)
     harmonics = getattr(grid_screen, "harmonics", None)
-    emt_req = bool(getattr(strength, "emt_confirmation_required", False))
+    emt_req = _require_strict_bool(
+        getattr(strength, "emt_confirmation_required", False),
+        field_name="grid_screen.study.strength.emt_confirmation_required",
+    )
     emt_stamp_raw = getattr(grid_screen, "emt_confirmation_stamp", None)
     degraded_raw = getattr(grid_screen, "degraded_screens", None) or {}
     return GridScreenSummaryBlock(
         poc_bus_name=getattr(grid_screen, "poc_bus_name", None),
-        scr=float(strength.scr),
+        scr=_require_finite_float(
+            strength.scr, field_name="grid_screen.study.strength.scr"
+        ),
         scr_band=str(strength.scr_band),
         gfl_gfm_recommendation=str(strength.gfl_gfm_recommendation),
-        fault_level_poc_mva=float(strength.fault_level_poc_mva),
+        fault_level_poc_mva=_require_finite_float(
+            strength.fault_level_poc_mva,
+            field_name="grid_screen.study.strength.fault_level_poc_mva",
+        ),
         fault_level_poc_max_mva=_finite_or_none(
             getattr(strength, "fault_level_poc_max_mva", None)
         ),
-        plant_rating_mva=float(strength.plant_rating_mva),
+        plant_rating_mva=_require_finite_float(
+            strength.plant_rating_mva,
+            field_name="grid_screen.study.strength.plant_rating_mva",
+        ),
         method=str(strength.method),
         emt_confirmation_required=emt_req,
         emt_confirmation_stamp=(
             str(emt_stamp_raw) if emt_req and emt_stamp_raw else None
         ),
         inside_pq_box=(
-            bool(reactive.inside_pq_box)
+            _require_strict_bool(
+                reactive.inside_pq_box,
+                field_name="grid_screen.study.reactive.inside_pq_box",
+            )
             if reactive is not None
             and getattr(reactive, "inside_pq_box", None) is not None
             else None
         ),
         mvar_shortfall=(
-            _finite_or_none(float(reactive.mvar_shortfall))
+            _finite_or_none(reactive.mvar_shortfall)
             if reactive is not None
             and getattr(reactive, "mvar_shortfall", None) is not None
             else None
         ),
         thd_voltage_pct=(
-            _finite_or_none(float(harmonics.thd_voltage_pct))
+            _finite_or_none(harmonics.thd_voltage_pct)
             if harmonics is not None
             and getattr(harmonics, "thd_voltage_pct", None) is not None
             else None
         ),
         thd_voltage_limit_pct=(
-            _finite_or_none(float(harmonics.thd_voltage_limit_pct))
+            _finite_or_none(harmonics.thd_voltage_limit_pct)
             if harmonics is not None
             and getattr(harmonics, "thd_voltage_limit_pct", None) is not None
             else None
         ),
         harmonic_within_limits=(
-            bool(harmonics.harmonic_within_limits)
+            _require_strict_bool(
+                harmonics.harmonic_within_limits,
+                field_name="grid_screen.harmonics.harmonic_within_limits",
+            )
             if harmonics is not None
             and getattr(harmonics, "harmonic_within_limits", None) is not None
             else None
         ),
         flicker_pst=(
-            _finite_or_none(float(harmonics.flicker_pst))
+            _finite_or_none(harmonics.flicker_pst)
             if harmonics is not None
             and getattr(harmonics, "flicker_pst", None) is not None
             else None
         ),
         flicker_pst_limit=(
-            _finite_or_none(float(harmonics.flicker_pst_limit))
+            _finite_or_none(harmonics.flicker_pst_limit)
             if harmonics is not None
             and getattr(harmonics, "flicker_pst_limit", None) is not None
             else None
         ),
         flicker_within_limits=(
-            bool(harmonics.flicker_within_limits)
+            _require_strict_bool(
+                harmonics.flicker_within_limits,
+                field_name="grid_screen.harmonics.flicker_within_limits",
+            )
             if harmonics is not None
             and getattr(harmonics, "flicker_within_limits", None) is not None
             else None
@@ -4142,40 +4236,83 @@ def _build_resource_trend(
     trend = analysis.get("trend")
     rec = analysis.get("recommendation")
     if trend is not None and not isinstance(trend, Mapping):
-        ref_period = f"{trend.start_year}-{trend.end_year} ({trend.n_years} yr)"
+        start_yr = _require_strict_int(
+            trend.start_year, field_name="resource_trend.trend.start_year"
+        )
+        end_yr = _require_strict_int(
+            trend.end_year, field_name="resource_trend.trend.end_year"
+        )
+        n_yrs = _require_strict_int(
+            trend.n_years, field_name="resource_trend.trend.n_years"
+        )
+        ref_period = f"{start_yr}-{end_yr} ({n_yrs} yr)"
         classification = str(trend.classification).replace("_", " ")
         classification_note = str(trend.classification_note)
-        trend_sig = bool(trend.significant)
-        mk_tau = float(trend.mk_tau)
-        mk_pvalue = float(trend.mk_pvalue)
-        sen_slope = float(trend.sen_slope_per_decade)
-        ols_r2 = float(trend.ols_r2)
-    elif isinstance(trend, Mapping):
-        ref_period = (
-            f"{int(trend['start_year'])}-{int(trend['end_year'])} "
-            f"({int(trend['n_years'])} yr)"
+        trend_sig = _parse_trend_bool(trend.significant)
+        mk_tau = _require_trend_float(
+            trend.mk_tau, field_name="resource_trend.trend.mk_tau"
         )
+        mk_pvalue = _require_trend_float(
+            trend.mk_pvalue, field_name="resource_trend.trend.mk_pvalue"
+        )
+        sen_slope = _require_trend_float(
+            trend.sen_slope_per_decade,
+            field_name="resource_trend.trend.sen_slope_per_decade",
+        )
+        ols_r2 = _require_trend_float(
+            trend.ols_r2, field_name="resource_trend.trend.ols_r2"
+        )
+    elif isinstance(trend, Mapping):
+        start_yr = _require_strict_int(
+            trend["start_year"], field_name="resource_trend.trend.start_year"
+        )
+        end_yr = _require_strict_int(
+            trend["end_year"], field_name="resource_trend.trend.end_year"
+        )
+        n_yrs = _require_strict_int(
+            trend["n_years"], field_name="resource_trend.trend.n_years"
+        )
+        ref_period = f"{start_yr}-{end_yr} ({n_yrs} yr)"
         classification = str(trend["classification"]).replace("_", " ")
         classification_note = str(trend["classification_note"])
-        trend_sig = bool(trend["significant"])
-        mk_tau = float(trend["mk_tau"])
-        mk_pvalue = float(trend["mk_pvalue"])
-        sen_slope = float(trend["sen_slope_per_decade"])
-        ols_r2 = float(trend["ols_r2"])
+        trend_sig = _parse_trend_bool(trend["significant"])
+        mk_tau = _require_trend_float(
+            trend["mk_tau"], field_name="resource_trend.trend.mk_tau"
+        )
+        mk_pvalue = _require_trend_float(
+            trend["mk_pvalue"], field_name="resource_trend.trend.mk_pvalue"
+        )
+        sen_slope = _require_trend_float(
+            trend["sen_slope_per_decade"],
+            field_name="resource_trend.trend.sen_slope_per_decade",
+        )
+        ols_r2 = _require_trend_float(
+            trend["ols_r2"], field_name="resource_trend.trend.ols_r2"
+        )
     else:
         ref_period = str(by_metric["Reference period"])
         classification = str(by_metric["Classification"]).replace("_", " ")
         classification_note = str(by_metric.get("Classification note", ""))
         trend_sig = _parse_trend_bool(by_metric["Trend significant (5%)"])
-        mk_tau = float(by_metric["Mann-Kendall tau"])
-        mk_pvalue = float(by_metric["Mann-Kendall p-value"])
+        mk_tau = _require_trend_float(
+            by_metric["Mann-Kendall tau"],
+            field_name="resource_trend['Mann-Kendall tau']",
+        )
+        mk_pvalue = _require_trend_float(
+            by_metric["Mann-Kendall p-value"],
+            field_name="resource_trend['Mann-Kendall p-value']",
+        )
         sen_raw = (
             by_metric["Sen slope (m/s/decade)"]
             if "Sen slope (m/s/decade)" in by_metric
             else by_metric["Sen slope (kWh/m2/decade)"]
         )
-        sen_slope = float(sen_raw)
-        ols_r2 = float(by_metric["OLS R2"])
+        sen_slope = _require_trend_float(
+            sen_raw, field_name="resource_trend['Sen slope']"
+        )
+        ols_r2 = _require_trend_float(
+            by_metric["OLS R2"], field_name="resource_trend['OLS R2']"
+        )
 
     if isinstance(rec, Mapping) and "central_basis" in rec:
         rec_basis = str(rec["central_basis"]).replace("_", " ")
@@ -4454,10 +4591,8 @@ _REFINANCE_F5_CAVEAT = (
 
 
 def _optional_float(value: Any) -> Optional[float]:
-    """A real number as float; anything else (None, bool, text) as None."""
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        return None
-    return float(value)
+    """A finite real number as float; anything else (None, bool, NaN/Inf, text) as None."""
+    return _finite_real_or_none(value)
 
 
 def _build_yield_reconciliation(
@@ -4531,17 +4666,30 @@ def _build_refinance_coverage(
     period_to_year: Dict[int, int] = {}
     for entry in source.get("annual_row_debt_period_map") or ():
         if isinstance(entry, Mapping) and "debt_period" in entry:
-            period_idx = int(entry["debt_period"])
+            period_idx = _require_strict_int(
+                entry["debt_period"],
+                field_name="annual_row_debt_period_map.debt_period",
+            )
             raw_year = entry.get("year")
             if raw_year is not None:
-                period_to_year[period_idx] = int(raw_year)
+                period_to_year[period_idx] = _require_strict_int(
+                    raw_year, field_name="annual_row_debt_period_map.year"
+                )
             elif "annual_row_index" in entry:
-                period_to_year[period_idx] = int(entry["annual_row_index"]) + 1
+                period_to_year[period_idx] = (
+                    _require_strict_int(
+                        entry["annual_row_index"],
+                        field_name="annual_row_debt_period_map.annual_row_index",
+                    )
+                    + 1
+                )
     rows: List[RefinanceCoverageRow] = []
     for item in refi.get("coverage_by_period") or ():
         if not isinstance(item, Mapping):
             continue
-        debt_period = int(item["period"])
+        debt_period = _require_strict_int(
+            item["period"], field_name="refinance.coverage_by_period.period"
+        )
         if debt_period not in period_to_year:
             # A debt period is not an operating year; never label one as the other.
             raise ValueError(
@@ -4549,35 +4697,71 @@ def _build_refinance_coverage(
                 "debt_result['annual_row_debt_period_map']"
             )
         cov_raw = item.get("coverage")
-        coverage = float(cov_raw) if cov_raw is not None else None
+        coverage = (
+            _require_finite_float(
+                cov_raw, field_name="refinance.coverage_by_period.coverage"
+            )
+            if cov_raw is not None
+            else None
+        )
         rows.append(
             RefinanceCoverageRow(
                 debt_period=debt_period,
                 year=period_to_year[debt_period],
-                service_usd=float(item["service_usd"]),
-                interest_usd=float(item["interest_usd"]),
-                principal_usd=float(item["principal_usd"]),
-                cash_available_usd=float(item["cash_available_usd"]),
+                service_usd=_require_finite_float(
+                    item["service_usd"],
+                    field_name="refinance.coverage_by_period.service_usd",
+                ),
+                interest_usd=_require_finite_float(
+                    item["interest_usd"],
+                    field_name="refinance.coverage_by_period.interest_usd",
+                ),
+                principal_usd=_require_finite_float(
+                    item["principal_usd"],
+                    field_name="refinance.coverage_by_period.principal_usd",
+                ),
+                cash_available_usd=_require_finite_float(
+                    item["cash_available_usd"],
+                    field_name="refinance.coverage_by_period.cash_available_usd",
+                ),
                 coverage=coverage,
             )
         )
     min_cov_raw = refi.get("min_coverage")
     floor_raw = refi.get("coverage_floor")
     breach = refi.get("coverage_breach")
-    if not isinstance(breach, bool):
+    if not _is_bool_scalar(breach):
         # An absent flag must not render as "WITHIN FLOOR" (fail closed).
         raise ValueError("debt_result['refinance'] carries no boolean coverage_breach")
     return RefinanceCoverageBlock(
         terms_basis=str(refi.get("terms_basis", "assumption_no_term_sheet")),
-        tenor_years=int(refi["tenor_years"]),
-        rate_premium=float(refi["rate_premium"]),
-        rate=float(refi["rate"]),
-        principal_usd=float(refi["principal_usd"]),
-        total_service_usd=float(refi["total_service_usd"]),
-        total_interest_usd=float(refi["total_interest_usd"]),
-        min_coverage=float(min_cov_raw) if min_cov_raw is not None else None,
-        coverage_floor=float(floor_raw) if floor_raw is not None else None,
-        coverage_breach=breach,
+        tenor_years=_require_strict_int(
+            refi["tenor_years"], field_name="refinance.tenor_years"
+        ),
+        rate_premium=_require_finite_float(
+            refi["rate_premium"], field_name="refinance.rate_premium"
+        ),
+        rate=_require_finite_float(refi["rate"], field_name="refinance.rate"),
+        principal_usd=_require_finite_float(
+            refi["principal_usd"], field_name="refinance.principal_usd"
+        ),
+        total_service_usd=_require_finite_float(
+            refi["total_service_usd"], field_name="refinance.total_service_usd"
+        ),
+        total_interest_usd=_require_finite_float(
+            refi["total_interest_usd"], field_name="refinance.total_interest_usd"
+        ),
+        min_coverage=(
+            _require_finite_float(min_cov_raw, field_name="refinance.min_coverage")
+            if min_cov_raw is not None
+            else None
+        ),
+        coverage_floor=(
+            _require_finite_float(floor_raw, field_name="refinance.coverage_floor")
+            if floor_raw is not None
+            else None
+        ),
+        coverage_breach=bool(breach),
         coverage_by_period=rows,
         caveat=_REFINANCE_F5_CAVEAT,
     )
