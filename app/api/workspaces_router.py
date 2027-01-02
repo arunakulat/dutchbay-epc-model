@@ -19,8 +19,9 @@ from app.api.auth import (
     configure_revocation_store,
     get_current_subject,
     get_current_token_claims,
-    get_revocation_store,
+    record_sign_out,
     reset_revocation_store,
+    set_durable_store_provider,
 )
 from app.workspace.models import (
     CaseRevision,
@@ -73,6 +74,17 @@ def get_workspace_store() -> WorkspaceStore:
             _workspace_store = SqliteWorkspaceStore(target)
             _workspace_db_target = target
         return _workspace_store
+
+
+def _durable_sign_out_store() -> Optional[TokenRevocationStore]:
+    """Return the workspace database as the sign-out store, or ``None`` when none is set."""
+    with _store_lock:
+        if _workspace_store_configured or _configured_db_target() != ":memory:":
+            return get_workspace_store()
+        return None
+
+
+set_durable_store_provider(_durable_sign_out_store)
 
 
 def configure_workspace_store(store: WorkspaceStore) -> None:
@@ -260,7 +272,6 @@ def _require_membership(
 )
 def revoke_access_token(
     claims: Annotated[dict[str, Any], Depends(get_current_token_claims)],
-    store: Annotated[WorkspaceStore, Depends(get_workspace_store)],
     payload: Annotated[Optional[RevokeTokenRequest], Body()] = None,
 ) -> RevokeTokenResponse:
     """Revoke the caller's current bearer token by its ``jti`` claim."""
@@ -281,10 +292,7 @@ def revoke_access_token(
     except (ValidationError, ValueError, TypeError) as exc:
         raise _validation_error(exc) from exc
 
-    rev_store = get_revocation_store()
-    rev_store.revoke_token(revoked)
-    if store is not rev_store:
-        store.revoke_token(revoked)
+    record_sign_out(revoked)
     return RevokeTokenResponse(
         revoked=True,
         jti=revoked.jti,

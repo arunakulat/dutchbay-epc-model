@@ -38,6 +38,7 @@ Security posture:
 from __future__ import annotations
 
 import os
+from datetime import datetime, timezone
 from typing import Literal
 from urllib.parse import urlsplit
 
@@ -50,7 +51,10 @@ from app.api.auth import (
     _jwt_issuer,
     _jwt_secret,
     decode_token,
+    decode_token_claims,
+    record_sign_out,
 )
+from app.workspace.models import RevokedToken
 
 #: Name of the session cookie carrying the signed JWT. Distinct from the ``Authorization``
 #: header the JSON API uses, so the two surfaces never contend for the same credential slot.
@@ -193,6 +197,39 @@ def require_web_user(request: Request) -> str:
         )
     except AuthError as exc:
         raise _redirect_to_login(request) from exc
+
+
+def sign_out_session(request: Request) -> None:
+    """Record the session's token as signed out, so a copy of it is refused too.
+
+    A missing, invalid or expired token needs no record: it is refused already.
+
+    Raises:
+        SignOutRecordsUnavailable: If the sign-out could not be recorded.
+    """
+    token = request.cookies.get(COOKIE_NAME)
+    if not token:
+        return
+    try:
+        claims = decode_token_claims(
+            token,
+            secret=_jwt_secret(),
+            issuer=_jwt_issuer(),
+            audience=_jwt_audience(),
+        )
+    except AuthError:
+        return
+    jti = claims.get("jti")
+    if isinstance(jti, str) and jti:
+        record_sign_out(
+            RevokedToken(
+                jti=jti,
+                subject=str(claims["sub"]),
+                revoked_at=datetime.now(timezone.utc).isoformat(),
+                expires_at=float(claims["exp"]),
+                reason="web sign-out",
+            )
+        )
 
 
 #: Extra origins (``scheme://host[:port]``, comma-separated) accepted by
