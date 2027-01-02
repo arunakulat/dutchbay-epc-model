@@ -493,7 +493,9 @@ class EvaluationRequestIdentity(StrictFrozenModel):
             adapter: TypeAdapter[Any] = TypeAdapter(
                 cls.model_fields[field_name].annotation
             )
-            converted = adapter.validate_json(json.dumps(data), context=info.context)
+            converted = adapter.validate_json(
+                json.dumps(data, allow_nan=False), context=info.context
+            )
             return handler(converted)
         return handler(data)
 
@@ -761,7 +763,7 @@ class AcceptedAssemblyAuthority(StrictFrozenModel):
                 cls.model_fields[field_name].annotation
             )
             converted = adapter.validate_json(
-                json.dumps(data),
+                json.dumps(data, allow_nan=False),
                 context=info.context,
             )
             return handler(converted)

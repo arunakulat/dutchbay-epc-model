@@ -1368,7 +1368,12 @@ def _child_error_sort_key(error: dict[str, Any]) -> tuple[str, str, str]:
     """Return a bounded deterministic signature for one child error."""
     return (
         str(error["type"]),
-        json.dumps(error["loc"], ensure_ascii=False, separators=(",", ":")),
+        json.dumps(
+            error["loc"],
+            ensure_ascii=False,
+            allow_nan=False,
+            separators=(",", ":"),
+        ),
         str(error["msg"]),
     )
 
@@ -1420,6 +1425,7 @@ def _child_validation_outcome_sort_key(
         json.dumps(
             tuple(_child_error_sort_key(error) for error in child_errors),
             ensure_ascii=False,
+            allow_nan=False,
             separators=(",", ":"),
         ),
     )
@@ -1607,7 +1613,7 @@ class V14BindingPolicy(StrictFrozenModel):
                     pass
                 elif info.mode == "json":
                     validated_child = _COMPATIBILITY_ASSERTION_ADAPTER.validate_json(
-                        json.dumps(raw_assertion),
+                        json.dumps(raw_assertion, allow_nan=False),
                         context=info.context,
                     )
                 else:
