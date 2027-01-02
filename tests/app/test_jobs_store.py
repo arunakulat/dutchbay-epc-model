@@ -6,7 +6,7 @@ import pytest
 from pydantic import ValidationError
 
 from app.jobs.models import JobProgress, JobRecord, JobState
-from app.jobs.store import InMemoryJobStore
+from app.jobs.store import InMemoryJobStore, JobStoreCapacityError
 
 
 def _record(job_id: str = "j1", state: JobState = JobState.QUEUED) -> JobRecord:
@@ -85,13 +85,15 @@ def test_eviction_prefers_oldest_terminal_job() -> None:
     assert store.get("new") is not None
 
 
-def test_eviction_falls_back_to_oldest_when_none_terminal() -> None:
+def test_eviction_refuses_to_evict_live_jobs_when_none_terminal() -> None:
     store = InMemoryJobStore(max_retained=2)
-    store.create(_record("a", state=JobState.RUNNING))  # oldest
+    store.create(_record("a", state=JobState.RUNNING))
     store.create(_record("b", state=JobState.RUNNING))
-    store.create(_record("c", state=JobState.RUNNING))  # evicts oldest non-terminal
-    assert store.get("a") is None
-    assert store.get("b") is not None and store.get("c") is not None
+    with pytest.raises(JobStoreCapacityError) as exc_info:
+        store.create(_record("c", state=JobState.RUNNING))
+    assert exc_info.value.max_retained == 2
+    assert store.get("a") is not None and store.get("b") is not None
+    assert store.get("c") is None
 
 
 def test_store_size_never_exceeds_cap() -> None:

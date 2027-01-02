@@ -574,20 +574,34 @@ def run_wind_job(
     except _CaseRefused as exc:
         # The same reason that the synchronous form gives for the same figures.
         logger.exception("Async job %s refused", job_id)
-        store.update(job_id, state=JobState.FAILED, error=f"Invalid scenario: {exc}")
+        try:
+            store.update(
+                job_id, state=JobState.FAILED, error=f"Invalid scenario: {exc}"
+            )
+        except KeyError:
+            logger.warning(
+                "Async job %s record disappeared before refusal state could be saved",
+                job_id,
+            )
     except Exception as exc:  # noqa: BLE001 - boundary: record, don't crash worker
         # Log the full exception server-side; expose only the exception class +
         # a generic message to the client (the raw message can leak internal
         # paths/config). The job id ties the two together for support.
         logger.exception("Async job %s failed", job_id)
-        store.update(
-            job_id,
-            state=JobState.FAILED,
-            error=(
-                f"{type(exc).__name__}: the wind-assessment job failed; "
-                "see the server logs for this job id."
-            ),
-        )
+        try:
+            store.update(
+                job_id,
+                state=JobState.FAILED,
+                error=(
+                    f"{type(exc).__name__}: the wind-assessment job failed; "
+                    "see the server logs for this job id."
+                ),
+            )
+        except KeyError:
+            logger.warning(
+                "Async job %s record disappeared before failure state could be saved",
+                job_id,
+            )
 
 
 def new_queued_record(

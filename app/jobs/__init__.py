@@ -28,7 +28,7 @@ from app.jobs.models import (
 from app.jobs.redis_store import RedisJobStore
 from app.jobs.runner import TOTAL_STEPS, default_assessment, run_wind_job
 from app.jobs.sse import format_sse, job_event_stream
-from app.jobs.store import InMemoryJobStore, JobStore
+from app.jobs.store import InMemoryJobStore, JobStore, JobStoreCapacityError
 
 __all__ = [
     "AnalysisJobRequest",
@@ -39,6 +39,7 @@ __all__ = [
     "utc_now_iso",
     "InMemoryJobStore",
     "JobStore",
+    "JobStoreCapacityError",
     "RedisJobStore",
     "TOTAL_STEPS",
     "ANALYSIS_TOTAL_STEPS",
