@@ -233,7 +233,8 @@ def _write_project_manifest(tmp_path: Path, meta: dict | None = None) -> Path:
 def test_register_widens_manifest_for_project_source(
     restore_approved_sources, tmp_path: Path
 ) -> None:
-    """A source that lives ONLY in the project YAML is admitted before the guard runs."""
+    """A source that lives ONLY in the project YAML is admitted per-scenario without leaking globally."""
+    from analytics.aep_provenance import build_scenario_approved_sources_manifest
     from analytics.loader.aep_loader import validate_source_manifest
 
     manifest = _write_project_manifest(tmp_path)
@@ -252,13 +253,18 @@ def test_register_widens_manifest_for_project_source(
     }
     registered = register_scenario_approved_sources(cfg, "<project>")
     assert registered == [PROJECT_SOURCE_ID]
-    assert validate_source_manifest(PROJECT_SOURCE_ID) is True
+    # Process-global APPROVED_SOURCES stays clean across independent runs!
+    assert validate_source_manifest(PROJECT_SOURCE_ID) is False
+    detached_manifest, _ = build_scenario_approved_sources_manifest(cfg, "<project>")
+    assert (
+        validate_source_manifest(PROJECT_SOURCE_ID, manifest=detached_manifest) is True
+    )
 
-    # After registration, both live guards accept the project source.
+    # Both live guards accept the project source via its detached manifest.
     enforce_aep_provenance(cfg, "<project>")  # must not raise
     from wind_resource.aep_summary import validate_curve_selection
 
-    selection = validate_curve_selection(cfg)
+    selection = validate_curve_selection(cfg, manifest=detached_manifest)
     assert selection["source_id"] == PROJECT_SOURCE_ID
     assert selection["curve_key"] == "iea_reference_10mw"
 

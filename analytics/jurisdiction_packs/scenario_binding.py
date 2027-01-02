@@ -26,7 +26,6 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any, Literal, Optional
 
-import yaml
 from pydantic import Field, model_validator
 
 from analytics.feasibility_report_contract.project_case import (
@@ -43,6 +42,7 @@ from analytics.feasibility_report_contract.vocabulary import (
 )
 from analytics.jurisdiction_packs.resolver import JurisdictionRefusal, RefusalReason
 from analytics.jurisdiction_packs.schema import load_registered_pack
+from analytics.loader.unique_keys import load_unique_yaml
 
 SCENARIO_BINDINGS_SCHEMA_ID: Literal["dutchbay.jurisdiction_scenario_bindings.v1"] = (
     "dutchbay.jurisdiction_scenario_bindings.v1"
@@ -109,10 +109,12 @@ def _committed_registry() -> ScenarioBindingRegistry:
 
 
 def _load_registry(path: Path) -> ScenarioBindingRegistry:
-    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    data = load_unique_yaml(path.read_text(encoding="utf-8"), label=path)
     if not isinstance(data, dict):
         raise ValueError(f"{path}: the scenario binding registry must be a mapping")
-    return ScenarioBindingRegistry.model_validate_json(json.dumps(data))
+    return ScenarioBindingRegistry.model_validate_json(
+        json.dumps(data, allow_nan=False)
+    )
 
 
 def _declared_jurisdiction(config: Mapping[str, Any]) -> str:

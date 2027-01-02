@@ -57,6 +57,10 @@ import copy
 import json
 import logging
 import math
+import os
+import stat
+import sys
+import tempfile
 from functools import lru_cache
 from pathlib import Path
 from typing import Any, Mapping, Optional, TypeGuard
@@ -64,6 +68,9 @@ from typing import Any, Mapping, Optional, TypeGuard
 logger = logging.getLogger(__name__)
 
 _DEFAULTS_PATH = Path(__file__).resolve().parents[1] / "config" / "defaults.yaml"
+_MAX_AEP_SUMMARY_BYTES = (
+    10 * 1024 * 1024
+)  # arch01: 10 MiB safety cap for AEP summary JSON
 
 # GWh produced per (MW · net capacity factor): 8760 h / 1000 (kWh → GWh).
 _GWH_PER_MW_AT_CF1 = 8.760
@@ -78,7 +85,7 @@ def default_tolerance_pct() -> float:
     """The single config-sourced reconciliation tolerance (``config/defaults.yaml``)."""
     import yaml  # project core dep
 
-    data = yaml.safe_load(_DEFAULTS_PATH.read_text())
+    data = yaml.safe_load(_DEFAULTS_PATH.read_text(encoding="utf-8"))
     try:
         return float(data["defaults"]["aep_reconciliation"]["tolerance_pct"])
     except (KeyError, TypeError, ValueError) as exc:
@@ -157,14 +164,114 @@ def resolve_billed_capacity_and_factor(
     return capacity_mw, capacity_factor
 
 
-def collect_bankable_net_aep_gwh(config: Mapping[str, Any]) -> dict[str, float]:
+def _is_trusted_os_symlink_ancestor(ancestor: Path) -> bool:
+    """Allow standard macOS OS-level root/home firmlinks (/tmp, /var, ~/Downloads)."""
+    if sys.platform != "darwin":
+        return False
+    try:
+        resolved = ancestor.resolve()
+    except OSError:
+        return False
+    if ancestor.parent == Path("/") and resolved == Path("/private") / ancestor.name:
+        return True
+    home = Path.home()
+    if ancestor.parent in (home, home.resolve()) and resolved.is_relative_to(
+        Path("/Volumes")
+    ):
+        return True
+    return False
+
+
+def _allowed_aep_summary_roots(repo_root: Path | None) -> tuple[Path, ...]:
+    base_root = (repo_root if repo_root is not None else _REPO_ROOT).resolve()
+    roots: list[Path] = [base_root]
+    if repo_root is None:
+        for tmp_candidate in (
+            os.environ.get("TMPDIR"),
+            tempfile.gettempdir(),
+            "/tmp",
+            "/private/tmp",
+        ):
+            if tmp_candidate:
+                try:
+                    roots.append(Path(tmp_candidate).resolve())
+                except OSError:
+                    continue
+    return tuple(roots)
+
+
+def _validate_and_resolve_aep_summary_path(
+    raw_path: str, *, repo_root: Path | None = None
+) -> Path:
+    """Reject ``..``, untrusted component/ancestor symlinks, and out-of-root paths."""
+    if "\x00" in raw_path or not raw_path.strip():
+        raise AepReconciliationError(
+            f"resource.aep_summary_path {raw_path!r} must be a non-empty path."
+        )
+    candidate = Path(raw_path)
+    if ".." in candidate.parts:
+        raise AepReconciliationError(
+            f"resource.aep_summary_path {raw_path!r} must not traverse parent directories or symlinks."
+        )
+    base_root = repo_root if repo_root is not None else _REPO_ROOT
+    target = candidate if candidate.is_absolute() else (base_root / candidate)
+
+    if target.is_symlink():
+        raise AepReconciliationError(
+            f"resource.aep_summary_path {raw_path!r} must not traverse parent directories or symlinks."
+        )
+    ancestor = target.parent
+    while ancestor != ancestor.parent:
+        if ancestor.is_symlink() and not _is_trusted_os_symlink_ancestor(ancestor):
+            raise AepReconciliationError(
+                f"resource.aep_summary_path {raw_path!r} must not traverse parent directories or symlinks."
+            )
+        ancestor = ancestor.parent
+
+    resolved = target.resolve(strict=False)
+    allowed_roots = _allowed_aep_summary_roots(repo_root)
+    if not any(
+        resolved == root or resolved.is_relative_to(root) for root in allowed_roots
+    ):
+        raise AepReconciliationError(
+            f"resource.aep_summary_path {raw_path!r} resolves outside allowed repository roots."
+        )
+    return target
+
+
+def _read_regular_summary_text(target: Path, raw_path: str) -> str:
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    fd: int | None = None
+    try:
+        fd = os.open(target, flags)
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode):
+            raise AepReconciliationError(
+                f"resource.aep_summary_path {raw_path!r} must resolve to a regular file."
+            )
+        if info.st_size > _MAX_AEP_SUMMARY_BYTES:
+            raise AepReconciliationError(
+                f"resource.aep_summary_path {raw_path!r} exceeds maximum allowed size."
+            )
+        payload = os.read(fd, _MAX_AEP_SUMMARY_BYTES + 1)
+        if len(payload) > _MAX_AEP_SUMMARY_BYTES:
+            raise AepReconciliationError(
+                f"resource.aep_summary_path {raw_path!r} exceeds maximum allowed size."
+            )
+        return payload.decode("utf-8")
+    finally:
+        if fd is not None:
+            os.close(fd)
+
+
+def collect_bankable_net_aep_gwh(
+    config: Mapping[str, Any], *, repo_root: Path | None = None
+) -> dict[str, float]:
     """Collect available bankable net-AEP references (GWh), labelled by source.
 
     Reads ``expected_results.net_aep_p50_gwh`` and, if present and readable, the
     ``resource.aep_summary_path`` JSON's ``net_site_aep_gwh`` (falling back to
-    ``net_aep_p50_gwh``). A declared-but-unreadable summary is *logged at WARNING* (a
-    silently-disarmed reference would itself be the silent-divergence failure mode this
-    guard exists to kill) and then skipped.
+    ``net_aep_p50_gwh``). A declared-but-unreadable summary fails loud (WIND-7).
     """
     refs: dict[str, float] = {}
 
@@ -182,11 +289,9 @@ def collect_bankable_net_aep_gwh(config: Mapping[str, Any]) -> dict[str, float]:
     if isinstance(resource, Mapping):
         path = resource.get("aep_summary_path")
         if isinstance(path, str) and path:
-            summary_path = Path(path)
-            if ".." in summary_path.parts or summary_path.is_symlink():
-                raise AepReconciliationError(
-                    f"resource.aep_summary_path {path!r} must not traverse parent directories or symlinks."
-                )
+            summary_path = _validate_and_resolve_aep_summary_path(
+                path, repo_root=repo_root
+            )
             # WIND-7 / CESSPIT: a DECLARED aep_summary_path commits the scenario to it.
             # A missing/unreadable/unparseable summary must FAIL LOUD — silently skipping
             # it disarms the AEP<->CF reconciliation this guard exists to perform, which is
@@ -199,7 +304,9 @@ def collect_bankable_net_aep_gwh(config: Mapping[str, Any]) -> dict[str, float]:
                     f"refusing to silently skip it (WIND-7)."
                 )
             try:
-                data = json.loads(summary_path.read_text())
+                data = json.loads(_read_regular_summary_text(summary_path, path))
+            except AepReconciliationError:
+                raise
             except (OSError, ValueError) as exc:
                 raise AepReconciliationError(
                     f"resource.aep_summary_path {path!r} could not be read as "
@@ -219,7 +326,9 @@ def collect_bankable_net_aep_gwh(config: Mapping[str, Any]) -> dict[str, float]:
     return refs
 
 
-def collect_bankable_net_aep_p90_gwh(config: Mapping[str, Any]) -> dict[str, float]:
+def collect_bankable_net_aep_p90_gwh(
+    config: Mapping[str, Any], *, repo_root: Path | None = None
+) -> dict[str, float]:
     """Collect available bankable net-AEP **P90** references (GWh), labelled by source.
 
     The P90 analogue of :func:`collect_bankable_net_aep_gwh`. Reads the frozen
@@ -247,14 +356,16 @@ def collect_bankable_net_aep_p90_gwh(config: Mapping[str, Any]) -> dict[str, flo
     if isinstance(resource, Mapping):
         path = resource.get("aep_summary_path")
         if isinstance(path, str) and path:
-            summary_path = Path(path)
-            if ".." in summary_path.parts or summary_path.is_symlink():
-                raise AepReconciliationError(
-                    f"resource.aep_summary_path {path!r} must not traverse parent directories or symlinks."
-                )
+            summary_path = _validate_and_resolve_aep_summary_path(
+                path, repo_root=repo_root
+            )
             if summary_path.exists():
                 try:
-                    data: Any = json.loads(summary_path.read_text())
+                    data: Any = json.loads(
+                        _read_regular_summary_text(summary_path, path)
+                    )
+                except AepReconciliationError:
+                    raise
                 except (OSError, ValueError):
                     data = None
                 if isinstance(data, Mapping):
