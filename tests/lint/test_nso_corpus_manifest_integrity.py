@@ -84,7 +84,8 @@ import hashlib
 import re
 import subprocess
 from collections.abc import Iterable, Sequence
-from pathlib import Path
+from pathlib import Path, PurePosixPath
+from typing import NoReturn
 
 import pytest
 
@@ -386,17 +387,134 @@ def _areas_without_a_parent_manifest(repo_root: Path) -> list[str]:
     )
 
 
-def _missing_and_altered(manifest: Path, base: Path) -> tuple[list[str], list[str]]:
-    """Recorded entries that are absent from the tree, and ones whose hash has changed."""
+def _resolve_in_base_regular_file(
+    base_resolved: Path,
+    rel_path: str,
+    boundary_resolved: Path,
+) -> tuple[Path | None, str | None]:
+    """Resolve ``rel_path`` from ``base_resolved`` strictly within ``boundary_resolved``.
+
+    Returns ``(resolved_path, None)`` for an existing regular file strictly inside
+    ``boundary_resolved``, ``(None, None)`` for a safe in-boundary relative path that is
+    absent on disk, or ``(None, reason)`` for any absolute, boundary-escaping ``..``,
+    symlinked, non-regular, or malformed entry.
+    """
+    if not rel_path or "\x00" in rel_path or "\\" in rel_path:
+        return None, "contains empty path, NUL byte, or backslash"
+    if Path(rel_path).is_absolute() or PurePosixPath(rel_path).is_absolute():
+        return None, "is an absolute path"
+    segments = rel_path.split("/")
+    if any(seg in ("", ".") for seg in segments):
+        return None, "contains '.' or empty path segment"
+
+    cursor = base_resolved
+    descended = False
+    for seg in segments:
+        if seg == "..":
+            if descended or cursor == boundary_resolved:
+                return None, "traverses '..' outside manifest boundary"
+            cursor = cursor.parent
+            continue
+        descended = True
+        cursor = cursor / seg
+        if cursor.is_symlink():
+            return None, "crosses a symlink"
+
+    resolved = cursor.resolve()
+    if not resolved.is_relative_to(boundary_resolved) or resolved == boundary_resolved:
+        return None, "escapes manifest boundary"
+    if not cursor.exists():
+        return None, None
+    if not cursor.is_file():
+        return None, "is not a regular file"
+    return resolved, None
+
+
+def _scan_manifest_entries(
+    manifest: Path,
+    base_resolved: Path,
+    boundary_resolved: Path,
+) -> tuple[list[str], list[str], list[str]]:
+    """Classify manifest entries in an isolated frame so paths leave the stack before raising."""
     missing: list[str] = []
     altered: list[str] = []
-    for path, digest in _entries(manifest).items():
-        resolved = (base / path).resolve()
-        if not resolved.is_file():
+    unsafe: list[str] = []
+    for index, (path, digest) in enumerate(_entries(manifest).items(), start=1):
+        resolved, unsafe_reason = _resolve_in_base_regular_file(
+            base_resolved, path, boundary_resolved
+        )
+        if unsafe_reason is not None:
+            unsafe.append(f"entry #{index}: {unsafe_reason}")
+        elif resolved is None:
             missing.append(path)
         elif _sha256(resolved) != digest:
             altered.append(path)
-    return sorted(missing), sorted(altered)
+    return sorted(missing), sorted(altered), unsafe
+
+
+def _raise_unsafe_manifest_entries(
+    manifest_name: str,
+    boundary_name: str,
+    unsafe: Sequence[str],
+) -> NoReturn:
+    """Raise a fail-closed ``AssertionError`` without raw entry text in bottom-frame locals."""
+    raise AssertionError(
+        f"{manifest_name} records unsafe or escaping path entry/entries outside "
+        f"{boundary_name} ({', '.join(unsafe)}). Manifest entries must be relative "
+        "regular-file paths strictly within the manifest boundary directory."
+    )
+
+
+def _manifest_boundary(
+    manifest: Path,
+    base: Path,
+    source_materials: Path = SOURCE_MATERIALS,
+) -> Path:
+    """Return the enclosing corpus-area root for nested in-repo manifests, else ``base``."""
+    manifest_resolved = manifest.resolve()
+    base_resolved = base.resolve()
+    sm_resolved = source_materials.resolve()
+    if manifest_resolved.is_relative_to(sm_resolved) and base_resolved.is_relative_to(
+        sm_resolved
+    ):
+        rel_parts = manifest_resolved.relative_to(sm_resolved).parts
+        if len(rel_parts) >= 2:
+            area_root = sm_resolved / rel_parts[0]
+            if base_resolved.is_relative_to(area_root):
+                return area_root
+    return base_resolved
+
+
+def _missing_and_altered(
+    manifest: Path,
+    base: Path,
+    *,
+    boundary: Path | None = None,
+) -> tuple[list[str], list[str]]:
+    """Recorded entries that are absent from the tree, and ones whose hash has changed.
+
+    Fails closed on any entry that is absolute, traverses ``..`` outside ``boundary``
+    (defaulting to ``base``), crosses a symlink beneath ``boundary``, points to a
+    non-regular file, or resolves outside ``boundary``.
+    """
+    __tracebackhide__ = True
+    if base.is_symlink():
+        raise AssertionError(
+            f"{manifest.name} base directory {base.name} must not be a symlink."
+        )
+    base_resolved = base.resolve()
+    boundary_resolved = base_resolved if boundary is None else boundary.resolve()
+    if not base_resolved.is_relative_to(boundary_resolved):
+        raise AssertionError(
+            f"{manifest.name} base directory {base.name} lies outside boundary "
+            f"{boundary_resolved.name}."
+        )
+    missing, altered, unsafe = _scan_manifest_entries(
+        manifest, base_resolved, boundary_resolved
+    )
+    if unsafe:
+        _raise_unsafe_manifest_entries(manifest.name, boundary_resolved.name, unsafe)
+    return missing, altered
 
 
 def _unrecorded_under(area: Path, repo_root: Path) -> set[str]:
@@ -592,7 +710,12 @@ def test_every_corpus_area_has_a_parent_manifest() -> None:
 @pytest.mark.parametrize("manifest", list(IN_REPO_MANIFESTS), ids=_label)
 def test_recorded_entries_are_present_and_hash_as_recorded(manifest: Path) -> None:
     """Direction 1 — every recorded entry exists and matches. This is ``sha256sum -c``."""
-    missing, altered = _missing_and_altered(manifest, IN_REPO_MANIFESTS[manifest])
+    base = IN_REPO_MANIFESTS[manifest]
+    missing, altered = _missing_and_altered(
+        manifest,
+        base,
+        boundary=_manifest_boundary(manifest, base),
+    )
 
     assert not missing, (
         f"{manifest.name} records {len(missing)} file(s) that are not in the tree. An entry for "
@@ -793,6 +916,56 @@ def _quoted_spans(manifest: Path, heading: str) -> list[str]:
     return [span for span in quoted if len(span) >= MIN_SPAN_CHARS]
 
 
+def _collect_span_matches(
+    repo_root: Path, spans: Sequence[str]
+) -> tuple[list[tuple[int, set[str]]], tuple[int, int, int] | None]:
+    """Run ``git grep -F -e`` per span in an isolated frame so no span sits on a failing stack."""
+    results: list[tuple[int, set[str]]] = []
+    for index, span in enumerate(spans):
+        try:
+            found = subprocess.run(
+                # -z separates paths with NUL and turns off C-quoting, so a path with a space or
+                # a non-ASCII character comes back as itself. Without it `git grep --name-only`
+                # renders "docs/caf\u00e9 report.md" quoted and escaped, and the set below would
+                # then never match the home path it is compared against.
+                # `-e` binds `span` explicitly as the pattern so a leading `-` never parses as a flag.
+                [
+                    "git",
+                    "grep",
+                    "--name-only",
+                    "-z",
+                    "--fixed-strings",
+                    "-e",
+                    span,
+                    "--",
+                    ".",
+                ],
+                cwd=repo_root,
+                capture_output=True,
+                text=True,
+            )
+        except OSError as exc:
+            err_code = exc.errno if isinstance(exc.errno, int) else -1
+            return [], (index, err_code, 0)
+        # git grep exits 1 when there are no matches; that is not an error here.
+        if found.returncode not in (0, 1):
+            stderr_bytes = len((found.stderr or "").encode("utf-8"))
+            return [], (index, found.returncode, stderr_bytes)
+        results.append((index, {path for path in found.stdout.split("\0") if path}))
+    return results, None
+
+
+def _raise_redacted_grep_failure(
+    span_index: int, returncode: int, stderr_bytes: int
+) -> NoReturn:
+    """Raise a redacted ``AssertionError`` whose locals carry zero span or stderr text."""
+    raise AssertionError(
+        f"git grep failed while scanning quoted span index {span_index} "
+        f"(returncode={returncode}, stderr_bytes={stderr_bytes}); "
+        "raw span text and git stderr are withheld from public CI logs."
+    )
+
+
 def _spans_found_in(
     repo_root: Path, spans: Sequence[str]
 ) -> list[tuple[int, set[str]]]:
@@ -805,21 +978,11 @@ def _spans_found_in(
     that reports nothing looks exactly like a corpus with nothing to report.
     """
     __tracebackhide__ = True
-    results: list[tuple[int, set[str]]] = []
-    for index, span in enumerate(spans):
-        found = subprocess.run(
-            # -z separates paths with NUL and turns off C-quoting, so a path with a space or
-            # a non-ASCII character comes back as itself. Without it `git grep --name-only`
-            # renders "docs/caf\u00e9 report.md" quoted and escaped, and the set below would
-            # then never match the home path it is compared against.
-            ["git", "grep", "--name-only", "-z", "--fixed-strings", span, "--", "."],
-            cwd=repo_root,
-            capture_output=True,
-            text=True,
-        )
-        # git grep exits 1 when there are no matches; that is not an error here.
-        assert found.returncode in (0, 1), found.stderr
-        results.append((index, {path for path in found.stdout.split("\0") if path}))
+    results, failure = _collect_span_matches(repo_root, spans)
+    del spans
+    if failure is not None:
+        bad_index, bad_rc, err_bytes = failure
+        _raise_redacted_grep_failure(bad_index, bad_rc, err_bytes)
     return results
 
 
@@ -1180,6 +1343,7 @@ GUARD_CONTROLS: dict[str, tuple[str, ...]] = {
     ),
     "test_recorded_entries_are_present_and_hash_as_recorded": (
         "test_negative_control_missing_and_altered_entries_are_reported",
+        "test_negative_control_escaping_and_symlink_manifest_entries_are_rejected",
     ),
     "test_external_manifests_are_well_formed": (
         "test_negative_control_malformed_manifest_entries_are_reported",
@@ -1199,6 +1363,7 @@ GUARD_CONTROLS: dict[str, tuple[str, ...]] = {
     "test_quoted_clauses_appear_in_exactly_one_file": (
         "test_negative_control_reshaped_quotation_block_is_reported",
         "test_negative_control_a_reproduced_span_is_found_in_both_files",
+        "test_negative_control_leading_dash_spans_and_redacted_grep_failures",
     ),
 }
 
@@ -1417,3 +1582,135 @@ def test_negative_control_a_reproduced_span_is_found_in_both_files(
         f"a span with no duplicate anywhere must name only its home; "
         f"got {sorted(found[1])}"
     )
+
+
+def test_negative_control_escaping_and_symlink_manifest_entries_are_rejected(
+    tmp_path: Path,
+) -> None:
+    """W1-H5-M01: `..`, absolute, backslash, non-regular, and symlink-escaping entries fail closed."""
+    outside = tmp_path / "outside.txt"
+    _write(outside, "outside-secret-payload\n")
+    outside_hash = _sha256(outside)
+
+    base = tmp_path / "area"
+    _write(base / "valid.md", "# valid in-base file\n")
+    (base / "subdir").mkdir(parents=True, exist_ok=True)
+    _write(base / "subdir" / "nested.md", "# valid nested file\n")
+    (base / "link_to_outside.txt").symlink_to(outside)
+    (base / "linked_dir").symlink_to(tmp_path)
+
+    manifest = base / PARENT_MANIFEST_NAME
+    _write(manifest, f"{_sha256(base / 'valid.md')}  valid.md\n")
+    assert _missing_and_altered(manifest, base) == ([], [])
+
+    escaping_cases = [
+        ("../outside.txt", "traverses '..' outside manifest boundary"),
+        ("subdir/../../outside.txt", "traverses '..' outside manifest boundary"),
+        ("./valid.md", "contains '.' or empty path segment"),
+        ("", "contains empty path, NUL byte, or backslash"),
+        (str(outside.resolve()), "is an absolute path"),
+        ("subdir\\valid.md", "backslash"),
+        ("link_to_outside.txt", "crosses a symlink"),
+        ("linked_dir/outside.txt", "crosses a symlink"),
+        ("subdir", "is not a regular file"),
+    ]
+    for bad_path, expected_reason in escaping_cases:
+        if bad_path == "":
+            assert _resolve_in_base_regular_file(
+                base.resolve(), bad_path, base.resolve()
+            ) == (None, expected_reason)
+            continue
+        _write(manifest, f"{outside_hash}  {bad_path}\n")
+        with pytest.raises(AssertionError, match="unsafe or escaping") as raised:
+            _missing_and_altered(manifest, base)
+        assert expected_reason in str(raised.value)
+        assert bad_path not in repr(raised.traceback[-1].frame.f_locals)
+
+    # Nested package manifest inside a corpus area: one `..` staying inside `area` (`boundary`)
+    # is permitted, while `../../outside.txt`, `..` landing on `area` itself, or mismatched
+    # `boundary` outside `base` all fail closed.
+    pkg_dir = base / "source_packages"
+    pkg_manifest = pkg_dir / "PKG_2026-01-01.MANIFEST.sha256"
+    _write(
+        pkg_manifest, f"{_sha256(base / 'subdir' / 'nested.md')}  ../subdir/nested.md\n"
+    )
+    synthetic_sm = tmp_path / "sm"
+    assert (
+        _manifest_boundary(pkg_manifest, pkg_dir, source_materials=synthetic_sm)
+        == pkg_dir.resolve()
+    )
+    assert _missing_and_altered(pkg_manifest, pkg_dir, boundary=base) == ([], [])
+
+    for bad_nested, expected_reason in (
+        ("../../outside.txt", "traverses '..' outside manifest boundary"),
+        ("..", "escapes manifest boundary"),
+    ):
+        _write(pkg_manifest, f"{outside_hash}  {bad_nested}\n")
+        with pytest.raises(AssertionError, match="unsafe or escaping") as raised_nested:
+            _missing_and_altered(pkg_manifest, pkg_dir, boundary=base)
+        assert expected_reason in str(raised_nested.value)
+
+    with pytest.raises(AssertionError, match="lies outside boundary"):
+        _missing_and_altered(manifest, base, boundary=pkg_dir)
+
+    symlink_base = tmp_path / "symlink_base"
+    symlink_base.symlink_to(base)
+    with pytest.raises(AssertionError, match="must not be a symlink"):
+        _missing_and_altered(manifest, symlink_base)
+
+
+def test_negative_control_leading_dash_spans_and_redacted_grep_failures(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """W1-H5-M02: Leading-dash spans match literally via `-e`, and grep errors never leak secrets."""
+    repo = tmp_path / "dash_repo"
+    dash_span = "--help-confidential-canary-span-text"
+    flag_span = "-e-confidential-flag-prefixed-span"
+
+    _write(
+        repo / "home.MANIFEST.sha256",
+        f'# 3. CLAUSE 6, VERBATIM.\n#   "{dash_span}"\n#   "{flag_span}"\n',
+    )
+    _write(repo / "docs" / "leaked.md", f"Leaked leading-dash span: {dash_span}\n")
+    _git(repo, "init", "-q")
+    _git(repo, "add", "-A")
+
+    found = dict(_spans_found_in(repo, [dash_span, flag_span]))
+    assert found[0] == {"home.MANIFEST.sha256", "docs/leaked.md"}
+    assert found[1] == {"home.MANIFEST.sha256"}
+
+    # Force a real git grep failure (non-repository directory -> returncode 128) and verify
+    # zero span/stderr leak in both exception text and bottom-frame locals (--showlocals).
+    non_repo = tmp_path / "not_a_git_repo"
+    non_repo.mkdir()
+    secret_span = "--secret-clause-canary-must-never-appear-in-logs"
+    with pytest.raises(AssertionError, match="withheld from public CI logs") as raised:
+        _spans_found_in(non_repo, [secret_span])
+    assert secret_span not in str(raised.value)
+    assert secret_span not in repr(raised.traceback[-1].frame.f_locals)
+
+    # Also verify OSError from subprocess (e.g. missing cwd) pops the span frame before raising.
+    with pytest.raises(
+        AssertionError, match="withheld from public CI logs"
+    ) as raised_os:
+        _spans_found_in(tmp_path / "missing_cwd_dir", [secret_span])
+    assert secret_span not in str(raised_os.value)
+    assert secret_span not in repr(raised_os.traceback[-1].frame.f_locals)
+
+    # Also verify a mocked returncode=2 with confidential text echoed in stderr leaks nothing.
+    stderr_canary = "STDERR-CONFIDENTIAL-CANARY-DO-NOT-PRINT"
+
+    def _failing_run(
+        *args: object, **kwargs: object
+    ) -> subprocess.CompletedProcess[str]:
+        return subprocess.CompletedProcess(
+            args=["git", "grep"], returncode=2, stdout="", stderr=stderr_canary
+        )
+
+    monkeypatch.setattr(subprocess, "run", _failing_run)
+    with pytest.raises(AssertionError, match="returncode=2") as raised_mock:
+        _spans_found_in(repo, [secret_span])
+    assert secret_span not in str(raised_mock.value)
+    assert stderr_canary not in str(raised_mock.value)
+    assert secret_span not in repr(raised_mock.traceback[-1].frame.f_locals)
+    assert stderr_canary not in repr(raised_mock.traceback[-1].frame.f_locals)
