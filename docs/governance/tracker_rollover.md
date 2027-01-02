@@ -44,7 +44,9 @@ It never closes the predecessor.
 
 Then:
 1. Open a pull request with the `config/trackers.json` change (INTAKE-01, VERIFY-01 and
-   review as usual). Until it lands, agents keep posting on the predecessor, which still
+   review as usual). For the `roadmap` lineage, also name the successor in the files that tell
+   people where to post: `tests/lint/test_rule_files_name_current_tracker_3061.py` lists them
+   and fails until they agree with the registry. Until it lands, agents keep posting on the predecessor, which still
    has room below the 2,500 cap.
 2. After it lands, upgrade the STEWARD release on the Mac to that main, and add the
    successor to `tracker_ids` in the private recovery config in the same step. The config

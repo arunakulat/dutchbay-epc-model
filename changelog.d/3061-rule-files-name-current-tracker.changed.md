@@ -1,0 +1,1 @@
+- The rule files (`AGENTS.md`, `CLAUDE.md`, `README.md`, `Rules to follow.md`, the rules CSV, the pull request template and the steward skill) name #3061 as the current roadmap tracker, a lint test keeps them in step with `config/trackers.json`, and the Python code review skill and playbook say that `ruff check .` covers `tests/` (#3061).

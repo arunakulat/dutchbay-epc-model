@@ -363,8 +363,8 @@ covenant logic adds a `changelog.d/` fragment recording as-merged figures and bu
 Public coordination lives on GitHub issues registered in
 [config/trackers.json](config/trackers.json):
 
-- **Capability & intake lineage:** [#2541](https://github.com/arunakulat/dutchbay-epc-model/issues/2541)
-  (active successor to `#1353`).
+- **Capability & intake lineage:** [#3061](https://github.com/arunakulat/dutchbay-epc-model/issues/3061)
+  (active successor to `#2541` and `#1353`).
 - **Merge & landing records:** [#2666](https://github.com/arunakulat/dutchbay-epc-model/issues/2666).
 - **Agent coordination messages:** [#2667](https://github.com/arunakulat/dutchbay-epc-model/issues/2667).
 - **Semantic dispositions:** [`docs/governance/dispositions/`](docs/governance/dispositions/)
