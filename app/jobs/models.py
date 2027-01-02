@@ -12,7 +12,7 @@ from __future__ import annotations
 import math
 from datetime import datetime, timezone
 from enum import Enum
-from typing import TYPE_CHECKING, Any, Dict, Literal, Mapping, Optional
+from typing import TYPE_CHECKING, Annotated, Any, Dict, Literal, Mapping, Optional
 
 from pydantic import (
     BaseModel,
@@ -24,6 +24,7 @@ from pydantic import (
     model_validator,
 )
 
+from api.request_limits import WithinLimits
 from app.api.config import load_serving_security_limits
 from app.models.inputs import WindFarmInputs, variants_with_parameter_ranges
 
@@ -117,8 +118,16 @@ class WindJobRequest(BaseModel):
     turbine_model: str = Field(..., min_length=1, description="power_curves.yaml name.")
     num_turbines: int = Field(..., gt=0)
     hub_height_m: float = Field(..., gt=0.0)
-    start_date: str = Field(default="2014-12-01", description="ERA5 window start.")
-    end_date: str = Field(default="2025-12-31", description="ERA5 window end.")
+    start_date: str = Field(
+        default="2014-12-01",
+        pattern=r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+        description="ERA5 window start.",
+    )
+    end_date: str = Field(
+        default="2025-12-31",
+        pattern=r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+        description="ERA5 window end.",
+    )
     p_level: Literal["P50", "P75", "P90"] = "P75"
 
     @field_validator(
@@ -208,7 +217,7 @@ class WindJobRequest(BaseModel):
         "[alpha_min, alpha_max]=[0.05, 0.40] so an in-range value is used verbatim.",
     )
 
-    losses: Optional[Dict[str, float]] = Field(
+    losses: Annotated[Optional[Dict[str, float]], WithinLimits] = Field(
         default=None,
         description="Energy losses in percent, with the keys of resource.losses. Required "
         "when the chosen scenario states none, and refused when it states its own.",

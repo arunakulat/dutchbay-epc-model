@@ -13,6 +13,7 @@ from fastapi import APIRouter, Body, Depends, HTTPException, status
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from analytics.run_identity import F5_NON_RELIANCE_NOTICE, HOLD_UNION
+from api.request_limits import LimitedSettings
 from app.api.auth import (
     TokenRevocationStore,
     configure_revocation_store,
@@ -162,10 +163,10 @@ class CreateCaseRevisionRequest(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    config: dict[str, Any]
+    config: LimitedSettings
     engine_version: str
     site_id: Optional[str] = None
-    kpi_summary: Optional[dict[str, Any]] = None
+    kpi_summary: Optional[LimitedSettings] = None
 
 
 class RegisterEvidenceArtifactRequest(BaseModel):
@@ -187,7 +188,7 @@ class RegisterEvidenceArtifactRequest(BaseModel):
     size_bytes: int
     media_type: str
     site_id: Optional[str] = None
-    metadata: dict[str, Any] = Field(default_factory=dict)
+    metadata: LimitedSettings = Field(default_factory=dict)
 
 
 def _translate_workspace_error(exc: WorkspaceError) -> HTTPException:

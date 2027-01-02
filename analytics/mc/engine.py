@@ -87,6 +87,17 @@ class MonteCarloConfigError(ValueError):
     """
 
 
+def _is_a_setting_written_twice(exc: BaseException | None) -> bool:
+    """Whether a refusal, or what caused it, is two values for one setting (#3061)."""
+    from finance.cashflow_v14_utils import OneSettingWrittenTwiceError
+
+    while exc is not None:
+        if isinstance(exc, OneSettingWrittenTwiceError):
+            return True
+        exc = exc.__cause__
+    return False
+
+
 def _resolve_mc_section(cfg: Mapping[str, Any]) -> Mapping[str, Any]:
     """Resolve the ``monte_carlo`` section case-insensitively and fail closed."""
     return _shared_resolve_mc_section(cfg, error_cls=MonteCarloConfigError)
@@ -1129,14 +1140,15 @@ class MonteCarloEngine:
         from analytics.evaluation_v14 import deep_merge_config
         from analytics.schema_guard import validate_config_for_v14
         from finance.capex_price_basis import apply_capex_price_basis
-        from finance.cashflow_v14_fx import refuse_repeated_fx_terms
-        from finance.cashflow_v14_params import with_overridden_names_replaced
+        from finance.cashflow_v14_params import (
+            refuse_any_setting_written_twice,
+            with_overridden_names_replaced,
+        )
         from finance.debt_v14 import _extract_capex_usd
         from finance.native_cost_inputs import (
             normalize_native_capex,
             with_native_capex_fx_override_provenance,
         )
-        from finance.wacc_v14 import refuse_repeated_wacc_inputs
 
         def _check(overrides: Mapping[str, Any]) -> None:
             # As each trial's pipeline run does: a declared capex.price_basis is
@@ -1175,12 +1187,15 @@ class MonteCarloEngine:
                 modules=["cashflow", "debt"],
             )
             _extract_capex_usd(cfg)
-            refuse_repeated_fx_terms(cfg)
-            refuse_repeated_wacc_inputs(cfg.get("wacc") or {})
+            refuse_any_setting_written_twice(cfg)
 
         try:
             _check({})
-        except Exception:  # noqa: BLE001 - the base's own failure is reported elsewhere
+        except Exception as exc:  # noqa: BLE001 - reported elsewhere, or raised here
+            if _is_a_setting_written_twice(exc):
+                raise MonteCarloConfigError(
+                    f"the scenario is refused before sampling: {exc}"
+                ) from exc
             if (
                 self._ann_tower_plan is not None
                 or self._ann_multi_plan is not None
@@ -1757,6 +1772,8 @@ class MonteCarloEngine:
                 evaluation_exception_count += 1
                 # MC-9 (#473): fail loud when the scenario has opted out of the fallback —
                 # a production run must not silently report fabricated toy KPIs.
+                if _is_a_setting_written_twice(exc):
+                    raise RuntimeError(f"MC trial {i} is refused: {exc}") from exc
                 if not self._allow_toy_fallback:
                     raise RuntimeError(
                         f"MC trial {i} failed full v14 evaluation and "

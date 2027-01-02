@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import random
+import re
+import time
 from copy import deepcopy
 from pathlib import Path
 from typing import Any
@@ -13,7 +16,7 @@ from analytics.schema_guard import ConfigValidationError, validate_config_for_v1
 from finance.capex_price_basis import apply_capex_price_basis
 from finance.cashflow_v14 import build_annual_rows
 from finance.cashflow_v14_params import _build_cashflow_params
-from finance.cost_input_currency import validate_cost_input_currencies
+from finance.cost_input_currency import _words, validate_cost_input_currencies
 from finance.debt.capex import _extract_capex_base_usd
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -207,3 +210,26 @@ def test_noncanonical_lkr_tax_fallback_is_refused(scenario: dict[str, Any]) -> N
     scenario["CAPEX"] = {"lkr_total": 123456789.0}
     with pytest.raises(ValueError, match=r"CAPEX\.lkr_total"):
         _build_cashflow_params(scenario)
+
+
+def test_a_long_cost_name_is_read() -> None:
+    started = time.perf_counter()
+    assert len(_words("A" * 60_000)) == 1
+    validate_cost_input_currencies({"capex": {"A" * 60_000: 1.0}})
+    assert time.perf_counter() - started < 5.0
+
+
+def test_names_are_split_into_the_same_words_as_before() -> None:
+    """The present pattern gives the words that the earlier pattern gave."""
+
+    def earlier(key: str) -> tuple[str, ...]:
+        split = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", key)
+        split = re.sub(r"([A-Z]+)([A-Z][a-z])", r"\1_\2", split)
+        return tuple(word for word in re.split(r"[^a-z0-9]+", split.lower()) if word)
+
+    draw = random.Random(1)
+    names = ["LKRPerYear", "usdLKRTotal", "EPCCostLKR", "lkr-per year", "ABCDe"]
+    names += [
+        "".join(draw.choices("ABab1_- ", k=draw.randrange(12))) for _ in range(5000)
+    ]
+    assert [_words(name) for name in names] == [earlier(name) for name in names]

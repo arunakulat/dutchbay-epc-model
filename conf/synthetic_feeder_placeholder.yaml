@@ -49,7 +49,7 @@ source:
     sha256: 1e98b469e3ab4b961d1753ab4dfdbd2e28553fc26d050973157dfd7e1fd4ce49
   version_file:
     path: VERSION
-    sha256: f6c5e1d05dfc57f8c685df62f1fa355ca73d92904bca4be01754727cfe0552b4
+    sha256: 4e95a9ac0002c47ae3ffc1d0b52b812b44b13e0a05e0489bfc9009ce30bfe4bd
 
 profile:
   # 2021 supplies a non-leap 8,760-hour UTC timestamp shape only. The values are

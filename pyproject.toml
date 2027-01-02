@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "dutchbay-epc-model"
-version = "16.2.1"
+version = "16.2.3"
 description = "Multi-location, multi-technology (onshore wind, solar PV, standalone and hybrid BESS, mini-hydro, EPC), multi-country renewable energy project-finance, resource-engineering, and bankability modelling platform."
 readme = "README.md"
 # Proprietary, with an explicit evaluation/audit grant (see LICENSE). Declared so

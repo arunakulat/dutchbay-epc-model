@@ -554,8 +554,11 @@ def ensure_cdsapirc(
     key = key or env_key
     if url and key:
         try:
-            rc.write_text(f"url: {url}\nkey: {key}\n")
-            rc.chmod(0o600)
+            # Restricted before the key is written, also when the file exists already.
+            handle = os.open(rc, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(handle, "w", encoding="utf-8") as stream:
+                rc.chmod(0o600)
+                stream.write(f"url: {url}\nkey: {key}\n")
             logger.info("Wrote CDS credentials to %s (0600)", rc)
         except OSError as exc:
             # cdsapi.Client() also reads CDSAPI_URL / CDSAPI_KEY from the environment

@@ -38,6 +38,7 @@ Serve with: ``uvicorn app.api.main:app``.
 from __future__ import annotations
 
 import asyncio
+import logging
 import os
 import platform
 import re
@@ -60,6 +61,7 @@ from api.pipeline_api import (
     configure_compute_runner as configure_pipeline_compute_runner,
 )
 from api.pipeline_api import router as pipeline_router
+from api.request_limits import RequestSizeMiddleware
 from api.sensitivity_api import SensitivityInput, SensitivityTornadoRow, run_tornado
 from app.api.auth import (
     extract_client_ip,
@@ -101,14 +103,6 @@ app = FastAPI(
     ),
 )
 
-# Production hardening (#944): stamp security headers on every response and, in the #858
-# production posture, take the interactive docs (/docs, /redoc, /openapi.json) offline.
-# Added as the outermost middleware so its header injection covers every route — the
-# versioned /v1 API, the HTMX wizard, /static, and /health alike — and its production
-# docs gate short-circuits before routing. Pure-ASGI (see app.api.security) so it does
-# not buffer the streaming SSE job-events response.
-app.add_middleware(SecurityHeadersMiddleware)
-
 #: The canonical public URL prefix (#841 contract freeze). Every client-data route is
 #: mounted under ``/v1``, so the whole public surface is version-pinned at the URL: a
 #: future breaking change lands additively as a ``/v2`` mount rather than mutating
@@ -117,6 +111,19 @@ app.add_middleware(SecurityHeadersMiddleware)
 #: its body). The URL prefix pins the *surface*; the body-level ``API_CONTRACT_VERSION``
 #: and the pinned ``operation_id``s pin the response *shape* and the SDK method names.
 API_V1_PREFIX = "/v1"
+
+app.add_middleware(
+    RequestSizeMiddleware,
+    measurement_paths=frozenset({f"{API_V1_PREFIX}/measurements/qc"}),
+)
+
+# Production hardening (#944): stamp security headers on every response and, in the #858
+# production posture, take the interactive docs (/docs, /redoc, /openapi.json) offline.
+# Added as the outermost middleware so its header injection covers every route — the
+# versioned /v1 API, the HTMX wizard, /static, and /health alike — and its production
+# docs gate short-circuits before routing. Pure-ASGI (see app.api.security) so it does
+# not buffer the streaming SSE job-events response.
+app.add_middleware(SecurityHeadersMiddleware)
 
 # ``public_router`` carries the versioned endpoints defined directly in this module
 # (token + the /cases* case runs + the sensitivity tornado). It is mounted once, under
@@ -184,7 +191,28 @@ def _distribution_version() -> str | None:
         return None
 
 
+logger = logging.getLogger(__name__)
+
 _READINESS_ENV_KEYS = ("CDSAPI_URL", "CDSAPI_KEY")
+
+
+def _without_error_text(extra: str, status: dict[str, Any]) -> dict[str, Any]:
+    """Keep the kind of each package error and write its text to the server log only.
+
+    The route answers without a login, and the text can hold paths of the server.
+    """
+    for package in status["packages"]:
+        for key in ("import_error", "marker_error"):
+            text = package.get(key)
+            if text:
+                logger.warning(
+                    "Extra %s, package %s: %s", extra, package["distribution"], text
+                )
+                kind = str(text).split(":", 1)[0]
+                package[key] = (
+                    f"{kind if kind.isidentifier() else 'error'}; see the server log"
+                )
+    return status
 
 
 @app.get("/health/readiness", tags=["ops"])
@@ -223,13 +251,15 @@ def readiness(deep: bool = False) -> dict[str, Any]:
     # wrong. A probe failure degrades to an explicit error record, never a 5xx.
     try:
         extras: dict[str, Any] = {
-            st.extra: st.as_dict() for st in probe_extras(deep=deep)
+            st.extra: _without_error_text(st.extra, st.as_dict())
+            for st in probe_extras(deep=deep)
         }
         extras_error: Optional[str] = None
     except (
         Exception
     ) as exc:  # noqa: BLE001 - a diagnostic must never be the thing that breaks
-        extras, extras_error = {}, f"{type(exc).__name__}: {exc}"[:200]
+        logger.warning("The readiness probe of the extras failed", exc_info=True)
+        extras, extras_error = {}, f"{type(exc).__name__}; see the server log"
     return {
         "status": "ok",
         "contract_version": API_CONTRACT_VERSION,

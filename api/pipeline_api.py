@@ -72,7 +72,8 @@ from analytics.run_identity import F5_NON_RELIANCE_NOTICE, HOLD_UNION
 from analytics.run_manifest import build_run_manifest
 from analytics.scenario_loader import _assert_fx_spot_consistency, load_scenario_config
 from analytics.schema_guard import ConfigValidationError
-from api.path_safety import UnsafePathError, confined_path
+from api.path_safety import UnsafePathError, confine_scenario_files, confined_path
+from api.request_limits import LimitedSettings
 from app.api.responses import extract_hold_governance_fields
 from finance.cashflow_v14_params import (
     refuse_authored_usd_fx_reference,
@@ -105,10 +106,10 @@ class RunPipelineRequest(BaseModel):
     config_path: Optional[str] = Field(
         default=None, description="Path to a committed scenario YAML to run."
     )
-    config: Optional[Dict[str, Any]] = Field(
+    config: Optional[LimitedSettings] = Field(
         default=None, description="Full inline scenario config (YAML fields as JSON)."
     )
-    overrides: Optional[Dict[str, Any]] = Field(
+    overrides: Optional[LimitedSettings] = Field(
         default=None,
         description="Dotted-key overrides applied on top, e.g. {'capex.usd_total': 2.075e8}.",
     )
@@ -766,6 +767,11 @@ def run_pipeline(payload: RunPipelineRequest) -> RunPipelineResponse:
         cfg = dict(payload.config or {})
 
     authored = cfg
+    try:
+        for part in (payload.config, payload.overrides):
+            confine_scenario_files(part, authored, payload.overrides)
+    except UnsafePathError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     try:
         # Asked on the scenario as authored, so an override is not blamed on it (#2698).
         require_operating_scenario(authored)

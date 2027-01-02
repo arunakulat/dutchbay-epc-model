@@ -1547,7 +1547,9 @@ def _assert_trial_matches_held_terms(
     )
     wacc_sec = _section_ci(trial_evaluated_cfg, "wacc")
     wacc_equity_discount: float | None = None
-    if not explicit_ed_discount and wacc_sec.get("drives_discount_rate"):
+    from finance.wacc_v14 import wacc_drives_discount_rate
+
+    if not explicit_ed_discount and wacc_drives_discount_rate(wacc_sec):
         for wacc_num_key in (
             "cost_of_equity",
             "target_equity_return",

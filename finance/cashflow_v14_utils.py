@@ -168,6 +168,10 @@ def _same_statement(name_a: str, a: Any, name_b: str, b: Any) -> bool:
     return math.isclose(read[0], read[1], rel_tol=1e-12)
 
 
+class OneSettingWrittenTwiceError(ValueError):
+    """Two names of one setting state different values, so only one could count."""
+
+
 def resolve_first(
     cfg: Dict[str, Any],
     *candidates: Union[str, Sequence[str]],
@@ -180,18 +184,26 @@ def resolve_first(
     shares its name with a bare candidate (``tariff``) states no value of its own.
 
     Raises:
-        ValueError: If two candidates state different values; the message names both.
+        OneSettingWrittenTwiceError: If two candidates state different values; the message
+            names both.
     """
     stated: list[tuple[str, Any]] = []
+    sections: dict[tuple[str, ...], Any] = {}
     for cand in candidates:
         path = (cand,) if isinstance(cand, str) else tuple(cand)
-        val = get_nested(cfg, path, None)
+        *head, name = path
+        section = tuple(head)
+        if section not in sections:  # most candidates share a few sections
+            sections[section] = get_nested(cfg, section, None) if section else cfg
+        if not isinstance(sections[section], dict):
+            continue
+        val = lookup_case_insensitive(sections[section], name)
         if val is not None:
             stated.append((".".join(path), val))
     values = [(name, val) for name, val in stated if not isinstance(val, Mapping)]
     for name, val in values[1:]:
         if not _same_statement(*values[0], name, val):
-            raise ValueError(
+            raise OneSettingWrittenTwiceError(
                 f"{values[0][0]} ({values[0][1]!r}) and {name} ({val!r}) are one setting "
                 "written twice; keep one."
             )
@@ -347,6 +359,7 @@ __all__ = [
     "get_nested",
     "as_float_or_none",
     "pct_to_decimal",
+    "OneSettingWrittenTwiceError",
     "resolve_first",
     "_as_float_or_none",
     "_pct_to_decimal",

@@ -71,7 +71,11 @@ from finance.debt_v14 import (
     plan_debt,
 )
 from finance.utils import get_nested
-from finance.wacc_v14 import compute_build_up_wacc, compute_wacc_from_config
+from finance.wacc_v14 import (
+    compute_build_up_wacc,
+    compute_wacc_from_config,
+    wacc_drives_discount_rate,
+)
 
 if TYPE_CHECKING:
     from analytics.contracts.ann_c_pipeline import (
@@ -1063,11 +1067,12 @@ def _resolve_wacc_and_discounts(
     declared_discount = resolve_project_discount_rate(config)
     project_discount = declared_discount
     equity_discount: float | None = None
-    if wacc_dict and wacc_cfg.get("drives_discount_rate"):
+    drives = wacc_drives_discount_rate(wacc_cfg)
+    if wacc_dict and drives:
         project_discount = float(wacc_dict.get("wacc_nominal") or declared_discount)
         ke = wacc_dict.get("cost_of_equity")
         equity_discount = float(ke) if ke else None
-    elif wacc_dict and not wacc_cfg.get("drives_discount_rate"):
+    elif wacc_dict:
         # A1/#45: the scenario built a WACC / cost-of-equity block but did not opt it in
         # (drives_discount_rate falsy), so the published NPV is discounted at the declared
         # returns.project_discount_rate — the computed WACC is informational-only. Surface that
@@ -1823,7 +1828,7 @@ def run_v14_pipeline_enhanced(
         # ScenarioResult contract below report from these same values so they
         # cannot disagree.
         wacc_cfg = cfg.get("wacc", {}) or {}
-        wacc_drives = bool(wacc_dict) and bool(wacc_cfg.get("drives_discount_rate"))
+        wacc_drives = bool(wacc_dict) and wacc_drives_discount_rate(wacc_cfg)
         wacc_label_val = (
             str(wacc_dict.get("mode")) if (wacc_drives and wacc_dict) else "base"
         )

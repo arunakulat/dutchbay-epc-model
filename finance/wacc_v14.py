@@ -62,7 +62,11 @@ from collections.abc import Mapping
 from dataclasses import asdict, dataclass
 from typing import Any, Dict, List, Optional, Tuple
 
-from analytics.core.strict_validation import is_boolean_scalar, require_finite_real
+from analytics.core.strict_validation import (
+    is_boolean_scalar,
+    require_finite_real,
+    require_strict_bool,
+)
 from finance.cashflow_v14_tax import (
     _get_tax_rate_with_compat,
     _lookup_case_insensitive,
@@ -70,6 +74,7 @@ from finance.cashflow_v14_tax import (
     resolve_direct_tax_from_pack,
 )
 from finance.cashflow_v14_utils import (
+    OneSettingWrittenTwiceError,
     _as_float_or_none,
     _pct_to_decimal,
 )
@@ -256,7 +261,12 @@ _BUILD_UP_NAMES = tuple((f"{name}_pct", name) for name in _BUILD_UP_PARTS)
 
 
 def wacc_term_names() -> List[Tuple[Tuple[str, ...], ...]]:
-    """The accepted names of each rate in the ``wacc`` block, the one read first ahead."""
+    """The accepted names of each rate in the ``wacc`` block, the one read first ahead.
+
+    The names of the gearing are left out, because debt to equity and gearing are two
+    figures that need a conversion. An override of one over another is therefore refused
+    by :func:`refuse_repeated_wacc_inputs` instead of replacing it.
+    """
     return [
         tuple(("wacc", *section, name) for name in names)
         for section, groups in (
@@ -308,10 +318,31 @@ def refuse_repeated_wacc_inputs(wacc_cfg: Mapping[str, Any]) -> None:
                     else first_read == read
                 )
                 if not same:
-                    raise ValueError(
+                    raise OneSettingWrittenTwiceError(
                         f"{prefix}{first} ({first_value!r}) and {prefix}{name} "
                         f"({value!r}) are one setting written twice; keep one."
                     )
+    _refuse_two_debt_costs(wacc_cfg)
+
+
+def _refuse_two_debt_costs(wacc_cfg: Mapping[str, Any]) -> None:
+    """Refuse a cost of debt that is not the base rate plus the margin beside it."""
+
+    def read(key: str) -> Any:
+        for name in (f"{key}_pct", key):
+            if wacc_cfg.get(name) is not None:
+                return _as_read(name, wacc_cfg[name])
+        return None
+
+    parts = [read(key) for key in ("cost_of_debt", "base_rate", "margin")]
+    if not all(isinstance(part, float) for part in parts):
+        return
+    cost, base_rate, margin = parts
+    if not math.isclose(cost, base_rate + margin, rel_tol=1e-9):
+        raise OneSettingWrittenTwiceError(
+            f"wacc.cost_of_debt ({cost:g}) and wacc.base_rate + wacc.margin "
+            f"({base_rate + margin:g}) are one setting written twice; keep one."
+        )
 
 
 def _parse_prudential_spread_bps(raw: Any) -> int:
@@ -626,6 +657,19 @@ def build_wacc_build_up(
         inflation_rate=inflation_rate,
         prudential_spread_bps=prudential_bps_checked,
     )
+
+
+def wacc_drives_discount_rate(wacc_cfg: Mapping[str, Any]) -> bool:
+    """Return whether the scenario discounts at its WACC (``wacc.drives_discount_rate``).
+
+    The one reader of the switch, so the pipeline, the metrics and the reports agree. Absent
+    means no. Anything but ``true`` or ``false`` is refused: the text ``"false"`` counted as
+    true and moved the discount rate (#3061).
+    """
+    flag = wacc_cfg.get("drives_discount_rate")
+    if flag is None:
+        return False
+    return require_strict_bool(flag, "wacc.drives_discount_rate")
 
 
 def resolve_cost_of_equity(wacc_cfg: Dict[str, Any]) -> float:
