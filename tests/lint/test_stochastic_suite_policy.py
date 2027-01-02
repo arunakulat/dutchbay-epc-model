@@ -17,6 +17,8 @@ from conftest import (
     _load_stochastic_test_policy,
 )
 
+from tests.lint._test_suite_workflow import load_test_suite_workflow_text
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 RULESET = REPO_ROOT / "go_with_the_flow_rules_v3_0_clean.csv"
 ORDINARY_CAP = 200
@@ -191,7 +193,7 @@ def test_full_gate_and_qualification_target_select_explicit_modes() -> None:
     """Keep local and CI entrypoints bound to the intended TEST-03 modes."""
     makefile = (REPO_ROOT / "Makefile").read_text(encoding="utf-8")
     workflows_dir = REPO_ROOT / ".github" / "workflows"
-    workflow = (workflows_dir / "test-suite.yml").read_text(encoding="utf-8")
+    workflow = load_test_suite_workflow_text()
     assert "DUTCHBAY_TEST_MODE=full $(PYTEST)" in makefile
     assert "test-stochastic-qualification:" in makefile
     assert "DUTCHBAY_TEST_MODE=qualification $(PYTEST)" in makefile

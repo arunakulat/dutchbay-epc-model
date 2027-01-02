@@ -7,7 +7,6 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
 SPEC = importlib.util.spec_from_file_location(
@@ -95,7 +94,9 @@ def test_unqualified_pywake_is_rejected() -> None:
 
 
 def test_required_security_job_invokes_closure_guard() -> None:
-    workflow = yaml.safe_load((ROOT / ".github/workflows/test-suite.yml").read_text())
+    from tests.lint._test_suite_workflow import load_test_suite_workflow_mapping
+
+    workflow = load_test_suite_workflow_mapping()
     steps = workflow["jobs"]["security"]["steps"]
     matches = [
         s

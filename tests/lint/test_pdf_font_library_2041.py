@@ -9,6 +9,8 @@ from pathlib import Path
 import pytest
 import yaml
 
+from tests.lint._test_suite_workflow import load_test_suite_workflow_mapping
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = "scripts/ci/install_pdf_font_library.sh"
 PACKAGE = "libharfbuzz-subset0"
@@ -31,9 +33,12 @@ def test_the_image_and_the_script_name_the_same_package() -> None:
 def test_a_job_that_runs_pdf_tests_installs_it_before_pytest(
     workflow: str, job: str
 ) -> None:
-    jobs = yaml.safe_load(
-        (REPO_ROOT / ".github/workflows" / workflow).read_text(encoding="utf-8")
-    )["jobs"]
+    if workflow == "test-suite.yml":
+        jobs = load_test_suite_workflow_mapping()["jobs"]
+    else:
+        jobs = yaml.safe_load(
+            (REPO_ROOT / ".github/workflows" / workflow).read_text(encoding="utf-8")
+        )["jobs"]
     runs = [step.get("run", "") for step in jobs[job]["steps"]]
     installs = [i for i, run in enumerate(runs) if SCRIPT in run]
     tests = [i for i, run in enumerate(runs) if "python -m pytest" in run]

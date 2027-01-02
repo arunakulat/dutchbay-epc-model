@@ -22,6 +22,7 @@ import pytest
 import yaml
 
 from analytics.scenario_loader import load_scenario_config
+from tests.lint._test_suite_workflow import load_test_suite_workflow_text
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 KIT = REPO_ROOT / "feasibility_reproduce"
@@ -421,9 +422,7 @@ checkout_residue
 
 def test_the_full_profile_mirrors_ci_gates() -> None:
     """#1659 D-3 / D-4 (N-3 M20, M21): the mypy scripts/ gate and the receipt ignore."""
-    workflow = (REPO_ROOT / ".github" / "workflows" / "test-suite.yml").read_text(
-        encoding="utf-8"
-    )
+    workflow = load_test_suite_workflow_text()
     ci_mypy = re.search(r"(mypy scripts/ [^\n]+\n\s+--[^\n]+)", workflow)
     assert ci_mypy is not None
     ci_flags = ci_mypy.group(1).split()

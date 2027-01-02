@@ -14,6 +14,8 @@ from typing import Any
 import pytest
 import yaml
 
+from tests.lint._test_suite_workflow import load_test_suite_workflow_mapping
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 WORKFLOWS_DIR = REPO_ROOT / ".github" / "workflows"
 _PINNED_SHA_USES_RE = re.compile(r"^[^@]+@[0-9a-f]{40}$")
@@ -52,9 +54,7 @@ def test_all_workflows_pin_uses_to_40_hex_sha_and_declare_top_level_permissions(
                 ref
             ), f"{wf_path.name} uses mutable ref {ref!r} instead of 40-hex commit SHA"
 
-    test_suite = yaml.safe_load(
-        (WORKFLOWS_DIR / "test-suite.yml").read_text(encoding="utf-8")
-    )
+    test_suite = load_test_suite_workflow_mapping()
     assert test_suite["permissions"] == {"contents": "read"}
     assert test_suite["jobs"]["coverage"]["permissions"] == {
         "contents": "read",
@@ -110,9 +110,7 @@ def _run_test_suite_classifier(tmp_path: Path, rel_path: str) -> dict[str, str]:
     git("add", ".")
     git("commit", "-q", "-m", f"add {rel_path}")
 
-    workflow = yaml.safe_load(
-        (WORKFLOWS_DIR / "test-suite.yml").read_text(encoding="utf-8")
-    )
+    workflow = load_test_suite_workflow_mapping()
     step = next(
         s for s in workflow["jobs"]["changes"]["steps"] if s.get("id") == "classify"
     )

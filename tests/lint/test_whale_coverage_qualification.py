@@ -21,6 +21,7 @@ from scripts.ci.whale_coverage_qualification import (
     read_coverage,
     validate_outcomes,
 )
+from tests.lint._test_suite_workflow import load_test_suite_workflow_mapping
 
 A = "tests/test_x.py::test_a"
 B = "tests/test_x.py::test_b"
@@ -126,9 +127,7 @@ def _load_test_suite_bundle(
         assert not (
             workflows_dir / retired
         ).exists(), f"retired experimental workflow {retired} must remain absent"
-    test_suite: dict[str, Any] = yaml.safe_load(
-        (workflows_dir / "test-suite.yml").read_text(encoding="utf-8")
-    )
+    test_suite = load_test_suite_workflow_mapping()
     policy_workflow: dict[str, Any] = yaml.safe_load(
         (workflows_dir / "whale-policy-qualification.yml").read_text(encoding="utf-8")
     )

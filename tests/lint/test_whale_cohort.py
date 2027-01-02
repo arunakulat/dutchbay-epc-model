@@ -17,6 +17,7 @@ from scripts.ci.whale_cohort import (
     partition,
     population_digest,
 )
+from tests.lint._test_suite_workflow import load_test_suite_workflow_text
 
 EXTRA = [f"tests/analytics/test_extra.py::test_extra_{i}" for i in range(7)]
 NODES = [
@@ -163,7 +164,7 @@ def test_workflows_keep_full_policy_and_f5_separate_without_required_gate_change
     assert "pytest tests/lint/" in run and " -m " not in run.replace(
         "python -m pytest", ""
     )
-    required = (workflows_dir / "test-suite.yml").read_text(encoding="utf-8")
+    required = load_test_suite_workflow_text()
     assert "whale_cohort" not in required and "whale-cohort-lane" not in required
 
 

@@ -7,7 +7,6 @@ import textwrap
 from pathlib import Path
 
 import pytest
-import yaml
 
 from scripts.ci import check_magic_constants as arch01
 
@@ -366,8 +365,9 @@ def test_raising_the_baseline_does_not_pass_the_base_check(
 
 
 def test_ci_compares_every_pull_request_with_its_base() -> None:
-    path = arch01.ROOT / ".github" / "workflows" / "test-suite.yml"
-    jobs = yaml.safe_load(path.read_text(encoding="utf-8"))["jobs"]
+    from tests.lint._test_suite_workflow import load_test_suite_workflow_mapping
+
+    jobs = load_test_suite_workflow_mapping()["jobs"]
     steps = [s for s in jobs["lint"]["steps"] if "ARCH-01" in s.get("name", "")]
     assert len(steps) == 1
     assert steps[0]["if"] == "github.event_name == 'pull_request'"

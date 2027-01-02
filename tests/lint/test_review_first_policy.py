@@ -29,7 +29,11 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-import yaml
+
+from tests.lint._test_suite_workflow import (
+    TEST_SUITE_WORKFLOW_PATH,
+    load_test_suite_workflow_mapping,
+)
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 CANONICAL_RULESET = REPO_ROOT / "go_with_the_flow_rules_v3_0_clean.csv"
@@ -38,7 +42,7 @@ MODULE_1 = (
 )
 AGENTS = REPO_ROOT / "AGENTS.md"
 STEWARD = REPO_ROOT / ".claude" / "skills" / "steward" / "SKILL.md"
-WORKFLOW = REPO_ROOT / ".github" / "workflows" / "test-suite.yml"
+WORKFLOW = TEST_SUITE_WORKFLOW_PATH
 REQUIRED_CHECK = "Test Summary"
 DRAFT_CHECK = "Test Summary (draft: full suite deferred)"
 
@@ -447,8 +451,7 @@ def test_recruit_01_guard_fails_on_a_lost_or_contradicted_cross_reference(
 
 
 def _workflow() -> dict[Any, Any]:
-    loaded: dict[Any, Any] = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
-    return loaded
+    return load_test_suite_workflow_mapping()
 
 
 _SUMMARY_NAME = re.compile(
