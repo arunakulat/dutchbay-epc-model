@@ -41,8 +41,10 @@ if TYPE_CHECKING:
     from analytics.mc.risk_constrained_debt import Holdout, ModelDebtSearch, Score
 
 import base64
+import copy
 import dataclasses
 import hashlib
+import hmac
 import html as _html
 import logging
 import os
@@ -65,6 +67,7 @@ from analytics.reproducible_workbook import (
     write_regular_file_bytes,
     write_regular_file_text,
 )
+from analytics.run_identity import HOLD_UNION
 from analytics.scenario_loader import load_scenario_config
 from app.reports.aep_resource_sensitivity import (
     SECTION_AEP_RESOURCE,
@@ -374,10 +377,14 @@ _TABLE_ANCHOR = re.compile(
 _TAGS = re.compile(r"<[^>]+>")
 _PROVENANCE_OPEN = '<div class="dbpl-provenance">'
 _DBPL_TEMPLATE_DIR = Path(__file__).resolve().parent / "dbpl" / "templates"
+_METADATA_PROBE_TIMEOUT_SECONDS = (
+    10  # arch01: bounded subprocess timeout for ls/xattr metadata checks
+)
+_SHA256_HEX_RE = re.compile(r"^[0-9a-f]{64}$")
 
 #: Status / reason for issue of every command-line lender report. A model run issues a draft:
 #: nobody has checked, reviewed or approved it, and active HOLDs (#1110, v15.6.1) hold.
-DOCUMENT_STATUS = "Draft - model output for screening; not reviewed; no lender reliance (#1110, v15.6.1)"
+DOCUMENT_STATUS = f"Draft - model output for screening; not reviewed; no lender reliance ({', '.join(HOLD_UNION)})"
 
 
 @dataclass(frozen=True)
@@ -475,7 +482,7 @@ def dbpl_furniture_for(context: ReportContext) -> DbplFurniture:
         issue_date=issue_date,
         status="Draft",
         banner=(
-            f"{context.meta.confidentiality} | Model output: no lender reliance (#1110, v15.6.1)"
+            f"{context.meta.confidentiality} | Model output: no lender reliance ({', '.join(HOLD_UNION)})"
         ),
         title=context.meta.title,
         caveat=EXECUTIVE_WORKBOOK_F5_CAVEAT,
@@ -690,6 +697,13 @@ def _render_pdf(
 def _validate_report_destinations(html_path: Path, pdf_path: Path) -> None:
     resolved = []
     for path in (html_path, pdf_path):
+        ancestor = path.parent
+        while ancestor != ancestor.parent:
+            if ancestor.is_symlink() and not _is_trusted_os_symlink_ancestor(ancestor):
+                raise ValueError(
+                    "refusing to write lender report through symlinked ancestor directory"
+                )
+            ancestor = ancestor.parent
         try:
             info = path.lstat()
         except FileNotFoundError:
@@ -715,6 +729,32 @@ def _validate_report_destinations(html_path: Path, pdf_path: Path) -> None:
         )
 
 
+def _is_trusted_os_symlink_ancestor(ancestor: Path) -> bool:
+    if sys.platform != "darwin":  # pragma: no cover - host OS platform branch
+        return False
+    resolved = ancestor.resolve(strict=False)
+    if ancestor.parent == Path("/") and resolved == Path("/private") / ancestor.name:
+        return True
+    home = Path.home()
+    return ancestor.parent in (home, home.resolve()) and resolved.is_relative_to(
+        Path("/Volumes")
+    )
+
+
+def _ensure_safe_output_dir(output_dir: Path, *, label: str) -> Path:
+    if output_dir.is_symlink():
+        raise ValueError(f"refusing to write {label} through symlinked directory")
+    ancestor = output_dir.parent
+    while ancestor != ancestor.parent:
+        if ancestor.is_symlink() and not _is_trusted_os_symlink_ancestor(ancestor):
+            raise ValueError(
+                f"refusing to write {label} through symlinked ancestor directory"
+            )
+        ancestor = ancestor.parent
+    output_dir.mkdir(parents=True, exist_ok=True)
+    return output_dir
+
+
 def _plain_report_file_metadata(path: Path) -> tuple[os.stat_result, bytes | None]:
     """Refuse metadata the publisher cannot safely reproduce on a new inode."""
     info = path.lstat()
@@ -722,14 +762,20 @@ def _plain_report_file_metadata(path: Path) -> tuple[os.stat_result, bytes | Non
     if sys.platform == "darwin":
         # Darwin's ls reports extended ACLs with -e and extended attributes
         # with -@. The OS may label even freshly created files with provenance.
-        result = (
-            subprocess.run(  # noqa: S603 - fixed system binary and an absolute path
-                ["/bin/ls", "-lde@b", str(path.absolute())],
-                capture_output=True,
-                check=True,
-                env={"LC_ALL": "C"},
+        try:
+            result = (
+                subprocess.run(  # noqa: S603 - fixed system binary and an absolute path
+                    ["/bin/ls", "-lde@b", str(path.absolute())],
+                    capture_output=True,
+                    check=True,
+                    env={"LC_ALL": "C"},
+                    timeout=_METADATA_PROBE_TIMEOUT_SECONDS,
+                )
             )
-        )
+        except subprocess.TimeoutExpired as exc:
+            raise OSError(
+                f"Timed out probing report security metadata for {path}"
+            ) from exc
         lines = result.stdout.splitlines()
         mode = lines[0].split(maxsplit=1)[0] if lines and lines[0] else b""
         if (
@@ -740,9 +786,22 @@ def _plain_report_file_metadata(path: Path) -> tuple[os.stat_result, bytes | Non
             and lines[1].startswith(b"\tcom.apple.provenance\t")
         ):
             # Compare the native label on the new inode before publication.
-            provenance = subprocess.check_output(  # noqa: S603 - fixed system binary
-                ["/usr/bin/xattr", "-px", "com.apple.provenance", str(path.absolute())],
-            )
+            try:
+                provenance = (
+                    subprocess.check_output(  # noqa: S603 - fixed system binary
+                        [
+                            "/usr/bin/xattr",
+                            "-px",
+                            "com.apple.provenance",
+                            str(path.absolute()),
+                        ],
+                        timeout=_METADATA_PROBE_TIMEOUT_SECONDS,
+                    )
+                )
+            except subprocess.TimeoutExpired as exc:
+                raise OSError(
+                    f"Timed out reading com.apple.provenance xattr for {path}"
+                ) from exc
             extended = False
         else:
             extended = len(lines) != 1 or len(mode) != 10 or bool(result.stderr)
@@ -1357,21 +1416,67 @@ def emit_lender_report_from_pipeline(
 
     scenario = dict(load_scenario_config(str(scenario_config_path)))
     active_variant = scenario_variant or Path(str(scenario_config_path)).stem
+    raw_manifest = result.get("run_manifest")
+    if (
+        "run_manifest" in result
+        and raw_manifest is not None
+        and not isinstance(raw_manifest, Mapping)
+    ):
+        raise DbplEvidenceReadinessError(
+            "run_manifest in pipeline result must be a mapping when present"
+        )
+    if (
+        isinstance(raw_manifest, Mapping)
+        and raw_manifest.get("config_sha256") is not None
+    ):
+        from analytics.evaluation_v14 import evaluated_scenario_config
+        from analytics.finance.p90_cover import priced_config
+        from analytics.run_manifest import config_sha256
+
+        manifest_cfg_sha = raw_manifest["config_sha256"]
+        if type(manifest_cfg_sha) is not str or not _SHA256_HEX_RE.fullmatch(
+            manifest_cfg_sha
+        ):
+            raise ValueError(
+                "run_manifest.config_sha256 must be a 64-character lowercase hex SHA-256 digest"
+            )
+        debt_res = result.get("debt_result")
+        p90_cover_block = (
+            debt_res.get("p90_cover") if isinstance(debt_res, Mapping) else None
+        )
+        scenario_variants: list[dict[str, Any]] = [dict(scenario)]
+        if isinstance(p90_cover_block, Mapping):
+            scenario_variants.append(priced_config(scenario, p90_cover_block))
+        abs_cfg_path = Path(str(scenario_config_path)).resolve(strict=False)
+        for base_var in list(scenario_variants):
+            if isinstance(base_var.get("meta"), Mapping) and base_var["meta"].get(
+                "source_path"
+            ) != str(abs_cfg_path):
+                with_abs_meta = copy.deepcopy(base_var)
+                with_abs_meta["meta"] = {
+                    **dict(with_abs_meta["meta"]),
+                    "source_path": str(abs_cfg_path),
+                }
+                scenario_variants.append(with_abs_meta)
+        candidate_shas = set()
+        for var in scenario_variants:
+            candidate_shas.add(config_sha256(evaluated_scenario_config(dict(var))))
+            candidate_shas.add(config_sha256(dict(var)))
+        if not any(
+            hmac.compare_digest(manifest_cfg_sha, c_sha) for c_sha in candidate_shas
+        ):
+            eval_sha_sample = config_sha256(evaluated_scenario_config(dict(scenario)))
+            raise ValueError(
+                f"scenario_config_path SHA-256 ({eval_sha_sample}) disagrees with "
+                f"run_manifest.config_sha256 ({manifest_cfg_sha})"
+            )
+
     evidence_annex: Optional[DbplEvidenceReadinessAnnex] = None
     if er_settings.enabled:
         if evidence_readiness_input is None:
             raise DbplEvidenceReadinessError(
                 "lender_report.dbpl.evidence_readiness.enabled is True but "
                 "evidence_readiness_input was not supplied"
-            )
-        raw_manifest = result.get("run_manifest")
-        if (
-            "run_manifest" in result
-            and raw_manifest is not None
-            and not isinstance(raw_manifest, Mapping)
-        ):
-            raise DbplEvidenceReadinessError(
-                "run_manifest in pipeline result must be a mapping when present"
             )
         from analytics.evaluation_v14 import evaluated_scenario_config
 
@@ -1763,12 +1868,13 @@ def emit_internal_risk_debt_dbpl(
     summary = model_search_summary(search, holdout)
     receipt = str(summary["receipt_sha256"])
     date = datetime.now(timezone.utc).date().isoformat()
+    active_holds = ", ".join(HOLD_UNION)
     furniture = DbplFurniture(
         document_id=f"RISK-DEBT-{receipt[:16]}",
         version="v1",
         issue_date=date,
         status="Draft",
-        banner="Internal engineering screening | No lender reliance (#1110, v15.6.1)",
+        banner=f"Internal engineering screening | No lender reliance ({active_holds})",
         title="Risk-constrained debt screening",
         caveat=F5_NON_RELIANCE_NOTICE,
         control=(
@@ -1842,7 +1948,7 @@ def emit_internal_risk_debt_dbpl(
     stamped = dataclasses.replace(furniture, provenance_lines=dbpl_render_provenance())
     rendered_html = to_dbpl_print_html(html, stamped)
     result = render_dbpl_pdf(rendered_html)
-    output_dir.mkdir(parents=True, exist_ok=True)
+    _ensure_safe_output_dir(output_dir, label="risk_debt_dbpl")
     hp = output_dir / "risk-debt.html"
     pp = output_dir / "risk-debt.pdf"
     write_regular_file_text(hp, rendered_html, label="risk_debt_html")
@@ -1861,12 +1967,13 @@ def emit_internal_joint_spv_dbpl(
 
     identity = receipt["receipt_sha256"]
     date = datetime.now(timezone.utc).date().isoformat()
+    active_holds = ", ".join(HOLD_UNION)
     furniture = DbplFurniture(
         document_id=f"JOINT-SPV-{identity[:16]}",
         version="v1",
         issue_date=date,
         status="Draft",
-        banner="Internal engineering screening | No lender reliance (#1110, v15.6.1)",
+        banner=f"Internal engineering screening | No lender reliance ({active_holds})",
         title="Joint SPV covenant risk",
         caveat=F5_NON_RELIANCE_NOTICE,
         control=(
@@ -1916,7 +2023,7 @@ def emit_internal_joint_spv_dbpl(
     stamped = dataclasses.replace(furniture, provenance_lines=dbpl_render_provenance())
     rendered_html = to_dbpl_print_html(html, stamped)
     result = render_dbpl_pdf(rendered_html)
-    output_dir.mkdir(parents=True, exist_ok=True)
+    _ensure_safe_output_dir(output_dir, label="joint_spv_dbpl")
     hp = output_dir / "joint-spv.html"
     pp = output_dir / "joint-spv.pdf"
     write_regular_file_text(hp, rendered_html, label="joint_spv_html")
@@ -1936,12 +2043,13 @@ def emit_internal_shared_bess_dbpl(
 
     identity = receipt["receipt_sha256"]
     date = datetime.now(timezone.utc).date().isoformat()
+    active_holds = ", ".join(HOLD_UNION)
     furniture = DbplFurniture(
         document_id=f"SHARED-BESS-{identity[:16]}",
         version="v1",
         issue_date=date,
         status="Draft",
-        banner="Internal engineering screening | No lender reliance (#1110, v15.6.1)",
+        banner=f"Internal engineering screening | No lender reliance ({active_holds})",
         title="Shared BESS dispatch and settlement",
         caveat=F5_NON_RELIANCE_NOTICE,
         control=(
@@ -1990,7 +2098,7 @@ def emit_internal_shared_bess_dbpl(
     stamped = dataclasses.replace(furniture, provenance_lines=dbpl_render_provenance())
     rendered_html = to_dbpl_print_html(html, stamped)
     result = render_dbpl_pdf(rendered_html)
-    output_dir.mkdir(parents=True, exist_ok=True)
+    _ensure_safe_output_dir(output_dir, label="shared_bess_dbpl")
     hp = output_dir / "shared-bess.html"
     pp = output_dir / "shared-bess.pdf"
     write_regular_file_text(hp, rendered_html, label="shared_bess_html")
@@ -2007,12 +2115,13 @@ def emit_integrated_portfolio_dbpl(
 
     identity = receipt["receipt_sha256"]
     date = datetime.now(timezone.utc).date().isoformat()
+    active_holds = ", ".join(HOLD_UNION)
     furniture = DbplFurniture(
         document_id=f"R11-{identity[:16]}",
         version="v1",
         issue_date=date,
         status="Draft",
-        banner="Internal engineering screening | No lender reliance (#1110, v15.6.1)",
+        banner=f"Internal engineering screening | No lender reliance ({active_holds})",
         title="Integrated R03-R06 portfolio engineering",
         caveat=F5_NON_RELIANCE_NOTICE,
         control=(
@@ -2077,11 +2186,17 @@ def emit_integrated_portfolio_dbpl(
         for entity, control in n["source_controls"].items():
             h += f"<p>SPV {_escape(entity)}: {control['control_count']} controls, {control['event_count']} payment events; source control receipt {_escape(control['receipt_sha256'])}.</p>"
 
-    h += "<h2>Qualification and release gates</h2><p>Empirical screening only. Independent R3, exact-head CI, source and rights admission, DOC-02 and owner release approvals remain required. Active HOLDs (#1110, v15.6.1) unchanged (F-5 lifted by Owner directive 2026-12-21, #2541#issuecomment-7913946984). The complete observations, event FX and funding/depreciation ledgers are retained in the integrated receipt and workbook.</p></body></html>"
+    h += (
+        "<h2>Qualification and release gates</h2><p>Empirical screening only. "
+        "Independent R3, exact-head CI, source and rights admission, DOC-02 and owner "
+        f"release approvals remain required. Active HOLDs ({active_holds}) remain "
+        "unchanged. The complete observations, event FX and funding/depreciation "
+        "ledgers are retained in the integrated receipt and workbook.</p></body></html>"
+    )
     stamped = dataclasses.replace(furniture, provenance_lines=dbpl_render_provenance())
     rendered = to_dbpl_print_html(h, stamped)
     result = render_dbpl_pdf(rendered)
-    output_dir.mkdir(parents=True, exist_ok=True)
+    _ensure_safe_output_dir(output_dir, label="integrated_portfolio_dbpl")
     hp = output_dir / "integrated-portfolio.html"
     pp = output_dir / "integrated-portfolio.pdf"
     write_regular_file_text(hp, rendered, label="integrated_portfolio_html")

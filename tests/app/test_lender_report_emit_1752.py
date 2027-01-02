@@ -17,6 +17,7 @@ from omegaconf import OmegaConf
 import run_full_pipeline_v14 as rfp
 from analytics.capital_risk_layer_v14 import CapitalRiskReport
 from analytics.executive_workbook import EXECUTIVE_WORKBOOK_F5_CAVEAT
+from analytics.run_manifest import config_sha256
 from app.models.inputs import WindFarmInputs
 from app.reports import lender_report_emit as lre
 from app.reports.aep_resource_sensitivity import SECTION_AEP_RESOURCE
@@ -221,8 +222,15 @@ def test_every_section_left_out_is_listed_with_its_reason(
     }
     no_mc = tmp_path / "no_mc.yaml"
     no_mc.write_text(yaml.safe_dump(scenario), encoding="utf-8")
+    no_mc_result = {
+        **dict(api_case.run_result),
+        "run_manifest": {
+            **dict(api_case.run_result["run_manifest"]),
+            "config_sha256": config_sha256(dict(lre.load_scenario_config(str(no_mc)))),
+        },
+    }
     out = emit_lender_report_from_pipeline(
-        api_case.run_result,
+        no_mc_result,
         no_mc,
         tmp_path / "lender_report.html",
         require_pdf=False,

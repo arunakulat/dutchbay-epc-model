@@ -7,7 +7,9 @@ from typing import Any, Mapping
 
 import pytest
 
+from analytics.evaluation_v14 import evaluated_scenario_config
 from analytics.pipeline_v14_enhanced import run_v14_pipeline
+from analytics.run_manifest import config_sha256
 from analytics.scenario_loader import load_scenario_config
 from app.reports import lender_report_emit as lre
 from app.reports.dbpl import DbplDependencyError
@@ -121,10 +123,21 @@ def test_a_builder_that_cannot_run_is_listed_with_the_sections_not_run(
     assert [r["section"] for r in out.as_dict()["sections_not_run"]] == list(listed)
 
 
+def _for_scenario(result: Mapping[str, Any], scenario: Path) -> dict[str, Any]:
+    cfg = dict(load_scenario_config(str(scenario)))
+    return {
+        **dict(result),
+        "run_manifest": {
+            **dict(result["run_manifest"]),
+            "config_sha256": config_sha256(evaluated_scenario_config(cfg)),
+        },
+    }
+
+
 def test_a_scenario_without_site_analyses_gets_no_block_and_no_entry(
     wind_result: Mapping[str, Any], tmp_path: Path
 ) -> None:
-    out = _emit(wind_result, ROOT / HYBRID, tmp_path)
+    out = _emit(_for_scenario(wind_result, ROOT / HYBRID), ROOT / HYBRID, tmp_path)
     html = out.html_path.read_text(encoding="utf-8")
     assert "site-analyses" not in html
     assert SECTION_SITE_ANALYSES not in [s.section for s in out.sections_not_run]

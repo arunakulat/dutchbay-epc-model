@@ -9,7 +9,9 @@ from typing import Any, Mapping
 
 import pytest
 
+from analytics.evaluation_v14 import evaluated_scenario_config
 from analytics.pipeline_v14_enhanced import run_v14_pipeline
+from analytics.run_manifest import config_sha256
 from analytics.scenario_loader import load_scenario_config
 from analytics.tariff_legal_status import STATUS_LABELS, resolve_scenario_status
 from app.reports import lender_report_emit as lre
@@ -121,17 +123,28 @@ def test_no_figure_on_the_analogy_rate_reaches_the_report_without_its_label(
     assert f"Tariff legal status. {ANALOGY.upper()}" in section
 
 
+def _for_scenario(result: Mapping[str, Any], scenario: Path) -> dict[str, Any]:
+    cfg = dict(load_scenario_config(str(scenario)))
+    return {
+        **dict(result),
+        "run_manifest": {
+            **dict(result["run_manifest"]),
+            "config_sha256": config_sha256(evaluated_scenario_config(cfg)),
+        },
+    }
+
+
 def test_hybrid_and_lender_case_print_their_recorded_statuses(
     wind_result: Mapping[str, Any], tmp_path: Path
 ) -> None:
     hybrid = ROOT / "scenarios" / "blue_whale_hybrid_lot5b_2026.yaml"
-    out_hybrid = _emit(wind_result, hybrid, tmp_path / "hybrid")
+    out_hybrid = _emit(_for_scenario(wind_result, hybrid), hybrid, tmp_path / "hybrid")
     html_hybrid = out_hybrid.html_path.read_text(encoding="utf-8")
     assert "Revenue rests on 24.97 LKR/kWh: Analogy, unpublished" in html_hybrid
     assert "pucsl_fit_2026_wind_solar_blended_hybrid" in html_hybrid
 
     lender = ROOT / "scenarios" / "dutchbay_lendercase_2025Q4.yaml"
-    out_lender = _emit(wind_result, lender, tmp_path / "lender")
+    out_lender = _emit(_for_scenario(wind_result, lender), lender, tmp_path / "lender")
     html_lender = out_lender.html_path.read_text(encoding="utf-8")
     assert "Revenue rests on 20.30 LKR/kWh: Unconfirmed" in html_lender
     assert "ceb_sppa_unexecuted_wind_assumption" in html_lender
@@ -144,7 +157,7 @@ def test_an_unlisted_scenario_says_its_status_is_not_recorded(
     # scenario that nobody has recorded yet.
     base = tmp_path / "a_new_scenario.yaml"
     shutil.copy(ROOT / "scenarios" / "dutchbay_basecase_2025Q4.yaml", base)
-    out = _emit(wind_result, base, tmp_path)
+    out = _emit(_for_scenario(wind_result, base), base, tmp_path)
     html = out.html_path.read_text(encoding="utf-8")
     assert STATUS_LABELS["not_recorded"] in html
 
@@ -152,9 +165,8 @@ def test_an_unlisted_scenario_says_its_status_is_not_recorded(
 def test_a_report_gives_the_reason_when_the_legal_status_is_not_known(
     wind_result: Mapping[str, Any], tmp_path: Path
 ) -> None:
-    out = _emit(
-        wind_result, ROOT / "scenarios" / "mullikulam_2x50mw_mannar.yaml", tmp_path
-    )
+    mullikulam = ROOT / "scenarios" / "mullikulam_2x50mw_mannar.yaml"
+    out = _emit(_for_scenario(wind_result, mullikulam), mullikulam, tmp_path)
     html = out.html_path.read_text(encoding="utf-8")
     assert STATUS_LABELS["not_known"] in html
     assert "No award or signed agreement at that price is on file." in html
