@@ -43,9 +43,10 @@ import os
 import platform
 import re
 import tempfile
+from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Awaitable, Callable, Mapping, Optional, TypeVar
+from typing import Any, AsyncIterator, Awaitable, Callable, Mapping, Optional, TypeVar
 
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
@@ -65,6 +66,7 @@ from api.request_limits import RequestSizeMiddleware
 from api.sensitivity_api import SensitivityInput, SensitivityTornadoRow, run_tornado
 from app.api.auth import (
     SignOutRecordsUnavailable,
+    ensure_revocation_store_ready,
     extract_client_ip,
     get_current_subject,
     rate_limited_login_for_access_token,
@@ -95,6 +97,22 @@ from app.reports.report_orchestration import (
 from app.services.form_edits import refuse_edits_without_effect
 from app.services.pipeline_service import refusals_as_config_errors, run_finance_case
 
+logger = logging.getLogger(__name__)
+
+
+@asynccontextmanager
+async def _lifespan(_app: FastAPI) -> AsyncIterator[None]:
+    """Initialize configured durable sign-out records eagerly on application startup."""
+    try:
+        ensure_revocation_store_ready()
+    except SignOutRecordsUnavailable:
+        logger.warning(
+            "Sign-out records could not be opened at startup; "
+            "authenticated routes and logins will fail closed with HTTP 503."
+        )
+    yield
+
+
 app = FastAPI(
     title="DutchBay EPC Model API",
     version="1.0.0",
@@ -102,6 +120,7 @@ app = FastAPI(
         "Lender-grade multi-technology (wind, solar, BESS, mini-hydro, hybrid) "
         "project-finance engine, served as a web API."
     ),
+    lifespan=_lifespan,
 )
 
 #: The canonical public URL prefix (#841 contract freeze). Every client-data route is
@@ -191,8 +210,6 @@ def _distribution_version() -> str | None:
     except Exception:  # noqa: BLE001 - never crash a health route over provenance
         return None
 
-
-logger = logging.getLogger(__name__)
 
 _READINESS_ENV_KEYS = ("CDSAPI_URL", "CDSAPI_KEY")
 

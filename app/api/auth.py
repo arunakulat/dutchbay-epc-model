@@ -65,7 +65,15 @@ import threading
 import time
 import uuid
 from collections import OrderedDict, deque
-from typing import Any, Callable, Dict, Optional, Protocol, runtime_checkable
+from typing import (
+    Any,
+    Callable,
+    Dict,
+    Optional,
+    Protocol,
+    TypeGuard,
+    runtime_checkable,
+)
 
 from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import OAuth2PasswordBearer
@@ -124,6 +132,32 @@ _CLOCK_SKEW_SECONDS = 60
 _DEFAULT_REVOCATION_MAX_ENTRIES = 10_000  # arch01: bounded LRU denylist capacity
 #: When this process started, in epoch seconds.
 _PROCESS_STARTED_AT = time.time()
+#: Sub-millisecond tie window for microsecond-truncated DB timestamps vs time.time().
+_SUBSECOND_CLOCK_TIE_SECONDS = (
+    1e-3  # arch01: sub-millisecond wall-clock rounding tie window
+)
+
+
+def _is_finite_timestamp(value: Any) -> TypeGuard[int | float]:
+    """Return ``True`` iff ``value`` is a finite ``int`` or ``float`` (excluding ``bool``)."""
+    if isinstance(value, bool):
+        return False
+    if isinstance(value, int):
+        return True
+    if isinstance(value, float):
+        return math.isfinite(value)
+    return False
+
+
+def _issued_after(recorded: Optional[float]) -> float:
+    """Sample wall-clock issue time, breaking sub-millisecond ties after ``recorded``."""
+    issued = time.time()
+    if (
+        recorded is not None
+        and issued <= recorded <= issued + _SUBSECOND_CLOCK_TIE_SECONDS
+    ):
+        return math.nextafter(recorded, math.inf)
+    return issued
 
 
 @runtime_checkable
@@ -238,6 +272,23 @@ def get_revocation_store() -> TokenRevocationStore:
     return durable if durable is not None else _default_revocation_store
 
 
+def ensure_revocation_store_ready() -> float:
+    """Open the active revocation store and return its validated ``recorded_since`` epoch.
+
+    Raises:
+        SignOutRecordsUnavailable: If the store cannot be opened or reports an invalid
+            ``recorded_since`` timestamp.
+    """
+    store = get_revocation_store()
+    try:
+        recorded = store.recorded_since()
+    except Exception as exc:  # noqa: BLE001 - whatever fails, nobody is let in
+        raise SignOutRecordsUnavailable() from exc
+    if not _is_finite_timestamp(recorded):
+        raise SignOutRecordsUnavailable()
+    return float(recorded)
+
+
 def record_sign_out(token: RevokedToken) -> None:
     """Record a sign-out in the store in force.
 
@@ -263,15 +314,24 @@ def _refuse_signed_out(
     issued = payload.get("iat")
     try:
         revoked = store.is_token_revoked(jti)
-        since = math.floor(min(store.recorded_since(), _PROCESS_STARTED_AT))
+        recorded = store.recorded_since()
     except Exception as exc:  # noqa: BLE001 - whatever fails, nobody is let in
         raise SignOutRecordsUnavailable() from exc
+    if not _is_finite_timestamp(recorded):
+        raise SignOutRecordsUnavailable()
     if revoked:
         raise AuthError("token revoked")
-    # Tokens carry whole seconds, so one from the second the records began could be from
-    # before them. It is refused; so is one that does not say when it was issued.
-    if check_age and not (isinstance(issued, (int, float)) and issued > since):
-        raise AuthError("token is older than the sign-out records")
+    if check_age:
+        if not _is_finite_timestamp(issued):
+            raise AuthError("token is older than the sign-out records")
+        # Whole-second integer iat claims cannot prove ordering within the second the
+        # records began, so they must postdate math.floor(recorded); sub-second float
+        # iat claims are compared directly against the store's recorded_since instant.
+        since: int | float = (
+            math.floor(recorded) if isinstance(issued, int) else float(recorded)
+        )
+        if issued <= since:
+            raise AuthError("token is older than the sign-out records")
 
 
 def configure_revocation_store(store: TokenRevocationStore) -> None:
@@ -380,7 +440,7 @@ def create_access_token(
     *,
     secret: str,
     expires_in: int = _DEFAULT_TOKEN_TTL_SECONDS,
-    now: Optional[int] = None,
+    now: Optional[int | float] = None,
     issuer: Optional[str] = None,
     audience: Optional[str] = None,
     jti: Optional[str] = None,
@@ -392,7 +452,7 @@ def create_access_token(
         secret: The HMAC signing secret.
         expires_in: Token lifetime in seconds from ``now``.
         now: Optional issue time (epoch seconds) for deterministic tests; defaults
-            to the current time.
+            to the current wall-clock timestamp after warming any configured store.
         issuer: Optional ``iss`` claim to stamp (omitted from the payload when
             ``None`` so tokens stay backward-compatible with issuer-agnostic
             deployments).
@@ -403,7 +463,16 @@ def create_access_token(
     Returns:
         The compact ``header.payload.signature`` JWT string.
     """
-    issued = int(time.time()) if now is None else now
+    if now is not None and not _is_finite_timestamp(now):
+        raise ValueError("now must be a finite numeric timestamp")
+    if now is None:
+        try:
+            recorded: Optional[float] = ensure_revocation_store_ready()
+        except SignOutRecordsUnavailable:
+            recorded = None
+        issued: int | float = _issued_after(recorded)
+    else:
+        issued = now
     header = {"alg": _JWT_ALG, "typ": "JWT"}
     payload: Dict[str, Any] = {"sub": sub, "iat": issued, "exp": issued + expires_in}
     token_jti = uuid.uuid4().hex if jti is None else (jti or None)
@@ -427,14 +496,14 @@ def decode_token_claims(
     token: str,
     *,
     secret: str,
-    now: Optional[int] = None,
+    now: Optional[int | float] = None,
     issuer: Optional[str] = None,
     audience: Optional[str] = None,
     check_revocation: bool = True,
     revocation_store: Optional[TokenRevocationStore] = None,
 ) -> dict[str, Any]:
     """Validate a JWT and return its decoded claims dict, or raise :class:`AuthError`."""
-    current = int(time.time()) if now is None else now
+    current: int | float = time.time() if now is None else now
     try:
         header_seg, payload_seg, sig_seg = token.split(".")
         signing_input = f"{header_seg}.{payload_seg}".encode("ascii")
@@ -494,7 +563,7 @@ def decode_token(
     token: str,
     *,
     secret: str,
-    now: Optional[int] = None,
+    now: Optional[int | float] = None,
     issuer: Optional[str] = None,
     audience: Optional[str] = None,
 ) -> str:
@@ -682,7 +751,7 @@ def authenticate_user(username: str, password: str) -> Optional[str]:
 
 
 def login_for_access_token(username: str, password: str) -> str:
-    """Authenticate credentials and mint an access token, or raise 401.
+    """Authenticate credentials and mint an access token, or raise 401/500/503.
 
     Args:
         username: The submitted username.
@@ -693,7 +762,9 @@ def login_for_access_token(username: str, password: str) -> str:
 
     Raises:
         HTTPException: 401 if the credentials are invalid; 500 (via
-            :func:`_jwt_secret`) if the signing secret is unconfigured.
+            :func:`_jwt_secret`) if the signing secret is unconfigured; 503
+            (:class:`SignOutRecordsUnavailable`) if a configured durable sign-out
+            store cannot be opened or queried.
     """
     subject = authenticate_user(username, password)
     if subject is None:
@@ -702,11 +773,16 @@ def login_for_access_token(username: str, password: str) -> str:
             detail="Incorrect username or password",
             headers={"WWW-Authenticate": "Bearer"},
         )
+    secret = _jwt_secret()
+    issuer = _jwt_issuer()
+    audience = _jwt_audience()
+    recorded = ensure_revocation_store_ready()
     return create_access_token(
         subject,
-        secret=_jwt_secret(),
-        issuer=_jwt_issuer(),
-        audience=_jwt_audience(),
+        secret=secret,
+        now=_issued_after(recorded),
+        issuer=issuer,
+        audience=audience,
     )
 
 

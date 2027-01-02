@@ -78,9 +78,10 @@ def get_workspace_store() -> WorkspaceStore:
 
 def _durable_sign_out_store() -> Optional[TokenRevocationStore]:
     """Return the workspace database as the sign-out store, or ``None`` when none is set."""
-    if _workspace_store_configured or _configured_db_target() != ":memory:":
-        return get_workspace_store()
-    return None
+    with _store_lock:
+        if _workspace_store_configured or _configured_db_target() != ":memory:":
+            return get_workspace_store()
+        return None
 
 
 set_durable_store_provider(_durable_sign_out_store)

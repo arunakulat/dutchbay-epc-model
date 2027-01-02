@@ -882,12 +882,17 @@ class _SqlWorkspaceStoreBase:
 
     def recorded_since(self) -> float:
         """Epoch seconds at which this database began, so its first possible sign-out."""
-        if self._recorded_since is None:
-            with self._read_cursor() as cur:
-                cur.execute("SELECT MIN(applied_at) FROM schema_migrations")
-                row = cur.fetchone()
-            self._recorded_since = datetime.fromisoformat(str(row[0])).timestamp()
-        return self._recorded_since
+        with self._lock:
+            if self._recorded_since is None:
+                with self._read_cursor() as cur:
+                    cur.execute("SELECT MIN(applied_at) FROM schema_migrations")
+                    row = cur.fetchone()
+                if row is None or row[0] is None:
+                    raise WorkspaceError(
+                        "schema_migrations is empty; cannot determine recorded_since"
+                    )
+                self._recorded_since = datetime.fromisoformat(str(row[0])).timestamp()
+            return self._recorded_since
 
     def purge_expired_revocations(self, *, now_epoch: Optional[float] = None) -> int:
         cutoff = time.time() if now_epoch is None else float(now_epoch)

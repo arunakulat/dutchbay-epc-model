@@ -2,20 +2,33 @@
 
 from __future__ import annotations
 
+import hashlib
+import hmac
+import json
 import os
 import subprocess
 import sys
 import time
 from pathlib import Path
-from typing import Iterator
+from typing import Any, Callable, Iterator
 
 import pytest
 from fastapi.testclient import TestClient
 
 from app.api import auth, workspaces_router
-from app.api.auth import create_access_token, hash_password
+from app.api.auth import (
+    AuthError,
+    SignOutRecordsUnavailable,
+    create_access_token,
+    decode_token,
+    decode_token_claims,
+    ensure_revocation_store_ready,
+    hash_password,
+    login_for_access_token,
+)
 from app.api.main import app
 from app.web.auth_cookie import COOKIE_NAME
+from app.workspace.store import WorkspaceError
 
 ROOT = Path(__file__).resolve().parents[2]
 SECRET = "sign-out-records-test-secret-0123456789abcdef"
@@ -66,7 +79,9 @@ def _restart() -> None:
 
 
 @pytest.mark.parametrize("sign_out", [_sign_out_by_api, _sign_out_by_page])
-def test_a_signed_out_login_is_refused_at_once_and_after_a_restart(sign_out) -> None:
+def test_a_signed_out_login_is_refused_at_once_and_after_a_restart(
+    sign_out: Callable[[str], int],
+) -> None:
     token = create_access_token("alice", secret=SECRET)
     other = create_access_token("alice", secret=SECRET)
     assert _api(token) == 200 and _page(token) == 200
@@ -163,11 +178,15 @@ def test_a_login_from_the_very_second_of_the_restart_is_refused(
     api: int,
     page: int,
 ) -> None:
-    """A token holds whole seconds, so that second may lie before the restart."""
-    if not database:
-        monkeypatch.delenv("DUTCHBAY_WORKSPACE_DB_PATH")
+    """A whole-second token from the second the active store began is refused."""
     second = int(time.time()) - 30
-    monkeypatch.setattr(auth, "_PROCESS_STARTED_AT", second + 0.9)
+    if database:
+        monkeypatch.setattr(auth, "_PROCESS_STARTED_AT", second - 30.0)
+        store = workspaces_router.get_workspace_store()
+        store._recorded_since = second + 0.9  # type: ignore[attr-defined]
+    else:
+        monkeypatch.delenv("DUTCHBAY_WORKSPACE_DB_PATH")
+        monkeypatch.setattr(auth, "_PROCESS_STARTED_AT", second + 0.9)
     token = create_access_token("alice", secret=SECRET, now=second + seconds_after)
     assert _api(token) == api
     assert _page(token) == page
@@ -210,3 +229,174 @@ def test_signing_out_without_a_valid_session_still_goes_to_the_login_page() -> N
         answer = _browser().post("/logout", cookies=cookies)
         assert answer.status_code == 303
         assert answer.headers["location"] == "/login"
+
+
+def test_fresh_empty_durable_db_refuses_pre_db_tokens_and_accepts_post_db_logins(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Regression (S-D5-02): a newly created empty durable DB never falls back to _PROCESS_STARTED_AT."""
+    monkeypatch.setattr(auth, "_PROCESS_STARTED_AT", time.time() - 120.0)
+    pre_db_token = create_access_token("alice", secret=SECRET)
+    assert _api(pre_db_token) == 200
+
+    fresh_db = tmp_path / "fresh_replacement.sqlite"
+    monkeypatch.setenv("DUTCHBAY_WORKSPACE_DB_PATH", str(fresh_db))
+    workspaces_router.reset_workspace_store()
+
+    with TestClient(app, follow_redirects=False) as live_client:
+        assert fresh_db.exists()
+        # (a) Token issued before the freshly initialized empty DB is refused (401 / 303).
+        assert (
+            live_client.get(
+                API, headers={"Authorization": f"Bearer {pre_db_token}"}
+            ).status_code
+            == 401
+        )
+        assert (
+            live_client.get("/wizard", cookies={COOKIE_NAME: pre_db_token}).status_code
+            == 303
+        )
+
+        # (b) API and web login tokens minted after the durable DB is initialized are accepted (200).
+        tok_resp = live_client.post(
+            "/v1/token", json={"username": "alice", "password": "pw"}
+        )
+        assert tok_resp.status_code == 200
+        post_db_token = tok_resp.json()["access_token"]
+        assert (
+            live_client.get(
+                API, headers={"Authorization": f"Bearer {post_db_token}"}
+            ).status_code
+            == 200
+        )
+        assert (
+            live_client.get("/wizard", cookies={COOKIE_NAME: post_db_token}).status_code
+            == 200
+        )
+
+        web_login = live_client.post(
+            "/login",
+            content="username=alice&password=pw",
+            headers={"content-type": "application/x-www-form-urlencoded"},
+        )
+        assert web_login.status_code == 303
+        web_cookie = web_login.cookies[COOKIE_NAME]
+        assert (
+            live_client.get("/wizard", cookies={COOKIE_NAME: web_cookie}).status_code
+            == 200
+        )
+
+
+def test_login_fails_closed_503_when_durable_store_is_broken(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    blocked = tmp_path / "not_a_dir"
+    blocked.write_text("file", encoding="utf-8")
+    monkeypatch.setenv("DUTCHBAY_WORKSPACE_DB_PATH", str(blocked / "ws.sqlite"))
+    workspaces_router.reset_workspace_store()
+
+    with TestClient(app, follow_redirects=False) as live_client:
+        assert live_client.get("/health").status_code == 200
+        api_login = live_client.post(
+            "/v1/token", json={"username": "alice", "password": "pw"}
+        )
+        assert api_login.status_code == 503
+        web_login = live_client.post(
+            "/login",
+            content="username=alice&password=pw",
+            headers={**PAGE, "content-type": "application/x-www-form-urlencoded"},
+        )
+        assert web_login.status_code == 503
+        assert "set-cookie" not in web_login.headers
+
+
+def _signed_token(payload: dict[str, Any]) -> str:
+    header_b64 = auth._b64url_encode(
+        json.dumps({"alg": "HS256", "typ": "JWT"}, separators=(",", ":")).encode()
+    )
+    payload_b64 = auth._b64url_encode(
+        json.dumps(payload, separators=(",", ":")).encode()
+    )
+    sig = hmac.new(
+        SECRET.encode("utf-8"),
+        f"{header_b64}.{payload_b64}".encode("ascii"),
+        hashlib.sha256,
+    ).digest()
+    return f"{header_b64}.{payload_b64}.{auth._b64url_encode(sig)}"
+
+
+@pytest.mark.parametrize("bad_iat", [True, False, None, "1700000000"])
+def test_boolean_and_non_numeric_iat_claims_are_refused(
+    monkeypatch: pytest.MonkeyPatch, bad_iat: Any
+) -> None:
+    """Boolean iat (True == 1 > 0) must never satisfy recorded_since age checks."""
+    monkeypatch.delenv("DUTCHBAY_WORKSPACE_DB_PATH")
+    monkeypatch.setattr(auth, "_PROCESS_STARTED_AT", 0.0)
+    forged = _signed_token(
+        {
+            "sub": "alice",
+            "jti": "jti-bool-check",
+            "iat": bad_iat,
+            "exp": int(time.time()) + 3600,
+        }
+    )
+    with pytest.raises(AuthError, match="older than the sign-out records"):
+        decode_token(forged, secret=SECRET)
+    assert _api(forged) == 401
+
+
+def test_empty_schema_migrations_fails_closed_503() -> None:
+    token = create_access_token("alice", secret=SECRET)
+    store = workspaces_router.get_workspace_store()
+    with store._transaction() as cur:  # type: ignore[attr-defined]
+        cur.execute("DELETE FROM schema_migrations")
+    store._recorded_since = None  # type: ignore[attr-defined]
+    with pytest.raises(WorkspaceError, match="schema_migrations is empty"):
+        store.recorded_since()
+    with pytest.raises(SignOutRecordsUnavailable):
+        login_for_access_token("alice", "pw")
+    assert _api(token) == 503
+
+
+def test_store_timestamp_edge_guards_and_same_tick_issuance(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with pytest.raises(ValueError, match="finite numeric timestamp"):
+        create_access_token("alice", secret=SECRET, now=True)
+
+    # Broken durable store does not crash pure create_access_token(now=None), while API fails 503.
+    blocked = tmp_path / "blocked_file"
+    blocked.write_text("x", encoding="utf-8")
+    monkeypatch.setenv("DUTCHBAY_WORKSPACE_DB_PATH", str(blocked / "ws.sqlite"))
+    workspaces_router.reset_workspace_store()
+    unbacked_tok = create_access_token("alice", secret=SECRET)
+    assert _api(unbacked_tok) == 503
+
+    # Same-tick clock tie advances issued by 1 ULP past recorded_since.
+    monkeypatch.delenv("DUTCHBAY_WORKSPACE_DB_PATH")
+    workspaces_router.reset_workspace_store()
+    fixed_ts = 1_750_000_000.5
+    monkeypatch.setattr(auth, "_PROCESS_STARTED_AT", fixed_ts)
+    monkeypatch.setattr(auth.time, "time", lambda: fixed_ts)
+    tie_tok = create_access_token("alice", secret=SECRET)
+    claims = decode_token_claims(tie_tok, secret=SECRET)
+    assert claims["iat"] > fixed_ts
+
+    # Non-finite recorded_since from a custom store fails closed with 503.
+    class _NanSinceStore:
+        def revoke_token(self, token: Any) -> Any:
+            return token
+
+        def is_token_revoked(self, jti: str) -> bool:
+            del jti
+            return False
+
+        def recorded_since(self) -> float:
+            return float("nan")
+
+    nan_store = _NanSinceStore()
+    auth.configure_revocation_store(nan_store)
+    with pytest.raises(SignOutRecordsUnavailable):
+        ensure_revocation_store_ready()
+    with pytest.raises(SignOutRecordsUnavailable):
+        decode_token_claims(tie_tok, secret=SECRET, revocation_store=nan_store)
